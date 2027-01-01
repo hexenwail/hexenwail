@@ -34,11 +34,6 @@ use crate::sys_unix::Sys_filesize;
 #[cfg(feature = "sys_win")]
 use crate::sys_win::Sys_filesize;
 
-extern "C" {
-    #[cfg(not(feature = "engine_storage"))]
-    fn FS_SharedConfigPath(name: *const c_char, write: c_int, path: *mut c_char, size: usize) -> c_int;
-}
-
 // One handle, shared by the startup readers on the engine thread. The
 // filesystem owns its stream or inflated archive data until FS_fclose.
 // SAFETY: FSHandleC consists of nullable pointers and integers; zero marks
@@ -69,10 +64,7 @@ pub unsafe extern "C" fn CFG_OpenConfig(name: *const c_char) -> c_int {
     let mut path = [0; PATH_MAX];
     // SAFETY: Both variants receive the caller's filename and the entire
     // independent path buffer; on success it contains a C string.
-    #[cfg(feature = "engine_storage")]
     let shared = unsafe { crate::cfgshare::shared_config_path(name, false, &mut path) };
-    #[cfg(not(feature = "engine_storage"))]
-    let shared = unsafe { FS_SharedConfigPath(name, 0, path.as_mut_ptr(), path.len()) } != 0;
     if shared {
         // Match exec's mission-pack redirect to data1's loose config.cfg.
         // SAFETY: The resolved local path remains live for both calls.

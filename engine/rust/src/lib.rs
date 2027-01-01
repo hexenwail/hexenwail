@@ -555,6 +555,25 @@ pub(crate) mod msg_io {
     }
 }
 
+// Standalone command and early-config replays supply the redirect in C.
+#[cfg(all(any(feature = "cmd", feature = "cfgfile"),
+          not(all(feature = "quakefs", feature = "engine_storage"))))]
+mod cfgshare {
+    use core::ffi::{c_char, c_int};
+
+    extern "C" {
+        fn FS_SharedConfigPath(name: *const c_char, write: c_int, path: *mut c_char, size: usize) -> c_int;
+    }
+
+    /// # Safety
+    /// `name` is a live terminated filename disjoint from the output slice.
+    pub(crate) unsafe fn shared_config_path(name: *const c_char, write: bool, out: &mut [c_char]) -> bool {
+        // SAFETY: the host consumes the name synchronously and receives the
+        // full writable extent. A successful redirect includes the terminator.
+        unsafe { FS_SharedConfigPath(name, write.into(), out.as_mut_ptr(), out.len()) != 0 }
+    }
+}
+
 // Isolated client replays supply the config reader instead of linking quakefs.
 #[cfg(not(feature = "cfgfile"))]
 #[allow(dead_code)]
