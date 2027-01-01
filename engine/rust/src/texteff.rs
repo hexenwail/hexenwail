@@ -518,14 +518,12 @@ pub unsafe extern "C" fn TextEff_ChromeDrift(spin: f32, t: f64, out: *mut [f32; 
     unsafe { out.write(drift) };
 }
 
+use crate::vector::{dot, squared};
 use crate::Vec3;
 
 #[forbid(unsafe_code)]
-fn dot(a: Vec3, b: Vec3) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
-
-#[forbid(unsafe_code)]
 fn unit(v: Vec3) -> Vec3 {
-    let len = sqrtf(dot(v, v));
+    let len = sqrtf(squared(v));
     if len == 0.0 { v } else { v.map(|x| x / len) }
 }
 
