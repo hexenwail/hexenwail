@@ -64,7 +64,6 @@ use crate::svc_ops::{
     SVC_SETANGLE, SVC_SIGNONNUM, SVC_TIME, SVC_UPDATECLASS, SVC_UPDATECOLORS,
     SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
 };
-const SVC_LIGHTSTYLE: i32 = 12;
 
 mod signon {
     #![forbid(unsafe_code)]
@@ -75,11 +74,6 @@ mod signon {
 
     pub(super) fn announce(now: f64, connected: f64, map_time: f64) -> bool {
         now - connected <= map_time
-    }
-
-    pub(super) fn lightstyles(js: bool) -> core::ops::Range<i32> {
-        // jsHexen2 rejects even an empty style at index 64.
-        0..if js { 64 } else { 256 }
     }
 }
 
@@ -188,27 +182,20 @@ pub unsafe extern "C" fn Host_Spawn_f() {
     }
     // SAFETY: protocol selection is stable for the running map.
     let js = unsafe { is_js19(sv_protocol) };
-    for i in signon::lightstyles(js) {
-        // SAFETY: both ranges fit the map table. MSG_WriteString also
-        // accepts a null pointer for an unused style.
-        unsafe {
-            MSG_WriteByte(msg, SVC_LIGHTSTYLE);
-            MSG_WriteByte(msg, i);
-            MSG_WriteString(msg, sv.map.lightstyles[i as usize]);
-        }
-    }
-    // SAFETY: the loaded VM supplies all four stat slots through the write loop.
-    let stats = unsafe { [
-        sv_globals.total_secrets,
-        sv_globals.total_monsters,
-        sv_globals.found_secrets,
-        sv_globals.killed_monsters,
-    ] };
-    for (i, value) in stats.into_iter().enumerate() {
-        // SAFETY: read the slot only after the opcode and index are written.
-        unsafe {
-            crate::sv_stats::write_long(|| msg, SVC_UPDATESTAT, 11 + i as i32, || cvt_c(*value));
-        }
+    // jsHexen2 rejects even an empty style at index 64.
+    // SAFETY: the map owns 256 style slots. Keep this message selected and
+    // snapshot the VM bindings after styles, but defer each float read.
+    unsafe {
+        crate::sv_signon::lightstyles(
+            || msg, (&raw const sv.map.lightstyles).cast(), if js { 64 } else { 256 },
+        );
+        let stats = [
+            sv_globals.total_secrets,
+            sv_globals.total_monsters,
+            sv_globals.found_secrets,
+            sv_globals.killed_monsters,
+        ];
+        crate::sv_signon::level_stats(|| msg, SVC_UPDATESTAT, stats, |slot| *slot);
     }
     // SAFETY: the current client owns its HUD cache and message.
     unsafe { SV_SpawnQuakeStats(host_client) };

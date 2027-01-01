@@ -242,6 +242,26 @@ void run_vm_commands(void)
 }
 
 #ifndef GENERATE
+#ifndef H2W
+void run_js_signon(void)
+{
+	static const byte boundary[] = {
+		svc_lightstyle, 62, 0, svc_lightstyle, 63, 'a', 'z', 0,
+		svc_updatestat, STAT_TOTALSECRETS, 3, 0, 0, 0
+	};
+	vm_setup();
+	svs.js_protocol19 = true;
+	sv.lightstyles[63] = "az";
+	sv.lightstyles[64] = "native";
+	*sv_globals.total_secrets = 3.5f;
+	check(!Cmd_TryExecuteString("spawn", src_client), "JS spawn cancelled");
+	for (int i = 0; i <= peers->message.cursize - (int)sizeof(boundary); ++i)
+		if (!memcmp(wire + i, boundary, sizeof(boundary)))
+			return;
+	check(0, "JS signon must send level stats immediately after lightstyle 63");
+}
+#endif
+
 static void cancel_command(const char *text, cmd_source_t source, const char *reason, const char *prefix)
 {
 	int status;
