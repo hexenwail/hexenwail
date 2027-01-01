@@ -84,11 +84,7 @@ unsafe extern "C" fn setpos() {
     use crate::c_cast::cvt_c;
     use crate::cmd::{Cmd_Argc, Cmd_Argv};
     use crate::player_h2::sv_player;
-    use core::ffi::c_char;
-    use crate::libc_ffi::atof;
-    extern "C" {
-        fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
-    }
+    use crate::libc_ffi::{atof, h2_print::SV_ClientPrintf};
     // SAFETY: the command router checks permissions and forwards local input.
     if !unsafe { crate::host_cheats::allowed(false) } {
         return;

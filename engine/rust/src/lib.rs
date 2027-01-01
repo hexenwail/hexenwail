@@ -272,6 +272,31 @@ pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
 #[allow(dead_code)]
 pub(crate) mod libc_ffi {
     use core::ffi::{c_char, c_int, c_long, c_void};
+
+    // Both servers export the same C names, but only HW passes a client
+    // pointer and a print level. The integrated HW client still hosts H2.
+    #[cfg(not(any(feature = "sv_main_hw", feature = "sv_send_hw",
+                  feature = "sv_ucmd_hw", feature = "sv_ccmds_hw")))]
+    pub mod h2_print {
+        use core::ffi::{c_char, c_uint};
+        extern "C" {
+            pub fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
+            pub fn SV_BroadcastPrintf(fmt: *const c_char, ...);
+        }
+    }
+
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw",
+              feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"))]
+    pub mod hw_print {
+        use core::ffi::{c_char, c_int};
+        extern "C" {
+            pub fn SV_ClientPrintf(cl: *mut u8, level: c_int, fmt: *const c_char, ...);
+            pub fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
+            pub fn SV_BroadcastCommand(fmt: *const c_char, ...);
+            pub fn SV_EndRedirect();
+        }
+    }
+
     extern "C" {
         pub fn atoi(s: *const c_char) -> c_int;
         pub fn atof(s: *const c_char) -> f64;

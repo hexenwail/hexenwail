@@ -292,9 +292,6 @@ crate::vm_import!(feature = "sv_user_hw", sv_user_hw::replay_commands,
 
 extern "C" {
     static SvUcmdHw_TargetFacts: TargetFacts;
-    fn SV_ClientPrintf(cl: *mut u8, level: c_int, fmt: *const c_char, ...);
-    fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
-    fn SV_EndRedirect();
     #[cfg(not(feature = "world_link"))]
     fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
     #[cfg(not(feature = "vm_callbacks"))]
@@ -302,6 +299,7 @@ extern "C" {
     #[cfg(feature = "vm_callbacks")]
     fn SV_TrySendEffect(sb: *mut SizeBufC, idx: c_int) -> c_int;
 }
+use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
 // Only this table is immutable. Its pointees are live C storage, not
 // references: callbacks may change host_client, sv_player and QC globals.

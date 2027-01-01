@@ -191,12 +191,11 @@ crate::vm_import!(feature = "sv_main_hw", sv_main_hw::drop_client,
 crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::model_index,
     SV_ModelIndex, SV_TryModelIndex, (name: *const c_char) -> c_int);
 
-use crate::libc_ffi::strcmp;
+use crate::libc_ffi::hw_print::SV_BroadcastPrintf;
 extern "C" {
     static SvSendHw_TargetFacts: TargetFacts;
-    fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
 }
-use crate::libc_ffi::{CON_Printf, GetEdictFieldValue, PR_GetString};
+use crate::libc_ffi::{strcmp, CON_Printf, GetEdictFieldValue, PR_GetString};
 
 use crate::shared_consts::HW_MAX_CLIENTS as MAX_CLIENTS;
 const MAX_CL_STATS: usize = 32;

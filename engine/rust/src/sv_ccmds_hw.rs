@@ -287,10 +287,8 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::spawn_server,
 
 extern "C" {
     static SvCcmdsHw_TargetFacts: TargetFacts;
-    fn SV_ClientPrintf(cl: *mut u8, level: c_int, fmt: *const c_char, ...);
-    fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
-    fn SV_BroadcastCommand(fmt: *const c_char, ...);
 }
+use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
 
 #[inline(always)]

@@ -138,8 +138,8 @@ extern "C" {
     static messagesReceived: c_int;
     static unreliableMessagesSent: c_int;
     static unreliableMessagesReceived: c_int;
-    fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
 }
+use crate::libc_ffi::h2_print::SV_ClientPrintf;
 use crate::libc_ffi::{hostname, net_activeconnections, net_driverlevel, safemode, COM_CheckParm};
 use crate::libc_ffi::{q_strcasecmp, strcmp};
 
