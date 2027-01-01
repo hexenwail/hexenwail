@@ -62,10 +62,9 @@ struct TargetFacts {
     terminal: c_uint,
 }
 
-use crate::libc_ffi::strcmp;
+use crate::libc_ffi::{clients_multicast, strcmp};
 extern "C" {
     static SvMulticastHw_TargetFacts: TargetFacts;
-    static mut clients_multicast: c_uint;
     fn Mod_PointInLeaf(point: *const f32, world: *mut u8) -> *const u8;
 }
 use crate::libc_ffi::{CON_Printf, NUM_FOR_EDICT, SV_Error};

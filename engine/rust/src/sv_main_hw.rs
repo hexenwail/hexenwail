@@ -1091,11 +1091,12 @@ use crate::net_chan::imp::{
     HWNetchan_Init as Netchan_Init,
 };
 #[cfg(not(all(feature = "net_chan", any(unix, windows))))]
+use crate::libc_ffi::Netchan_Transmit;
+#[cfg(not(all(feature = "net_chan", any(unix, windows))))]
 extern "C" {
     fn Netchan_OutOfBand(adr: *const NetAdrC, length: c_int, data: *mut u8);
     fn Netchan_Setup(chan: *mut u8, adr: *const NetAdrC);
     fn Netchan_Process(chan: *mut u8) -> c_int;
-    fn Netchan_Transmit(chan: *mut u8, length: c_int, data: *mut u8) -> c_int;
     fn Netchan_Init();
 }
 #[cfg(all(feature = "net_udp_hw", any(unix, windows)))]

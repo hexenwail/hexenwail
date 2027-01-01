@@ -407,6 +407,7 @@ pub(crate) mod libc_ffi {
         pub fn NET_SendUnreliableMessage(sock: *mut u8, msg: *mut crate::sizebuf::SizeBufC) -> c_int;
         pub fn NET_IsLocalConnection(sock: *mut u8) -> c_int;
         pub fn NET_MaxUnreliableMessage(sock: *mut u8) -> c_int;
+        pub fn Netchan_Transmit(chan: *mut u8, length: c_int, data: *mut u8) -> c_int;
         pub fn Sys_CheckSDL();
         pub fn COM_ValidateByteorder();
         pub fn SV_Frame(dt: f32);
@@ -437,6 +438,7 @@ pub(crate) mod libc_ffi {
         pub static mut cmd_source: c_int;
         pub static mut snd_mute_starts: c_int;
         pub static mut sv_kingofhill: c_int;
+        pub static mut clients_multicast: core::ffi::c_uint;
         pub static mut vec3_origin: crate::Vec3;
         pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
         pub static mut com_token: [c_char; 1024];
@@ -461,6 +463,8 @@ pub(crate) mod libc_ffi {
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;
+        #[cfg(feature = "msg_io")]
+        pub fn SV_FullClientUpdate(client: *mut u8, buf: *mut crate::sizebuf::SizeBufC);
         pub fn Host_Init();
         pub fn SV_Init();
         pub fn Host_WaitForSaveThread();
