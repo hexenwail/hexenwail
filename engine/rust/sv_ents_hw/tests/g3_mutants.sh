@@ -49,9 +49,9 @@ mutants=(
 	'KILL|svc_update_inv off by one|s/MSG_WriteByte\(msg, HW_SVC_UPDATE_INV\)/MSG_WriteByte(msg, HW_SVC_UPDATE_INV + 1)/'
 	'INVENTORY|the test byte from three bytes each|s/\.into_iter\(\)\.enumerate\(\)/.into_iter().take(3).enumerate()/'
 	'INVENTORY|sc2 test bits from sc1|s/presence\(sc2\)/presence(sc1)/'
-	'INVENTORY|sc2 test bits one low|s/presence\(sc2\) << 4/presence(sc2) << 3/'
-	'INVENTORY|mask bytes of 7 bits|s/i32::from\(byte\)/i32::from(byte) \& 0x7f/'
-	'INVENTORY|sc2 mask bytes before sc1|s/(    mask_bytes\(msg, sc1\);\n)(    mask_bytes\(msg, sc2\);\n)/$2$1/'
+	'INVENTORY|sc2 test bits one low|s/second << MASK_BYTES/second << 3/'
+	'INVENTORY|mask bytes of 7 bits|s/\Qi32::from(bytes[i])\E/i32::from(bytes[i]) \& 0x7f/'
+	'INVENTORY|sc2 mask bytes before sc1|s/(    mask_bytes\(msg, sc1, first\);\n)(    mask_bytes\(msg, sc2, second\);\n)/$2$1/'
 	# the fields
 	'PUT|health as a byte|SC1_HEALTH|put!(sc1, SC1_HEALTH, v_health, f32, byte);'
 	'PUT|level read saturating|SC1_LEVEL|if sc1 & SC1_LEVEL != 0 { unsafe { MSG_WriteByte(msg, *v.add(h.v_level).cast::<f32>() as c_int) }; }'
