@@ -59,6 +59,8 @@ import argparse
 import sys
 import tempfile
 
+from rust_fixture import RUST_PRELUDE
+
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "clcmd": ROOT / "engine/rust/src/client_print.rs",
@@ -316,16 +318,8 @@ def function_body(src, name):
     return src[m.start():end + 3]
 
 
-RUST = r'''
-mod cmd {
-    use core::ffi::c_char;
-    extern "C" {
-        pub fn Cmd_Argc() -> i32;
-        pub fn Cmd_Argv(i: i32) -> *const c_char;
-        pub fn Cmd_Args() -> *const c_char;
-        pub fn Cmd_AddCommand(name: *const c_char, callback: Option<unsafe extern "C" fn()>);
-    }
-}
+RUST = RUST_PRELUDE + r'''
+use libc_ffi as cmd;
 extern "C" { fn SCR_CenterPrint(text: *const core::ffi::c_char); }
 '''
 

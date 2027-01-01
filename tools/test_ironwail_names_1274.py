@@ -54,6 +54,8 @@ import subprocess
 import sys
 import tempfile
 
+from rust_fixture import RUST_PRELUDE
+
 ROOT = Path(__file__).resolve().parents[1]
 RUST_VIEW = "engine/rust/src/cl_view.rs"
 DRAW = "engine/h2shared/gl_draw.c"
@@ -367,18 +369,15 @@ FINISH_MUTANTS = [
 
 # Link the production callbacks against the same small player/command fixture
 # as the C checks. Keep its field layout independent of the full engine ABI.
-FLY_TYPES = r'''
+FLY_TYPES = RUST_PRELUDE + r'''
+mod host_args;
 mod player_commands;
 mod host_client_commands {
     extern "C" { #[link_name = "Cmd_ForwardToServer"] pub fn forward_to_server(); }
 }
 mod cmd {
     pub const SRC_COMMAND: i32 = 1;
-    extern "C" {
-        pub static mut cmd_source: i32;
-        pub fn Cmd_Argc() -> i32;
-        pub fn Cmd_Argv(i: i32) -> *const core::ffi::c_char;
-    }
+    pub use crate::libc_ffi::{cmd_source, Cmd_Argc, Cmd_Argv};
 }
 mod host_rules {
     #[repr(C)] pub struct Skill { pub integer: i32 }
