@@ -6,6 +6,10 @@
 
 use crate::cvar::{CvarC, Cvar_RegisterVariable, CVAR_ARCHIVE};
 
+// PR_LatchGamecode snapshots the preference at the start of a campaign.
+#[no_mangle]
+pub static mut sv_gamecode: CvarC = CvarC::new(c"sv_gamecode", c"1", CVAR_ARCHIVE);
+
 // Mods read these by name. PR_Init registers nomonsters separately, before
 // the entity trace commands. Only the saved slots survive a config reload.
 #[no_mangle]
