@@ -9,6 +9,7 @@
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_center::center_axis;
+use crate::svc_ops::{SVC_DAMAGE, SVC_SETANGLE};
 
 mod delta {
     #![forbid(unsafe_code)]
@@ -95,15 +96,19 @@ pub(crate) unsafe fn update_frags(
 /// # Safety
 /// `msg` must be writable. The request flag and angle vector must remain
 /// writable and readable respectively across all the angle writes.
-pub(crate) unsafe fn write_setangle(
+pub(crate) unsafe fn write_setangle<F: Fn(f32)>(
     msg: *mut SizeBufC,
-    opcode: i32,
     fixangle: *mut f32,
     angles: *const [f32; 3],
-    write_angle: impl Fn(f32),
+    select_writer: impl FnOnce() -> F,
 ) {
+    // SAFETY: the request is live after the host's pitch calculation.
+    if unsafe { *fixangle } == 0.0 {
+        return;
+    }
+    let write_angle = select_writer();
     // SAFETY: the host supplies the initialized message for this record.
-    unsafe { MSG_WriteByte(msg, opcode) };
+    unsafe { MSG_WriteByte(msg, SVC_SETANGLE) };
     for i in 0..3 {
         // SAFETY: read one of the three live components, retaining no borrow.
         write_angle(unsafe { (*angles)[i] });
@@ -120,7 +125,6 @@ pub(crate) unsafe fn write_setangle(
 /// writable and the returned inflictor vectors readable through the record.
 pub(crate) unsafe fn write_damage(
     msg: *mut SizeBufC,
-    opcode: i32,
     save: *mut f32,
     take: *mut f32,
     inflictor: impl FnOnce() -> (*const [f32; 3], *const [f32; 3], *const [f32; 3]),
@@ -136,7 +140,7 @@ pub(crate) unsafe fn write_damage(
     let (origin, mins, maxs) = inflictor();
     // SAFETY: the player's fields stay live across the individual writes.
     unsafe {
-        MSG_WriteByte(msg, opcode);
+        MSG_WriteByte(msg, SVC_DAMAGE);
         MSG_WriteByte(msg, cvt_c(*save));
         MSG_WriteByte(msg, cvt_c(*take));
     }

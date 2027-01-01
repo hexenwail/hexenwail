@@ -113,8 +113,6 @@ struct TargetFacts {
     nodraw: c_int,
     siege: c_int,
     choke: c_int,
-    damage: c_int,
-    setangle: c_int,
     target: c_int,
     stat: c_int,
     stat_long: c_int,
@@ -308,22 +306,13 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
         (at(other, f.origin), at(other, f.mins), at(other, f.maxs))
     };
     // SAFETY: save/take and the inflictor vectors survive each msg write.
-    unsafe { sv_clientdata::write_damage(msg, f.damage, save, take, inflictor) };
+    unsafe { sv_clientdata::write_damage(msg, save, take, inflictor) };
 
-    let fixangle = at::<f32>(ent, f.fixangle);
-    // SAFETY: fixangle belongs to the same live edict.
-    if unsafe { *fixangle } != 0.0 {
-        // SAFETY: the edict holds all three angles and the writable flag;
-        // each synchronous angle write uses the caller's live sizebuf.
-        unsafe {
-            sv_clientdata::write_setangle(
-                msg,
-                f.setangle,
-                fixangle,
-                at::<Vec3>(ent, f.angles),
-                |angle| MSG_WriteAngle(msg, angle),
-            );
-        }
+    // SAFETY: the edict and message survive all three byte-angle writes.
+    unsafe {
+        sv_clientdata::write_setangle(msg, at(ent, f.fixangle), at(ent, f.angles), || {
+            |angle| MSG_WriteAngle(msg, angle)
+        });
     }
 
     // SAFETY: the target distance is an initialized VM float.

@@ -21,8 +21,8 @@ if [[ ${VM_CALLBACKS:-0} == 1 ]]; then features+=,vm_callbacks; fi
 mutants=(
 	'sv_send_hw|comment only|s/Every other stat/Each other stat/'
 	'sv_send_hw|missing models use zero|s/\Q*slot = -1;\E/*slot = 0;/'
-	'sv_send_hw|swap damage saved for taken|s/\Qf.damage, save, take,\E/f.damage, take, save,/'
-	'sv_send_hw|leave fixangle set|s/                fixangle,\n/                \&mut (*fixangle).clone(),\n/'
+	'sv_send_hw|swap damage saved for taken|s/\Qwrite_damage(msg, save, take,\E/write_damage(msg, take, save,/'
+	'sv_clientdata|leave fixangle set|s/\Q*fixangle = 0.0\E/*fixangle = 1.0/'
 	'sv_send_hw|NaN target distance not clamped|s/if dist < 255\.0/if !(dist >= 255.0)/'
 	'sv_send_hw|disable spectator tracking|s/track > 0/track > 32/'
 	'sv_send_hw|stat 255 sent long|s/\.\.=255/..255/'

@@ -10,6 +10,7 @@ _Static_assert (MAX_DATAGRAM == 1400, "send buffer size");
 _Static_assert (MAX_PLAYER_CLASS == 6, "player model table");
 _Static_assert (MAX_CL_STATS == 32, "stats array");
 _Static_assert (EF_MUZZLEFLASH == 2, "shared server muzzle flash bit");
+_Static_assert (svc_damage == 19 && svc_setangle == 10, "shared client feedback opcodes");
 _Static_assert (sizeof (((client_t *)0)->PIV) == sizeof (unsigned int), "PIV mask");
 _Static_assert (sizeof (((netchan_t *)0)->cleartime) == sizeof (double), "cleartime");
 _Static_assert (sizeof (((server_t *)0)->next_PIV_time) == sizeof (double) &&
@@ -33,7 +34,7 @@ const struct {
 	size_t origin, angles, effects, mins, maxs, hull, frags, weaponmodel, level, deadflag;
 	size_t fixangle, wpn_sound, targ_ang, targ_pitch, targ_dist, dmg_take, dmg_save, dmg_inflictor;
 	int max_models, stat_weapon, connected, spawned, nodraw, siege;
-	int choke, damage, setangle, target, stat, stat_long, dminfo, siege_losses, update_piv, gravity, speed;
+	int choke, target, stat, stat_long, dminfo, siege_losses, update_piv, gravity, speed;
 	int high;
 	unsigned int normal;
 } SvSendHw_TargetFacts = {
@@ -46,7 +47,7 @@ const struct {
 	V(origin), V(angles), V(effects), V(mins), V(maxs), V(hull), V(frags), V(weaponmodel), V(level), V(deadflag),
 	V(fixangle), V(wpn_sound), V(targAng), V(targPitch), V(targDist), V(dmg_take), V(dmg_save), V(dmg_inflictor),
 	MAX_MODELS, STAT_WEAPON, cs_connected, cs_spawned, EF_NODRAW, DM_SIEGE,
-	svc_chokecount, svc_damage, svc_setangle, svc_targetupdate, svc_updatestat, svc_updatestatlong,
+	svc_chokecount, svc_targetupdate, svc_updatestat, svc_updatestatlong,
 	svc_updatedminfo, svc_updatesiegelosses, svc_update_piv, svc_entgravity, svc_maxspeed,
 	PRINT_HIGH, _PRINT_NORMAL
 };

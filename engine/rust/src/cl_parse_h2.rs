@@ -34,19 +34,23 @@ const RAVEN_112: i32 = 19;
 const UH2: i32 = 21;
 const HEXENWAIL: i32 = 100;
 
-mod svc { pub const NOP: i32 = 1; pub const DISCONNECT: i32 = 2;
-    pub const UPDATE_STAT: i32 = 3; pub const VERSION: i32 = 4; pub const SET_VIEW: i32 = 5;
-    pub const SOUND: i32 = 6; pub const TIME: i32 = 7; pub const PRINT: i32 = 8;
-    pub const STUFF_TEXT: i32 = 9; pub const SET_ANGLE: i32 = 10; pub const SERVER_INFO: i32 = 11;
-    pub const LIGHT_STYLE: i32 = 12; pub const UPDATE_NAME: i32 = 13; pub const UPDATE_FRAGS: i32 = 14;
-    pub const CLIENT_DATA: i32 = 15; pub const STOP_SOUND: i32 = 16; pub const UPDATE_COLORS: i32 = 17;
-    pub const PARTICLE: i32 = 18; pub const DAMAGE: i32 = 19; pub const SPAWN_STATIC: i32 = 20;
+mod svc {
+    pub(super) use crate::svc_ops::{
+        SVC_NOP as NOP, SVC_UPDATESTAT as UPDATE_STAT, SVC_TIME as TIME, SVC_PRINT as PRINT,
+        SVC_STUFFTEXT as STUFF_TEXT, SVC_SETANGLE as SET_ANGLE, SVC_LIGHTSTYLE as LIGHT_STYLE,
+        SVC_UPDATENAME as UPDATE_NAME, SVC_UPDATEFRAGS as UPDATE_FRAGS, SVC_UPDATECOLORS as UPDATE_COLORS,
+        SVC_DAMAGE as DAMAGE, SVC_SIGNONNUM as SIGNON_NUM, SVC_UPDATECLASS as UPDATE_CLASS,
+    };
+    pub const DISCONNECT: i32 = 2; pub const VERSION: i32 = 4; pub const SET_VIEW: i32 = 5;
+    pub const SOUND: i32 = 6; pub const SERVER_INFO: i32 = 11;
+    pub const CLIENT_DATA: i32 = 15; pub const STOP_SOUND: i32 = 16;
+    pub const PARTICLE: i32 = 18; pub const SPAWN_STATIC: i32 = 20;
     pub const RAIN_EFFECT: i32 = 21; pub const SPAWN_BASELINE: i32 = 22; pub const TEMP_ENTITY: i32 = 23;
-    pub const SET_PAUSE: i32 = 24; pub const SIGNON_NUM: i32 = 25; pub const CENTER_PRINT: i32 = 26;
+    pub const SET_PAUSE: i32 = 24; pub const CENTER_PRINT: i32 = 26;
     pub const KILLED_MONSTER: i32 = 27; pub const FOUND_SECRET: i32 = 28; pub const SPAWN_STATIC_SOUND: i32 = 29;
     pub const INTERMISSION: i32 = 30; pub const FINALE: i32 = 31; pub const CD_TRACK: i32 = 32;
     pub const SELL_SCREEN: i32 = 33; pub const PARTICLE2: i32 = 34;
-    pub const MIDI_NAME: i32 = 36; pub const UPDATE_CLASS: i32 = 37; pub const PARTICLE3: i32 = 38;
+    pub const MIDI_NAME: i32 = 36; pub const PARTICLE3: i32 = 38;
     pub const PARTICLE4: i32 = 39; pub const SET_VIEW_FLAGS: i32 = 40; pub const CLEAR_VIEW_FLAGS: i32 = 41;
     pub const START_EFFECT: i32 = 42; pub const END_EFFECT: i32 = 43; pub const PLAQUE: i32 = 44;
     pub const EXPLOSION: i32 = 45; pub const SET_VIEW_TINT: i32 = 46; pub const REFERENCE: i32 = 47;
