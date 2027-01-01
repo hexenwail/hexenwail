@@ -10,8 +10,7 @@ export CARGO_TARGET_DIR="$work/target"
 mkdir -p "$work/rust/src"
 cd "$work/rust"
 cp "$rust"/src/{lib,brush_types,cl_clock,cl_colors,cl_entities_hw,cl_parse_h2,msg_io,packet_error,sizebuf}.rs src/
-source_file=src/cl_entities_hw.rs
-cp "$source_file" "$work/orig"
+cp src/{cl_entities_hw,cl_parse_h2}.rs "$work/"
 
 replay() {
     local args=(--release --offline --manifest-path cl_entities_hw/Cargo.toml --test replay)
@@ -35,8 +34,8 @@ fi
 # Literal replacements. A missing or ambiguous site is a broken mutant.
 mutants=(
     'baseline last slot|index < ENTITIES|index < ENTITIES - 1'
-    'baseline model width|let model = unsafe { short() };|let model = unsafe { byte() };'
-    'baseline static|let model = unsafe { short() };|let model = unsafe { short(); short() };'
+    'baseline model width|let model = self.short();|let model = self.byte();'
+    'baseline static|let model = self.short();|self.short(); let model = self.short();'
     'entity layout|pub(crate) alpha: c_int,\n    pub(crate) effects: c_int,|pub(crate) effects: c_int,\n    pub(crate) alpha: c_int,'
     'entity number mask|word & 511|word & 3'
     'baseline inheritance|*to = baselines[id];|*to = Entity::default();'
@@ -69,11 +68,16 @@ for mutant in "${mutants[@]}"; do
     edit=${mutant#*|}
     before=${edit%|*}
     after=${edit##*|}
+    case "$name" in
+        'baseline model width'|'baseline static') source_file=cl_parse_h2.rs ;;
+        *) source_file=cl_entities_hw.rs ;;
+    esac
     NAME="$name" BEFORE=${before//\\n/$'\n'} AFTER=${after//\\n/$'\n'} perl -0pe \
         's/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g == 1 or die "Missing or ambiguous mutation site: $ENV{NAME}\n"' \
-        "$work/orig" >"$source_file"
+        "$work/$source_file" >"src/$source_file"
     rc=0
     "${kill_cmd[@]}" >"$work/log" 2>&1 || rc=$?
+    cp "$work/$source_file" "src/$source_file"
     case $rc in
         0) echo "SURVIVED: $name"; survived=$((survived + 1)) ;;
         1) echo "killed: $name" ;;
