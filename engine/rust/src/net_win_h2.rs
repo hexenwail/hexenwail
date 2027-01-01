@@ -24,6 +24,7 @@ extern "C" {
     static H2UDP_MSG_PEEK: c_int;
 }
 use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
+use crate::print_flags::PRINT_SAFE;
 
 #[no_mangle]
 pub static mut winsock_initialized: c_int = 0;
@@ -47,7 +48,7 @@ pub(crate) unsafe fn startup() -> bool {
             // SAFETY: publish sticky failure before calling the console.
             unsafe { winsock_initialized = -1 };
             // SAFETY: the shim's message is a C string consumed immediately.
-            unsafe { CON_Printf(4, c"Winsock initialization failed (%s)\n".as_ptr(), sys::error_string(err)) };
+            unsafe { CON_Printf(PRINT_SAFE, c"Winsock initialization failed (%s)\n".as_ptr(), sys::error_string(err)) };
             return false;
         }
     }

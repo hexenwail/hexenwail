@@ -20,7 +20,11 @@ use crate::net_udp_socket::ioctl;
 #[cfg(feature = "net_win_h2")]
 use crate::net_win_h2 as wins;
 
-use crate::libc_ffi::{isDedicated, COM_CheckParm, CON_Printf, strcpy, strncpy, Sys_Error};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, strcpy, strncpy, Sys_Error};
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
+#[cfg(not(feature = "h2ded_target"))]
+use crate::{libc_ffi::isDedicated, print_flags::PRINT_NONOTIFY};
+
 macro_rules! driver_fn {
     ($name:literal) => {{
         if cfg!(feature = "net_win_h2") {
@@ -237,7 +241,7 @@ unsafe fn scan_interface(fd: c_int, ifname: &mut [c_char; 16]) -> c_int {
     // SAFETY: conf points at the full live stack buffer and records its size.
     if unsafe { ioctl(fd, H2UDP_SIOCGIFCONF(), &raw mut conf) } == -1 {
         // SAFETY: both strings survive until the synchronous diagnostic.
-        unsafe { CON_Printf(4, c"%s: SIOCGIFCONF failed (%s)\n".as_ptr(),
+        unsafe { CON_Printf(PRINT_SAFE, c"%s: SIOCGIFCONF failed (%s)\n".as_ptr(),
             c"udp_scan_iface".as_ptr(), error_string()) };
         return -1;
     }
@@ -248,7 +252,7 @@ unsafe fn scan_interface(fd: c_int, ifname: &mut [c_char; 16]) -> c_int {
         let name = &entry[name_offset..];
         // SAFETY: SIOCGIFCONF supplies a terminated interface name in the
         // stack entry. The platform's dotted string is consumed immediately.
-        unsafe { CON_Printf(6, c"%s: %s\n".as_ptr(), name.as_ptr().cast::<c_char>(), inet_ntoa(entry_ip)) };
+        unsafe { CON_Printf(PRINT_DEVEL | PRINT_SAFE, c"%s: %s\n".as_ptr(), name.as_ptr().cast::<c_char>(), inet_ntoa(entry_ip)) };
         if entry_ip != LOOPBACK {
             // SAFETY: only the initializing network thread publishes MY_ADDR.
             unsafe { MY_ADDR = entry_ip };
@@ -277,16 +281,21 @@ pub unsafe extern "C" fn init() -> Socket {
     // NET_Addressf: safe for the server, developer-only SYS report for the client.
     #[cfg(not(feature = "h2ded_target"))]
     // SAFETY: host startup initialized the dedicated flag.
-    let address_flags = if unsafe { isDedicated } != 0 { 4 } else { 4 | 8 | 2 | (1 << 8) };
+    let address_flags = if unsafe { isDedicated } != 0 {
+        PRINT_SAFE
+    } else {
+        const CON_REPORT_SYS: u32 = 1;
+        PRINT_SAFE | PRINT_NONOTIFY | PRINT_DEVEL | (CON_REPORT_SYS << 8)
+    };
     #[cfg(feature = "h2ded_target")]
-    let address_flags = 4;
+    let address_flags = PRINT_SAFE;
     // SAFETY: publish the fallback before any resolution callback.
     unsafe { MY_ADDR = LOOPBACK };
     let mut hostname = [0 as c_char; 256];
     // SAFETY: socket startup succeeded and 256 fits either native buffer length.
     if !unsafe { sys::host_name(&mut hostname) } {
         // SAFETY: the two strings are valid until this diagnostic consumes them.
-        unsafe { CON_Printf(4, c"%s: WARNING: gethostname failed (%s)\n".as_ptr(),
+        unsafe { CON_Printf(PRINT_SAFE, c"%s: WARNING: gethostname failed (%s)\n".as_ptr(),
             driver_fn!("Init"), error_string()) };
     } else {
         hostname[255] = 0;
@@ -313,12 +322,12 @@ pub unsafe extern "C" fn init() -> Socket {
                 // SAFETY: read the resolver's error before the next host call.
                 let reason = unsafe { H2UDP_host_error_string() };
                 // SAFETY: both arguments are C strings consumed synchronously.
-                unsafe { CON_Printf(4, c"%s: WARNING: gethostbyname failed (%s)\n".as_ptr(),
+                unsafe { CON_Printf(PRINT_SAFE, c"%s: WARNING: gethostbyname failed (%s)\n".as_ptr(),
                     driver_fn!("Init"), reason) };
             // SAFETY: non-null resolver result is live until the next lookup.
             } else if unsafe { (*local).addr_type as c_int != sys::NetUDP_AF_INET } {
                 // SAFETY: the single argument is the static driver name.
-                unsafe { CON_Printf(4, c"%s: address from gethostbyname not IPv4\n".as_ptr(),
+                unsafe { CON_Printf(PRINT_SAFE, c"%s: address from gethostbyname not IPv4\n".as_ptr(),
                     driver_fn!("Init")) };
             } else {
                 // SAFETY: a successful IPv4 lookup has four bytes in its first
@@ -343,7 +352,7 @@ pub unsafe extern "C" fn init() -> Socket {
     unsafe { CONTROL_SOCKET = control };
     if control == INVALID_SOCKET {
         // SAFETY: static driver name matches the single %s.
-        unsafe { CON_Printf(4, c"%s: Unable to open control socket, UDP disabled\n".as_ptr(),
+        unsafe { CON_Printf(PRINT_SAFE, c"%s: Unable to open control socket, UDP disabled\n".as_ptr(),
             driver_fn!("Init")) };
         #[cfg(feature = "net_win_h2")]
         // SAFETY: balance this failed driver's successful startup.
@@ -431,7 +440,7 @@ pub unsafe extern "C" fn open_socket(port: c_int) -> Socket {
     let fd = unsafe { sys::open_socket() };
     if fd == INVALID_SOCKET {
         // SAFETY: capture the socket error immediately; both strings are live.
-        unsafe { CON_Printf(4, c"%s: %s\n".as_ptr(), driver_fn!("OpenSocket"), error_string()) };
+        unsafe { CON_Printf(PRINT_SAFE, c"%s: %s\n".as_ptr(), driver_fn!("OpenSocket"), error_string()) };
         return INVALID_SOCKET;
     }
     // SAFETY: fd is the fresh socket owned by this call.
@@ -454,7 +463,7 @@ pub unsafe extern "C" fn open_socket(port: c_int) -> Socket {
         }
     }
     // SAFETY: capture the failure before closing the socket.
-    unsafe { CON_Printf(4, c"%s: %s\n".as_ptr(), driver_fn!("OpenSocket"), error_string()) };
+    unsafe { CON_Printf(PRINT_SAFE, c"%s: %s\n".as_ptr(), driver_fn!("OpenSocket"), error_string()) };
     #[cfg(feature = "net_win_h2")]
     // SAFETY: the new socket was never handed off.
     unsafe { sys::close_socket(fd) };
@@ -530,7 +539,7 @@ pub unsafe extern "C" fn read(fd: Socket, buf: *mut u8, len: c_int, addr: *mut Q
     if let Some(err) = sys::packet_error(ret) {
         if err.would_block() || err.refused() { return 0; }
         // SAFETY: driver name and socket reason match the two %s arguments.
-        unsafe { CON_Printf(6, c"%s, recvfrom: %s\n".as_ptr(), driver_fn!("Read"), sys::error_string(err.code)) };
+        unsafe { CON_Printf(PRINT_DEVEL | PRINT_SAFE, c"%s, recvfrom: %s\n".as_ptr(), driver_fn!("Read"), sys::error_string(err.code)) };
     }
     ret
 }
@@ -546,7 +555,7 @@ pub unsafe extern "C" fn write(fd: Socket, buf: *mut u8, len: c_int, addr: *mut 
     if let Some(err) = sys::packet_error(ret) {
         if err.would_block() { return 0; }
         // SAFETY: driver name and socket reason match the two %s arguments.
-        unsafe { CON_Printf(6, c"%s, sendto: %s\n".as_ptr(), driver_fn!("Write"), sys::error_string(err.code)) };
+        unsafe { CON_Printf(PRINT_DEVEL | PRINT_SAFE, c"%s, sendto: %s\n".as_ptr(), driver_fn!("Write"), sys::error_string(err.code)) };
     }
     ret
 }
@@ -570,10 +579,10 @@ pub unsafe extern "C" fn broadcast(fd: Socket, buf: *mut u8, len: c_int) -> c_in
                 (&yes as *const c_int).cast(), 4) };
         if result == -1 {
             // SAFETY: print the socket error before any other console call.
-            unsafe { CON_Printf(4, c"%s, setsockopt: %s\n".as_ptr(),
+            unsafe { CON_Printf(PRINT_SAFE, c"%s, setsockopt: %s\n".as_ptr(),
                 driver_fn!("MakeSocketBroadcastCapable"), error_string()) };
             // SAFETY: fixed diagnostic, no variadic arguments.
-            unsafe { CON_Printf(0, c"Unable to make socket broadcast capable\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"Unable to make socket broadcast capable\n".as_ptr()) };
             return -1;
         }
         // SAFETY: record ownership only after the option succeeds.

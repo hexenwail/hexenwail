@@ -222,7 +222,7 @@ unsafe extern "C" fn poll_players(_: *mut c_void) {
         let (top, bottom) = crate::cl_colors::raw_components(colors);
         // SAFETY: both strings are terminated locals, numeric varargs are int.
         unsafe {
-            CON_Printf(0, c"%s\n  frags:%3i  colors:%d %d  time:%d\n  %s\n".as_ptr(),
+            CON_Printf(PRINT_NORMAL, c"%s\n  frags:%3i  colors:%d %d  time:%d\n  %s\n".as_ptr(),
                 name.as_ptr(), frags, top, bottom, seconds / 60, address.as_ptr());
         }
     }
@@ -278,14 +278,14 @@ unsafe extern "C" fn poll_rules(_: *mut c_void) {
     }
     // SAFETY: only read the command after consuming a valid header.
     if !unsafe { valid(len) } || unsafe { MSG_ReadByte() } != REP_RULE_INFO {
-        unsafe { CON_Printf(0, c"Unexpected response to Rule Info request\n".as_ptr()); }
+        unsafe { CON_Printf(PRINT_NORMAL, c"Unexpected response to Rule Info request\n".as_ptr()); }
     } else {
         let mut name = [0; 256];
         // SAFETY: preserve the first terminated string before the next MSG read.
         unsafe { copy(&raw mut name, MSG_ReadString()); }
         if name[0] != 0 {
             // SAFETY: the name and peer are stack locals, live through the next send.
-            unsafe { CON_Printf(0, c"%-16.16s  %-16.16s\n".as_ptr(), name.as_ptr(), MSG_ReadString()); }
+            unsafe { CON_Printf(PRINT_NORMAL, c"%-16.16s  %-16.16s\n".as_ptr(), name.as_ptr(), MSG_ReadString()); }
             unsafe { request_rule(query, &raw mut from.0, name.as_ptr()); }
             return;
         }
@@ -415,7 +415,7 @@ pub unsafe extern "C" fn Datagram_SearchForHosts(xmit: c_int) {
 /// thread owns the menu's reason buffer.
 unsafe fn connect_error(reason: *const c_char) -> bool {
     // SAFETY: print the full string before truncating to fit the menu field.
-    unsafe { CON_Printf(0, c"%s\n".as_ptr(), reason); }
+    unsafe { CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), reason); }
     unsafe { copy(&raw mut m_return_reason, reason); }
     false
 }
@@ -433,7 +433,7 @@ unsafe fn accept(sock: *mut QSocket, to: *mut QSockAddr) -> bool {
     unsafe { (*d).get_name_from_addr.unwrap()(to, (&raw mut (*sock).address).cast()); }
     unsafe { (*sock).address[63] = 0; }
     // SAFETY: the pool node stays live across printing and the clock callback.
-    unsafe { CON_Printf(0, c"Connection accepted\n".as_ptr()); }
+    unsafe { CON_Printf(PRINT_NORMAL, c"Connection accepted\n".as_ptr()); }
     unsafe { (*sock).last_message_time = SetNetTime(); }
     if unsafe { (*d).connect.unwrap()((*sock).socket, &raw mut (*sock).addr) } == -1 {
         return unsafe { connect_error(c"Connect to Game failed".as_ptr()) };
@@ -454,7 +454,7 @@ unsafe fn handshake(sock: *mut QSocket, host: *const c_char, to: *mut QSockAddr)
     let d = lan_driver(i);
     if unsafe { (*d).connect.unwrap()(socket, to) } == -1 { return false; }
     // SAFETY: the engine UI is live. Sample the clock after the screen callback.
-    unsafe { CON_Printf(0, c"trying...\n".as_ptr()); }
+    unsafe { CON_Printf(PRINT_NORMAL, c"trying...\n".as_ptr()); }
     unsafe { SCR_UpdateScreen(); }
     let start = unsafe { net_time };
     let mut from = Addr::new();
@@ -480,7 +480,7 @@ unsafe fn handshake(sock: *mut QSocket, host: *const c_char, to: *mut QSockAddr)
             if len > 0 {
                 // SAFETY: compare the two live addresses even on short replies.
                 if unsafe { (*d).addr_compare.unwrap()(&raw mut from.0, to) } != 0 {
-                    unsafe { CON_Printf(0, c"wrong reply address\n".as_ptr()); }
+                    unsafe { CON_Printf(PRINT_NORMAL, c"wrong reply address\n".as_ptr()); }
                     unsafe { super::super::report_addresses(to, &raw const from.0); }
                     unsafe { SCR_UpdateScreen(); }
                 } else if unsafe { valid(len) } {
@@ -495,7 +495,7 @@ unsafe fn handshake(sock: *mut QSocket, host: *const c_char, to: *mut QSockAddr)
         },
         || {
             // SAFETY: refresh the UI before sampling the next attempt's clock.
-            unsafe { CON_Printf(0, c"still trying...\n".as_ptr()); }
+            unsafe { CON_Printf(PRINT_NORMAL, c"still trying...\n".as_ptr()); }
             unsafe { SCR_UpdateScreen(); }
             unsafe { SetNetTime() }
         },
