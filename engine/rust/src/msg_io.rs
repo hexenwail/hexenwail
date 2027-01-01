@@ -738,7 +738,7 @@ pub enum PrecacheEntry {
 /// Uphold MSG_ReadString's contract. Supply a separate table of `limit` writable
 /// rows and consume the returned pointer before the next MSG string read.
 pub unsafe fn read_precache_path(
-    names: *mut [c_char; 64], limit: c_int, index: &mut c_int, reject_partial: bool,
+    names: *mut crate::QPath, limit: c_int, index: &mut c_int, reject_partial: bool,
 ) -> PrecacheEntry {
     let scratch = &raw mut MSG_STRING;
     // SAFETY: the packet thread owns the reader and its disjoint string buffer.
@@ -747,7 +747,7 @@ pub unsafe fn read_precache_path(
         return PrecacheEntry::End;
     }
     if !(1..limit).contains(index) { return PrecacheEntry::Full; }
-    let n = len.min(63);
+    let n = len.min(crate::shared_consts::MAX_QPATH - 1);
     // SAFETY: the checked one-based slot has room for the prefix and NUL.
     unsafe {
         let dst = names.add(*index as usize).cast::<c_char>();

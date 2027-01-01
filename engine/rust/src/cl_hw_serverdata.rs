@@ -8,6 +8,8 @@
 
 use core::ffi::{c_char, c_int};
 
+use crate::shared_consts::{H2_MAX_MODELS, H2_MAX_SOUNDS, MAX_QPATH};
+use crate::QPath;
 use crate::cl_colors::color_components;
 use crate::fs_api::{fs_gamedir_nopath, FS_GetBasedir, FS_GetUserbase};
 use crate::hw_protocol::{
@@ -105,7 +107,7 @@ fn download_component(part: &[u8]) -> bool {
 
 fn valid_download(path: &[u8]) -> bool {
     // Require a subdirectory: never write beside the gamedir's config or paks.
-    path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
+    path.len() < MAX_QPATH && !path.starts_with(b".") && path.contains(&b'/')
         && !path.windows(2).any(|pair| pair == b"..")
         && !path.iter().any(|&b| b < 32 || b == 127 || b"\\:<>\"|?*".contains(&b))
         && path.split(|&b| b == b'/').all(download_component)
@@ -117,8 +119,8 @@ pub enum DownloadList { None, Sound, Model, Skin }
 
 #[repr(C)]
 pub struct Transfer {
-    name: [c_char; 64],
-    tempname: [c_char; 68],
+    name: QPath,
+    tempname: [c_char; MAX_QPATH + 4],
     percent: c_int,
     bytes: core::ffi::c_long,
     pub(crate) list: DownloadList,
@@ -211,7 +213,7 @@ pub unsafe extern "C" fn HWCL_TryCheckDownload(
     // SAFETY: the checked lookup retains neither the name nor the stack result.
     let result = unsafe { Host_TryHWFileExists(name, &mut found) };
     if result != 0 || found != 0 { return result; }
-    let mut command = [0; PREFIX.len() + 64];
+    let mut command = [0; PREFIX.len() + MAX_QPATH];
     let mut status = [0; TITLE.len() + 63 + 5];
     // SAFETY: the checked miss leaves the transfer exclusively ours.
     stage_download(unsafe { &mut *file }, path);
@@ -244,7 +246,7 @@ pub unsafe extern "C" fn HWCL_TryCheckDownload(
 /// The client owns count terminated MAX_QPATH rows. Keep the table live
 /// through use of the returned pointer, including any loading callbacks.
 pub(crate) unsafe fn next_precache(
-    names: *const [c_char; 64], count: c_int, cursor: &mut c_int,
+    names: *const QPath, count: c_int, cursor: &mut c_int,
 ) -> Option<(c_int, *const c_char)> {
     *cursor = (*cursor).max(1);
     while *cursor < count {
@@ -259,7 +261,7 @@ pub(crate) unsafe fn next_precache(
 
 // Validate the complete candidate, even when its decoration takes it past
 // MAX_QPATH. The longest form is skins/<63 bytes>.pcx plus the terminator.
-pub(crate) const DOWNLOAD_PATH_LEN: usize = 6 + 63 + 4 + 1;
+pub(crate) const DOWNLOAD_PATH_LEN: usize = 6 + MAX_QPATH + 4;
 
 #[forbid(unsafe_code)]
 pub(crate) fn download_path(
@@ -279,7 +281,7 @@ pub(crate) fn download_path(
 /// Supply the partial stream cleanup callback as for HWCL_TryCancelDownload.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
-    names: *const [c_char; 64], count: c_int, list: DownloadList, file: *mut Transfer,
+    names: *const QPath, count: c_int, list: DownloadList, file: *mut Transfer,
     message: *mut crate::sizebuf::SizeBufC, server: *const c_int,
     cleanup: Option<unsafe extern "C" fn()>,
     load: unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int,
@@ -1384,11 +1386,11 @@ pub(crate) unsafe fn try_send_signon(
 // both full tables so a gap on the next map cannot expose an old filename.
 #[no_mangle]
 pub extern "C" fn HWCL_ResetPrecache(
-    models: &mut [[c_char; 64]; 2048], sounds: &mut [[c_char; 64]; 1024],
+    models: &mut [QPath; H2_MAX_MODELS], sounds: &mut [QPath; H2_MAX_SOUNDS],
     model_count: &mut c_int, sound_count: &mut c_int, models_dirty: &mut c_int,
 ) {
-    models.fill([0; 64]);
-    sounds.fill([0; 64]);
+    models.fill([0; MAX_QPATH]);
+    sounds.fill([0; MAX_QPATH]);
     // Slot zero is reserved in both lists.
     *model_count = 1;
     *sound_count = 1;
@@ -1397,7 +1399,7 @@ pub extern "C" fn HWCL_ResetPrecache(
 
 #[repr(C)]
 pub struct PrecacheList {
-    names: *mut [c_char; 64],
+    names: *mut QPath,
     limit: c_int,
     count: *mut c_int,
 }
@@ -1436,7 +1438,7 @@ pub unsafe extern "C" fn HWCL_TryPrecacheList(
 /// The packet thread owns limit writable MAX_QPATH rows, a separate live
 /// reliable queue and, for models only, an exclusive cache invalidation flag.
 unsafe fn read_precache_list(
-    names: *mut [c_char; 64], limit: c_int, chunked: bool, count: c_int,
+    names: *mut QPath, limit: c_int, chunked: bool, count: c_int,
     models_dirty: *mut c_int, server: c_int, message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
     let read_offset = || if chunked { unsafe { MSG_ReadLong() } } else { 0 };
