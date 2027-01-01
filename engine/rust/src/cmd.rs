@@ -235,11 +235,6 @@ use crate::libc_ffi::{com_token, host_parms, COM_Parse, CON_Printf, fprintf, q_s
 #[cfg(feature = "vm_callbacks")]
 use crate::libc_ffi::Cmd_TryInvoke;
 extern "C" {
-
-    // The token parser and its static buffer (common.c).
-    #[cfg(not(all(feature = "quakefs", feature = "engine_storage")))]
-    fn FS_SharedConfigPath(name: *const c_char, for_write: c_int, buf: *mut c_char, size: usize) -> c_int;
-
     /// `host_parms` from engine/hexen2/host.h.  com_argc/com_argv are macros
     /// over its argc/argv (common.h:92-93), so there is no symbol to bind.
 
@@ -632,10 +627,7 @@ unsafe extern "C" fn Cmd_Exec_f() {
     // redirect variants accept the live filename and local path storage.
     let mark = unsafe { Hunk_LowMark() };
     let mut cfgpath = [0 as c_char; CFG_OSPATH];
-    #[cfg(all(feature = "quakefs", feature = "engine_storage"))]
     let shared = unsafe { crate::cfgshare::shared_config_path(Cmd_Argv(1), false, &mut cfgpath) };
-    #[cfg(not(all(feature = "quakefs", feature = "engine_storage")))]
-    let shared = unsafe { FS_SharedConfigPath(Cmd_Argv(1), 0, cfgpath.as_mut_ptr(), cfgpath.len()) } != 0;
     // SAFETY: On success the redirect produced a terminated OS path;
     // otherwise use the original token and omit the optional path-id.
     let f = if shared {
