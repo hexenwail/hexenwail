@@ -130,10 +130,15 @@ extern "C" {
 }
 #[cfg(feature = "net_dispatch_h2")]
 pub(crate) use crate::net_dispatch_h2::NET_Close;
+#[cfg(feature = "net_dispatch_h2")]
+#[cfg(any(feature = "sv_main_connect", all(feature = "sv_main_init", any(feature = "net_loop_h2", feature = "h2ded_target"))))]
+pub(crate) use crate::net_dispatch_h2::NET_SendToAll;
 #[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
     #[cfg(any(feature = "net_dgrm_control", all(feature = "sv_main_init", not(feature = "sv_main_hw"))))]
     pub(crate) fn NET_Close(sock: *mut QSocket);
+    #[cfg(any(feature = "sv_main_connect", all(feature = "sv_main_init", any(feature = "net_loop_h2", feature = "h2ded_target"))))]
+    pub(crate) fn NET_SendToAll(data: *mut crate::sizebuf::SizeBufC, blocktime: f64) -> c_int;
 }
 
 // net_state_h2 or the replay host owns these lists and discovery records.
