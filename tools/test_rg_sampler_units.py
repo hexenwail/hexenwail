@@ -142,6 +142,9 @@ CANON.update({
     # depth of field (PP_InitDofShader, #181): the scene at 0 as above, its
     # depth at 1, the 1x1 auto-focus distance at 2
     "u_depth": "1", "u_focus": "2",
+    # crepuscular rays / sun shafts (PP_InitSunShaftShader, #1304 P2):
+    # u_scene at 0, sky occlusion target u_occ at 1
+    "u_occ": "1",
     # the SSAO composite (gl_ssao.c SS_BindSamplers, #340 P5a-1): the units
     # SS_BindTex / R_SSAO_Apply bind its four textures on, in sampler order
     "u_world_depth": "SSAO_TEX_UNIT", "u_scene_depth": "SSAO_TEX_UNIT + 1",

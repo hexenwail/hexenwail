@@ -5143,6 +5143,18 @@ static void R_DrawEntitiesOnList (void)
 	if (!r_drawentities.integer)
 		return;
 
+	/* r_sunshafts (#1304 P2): opaque entities in front of sky clear the
+	 * sky stencil bit (1 -> 0) so pillars, doors and monsters cast rays. */
+	{
+		qboolean sunshaft_occlude = have_stencil && GL_PostProcess_SunShaftsOn ();
+		if (sunshaft_occlude)
+		{
+			R_SetStencilTest (true);
+			R_SetStencilFunc (GL_ALWAYS, 0, 0xFF);
+			R_SetStencilOp (GL_KEEP, GL_KEEP, GL_REPLACE);
+		}
+	}
+
 	/* Instanced alias rendering: collect and batch-draw opaque alias
 	 * models via SSBO before the per-entity loop.  Without shader storage
 	 * every alias model takes the CPU path below, through GL_ImmEnd; -gpu
@@ -5363,6 +5375,8 @@ static void R_DrawEntitiesOnList (void)
 	}
 
 	/* Clean up GPU alias state left bound across entities */
+	if (have_stencil && GL_PostProcess_SunShaftsOn ())
+		R_SetStencilTest (false);
 	GL_UnbindVertexArray ();
 	R_UseProgram (0);
 }

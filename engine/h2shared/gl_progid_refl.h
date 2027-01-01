@@ -87,6 +87,7 @@ static const rprog_refl_t rprog_refl[] = {
 	{ "ssky_side.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "ssky_side.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sssr.frag", RPROG_REFL_FRAGMENT, 2, 0, 0, 0, 0, 1, { 0, 0, 0 } },
+	{ "ssunshaft.frag", RPROG_REFL_FRAGMENT, 2, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sworld.frag", RPROG_REFL_FRAGMENT, 13, 1, 1, 0, 0, 3, { 0, 0, 0 } },
 	{ "sworld.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sworld_oit.frag", RPROG_REFL_FRAGMENT, 16, 1, 1, 0, 0, 4, { 0, 0, 0 } },

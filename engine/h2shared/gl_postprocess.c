@@ -30,6 +30,8 @@
 #include "gl_dof_math.h"
 #include "gl_exposure_math.h"
 #include "gl_ssr_math.h"
+#include "gl_sunshafts_math.h"
+#include "r_rtlights.h"
 #include "gl_display_math.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU(): the chain's -gpu gates and uniform mirrors */
@@ -129,7 +131,7 @@ static GLuint	bloom_tex[BLOOM_LEVELS];
 static int	bloom_w[BLOOM_LEVELS], bloom_h[BLOOM_LEVELS];
 
 /* Bloom shader programs */
-static qboolean bloom_attempted, dof_attempted, exposure_attempted, ssr_attempted;
+static qboolean bloom_attempted, dof_attempted, exposure_attempted, ssr_attempted, sunshaft_attempted;
 static GLuint	bloom_bright_prog;	/* threshold extraction */
 static GLuint	bloom_down_prog;	/* downsample 4-tap box */
 static GLuint	bloom_up_prog;		/* upsample 3x3 tent + additive blend */
@@ -236,6 +238,27 @@ static GLuint		ssr_depth_fbo, ssr_depth_tex;
 static float		ssr_p00, ssr_p11;
 static float		ssr_world_mv[16];
 static qboolean		ssr_view_valid;
+
+/* Crepuscular rays / sun shafts, r_sunshafts (#1304 P2):
+ * engine/shaders/ssunshaft_frag.glsl, run by PP_SunShaftsPass on the 3D
+ * scene before 2D HUD draws.  SunShaftParams is GL binding point 19, after
+ * SsrParams' 18; its own buffer, as SSR's. */
+#define SUNSHAFT_PARAMS_UBO_BINDING	19
+
+typedef struct {
+	float	p0[4];	/* sun_uv.x, sun_uv.y, aspect, pass (0=occ, 1=rays) */
+	float	p1[4];	/* density, decay, weight, intensity * view_fade */
+	float	p2[4];	/* color.r, color.g, color.b, samples */
+	float	p3[4];	/* the 3D view in uv: x0, y0, x1, y1 (bottom-up) */
+} sunshaft_params_t;
+
+COMPILE_TIME_ASSERT(sunshaftparams_size, sizeof(sunshaft_params_t) == 64);
+static sunshaft_params_t sunshaft_params;
+static GLuint		sunshaft_prog, sunshaft_ubo, sunshaft_vao;
+static GLuint		sunshaft_fbo, sunshaft_tex;
+static GLuint		sunshaft_occ_fbo, sunshaft_occ_tex;
+static GLuint		sunshaft_depth_tex;
+static qboolean		sunshaft_view_valid;
 
 /* Shader state */
 static GLuint	pp_program;
@@ -518,6 +541,18 @@ static cvar_t	r_ssr_maxsteps = {"r_ssr_maxsteps", "32", CVAR_ARCHIVE};
 static cvar_t	r_ssr_maxdist = {"r_ssr_maxdist", "512", CVAR_ARCHIVE};
 static cvar_t	r_ssr_thickness = {"r_ssr_thickness", "16", CVAR_ARCHIVE};
 static cvar_t	r_ssr_slope = {"r_ssr_slope", "0.85", CVAR_ARCHIVE};
+/* Crepuscular rays / sun shafts (r_sunshafts, GitHub #1304 P2).  Off by
+ * default so the vanilla look is unchanged.  Uses the scene sky stencil mask
+ * and FTEQW's radial light-scattering blur from the map's sun direction (or
+ * r_sunshafts_dir / FTEQW's 0.2 0.5 0.8 fallback). */
+cvar_t	r_sunshafts = {"r_sunshafts", "0", CVAR_ARCHIVE};
+static cvar_t	r_sunshafts_intensity = {"r_sunshafts_intensity", "0.75", CVAR_ARCHIVE};
+static cvar_t	r_sunshafts_decay = {"r_sunshafts_decay", "0.94", CVAR_ARCHIVE};
+static cvar_t	r_sunshafts_density = {"r_sunshafts_density", "0.85", CVAR_ARCHIVE};
+static cvar_t	r_sunshafts_weight = {"r_sunshafts_weight", "0.20", CVAR_ARCHIVE};
+static cvar_t	r_sunshafts_samples = {"r_sunshafts_samples", "48", CVAR_ARCHIVE};
+static cvar_t	r_sunshafts_dir = {"r_sunshafts_dir", "", CVAR_ARCHIVE};
+static cvar_t	r_sunshafts_color = {"r_sunshafts_color", "", CVAR_ARCHIVE};
 /* Soft particles (uhexen2-mf9u).  Default off until it has been looked at on
  * real hardware; costs one full-res depth blit per frame plus a depth fetch
  * per sprite fragment when on.
@@ -666,6 +701,17 @@ static qboolean PP_SsrOn (void)
 	return r_ssr.integer != 0 && ssr_prog != 0;
 }
 
+/* Every "is sun shafts on" asks this.  r_sunshafts first, so at 0 nothing is touched. */
+static qboolean PP_SunShaftsOn (void)
+{
+	return r_sunshafts.integer != 0 && sunshaft_prog != 0 && have_stencil;
+}
+
+qboolean GL_PostProcess_SunShaftsOn (void)
+{
+	return pp_active && PP_SunShaftsOn ();
+}
+
 static qboolean PP_NeedsPostProcess (void)
 {
 	if (!pp_initialized)
@@ -728,6 +774,8 @@ static qboolean PP_NeedsPostProcess (void)
 		return true;
 	if (PP_SsrOn ())
 		return true;
+	if (PP_SunShaftsOn ())
+		return true;
 	return false;
 }
 
@@ -738,6 +786,7 @@ static qboolean PP_NeedsPostProcess (void)
 static void PP_DeleteBloomFBOs (void);	/* forward decl to avoid implicit declaration */
 static void PP_DeleteDofFBOs (void);
 static void PP_DeleteSsrFBOs (void);
+static void PP_DeleteSunShaftFBOs (void);
 
 /* r_hdr changes the FBO colour format and r_bloom decides whether the
  * pyramid exists at all, but the per-frame gate only rebuilds on a size
@@ -766,6 +815,7 @@ static void PP_DeleteFBO (void)
 	PP_DeleteBloomFBOs();
 	PP_DeleteDofFBOs();
 	PP_DeleteSsrFBOs();
+	PP_DeleteSunShaftFBOs();
 	pp_width = pp_height = pp_samples = 0;
 }
 
@@ -1065,6 +1115,80 @@ fail:
 	return false;
 }
 
+static void PP_DeleteSunShaftFBOs (void)
+{
+	if (sunshaft_tex)       { R_DeleteTextures (1, &sunshaft_tex); sunshaft_tex = 0; }
+	if (sunshaft_fbo)       { R_DeleteFramebuffers (1, &sunshaft_fbo); sunshaft_fbo = 0; }
+	if (sunshaft_occ_tex)   { R_DeleteTextures (1, &sunshaft_occ_tex); sunshaft_occ_tex = 0; }
+	if (sunshaft_occ_fbo)   { R_DeleteFramebuffers (1, &sunshaft_occ_fbo); sunshaft_occ_fbo = 0; }
+	if (sunshaft_depth_tex) { R_DeleteTextures (1, &sunshaft_depth_tex); sunshaft_depth_tex = 0; }
+}
+
+/* Allocates nothing when r_sunshafts is 0. */
+static qboolean PP_CreateSunShaftFBOs (int width, int height, int samples)
+{
+	GLenum	color_fmt, color_type, status;
+	GLuint	ds_tex = 0;
+
+	PP_DeleteSunShaftFBOs ();
+	if (!PP_SunShaftsOn ())
+		return true;
+
+	color_fmt = PP_HDRActive () ? GL_RGBA16F : GL_RGBA8;
+	color_type = PP_HDRActive () ? GL_FLOAT : GL_UNSIGNED_BYTE;
+	if (!PP_CreateTarget (&sunshaft_fbo, &sunshaft_tex, color_fmt, GL_RGBA, color_type,
+			      width, height, GL_NEAREST, NULL))
+		goto fail;
+
+	if (samples > 1)
+	{
+#ifdef USE_SDL_GPU
+		if (R_GPU ())
+			return true;	/* -gpu MSAA skips stencil resolve, matching SSR */
+#endif
+		R_GenTextures (1, &sunshaft_depth_tex);
+		R_BindTextureForEdit (GL_TEXTURE_2D, sunshaft_depth_tex);
+		R_TexImage2D (GL_TEXTURE_2D, sunshaft_depth_tex, 0, GL_DEPTH24_STENCIL8, width, height,
+			      GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+		R_TexSetFilter (GL_TEXTURE_2D, sunshaft_depth_tex, GL_NEAREST, GL_NEAREST);
+		R_TexSetWrap (GL_TEXTURE_2D, sunshaft_depth_tex, GL_CLAMP_TO_EDGE);
+		R_BindTextureForEdit (GL_TEXTURE_2D, 0);
+		ds_tex = sunshaft_depth_tex;
+	}
+	else
+		ds_tex = pp_depth_tex;
+
+	if (!ds_tex)
+		return true;
+
+	R_GenTextures (1, &sunshaft_occ_tex);
+	R_BindTextureForEdit (GL_TEXTURE_2D, sunshaft_occ_tex);
+	R_TexImage2D (GL_TEXTURE_2D, sunshaft_occ_tex, 0, color_fmt, width, height,
+		      GL_RGBA, color_type, NULL);
+	R_TexSetFilter (GL_TEXTURE_2D, sunshaft_occ_tex, GL_LINEAR, GL_LINEAR);
+	R_TexSetWrap (GL_TEXTURE_2D, sunshaft_occ_tex, GL_CLAMP_TO_EDGE);
+	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
+
+	R_GenFramebuffers (1, &sunshaft_occ_fbo);
+	R_BindFramebuffer (GL_FRAMEBUFFER, sunshaft_occ_fbo);
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+				GL_TEXTURE_2D, sunshaft_occ_tex, 0);
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+				GL_TEXTURE_2D, ds_tex, 0);
+	status = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+	R_BindFramebuffer (GL_FRAMEBUFFER, 0);
+	if (status != GL_FRAMEBUFFER_COMPLETE)
+	{
+		Con_DPrintf ("SunShafts: occlusion target incomplete (status 0x%x)\n", status);
+		goto fail;
+	}
+	return true;
+
+fail:
+	PP_DeleteSunShaftFBOs ();
+	return false;
+}
+
 /* The MSAA sample count the scene FBO is built with: vid_config_fsaa after
  * the driver clamp and the -gpu gate.  Public because gl_lodbias auto scales
  * from it, and must read what the renderer uses, not what the player asked
@@ -1197,6 +1321,7 @@ static qboolean PP_CreateFBO (int width, int height)
 			PP_CreateBloomFBOs(width, height);
 			PP_CreateDofFBOs(width, height, samples);
 			PP_CreateSsrFBOs(width, height, samples);
+			PP_CreateSunShaftFBOs(width, height, samples);
 			return true;
 		}
 	}
@@ -1241,6 +1366,7 @@ static qboolean PP_CreateFBO (int width, int height)
 	PP_CreateBloomFBOs(width, height);
 	PP_CreateDofFBOs(width, height, 0);
 	PP_CreateSsrFBOs(width, height, 0);
+	PP_CreateSunShaftFBOs(width, height, 0);
 	return true;
 }
 
@@ -1493,12 +1619,61 @@ void GL_PostProcess_SetSsrView (const float proj[16], const float world_mv[16])
 	if (!proj || !world_mv || !(proj[0] > 0.0f) || !(proj[5] > 0.0f))
 	{
 		ssr_view_valid = false;
+		sunshaft_view_valid = false;
 		return;
 	}
 	ssr_p00 = proj[0];
 	ssr_p11 = proj[5];
 	memcpy (ssr_world_mv, world_mv, sizeof(ssr_world_mv));
 	ssr_view_valid = true;
+	sunshaft_view_valid = true;
+}
+
+/* r_sunshafts' program, block and VAO, on every tier (Desktop GL, GLES3/WebGL2,
+ * and SDL_GPU -gpu).  Optional: a failure leaves sunshaft_prog 0 and r_sunshafts
+ * inert. */
+static void PP_InitSunShaftShader (void)
+{
+	GLint	loc_scene, loc_occ;
+
+	sunshaft_prog = R_Program_Create (RPROG_SUNSHAFT);
+	if (!sunshaft_prog)
+		return;
+	loc_scene = R_ProgramSamplerLoc (sunshaft_prog, "u_scene");
+	loc_occ = R_ProgramSamplerLoc (sunshaft_prog, "u_occ");
+	PP_BindUniformBlock (sunshaft_prog, "SunShaftParams",
+			     SUNSHAFT_PARAMS_UBO_BINDING, sizeof(sunshaft_params_t));
+	R_UseProgram (sunshaft_prog);
+	R_ProgramSamplerUnit (sunshaft_prog, loc_scene, "u_scene", 0);
+	R_ProgramSamplerUnit (sunshaft_prog, loc_occ, "u_occ", 1);
+	R_UseProgram (0);
+	R_GenVertexArrays (1, &sunshaft_vao);
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		RG_UniformBlockRegister ("SunShaftParams", &sunshaft_params, sizeof(sunshaft_params));
+	else
+#endif
+	{
+		glGenBuffers_fp (1, &sunshaft_ubo);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, sunshaft_ubo);
+		glBufferData_fp (GL_UNIFORM_BUFFER, sizeof(sunshaft_params_t), NULL, GL_DYNAMIC_DRAW);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	}
+}
+
+static void PP_PushSunShaftParams (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+	{
+		RG_UniformBlockFlushed ("SunShaftParams");
+		return;
+	}
+#endif
+	GL_BindBuffer (GL_UNIFORM_BUFFER, sunshaft_ubo);
+	glBufferSubData_fp (GL_UNIFORM_BUFFER, 0, sizeof(sunshaft_params), &sunshaft_params);
+	GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	GL_BindBufferBase (GL_UNIFORM_BUFFER, SUNSHAFT_PARAMS_UBO_BINDING, sunshaft_ubo);
 }
 
 static void PP_DeleteAutoExposureTargets (void)
@@ -3464,6 +3639,14 @@ void GL_PostProcess_Init (void)
 		Cvar_RegisterVariable(&r_ssr_maxdist);
 		Cvar_RegisterVariable(&r_ssr_thickness);
 		Cvar_RegisterVariable(&r_ssr_slope);
+		Cvar_RegisterVariable(&r_sunshafts);
+		Cvar_RegisterVariable(&r_sunshafts_intensity);
+		Cvar_RegisterVariable(&r_sunshafts_decay);
+		Cvar_RegisterVariable(&r_sunshafts_density);
+		Cvar_RegisterVariable(&r_sunshafts_weight);
+		Cvar_RegisterVariable(&r_sunshafts_samples);
+		Cvar_RegisterVariable(&r_sunshafts_dir);
+		Cvar_RegisterVariable(&r_sunshafts_color);
 		Cvar_RegisterVariable(&r_softparticles);
 		Cvar_RegisterVariable(&r_softparticles_scale);
 		Cvar_RegisterVariable(&r_pp_time);
@@ -3474,6 +3657,7 @@ void GL_PostProcess_Init (void)
 		Cvar_SetCallback(&gl_bloom, PP_FormatChanged);
 		Cvar_SetCallback(&r_dof, PP_DofChanged);
 		Cvar_SetCallback(&r_ssr, PP_FormatChanged);
+		Cvar_SetCallback(&r_sunshafts, PP_FormatChanged);
 		Cvar_SetCallback(&r_softemu_metric, PP_MetricChanged);
 #ifndef USE_GLES
 		Cmd_AddCommand ("r_softemu_lutcheck", PP_LutCheck_f);
@@ -3532,6 +3716,13 @@ void GL_PostProcess_Init (void)
 	ssr_fbo = ssr_tex = 0;
 	ssr_depth_fbo = ssr_depth_tex = 0;
 	ssr_view_valid = false;
+	sunshaft_ubo = 0;
+	sunshaft_prog = 0;
+	sunshaft_vao = 0;
+	sunshaft_fbo = sunshaft_tex = 0;
+	sunshaft_occ_fbo = sunshaft_occ_tex = 0;
+	sunshaft_depth_tex = 0;
+	sunshaft_view_valid = false;
 	memset (ae_fbo, 0, sizeof(ae_fbo));
 	memset (ae_tex, 0, sizeof(ae_tex));
 	memset (ae_exp_fbo, 0, sizeof(ae_exp_fbo));
@@ -3568,7 +3759,7 @@ void GL_PostProcess_Init (void)
 	pp_initialized = true;
 	Con_Diagf (GL, "Post-processing: gamma and contrast available\n");
 	oit_resolve_attempted = false;
-	bloom_attempted = dof_attempted = exposure_attempted = ssr_attempted = false;
+	bloom_attempted = dof_attempted = exposure_attempted = ssr_attempted = sunshaft_attempted = false;
 	/* A restart keeps the cvar but loses the context and its program. */
 	PP_DofChanged (&r_dof);
 }
@@ -3595,6 +3786,10 @@ void GL_PostProcess_Shutdown (void)
 	if (ssr_prog) { glDeleteProgram_fp(ssr_prog); ssr_prog = 0; }
 	if (ssr_vao) { R_DeleteVertexArrays(1, &ssr_vao); ssr_vao = 0; }
 	ssr_view_valid = false;
+	if (sunshaft_ubo) { GL_ForgetBuffer(sunshaft_ubo); glDeleteBuffers_fp(1, &sunshaft_ubo); sunshaft_ubo = 0; }
+	if (sunshaft_prog) { glDeleteProgram_fp(sunshaft_prog); sunshaft_prog = 0; }
+	if (sunshaft_vao) { R_DeleteVertexArrays(1, &sunshaft_vao); sunshaft_vao = 0; }
+	sunshaft_view_valid = false;
 	PP_DeleteAutoExposureTargets ();
 	ae_failed = false;
 	if (pp_vert_ubo) { GL_ForgetBuffer(pp_vert_ubo); glDeleteBuffers_fp(1, &pp_vert_ubo); pp_vert_ubo = 0; }
@@ -3717,6 +3912,11 @@ void GL_PostProcess_BeginFrame (void)
 	{
 		ssr_attempted = true;
 		PP_InitSsrShader ();
+	}
+	if (!sunshaft_attempted && r_sunshafts.integer)
+	{
+		sunshaft_attempted = true;
+		PP_InitSunShaftShader ();
 	}
 	if (!bloom_attempted && (PP_BloomOn () ||
 	    (pp_js_display && gl_bloom.integer && gl_bloom_alpha.value > 0)))
@@ -4069,6 +4269,125 @@ static qboolean PP_SsrPass (GLuint src_color_tex)
 	return true;
 }
 
+/* r_sunshafts' pass (GitHub #1304 P2): extract visible sky pixels using the
+ * scene stencil mask (stencil == 1), then radially blur them from the sun's
+ * projected screen position and additively composite onto `src_color_tex`.
+ * Returns false (leaving the scene unchanged) when the sun is behind the
+ * camera, intensity is 0, or stencil/targets are unavailable. */
+static qboolean PP_SunShaftsPass (GLuint src_color_tex)
+{
+	float		intensity, fade, aspect;
+	float		tosun[3], sun_col[3], parsed[3], rt_dir[3], rt_col[3], rt_as;
+	float		view_uv[4], sun_uv[2];
+	qboolean	have_rt_sun;
+	qboolean	valid = sunshaft_view_valid;
+
+	sunshaft_view_valid = false;
+	if (!sunshaft_fbo || !sunshaft_occ_fbo || !valid || !src_color_tex ||
+	    !have_stencil || pp_width <= 0 || pp_height <= 0 ||
+	    vid.width <= 0 || vid.height <= 0)
+		return false;
+
+	intensity = SUNSHAFTS_ClampIntensity (r_sunshafts_intensity.value);
+	if (intensity <= 0.0f)
+		return false;
+
+	have_rt_sun = (R_RTLights_Sun (rt_dir, rt_col, &rt_as) != 0);
+	if (SUNSHAFTS_ParseVec3 (r_sunshafts_dir.string, parsed) &&
+	    SUNSHAFTS_NormalizeDir (parsed, tosun))
+		;
+	else if (have_rt_sun && SUNSHAFTS_NormalizeDir (rt_dir, tosun))
+		;
+	else
+		SUNSHAFTS_DefaultDir (tosun);
+
+	if (SUNSHAFTS_ParseVec3 (r_sunshafts_color.string, parsed) &&
+	    SUNSHAFTS_NormalizeColor (parsed, sun_col))
+		;
+	else if (have_rt_sun && SUNSHAFTS_NormalizeColor (rt_col, sun_col))
+		;
+	else
+		SUNSHAFTS_DefaultColor (sun_col);
+
+	view_uv[0] = r_refdef.vrect.x / (float) vid.width;
+	view_uv[1] = 1.0f - (r_refdef.vrect.y + r_refdef.vrect.height) / (float) vid.height;
+	view_uv[2] = (r_refdef.vrect.x + r_refdef.vrect.width) / (float) vid.width;
+	view_uv[3] = 1.0f - r_refdef.vrect.y / (float) vid.height;
+
+	if (!SUNSHAFTS_ProjectSun (ssr_world_mv, ssr_p00, ssr_p11, tosun, view_uv, sun_uv, &fade))
+		return false;
+
+	if (pp_samples > 1)
+	{
+#ifdef USE_SDL_GPU
+		if (R_GPU ())
+			return false;
+#endif
+		R_BindFramebuffer (GL_READ_FRAMEBUFFER, pp_fbo);
+		R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, sunshaft_occ_fbo);
+		if (!R_BlitFramebuffer (0, 0, pp_width, pp_height, 0, 0, pp_width, pp_height,
+					GL_STENCIL_BUFFER_BIT, GL_NEAREST))
+			return false;
+	}
+
+	aspect = (float) pp_width / (float) pp_height;
+	sunshaft_params.p0[0] = sun_uv[0];
+	sunshaft_params.p0[1] = sun_uv[1];
+	sunshaft_params.p0[2] = aspect;
+	sunshaft_params.p0[3] = 0.0f;	/* pass 0: sky extraction under stencil == 1 */
+	sunshaft_params.p1[0] = SUNSHAFTS_ClampDensity (r_sunshafts_density.value);
+	sunshaft_params.p1[1] = SUNSHAFTS_ClampDecay (r_sunshafts_decay.value);
+	sunshaft_params.p1[2] = SUNSHAFTS_ClampWeight (r_sunshafts_weight.value);
+	sunshaft_params.p1[3] = intensity * fade;
+	sunshaft_params.p2[0] = sun_col[0];
+	sunshaft_params.p2[1] = sun_col[1];
+	sunshaft_params.p2[2] = sun_col[2];
+	sunshaft_params.p2[3] = (float) SUNSHAFTS_ClampSamples (r_sunshafts_samples.integer);
+	sunshaft_params.p3[0] = view_uv[0];
+	sunshaft_params.p3[1] = view_uv[1];
+	sunshaft_params.p3[2] = view_uv[2];
+	sunshaft_params.p3[3] = view_uv[3];
+
+	/* Pass 0: clear colour only (preserving scene stencil), then copy sky
+	 * radiance where stencil == 1.  Bind src_color_tex on unit 1 too so
+	 * sunshaft_occ_tex is never bound while rendered to and all declared
+	 * samplers remain valid under -gpu. */
+	R_SetDepthTest (false);
+	R_SetDepthMask (false);
+	R_SetBlend (false);
+	R_SetCull (false);
+	R_SetViewport (0, 0, pp_width, pp_height);
+	R_BindFramebuffer (GL_FRAMEBUFFER, sunshaft_occ_fbo);
+	R_SetClearColor (0.0f, 0.0f, 0.0f, 0.0f);
+	R_ClearBuffers (GL_COLOR_BUFFER_BIT);
+	R_SetStencilTest (true);
+	R_SetStencilFunc (GL_EQUAL, 1, 0xFF);
+	R_SetStencilOp (GL_KEEP, GL_KEEP, GL_KEEP);
+	R_BindVertexArray (sunshaft_vao);
+	R_UseProgram (sunshaft_prog);
+	R_BindTextureSlot (0, src_color_tex);
+	R_BindTextureSlot (1, src_color_tex);
+	PP_PushSunShaftParams ();
+	R_DrawArrays (GL_TRIANGLES, 0, 3);
+	R_SetStencilTest (false);
+	R_SetDepthMask (true);
+
+	/* Pass 1: radial light-scattering march across sunshaft_occ_tex, added
+	 * onto src_color_tex into sunshaft_fbo. */
+	sunshaft_params.p0[3] = 1.0f;
+	R_BindFramebuffer (GL_FRAMEBUFFER, sunshaft_fbo);
+	R_BindTextureSlot (0, src_color_tex);
+	R_BindTextureSlot (1, sunshaft_occ_tex);
+	PP_PushSunShaftParams ();
+	R_DrawArrays (GL_TRIANGLES, 0, 3);
+
+	R_BindTextureSlot (1, 0);
+	R_UseProgram (0);
+	R_BindVertexArray (0);
+	R_SetDepthTest (true);
+	return true;
+}
+
 static float PP_WaterWarp (void)
 {
 	extern mleaf_t *r_viewleaf;
@@ -4169,7 +4488,7 @@ void GL_PostProcess_End3D (void)
 {
 	int native_w, native_h;
 	float warp, blur, scale;
-	qboolean dof_done, ssr_done, exposed;
+	qboolean dof_done, ssr_done, sunshaft_done, exposed;
 	GLuint scene_tex;
 
 	if (!pp_active)
@@ -4261,6 +4580,9 @@ void GL_PostProcess_End3D (void)
 	ssr_done = PP_SsrOn () && PP_SsrPass (scene_tex);
 	if (ssr_done)
 		scene_tex = ssr_tex;
+	sunshaft_done = PP_SunShaftsOn () && PP_SunShaftsPass (scene_tex);
+	if (sunshaft_done)
+		scene_tex = sunshaft_tex;
 	exposed = PP_AutoExposureOn () && PP_AutoExposureMeasure (scene_tex);
 
 	/* Bind composite FBO — 2D will draw into this after we return */
@@ -4289,6 +4611,8 @@ void GL_PostProcess_End3D (void)
 		GLuint src = dof_done ? dof_fbo : (pp_samples > 1) ? pp_resolve_fbo : pp_fbo;
 		if (ssr_done)
 			src = ssr_fbo;
+		if (sunshaft_done)
+			src = sunshaft_fbo;
 		R_BindFramebuffer(GL_READ_FRAMEBUFFER, src);
 		R_BindFramebuffer(GL_DRAW_FRAMEBUFFER, pp_native_fbo);
 		R_BlitFramebuffer(0, 0, pp_width, pp_height,
