@@ -2,7 +2,7 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
-// hexen2/effects.h: client, listen server and dedicated map storage share
+// h2shared/effect_types.h: client, listen server and dedicated map storage share
 // this layout. The integrated HW player uses the translated client ids,
 // not the HexenWorld server's distinct EffectT.
 

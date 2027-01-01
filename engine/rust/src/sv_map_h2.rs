@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Hexen II map storage from hexen2/server.h, effects.h and sv_main.c.
+// Hexen II map storage from hexen2/server.h, h2shared/effect_types.h and sv_main.c.
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
