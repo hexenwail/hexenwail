@@ -499,6 +499,8 @@ derived_map() {
 	engine/rust/src/sv_send_hw.rs         engine/rust/sv_send_hw/tests/original.c
 	engine/rust/src/sv_signon.rs          engine/hexen2/host_signon.notice
 	engine/rust/src/sv_signon.rs          engine/rust/sv_ucmd_hw/tests/original.c
+	engine/rust/src/sv_signon.rs          engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_signon.rs          engine/hexenworld/server/sv_main.c
 	engine/rust/src/sv_stats.rs           engine/hexen2/host_signon.notice
 	engine/rust/src/sv_stats.rs           engine/rust/sv_send_hw/tests/original.c
 	engine/rust/src/sv_stats.rs           engine/rust/sv_ucmd_hw/tests/original.c

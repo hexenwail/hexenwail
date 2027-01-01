@@ -8,10 +8,31 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::cvt_c;
-use crate::msg_io::{MSG_WriteByte, MSG_WriteString};
+use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteString};
 use crate::sizebuf::SizeBufC;
-use crate::svc_ops::SVC_LIGHTSTYLE;
+use crate::svc_ops::{SVC_LIGHTSTYLE, SVC_SIGNONNUM, SVC_TIME};
 use core::ffi::c_char;
+
+/// # Safety
+/// The buffer must remain writable through both fields and the clock read.
+pub(crate) unsafe fn write_time(msg: *mut SizeBufC, clock: impl FnOnce() -> f64) {
+    // SAFETY: the opcode can trigger overflow handling. Sample the live
+    // server clock afterwards, before reserving the float.
+    unsafe {
+        MSG_WriteByte(msg, SVC_TIME);
+        MSG_WriteFloat(msg, clock() as f32);
+    }
+}
+
+/// # Safety
+/// The reliable buffer must remain writable for both individual writes.
+pub(crate) unsafe fn write_stage(msg: *mut SizeBufC, stage: i32) {
+    // SAFETY: preserve the separate opcode and stage reservations.
+    unsafe {
+        MSG_WriteByte(msg, SVC_SIGNONNUM);
+        MSG_WriteByte(msg, stage);
+    }
+}
 
 /// Send every slot, including unused styles. H2 keeps its selected message;
 /// HW resolves the current client's channel separately for each field.
