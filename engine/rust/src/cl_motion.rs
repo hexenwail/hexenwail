@@ -230,7 +230,7 @@ pub unsafe extern "C" fn CL_AdjustAngles() {
     // SAFETY: Roll and movement type are separate fields, unrelated to buttons.
     let (roll, movetype) = unsafe { (&mut *CL_Motion.roll, *CL_Motion.movetype) };
     *roll = 0.0;
-    if movetype == 5.0 {
+    if movetype == crate::movetypes::qc::FLY {
         // SAFETY: Flight resamples after yaw; a left turn must not consume right.
         if unsafe { sample!(in_left) } != 0.0 {
             *roll = -10.0;

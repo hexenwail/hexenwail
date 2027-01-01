@@ -370,6 +370,8 @@ FINISH_MUTANTS = [
 # Link the production callbacks against the same small player/command fixture
 # as the C checks. Keep its field layout independent of the full engine ABI.
 FLY_TYPES = RUST_PRELUDE + r'''
+mod cvar;
+mod sizebuf;
 mod host_args;
 mod player_commands;
 mod host_client_commands {
@@ -485,7 +487,7 @@ def check_fly(t, cc, work):
 FLY_MUTANTS = [
     (ADMIN, "(allow_coop || coop() == 0.0)", "true", "coop allowed"),
     (ADMIN, "skill <= 2", "skill <= 3", "skill 3 allowed"),
-    (ADMIN, "if on { FLY } else { WALK }", "if on { FLY } else { super::NOCLIP }", "off goes to noclip"),
+    (ADMIN, "if on { FLY } else { WALK }", "if on { FLY } else { crate::movetypes::qc::NOCLIP }", "off goes to noclip"),
     (ADMIN, "atof(Cmd_Argv(1))", "atoi(Cmd_Argv(1)) as f64", "fly 0.5 read as off"),
     (ADMIN, "None => *movetype != FLY,", "None => true,", "no toggle"),
     (HOST, 'Cmd_AddCommand(c"fly".as_ptr(), Some(Host_Fly_f));', "", "hosts never register fly"),

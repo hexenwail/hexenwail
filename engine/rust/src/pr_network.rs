@@ -496,7 +496,7 @@ mod rules {
     }
 
     pub(super) fn water(w: &mut Water, fields: Fields<'_>, now: f64, dt: f64) -> *const c_char {
-        if w.movetype == 8.0 { // MOVETYPE_NOCLIP
+        if w.movetype == crate::movetypes::qc::NOCLIP {
             *fields.air = (now + 12.0) as f32;
             return ptr::null();
         }

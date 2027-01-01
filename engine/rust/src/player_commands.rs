@@ -21,9 +21,10 @@ pub(crate) mod cheats {
         cast(*flags) & mask != 0
     }
 
-    pub(crate) fn noclip(movetype: &mut f32, clip: f32, walk: f32) -> bool {
-        let on = *movetype != clip;
-        *movetype = if on { clip } else { walk };
+    pub(crate) fn noclip(movetype: &mut f32) -> bool {
+        use crate::movetypes::qc::{NOCLIP, WALK};
+        let on = *movetype != NOCLIP;
+        *movetype = if on { NOCLIP } else { WALK };
         on
     }
 

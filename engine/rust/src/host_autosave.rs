@@ -54,7 +54,10 @@ mod scoring {
         if v.button0 != 0.0 {
             state.shoot_time = now;
         }
-        if v.movetype == 8.0 || crate::c_cast::cvt_c(v.flags) & (64 | 128) != 0 {
+        use crate::world_consts::{FL_GODMODE, FL_NOTARGET};
+        if v.movetype == crate::movetypes::qc::NOCLIP
+            || crate::c_cast::cvt_c(v.flags) & (FL_GODMODE | FL_NOTARGET) != 0
+        {
             state.cheat += frame;
             return None;
         }
@@ -62,7 +65,7 @@ mod scoring {
         if now - state.hurt_time < 3.0
             || now - state.shoot_time < 3.0
             || elapsed < 3.0
-            || crate::c_cast::cvt_c(v.movetype) == 0
+            || crate::c_cast::cvt_c(v.movetype) == crate::movetypes::MOVETYPE_NONE
         {
             return None;
         }
