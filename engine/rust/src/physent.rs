@@ -10,6 +10,7 @@ use crate::msg_io::UsercmdC;
 use crate::Vec3;
 
 pub(crate) const MAX_PHYSENTS: usize = 64;
+pub(crate) const COLLISION_REACH: f32 = 256.0;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

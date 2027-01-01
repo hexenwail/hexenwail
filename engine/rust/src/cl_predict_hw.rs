@@ -19,6 +19,7 @@ use crate::entity_update::hw::{PF_CROUCH, PF_DEAD};
 const MAX_CANDIDATES: c_int = crate::shared_consts::HW_MAX_EDICTS as c_int;
 
 use crate::libm_math::exp;
+use crate::physent::COLLISION_REACH;
 use crate::vector::{add, length, sub};
 
 #[repr(C)]
@@ -255,18 +256,20 @@ impl Predictor {
         }
     }
 
-    // AddLinksToPmove's 256-unit box plus 1000 units/s of unacked input.
+    // Extend the server's collision box by 1000 units/s of unacked input.
     // The same ring boundary determines where replay starts.
     fn replay_window(&self) -> (c_int, f32) {
         let mut msec = 0;
-        for age in 0..self.count {
+        let mut age = 0;
+        while age < self.count {
             let entry = &self.ring[self.index(age)];
             if self.have_ack != 0 && entry.sequence <= self.ack {
-                return (age, 256.0 + msec as f32);
+                break;
             }
             msec += entry.cmd.msec;
+            age += 1;
         }
-        (self.count, 256.0 + msec as f32)
+        (age, COLLISION_REACH + msec as f32)
     }
 }
 

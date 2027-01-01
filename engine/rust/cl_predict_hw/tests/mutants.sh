@@ -9,7 +9,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
 mkdir -p "$work/engine/rust/src" "$work/original"
-cp src/{cl_predict_hw,msg_io}.rs "$work/original/"
+cp src/{cl_predict_hw,msg_io,physent}.rs "$work/original/"
 replay() {
     cargo test --offline --release --manifest-path cl_predict_hw/Cargo.toml --no-run || return 2
     local bins=("$CARGO_TARGET_DIR"/release/deps/cl_predict_hw_rs-*)
@@ -49,7 +49,7 @@ while IFS='|' read -r name before after; do
     BEFORE=$before AFTER=$after perl -0pi -e '
         $matches += s/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g;
         END { die "mutant anchor not unique\n" unless $matches == 1 }
-    ' src/{cl_predict_hw,msg_io}.rs
+    ' src/{cl_predict_hw,msg_io,physent}.rs
     status=0
     "${kill_cmd[@]}" >"$work/log" 2>&1 || status=$?
     case $status in
@@ -82,7 +82,8 @@ choke hold|if p.choked == 0|if p.choked != 0
 invisible invalidation|result.valid = 0;|result.valid = 1;
 overrun fallback|self.overflowed != 0|self.overflowed == 0
 drawn offset|add(replay.state.origin, p.offset)|sub(replay.state.origin, p.offset)
-reach margin|return (age, 256.0 + msec|return (age, 255.0 + msec
+collision reach|COLLISION_REACH: f32 = 256.0|COLLISION_REACH: f32 = 255.0
+reach margin|COLLISION_REACH + msec as f32|COLLISION_REACH
 stable ties|ranks[pos - 1].0 > distance|ranks[pos - 1].0 >= distance
 selection ceiling|const MAX_SOLIDS: usize = 256|const MAX_SOLIDS: usize = 255
 rotated brush|self.bounds([-radius; 3], [radius; 3]);|self.bounds(mins, maxs);
