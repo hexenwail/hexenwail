@@ -10,6 +10,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::cvt_c;
+use crate::hw_score;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_ulong};
@@ -27,26 +28,17 @@ pub extern "C" fn VM_HWClass(class: f32, siege_mode: i32, siege_fields: i32) -> 
 /// `msg` must be a live, exclusively writable reliable datagram.
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteClass(msg: *mut SizeBufC, slot: i32, class: i32, level: f32) {
-    let packed = rules::pack_class(class, level);
-    // SAFETY: append the three bytes separately to the caller's datagram.
-    unsafe {
-        MSG_WriteByte(msg, 74); // svc_updatepclass
-        MSG_WriteByte(msg, slot);
-        MSG_WriteByte(msg, packed);
-    }
+    let packed = hw_score::class_level(class, level);
+    // SAFETY: the caller owns the live datagram and supplies both fields by value.
+    unsafe { hw_score::write_pair(msg, 74, || slot, || packed) }; // svc_updatepclass
 }
 
 /// # Safety
 /// `msg` must be a live, exclusively writable reliable datagram.
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteSiegeTeam(msg: *mut SizeBufC, slot: i32, team: i32) {
-    // SAFETY: append the opcode to the caller's datagram.
-    unsafe { MSG_WriteByte(msg, 77) }; // svc_updatesiegeteam
-    // SAFETY: the datagram remains live for both payload writes.
-    unsafe {
-        MSG_WriteByte(msg, slot);
-        MSG_WriteByte(msg, team);
-    }
+    // SAFETY: the caller owns the live datagram and supplies both fields by value.
+    unsafe { hw_score::write_pair(msg, 77, || slot, || team) }; // svc_updatesiegeteam
 }
 
 /// # Safety
@@ -64,6 +56,8 @@ pub unsafe extern "C" fn VM_UpdateSiegeInfo(
     time: f32,
     frags: f32,
 ) {
+    // Unlike a full scoreboard update, the VM snapshots both limits once
+    // and narrows ceil's result to a QC float before converting it to int.
     // SAFETY: the libm adapters take only scalars and accept all QC values.
     let (time, frags) = unsafe { (VM_Ceil(time), VM_Ceil(frags)) };
     let (time, frags) = (cvt_c(time), cvt_c(frags));
@@ -78,9 +72,7 @@ pub unsafe extern "C" fn VM_UpdateSiegeInfo(
         // Keep only raw addresses between writes, including on rollover.
         unsafe {
             let msg = client.add(message).cast::<SizeBufC>();
-            MSG_WriteByte(msg, 76); // svc_updatesiegeinfo
-            MSG_WriteByte(msg, time);
-            MSG_WriteByte(msg, frags);
+            hw_score::write_pair(msg, 76, || time, || frags); // svc_updatesiegeinfo
         }
     }
 }
@@ -375,10 +367,6 @@ mod rules {
 
     pub(super) fn class(class: f32, siege_mode: i32, siege_fields: i32) -> f32 {
         if class > 5.0 && (siege_mode == 0 || siege_fields == 0) { 1.0 } else { class }
-    }
-
-    pub(super) fn pack_class(class: i32, level: f32) -> i32 {
-        (class << 5) | (cvt_c(level) & 31)
     }
 
     pub(super) fn slot(raw: f32, count: i32) -> Option<i32> {

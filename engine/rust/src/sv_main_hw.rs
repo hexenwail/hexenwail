@@ -1441,13 +1441,12 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
         // SAFETY: Only siege progs provide the two loss globals. The slot and
         // output remain live for the synchronous message writes.
         unsafe {
-            MSG_WriteByte(buf, h.msg_updatesiegeinfo);
-            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(game::timelimit.value as f64)));
-            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(game::fraglimit.value as f64)));
-
-            MSG_WriteByte(buf, h.msg_updatesiegeteam);
-            MSG_WriteByte(buf, i);
-            MSG_WriteByte(buf, int_at(client, h.client_siege_team));
+            crate::hw_score::write_pair(
+                buf, h.msg_updatesiegeinfo,
+                || cvt_c_f64(crate::libm_math::ceil(game::timelimit.value as f64)),
+                || cvt_c_f64(crate::libm_math::ceil(game::fraglimit.value as f64)),
+            );
+            crate::hw_score::write_pair(buf, h.msg_updatesiegeteam, || i, || int_at(client, h.client_siege_team));
 
             crate::hw_score::write_losses(buf, h.msg_updatesiegelosses, h.def_losses, h.att_losses);
 
