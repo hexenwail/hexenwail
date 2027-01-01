@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
+mod abi {
+    include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+}
+use abi::*;
+
 // Replay the native sweep without linking C. Include the production module at
 // this level so the tests can populate its private, offset-driven ABI records.
 #[path = "../../src/brush_types.rs"]

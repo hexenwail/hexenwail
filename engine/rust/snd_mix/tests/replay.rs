@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // DMA corpus from snd_mix/tests/driver.c.
 // Copyright (C) 2026 Hexenwail contributors.
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 #[path = "../../src/snd_types.rs"]
 mod snd_types;
 include!("../../src/snd_mix.rs");

@@ -5,7 +5,11 @@
 // its panic handler. Keep compilation in --no-run, outside mutant timeouts.
 use std::{env, path::PathBuf, process::Command};
 
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
+
 fn main() {
+    shared_abi::generate();
     for path in [
         "build.rs", "tests", "../Cargo.toml", "../build.rs", "../src", "../../h2shared",
         "../../hexen2", "../../../common",
