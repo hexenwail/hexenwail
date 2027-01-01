@@ -218,23 +218,18 @@ jobs:
       # written by engine code rather than gamecode, so the layout check
       # derives its sizes from SV_SendEffect, PF_updateeffect, PF_turneffect
       # and SV_ParseMultiEffect.
-      - name: HexenWorld effect payload layouts
+      - name: HexenWorld effect payloads and packed projectiles
         run: |
           set -euo pipefail
           nix develop --command python3 scripts/hw_ce_layout_check.py
-          nix develop --command rustc --edition=2021 --crate-type=lib --emit=obj \
-            -O -Cpanic=abort -o effect.o engine/rust/src/cl_effect.rs
-          nix develop --command cc -Wall -Wextra -Werror -Iengine/h2shared \
-            -o hw_ce_test scripts/hw_ce_test.c effect.o
+          nix develop --command cargo build --release --offline \
+            --manifest-path engine/rust/cl_entities/Cargo.toml --target-dir wire
+          archive=wire/release/libcl_entities_replay.a
+          nix develop --command cc -Wl,--gc-sections -Wall -Wextra -Werror -Iengine/h2shared \
+            -o hw_ce_test scripts/hw_ce_test.c "$archive"
           ./hw_ce_test
-
-      - name: Unit test HexenWorld packed projectiles
-        run: |
-          set -euo pipefail
-          nix develop --command rustc --edition=2021 --crate-type=staticlib \
-            -O -Cpanic=abort -o packed.a engine/rust/src/cl_packed_hw.rs
           nix develop --command cc -Wl,--gc-sections -Wall -Wextra -Werror \
-            -o hw_projectile_test scripts/hw_projectile_test.c packed.a
+            -o hw_projectile_test scripts/hw_projectile_test.c "$archive"
           ./hw_projectile_test
 
       - name: Unit test BSP submodel layouts (Hexen II / Quake)
