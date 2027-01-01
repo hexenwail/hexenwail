@@ -54,7 +54,7 @@ mutants=(
 	'KILL|the self test inverted|s~\Q} else if personal {\E~} else if !personal {~'
 	'KILL|PF_SCALE at scale 1|s/if scale != 0\.0 && scale as f64 != 1\.0 \{/if scale != 0.0 {/'
 	# the players: the record
-	'KILL|pflags before the player number|s/(MSG_WriteByte\(msg, h\.msg_playerinfo\);\n)(            MSG_WriteByte\(msg, j\);\n)(            MSG_WriteShort\(msg, pflags\);\n)/$1$3$2/'
+	'KILL|pflags before the player number|s/(MSG_WriteByte\(msg, HW_SVC_PLAYERINFO\);\n)(            MSG_WriteByte\(msg, j\);\n)(            MSG_WriteShort\(msg, pflags\);\n)/$1$3$2/'
 	'KILL|the frame as a short|s/MSG_WriteByte\(msg, cvt_c\(vf\(ent, h\.v_frame\)\)\);/MSG_WriteShort(msg, cvt_c(vf(ent, h.v_frame)));/'
 	'KILL|msec clamped at 256|s/if msec > 255 \{\n                msec = 255;/if msec > 256 {\n                msec = 256;/'
 	'KILL|msec in float|s~\Qcvt_c_f64(1000.0 * (unsafe { World_SvTime() } - localtime))\E~cvt_c((1000.0 * (unsafe { World_SvTime() } - localtime)) as f32)~'

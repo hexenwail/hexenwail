@@ -70,7 +70,7 @@ mutants=(
 	'KILL|top nibble shifted 3|s/\(top << 4\)/(top << 3)/'
 	# the missiles
 	'KILL|missile count one short|s/MSG_WriteByte\(msg, n\);/MSG_WriteByte(msg, n - 1);/'
-	'KILL|missiles under svc_nails|s/MSG_WriteByte\(msg, hf\(\).msg_packmissile\);/MSG_WriteByte(msg, hf().msg_nails);/'
+	'KILL|missiles under svc_nails|s/MSG_WriteByte\(msg, HW_SVC_PACKMISSILE\);/MSG_WriteByte(msg, HW_SVC_NAILS);/'
 	'KILL|ice mace test in float|s/\(\(scale as f64\) - 0.1\).abs\(\) < 0.05/(scale - 0.1f32).abs() < 0.05f32/'
 	'KILL|ice mace test without fabs|s/\(\(scale as f64\) - 0.1\).abs\(\) < 0.05/((scale as f64) - 0.1) < 0.05/'
 	'EQUIVALENT|ice mace window closed|s/\(\(scale as f64\) - 0.1\).abs\(\) < 0.05/((scale as f64) - 0.1).abs() <= 0.05/'

@@ -12,6 +12,10 @@
 #define V(member)	offsetof (entvars_t, member)
 
 COMPILE_TIME_ASSERT(hw_pvs_capacity, MAX_MAP_LEAFS == 65535);
+_Static_assert (svc_playerinfo == 42 && svc_nails == 43 &&
+		svc_packetentities == 47 && svc_deltapacketentities == 48 &&
+		svc_update_inv == 58 && svc_packmissile == 67 &&
+		svc_player_sound == 73, "HW entity and inventory opcodes");
 
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 {
@@ -46,15 +50,13 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	sizeof (client_t),
 	V(velocity), V(skin), V(effects), V(drawflags), V(abslight),
 	V(weaponframe), V(playerclass), V(colormap), V(wpn_sound),
-	CONTENTS_SOLID, svc_nails, svc_packmissile,
-	svc_packetentities, svc_deltapacketentities, UPDATE_MASK,
+	CONTENTS_SOLID, UPDATE_MASK,
 	FL_CLASS_DEPENDENT, MAX_PLAYER_CLASS, MAX_QPATH,
 	PROTOCOL_VERSION_HEXENWAIL_1,
 	U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_ANGLE1, U_ANGLE2, U_ANGLE3,
 	U_FRAME, U_REMOVE, U_MOREBITS, U_MOREBITS2, U_SCALE, U_COLORMAP,
 	U_SKIN, U_EFFECTS, U_MODEL16, U_MODEL, U_SOUND, U_DRAWFLAGS,
 	U_ABSLIGHT, U_ALPHA,
-	svc_update_inv,
 	SC1_HEALTH, SC1_LEVEL, SC1_INTELLIGENCE, SC1_WISDOM, SC1_STRENGTH,
 	SC1_DEXTERITY, SC1_TELEPORT_TIME, SC1_BLUEMANA, SC1_GREENMANA,
 	SC1_EXPERIENCE, SC1_CNT_TORCH, SC1_CNT_H_BOOST, SC1_CNT_SH_BOOST,
@@ -71,7 +73,6 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	SC2_MAXHEALTH, SC2_MAXMANA, SC2_FLAGS,
 	cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
 	MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT,
-	svc_playerinfo, svc_player_sound,
 	PF_MSEC, PF_COMMAND, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3,
 	PF_MODEL, PF_SKINNUM, PF_EFFECTS, PF_WEAPONFRAME, PF_DEAD,
 	PF_CROUCH, PF_EFFECTS2, PF_DRAWFLAGS, PF_SCALE, PF_ABSLIGHT,

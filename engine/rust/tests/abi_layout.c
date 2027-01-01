@@ -408,7 +408,6 @@ RUST_ACCESSOR(SvMainSpawnFacts_offsetof_flush_textures)
 RUST_ACCESSOR(SvEntsHwFacts_sizeof)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_scale)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_contents_solid)
-RUST_ACCESSOR(SvEntsHwFacts_offsetof_msg_packmissile)
 /* slice G2: the last size_t and the last int it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_ddef_s_name)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_u_alpha)
@@ -802,7 +801,6 @@ int main (void)
 	SIZE(sv_ents_hw_facts_t, SvEntsHwFacts);
 	OFF(sv_ents_hw_facts_t, v_scale, SvEntsHwFacts, v_scale);
 	OFF(sv_ents_hw_facts_t, contents_solid, SvEntsHwFacts, contents_solid);
-	OFF(sv_ents_hw_facts_t, msg_packmissile, SvEntsHwFacts, msg_packmissile);
 	/* slice G2 */
 	OFF(sv_ents_hw_facts_t, ddef_s_name, SvEntsHwFacts, ddef_s_name);
 	OFF(sv_ents_hw_facts_t, u_alpha, SvEntsHwFacts, u_alpha);
