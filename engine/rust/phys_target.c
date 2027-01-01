@@ -11,6 +11,13 @@
 #include "phys_target.h"
 #include "quake_sound.h"
 
+_Static_assert (MOVETYPE_NONE == 0 && MOVETYPE_WALK == 3 && MOVETYPE_STEP == 4 &&
+		MOVETYPE_FLY == 5 && MOVETYPE_TOSS == 6 && MOVETYPE_PUSH == 7 &&
+		MOVETYPE_NOCLIP == 8 && MOVETYPE_FLYMISSILE == 9 && MOVETYPE_BOUNCE == 10 &&
+		MOVETYPE_BOUNCEMISSILE == 11 && MOVETYPE_FOLLOW == 12 &&
+		MOVETYPE_PUSHPULL == 13 && MOVETYPE_SWIM == 14, "Rust physics movetypes");
+_Static_assert (FL_WATERJUMP == 2048, "Rust water jump flag");
+
 #ifndef H2W
 const int sv_aot_friction = USE_AOT_FRICTION;
 #endif
@@ -20,12 +27,10 @@ const int sv_aot_friction = USE_AOT_FRICTION;
 const phys_target_facts_t Phys_TargetFacts =
 {
 	V(velocity), V(nextthink), V(think), V(hoverz),
-	SOLID_PHASE, MOVETYPE_WALK, MOVETYPE_FLYMISSILE, MOVETYPE_BOUNCE,
-	MOVETYPE_BOUNCEMISSILE, MOVETYPE_SWIM,
+	SOLID_PHASE,
 	V(ltime), V(avelocity), V(watertype), V(blocked),
-	MOVETYPE_NONE, MOVETYPE_NOCLIP, MOVETYPE_FOLLOW, MAX_EDICTS,
+	MAX_EDICTS,
 	V(oldorigin), V(waterlevel), V(v_angle),
-	FL_WATERJUMP, MOVETYPE_STEP, MOVETYPE_TOSS, MOVETYPE_FLY,
 	V(movechain), V(chainmoved),
 #ifdef H2W
 	V(lastruntime),
@@ -33,7 +38,7 @@ const phys_target_facts_t Phys_TargetFacts =
 	0,
 #endif
 	offsetof (edict_t, spawnwalk),
-	FL_MOVECHAIN_ANGLE, MOVETYPE_PUSHPULL,
+	FL_MOVECHAIN_ANGLE,
 #ifdef H2W
 	MAX_CLIENTS, 0, 0
 #else

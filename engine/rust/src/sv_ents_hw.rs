@@ -78,7 +78,7 @@
 // so they are mirrored below as #[repr(C)]; g2_harness.c checks them against
 // HexenWorld's protocol.h.  The client_t, client_frame_t, ddef_t, edict
 // baseline and entvars model members,
-// UPDATE_MASK, FL_CLASS_DEPENDENT, MAX_PLAYER_CLASS, MAX_QPATH and
+// UPDATE_MASK and
 // PROTOCOL_VERSION_HEXENWAIL_1 come from sv_ents_hw_target.c.  EDICT_NUM,
 // SV_ModelIndex, PR_GetString, ED_NumFieldDefs and ED_FieldDefAt are the
 // engine's C, called as the C calls them.
@@ -243,7 +243,7 @@ use crate::msg_io::{
 use crate::sizebuf::SizeBufC;
 use crate::entity_update::{hw::*, U_ALPHA};
 use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
-use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
+use crate::sv_appearance::{class_model_name, entalpha_encode, light_byte, percent_byte, FL_CLASS_DEPENDENT};
 use crate::sv_artifacts as inventory;
 use crate::svc_ops::{
     HW_SVC_DELTAPACKETENTITIES, HW_SVC_NAILS, HW_SVC_PACKETENTITIES, HW_SVC_PACKMISSILE,
@@ -349,9 +349,6 @@ pub struct SvEntsHwFacts {
     pub contents_solid: c_int,
     // slice G2
     pub update_mask: c_int,
-    pub fl_class_dependent: c_int,
-    pub max_player_class: c_int,
-    pub max_qpath: c_int,
     pub protocol_hexenwail_1: c_int,
     // slice G4
     pub cs_spawned: c_int,
@@ -762,31 +759,22 @@ unsafe fn c_str_is(s: *const c_char, want: &[u8]) -> bool {
 /// The host model table must remain initialized during lookup.
 unsafe fn class_dependent_index(model: c_int, client: *mut u8) -> c_int {
     let h = hf();
-    let mut new_name = [0u8; 256];
-    // strcpy into a MAX_QPATH buffer
+    let mut new_name = [0u8; crate::shared_consts::MAX_QPATH];
     // SAFETY: The active VM returns a terminated name or reports an error.
     let name = unsafe { PR_GetString(model) }.cast::<u8>();
-    let cap = (h.max_qpath as usize).clamp(1, new_name.len()) - 1;
-    let mut len = 0;
-    while len < cap {
-        // SAFETY: No earlier byte was NUL, so this byte is readable.
-        let byte = unsafe { *name.add(len) };
-        if byte == 0 {
-            break;
-        }
-        new_name[len] = byte;
-        len += 1;
-    }
-    new_name[len] = 0;
-    if len >= 5 {
-        // SAFETY: HW stores the class as an int at this target offset.
-        let pc = unsafe { *client.add(h.client_playerclass).cast::<c_int>() };
-        new_name[len - 5] = if pc <= 0 || pc > h.max_player_class {
-            b'1'
-        } else {
-            (pc + 48) as u8
-        };
-    }
+    class_model_name(&mut new_name,
+        // SAFETY: The bounded walk stops at the first NUL.
+        |i| unsafe { *name.add(i) },
+        || {
+            // SAFETY: HW stores the class as an int at this target offset.
+            let pc = unsafe { *client.add(h.client_playerclass).cast::<c_int>() };
+            if pc <= 0 || pc > PLAYER_MODELS as c_int {
+                b'1'
+            } else {
+                (pc + 48) as u8
+            }
+        },
+    );
     // SAFETY: The bounded name remains terminated and live for the lookup.
     unsafe { SV_ModelIndex(new_name.as_ptr().cast::<c_char>()) }
 }
@@ -891,7 +879,7 @@ unsafe fn write_delta(
     let (mut temp_index, model, flags) = unsafe {
         ((*to).modelindex, vi(ent, h.v_model), cvt_c(vf(ent, facts().v_flags)))
     };
-    if (flags & h.fl_class_dependent) != 0 && model != 0 {
+    if (flags & FL_CLASS_DEPENDENT) != 0 && model != 0 {
         // SAFETY: Resolve the nonzero string id for the active client.
         temp_index = unsafe { class_dependent_index(model, client) };
     }

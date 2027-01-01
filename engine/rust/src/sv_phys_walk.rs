@@ -63,7 +63,7 @@ use crate::world_move::SV_PointContents;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::world_move::SV_TestEntityPosition;
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::sv_phys::PhysTargetFacts;
+use crate::world_consts::FL_WATERJUMP;
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::{c_char, c_uint};
 
@@ -110,11 +110,6 @@ mod engine {
             Self(ent)
         }
 
-        pub(super) fn layout(self) -> &'static PhysTargetFacts {
-            // SAFETY: the target's immutable table is installed for the server.
-            unsafe { pf() }
-        }
-
         pub(super) fn slot(self) -> Slot {
             // SAFETY: Player::new requires a persistent, server-owned slot.
             unsafe { Slot::new(self.0) }
@@ -146,13 +141,13 @@ mod engine {
         }
 
         pub(super) fn waterjump(self) -> bool {
-            self.slot().flags() & self.layout().fl_waterjump != 0
+            self.slot().flags() & FL_WATERJUMP != 0
         }
 
         pub(super) fn no_step(self) -> bool {
             // SAFETY: the server exposes the current cvar and sv_player.
             // The latter is deliberately not necessarily this player.
-            unsafe { sv_nostep.integer != 0 || flags(sv_player.cast()) & pf().fl_waterjump != 0 }
+            unsafe { sv_nostep.integer != 0 || flags(sv_player.cast()) & FL_WATERJUMP != 0 }
         }
 
         pub(super) fn stuck(self) -> bool {
@@ -286,6 +281,10 @@ mod walk {
     #![forbid(unsafe_code)]
 
     use super::*;
+    use crate::movetypes::{
+        qc, MOVETYPE_BOUNCE, MOVETYPE_FLY, MOVETYPE_NOCLIP, MOVETYPE_NONE, MOVETYPE_SWIM,
+        MOVETYPE_TOSS, MOVETYPE_WALK,
+    };
 
     pub(super) fn depth(
         origin: Vec3, mins: f32, maxs: f32, eyes: f32, mut contents: impl FnMut(Vec3) -> c_int,
@@ -387,7 +386,7 @@ mod walk {
             let oldvel = slot.velocity();
             let mut clip = self.slide(slot.frame_time() as f32, &mut steptrace)?;
             if clip & 2 == 0 || (!grounded && self.waterlevel() == 0.0)
-                || slot.movetype() != self.layout().movetype_walk as f32 || self.no_step()
+                || slot.movetype() != qc::WALK || self.no_step()
             {
                 return Ok(());
             }
@@ -424,19 +423,18 @@ mod walk {
         pub(super) fn client(self) -> VmResult<()> {
             self.player_think(true)?;
             self.check_velocity();
-            let p = self.layout();
             let mt = cvt_c(self.slot().movetype());
-            if mt == p.movetype_toss || mt == p.movetype_bounce {
+            if mt == MOVETYPE_TOSS || mt == MOVETYPE_BOUNCE {
                 self.toss()?;
             } else {
-                let fly = mt == p.movetype_fly || mt == p.movetype_swim;
-                if mt != p.movetype_none && mt != p.movetype_walk && !fly && mt != p.movetype_noclip {
+                let fly = mt == MOVETYPE_FLY || mt == MOVETYPE_SWIM;
+                if mt != MOVETYPE_NONE && mt != MOVETYPE_WALK && !fly && mt != MOVETYPE_NOCLIP {
                     self.bad_movetype(mt);
                 }
                 if self.think()? == 0 {
                     return Ok(());
                 }
-                if mt == p.movetype_walk {
+                if mt == MOVETYPE_WALK {
                     if self.check_water() == 0 && !self.waterjump() {
                         self.gravity();
                     }
@@ -445,7 +443,7 @@ mod walk {
                 } else if fly {
                     self.check_water();
                     self.fly()?;
-                } else if mt == p.movetype_noclip {
+                } else if mt == MOVETYPE_NOCLIP {
                     self.noclip();
                 }
             }
@@ -572,7 +570,7 @@ pub(crate) unsafe fn physics_client_hw(ent: *mut u8) -> VmResult<()> {
             )
         }
     };
-    let bouncing = || slot.movetype() == p.movetype_bounce as f32;
+    let bouncing = || slot.movetype() == crate::movetypes::qc::BOUNCE;
     if let Some(trace) = sweep::client(sweep, bouncing) {
         slot.set_origin(trace.endpos);
         if !trace.ent.is_null() {

@@ -56,7 +56,7 @@ use crate::sv_phys::{
 use crate::sv_phys::Phys_MaxClients;
 use crate::sv_phys_push::{next_edict, physics_pusher};
 use crate::c_cast::cvt_c;
-use crate::sv_phys::PhysTargetFacts;
+use crate::movetypes::MOVETYPE_WALK;
 use crate::world_consts::{FL_MONSTER, FL_ONGROUND};
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
@@ -70,9 +70,15 @@ use crate::sv_phys_walk::physics_client;
 mod movement {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, cvt_c, PhysTargetFacts, Vec3, VmResult};
+    use super::{c_int, cvt_c, Vec3, VmResult};
+    use crate::movetypes::{
+        qc, MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLY, MOVETYPE_FLYMISSILE,
+        MOVETYPE_NOCLIP, MOVETYPE_NONE, MOVETYPE_PUSH, MOVETYPE_PUSHPULL, MOVETYPE_STEP,
+        MOVETYPE_SWIM, MOVETYPE_TOSS,
+    };
+    #[cfg(feature = "world_trace_hw")]
+    use crate::movetypes::{MOVETYPE_FOLLOW, MOVETYPE_WALK};
     use crate::movement::GROUND_NORMAL_Z;
-    use crate::movetypes::MOVETYPE_PUSH;
     use crate::world_consts::{FL_FLY, FL_MONSTER, FL_ONGROUND, FL_SWIM};
     use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_WATER};
 
@@ -86,28 +92,27 @@ mod movement {
         }
     }
 
-    pub(super) fn falls(p: &PhysTargetFacts, mt: f32) -> bool {
-        mt != p.movetype_fly as f32 && mt != p.movetype_bouncemissile as f32
-            && mt != p.movetype_flymissile as f32 && mt != p.movetype_swim as f32
+    pub(super) fn falls(mt: f32) -> bool {
+        mt != qc::FLY && mt != qc::BOUNCEMISSILE && mt != qc::FLYMISSILE && mt != qc::SWIM
     }
 
     pub(super) fn displacement(velocity: Vec3, dt: f64) -> Vec3 {
         velocity.map(|x| (x as f64 * dt) as f32)
     }
 
-    pub(super) fn backoff(p: &PhysTargetFacts, mt: f32, phases: impl FnOnce() -> bool) -> Option<f32> {
-        if mt == p.movetype_bounce as f32 {
+    pub(super) fn backoff(mt: f32, phases: impl FnOnce() -> bool) -> Option<f32> {
+        if mt == qc::BOUNCE {
             Some(1.5)
-        } else if mt == p.movetype_bouncemissile as f32 {
+        } else if mt == qc::BOUNCEMISSILE {
             if phases() { None } else { Some(2.0) }
         } else {
             Some(1.0)
         }
     }
 
-    pub(super) fn stops(p: &PhysTargetFacts, mt: f32, normal_z: f32, vz: f32) -> bool {
-        normal_z as f64 > GROUND_NORMAL_Z && mt != p.movetype_bouncemissile as f32
-            && (vz < 60.0 || mt != p.movetype_bounce as f32)
+    pub(super) fn stops(mt: f32, normal_z: f32, vz: f32) -> bool {
+        normal_z as f64 > GROUND_NORMAL_Z && mt != qc::BOUNCEMISSILE
+            && (vz < 60.0 || mt != qc::BOUNCE)
     }
 
     pub(super) fn freefall(flags: c_int) -> bool {
@@ -132,7 +137,7 @@ mod movement {
     }
 
     // 4.5 is invalid in H2 but a step in HW, which switches on a C int.
-    pub(super) fn classify(p: &PhysTargetFacts, mt: f32) -> Kind {
+    pub(super) fn classify(mt: f32) -> Kind {
         #[cfg(not(feature = "world_trace_hw"))]
         let is = |kind: c_int| mt == kind as f32;
         #[cfg(feature = "world_trace_hw")]
@@ -142,23 +147,23 @@ mod movement {
 
         if is(MOVETYPE_PUSH) {
             Kind::Push
-        } else if is(p.movetype_none) {
+        } else if is(MOVETYPE_NONE) {
             Kind::None
-        } else if is(p.movetype_noclip) {
+        } else if is(MOVETYPE_NOCLIP) {
             Kind::Noclip
-        } else if is(p.movetype_step) || is(p.movetype_pushpull) {
+        } else if is(MOVETYPE_STEP) || is(MOVETYPE_PUSHPULL) {
             Kind::Step
-        } else if is(p.movetype_toss) || is(p.movetype_bounce) || is(p.movetype_bouncemissile)
-            || is(p.movetype_fly) || is(p.movetype_flymissile) || is(p.movetype_swim)
+        } else if is(MOVETYPE_TOSS) || is(MOVETYPE_BOUNCE) || is(MOVETYPE_BOUNCEMISSILE)
+            || is(MOVETYPE_FLY) || is(MOVETYPE_FLYMISSILE) || is(MOVETYPE_SWIM)
         {
             Kind::Toss
         } else {
             #[cfg(not(feature = "world_trace_hw"))]
             { Kind::Invalid(cvt_c(mt)) }
             #[cfg(feature = "world_trace_hw")]
-            if is(p.movetype_walk) {
+            if is(MOVETYPE_WALK) {
                 Kind::Walk
-            } else if is(p.movetype_follow) {
+            } else if is(MOVETYPE_FOLLOW) {
                 Kind::Follow
             } else {
                 Kind::Invalid(mt)
@@ -356,7 +361,7 @@ pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
         SV_CheckVelocity(ent);
         *v(ent, f.v_movetype)
     };
-    if movement::falls(p, mt) {
+    if movement::falls(mt) {
         // SAFETY: gravity operates on the same live server slot.
         unsafe { gravity(ent) };
     }
@@ -374,12 +379,12 @@ pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
     // SAFETY: re-read the surviving slot after any impacts.
     let mt = unsafe { *v(ent, f.v_movetype) };
     let tent = trace.ent.cast::<u8>();
-    let Some(backoff) = movement::backoff(p, mt, || {
+    let Some(backoff) = movement::backoff(mt, || {
         // SAFETY: only phased bouncing missiles inspect the hit, for which
         // the collision contract supplies a resident edict.
         unsafe {
             *v(ent, f.v_solid) == p.solid_phase as f32
-                && (flags(tent) & FL_MONSTER != 0 || cvt_c(*v(tent, f.v_movetype)) == p.movetype_walk)
+                && (flags(tent) & FL_MONSTER != 0 || cvt_c(*v(tent, f.v_movetype)) == MOVETYPE_WALK)
         }
     }) else { return Ok(()) };
     // SAFETY: ClipVelocity accepts in-place vec3 output and invokes no VM.
@@ -387,7 +392,7 @@ pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
         ClipVelocity(velocity, trace.plane.normal.as_ptr(), velocity, backoff);
         *velocity.add(2)
     };
-    if movement::stops(p, mt, trace.plane.normal[2], vz) {
+    if movement::stops(mt, trace.plane.normal[2], vz) {
         // SAFETY: commit this slot's landing state and stop both vectors.
         unsafe {
             *v(ent, f.v_flags) = (flags(ent) | FL_ONGROUND) as f32;
@@ -527,7 +532,7 @@ unsafe fn dispatch_movetype(ent: *mut u8) -> VmResult<()> {
     use movement::Kind;
 
     // SAFETY: classify the current slot only after any retouch callback.
-    let kind = unsafe { movement::classify(pf(), *v(ent, facts().v_movetype)) };
+    let kind = movement::classify(unsafe { *v(ent, facts().v_movetype) });
     // SAFETY: each arm forwards the same persistent edict to its server
     // handler. Both fatal formats consume a static name and a C int.
     match kind {

@@ -35,18 +35,30 @@ pub(crate) mod movetypes {
     pub const MOVETYPE_WALK: i32 = 3;
     pub const MOVETYPE_STEP: i32 = 4;
     pub const MOVETYPE_FLY: i32 = 5;
+    pub const MOVETYPE_TOSS: i32 = 6;
     pub const MOVETYPE_PUSH: i32 = 7;
     pub const MOVETYPE_NOCLIP: i32 = 8;
     pub const MOVETYPE_FLYMISSILE: i32 = 9;
     pub const MOVETYPE_BOUNCE: i32 = 10;
     pub const MOVETYPE_BOUNCEMISSILE: i32 = 11;
+    pub const MOVETYPE_FOLLOW: i32 = 12;
+    pub const MOVETYPE_PUSHPULL: i32 = 13;
+    pub const MOVETYPE_SWIM: i32 = 14;
 
     // QC stores movetypes as floats. Compare directly: converting the field
     // to an integer would also match fractional values.
     pub mod qc {
+        pub const NONE: f32 = super::MOVETYPE_NONE as f32;
         pub const WALK: f32 = super::MOVETYPE_WALK as f32;
+        pub const STEP: f32 = super::MOVETYPE_STEP as f32;
         pub const FLY: f32 = super::MOVETYPE_FLY as f32;
+        pub const PUSH: f32 = super::MOVETYPE_PUSH as f32;
         pub const NOCLIP: f32 = super::MOVETYPE_NOCLIP as f32;
+        pub const FLYMISSILE: f32 = super::MOVETYPE_FLYMISSILE as f32;
+        pub const BOUNCE: f32 = super::MOVETYPE_BOUNCE as f32;
+        pub const BOUNCEMISSILE: f32 = super::MOVETYPE_BOUNCEMISSILE as f32;
+        pub const FOLLOW: f32 = super::MOVETYPE_FOLLOW as f32;
+        pub const SWIM: f32 = super::MOVETYPE_SWIM as f32;
     }
 }
 

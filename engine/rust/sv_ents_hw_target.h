@@ -65,10 +65,8 @@ typedef struct sv_ents_hw_facts_s
 	size_t	v_velocity, v_skin, v_effects, v_drawflags, v_abslight;
 	size_t	v_weaponframe, v_playerclass, v_colormap, v_wpn_sound;
 	int	contents_solid;
-	/* G2: UPDATE_MASK, FL_CLASS_DEPENDENT, MAX_PLAYER_CLASS, MAX_QPATH,
-	 * PROTOCOL_VERSION_HEXENWAIL_1 */
-	int	update_mask;
-	int	fl_class_dependent, max_player_class, max_qpath, protocol_hexenwail_1;
+	/* G2: UPDATE_MASK and PROTOCOL_VERSION_HEXENWAIL_1 */
+	int	update_mask, protocol_hexenwail_1;
 	/* G4: cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
 	 * MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT */
 	int	cs_spawned, ef_nodraw, dm_siege, class_dwarf, hull_crouch;
