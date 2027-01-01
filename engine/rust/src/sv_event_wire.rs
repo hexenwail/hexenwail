@@ -15,6 +15,7 @@ use core::ffi::{c_char, c_int};
 use crate::c_cast::cvt_c;
 use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
+use crate::sound_bits::{packed_channel, OptionBits};
 
 /// sv_sound_target.h. A dropped event is not an error.
 #[repr(C)]
@@ -27,7 +28,7 @@ pub enum SoundResult {
 
 #[forbid(unsafe_code)]
 mod fields {
-    use super::{c_int, cvt_c, SoundResult};
+    use super::{c_int, cvt_c, OptionBits, SoundResult};
 
     pub(crate) fn validate_sound(
         channel: c_int, volume: c_int, attenuation: f32, max_channel: c_int,
@@ -45,10 +46,6 @@ mod fields {
         Ok(())
     }
 
-    pub(crate) fn packed_channel(entity: c_int, channel: c_int) -> c_int {
-        (entity << 3) | channel
-    }
-
     pub(crate) fn sound_center(origin: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> [f32; 3] {
         core::array::from_fn(|i| crate::sv_center::center_axis(origin[i], mins[i], maxs[i]))
     }
@@ -56,14 +53,13 @@ mod fields {
     // HexenWorld embeds the flags in the packed channel; Hexen II sends a
     // separate mask. Test the final bits, not the original argument values.
     pub(super) fn options(
-        field: c_int, volume_bit: c_int, attenuation_bit: c_int,
-        volume: c_int, attenuation: f32, scale: f32, mut byte: impl FnMut(c_int),
+        field: c_int, bits: &OptionBits, volume: c_int, attenuation: f32, mut byte: impl FnMut(c_int),
     ) {
-        if field & volume_bit != 0 {
+        if field & bits.volume != 0 {
             byte(volume);
         }
-        if field & attenuation_bit != 0 {
-            byte(cvt_c(attenuation * scale));
+        if field & bits.attenuation != 0 {
+            byte(cvt_c(attenuation * bits.units));
         }
     }
 
@@ -72,7 +68,7 @@ mod fields {
     }
 }
 
-pub(crate) use fields::{packed_channel, sound_center, validate_sound};
+pub(crate) use fields::{sound_center, validate_sound};
 
 #[cfg(feature = "sv_main_sound")]
 use crate::sv_main_sound::{
@@ -298,13 +294,11 @@ pub unsafe extern "C" fn SV_StartParticle4(
 pub(crate) unsafe fn sound_options(
     msg: *mut SizeBufC,
     field: c_int,
-    volume_bit: c_int,
-    attenuation_bit: c_int,
+    bits: &OptionBits,
     volume: c_int,
     attenuation: f32,
-    scale: f32,
 ) {
-    fields::options(field, volume_bit, attenuation_bit, volume, attenuation, scale, |byte| {
+    fields::options(field, bits, volume, attenuation, |byte| {
         // SAFETY: the caller keeps msg writable even if the first byte overflows.
         unsafe { MSG_WriteByte(msg, byte) };
     });

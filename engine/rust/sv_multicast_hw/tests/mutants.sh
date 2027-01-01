@@ -29,10 +29,11 @@ check() {
     fi
 }
 mutate() {
-    local src=src/sv_multicast_hw.rs
+    local src=src/${3:-sv_multicast_hw}.rs
     sed "$2" "$rust/$src" > "$work/rust/$src"
     if cmp -s "$rust/$src" "$work/rust/$src"; then echo "missed: $1" >&2; exit 2; fi
     check "$1"
+    cp "$rust/$src" "$work/rust/$src"
 }
 check baseline
 mutate spectator 's/for i in 0..32/for i in 0..31/'
@@ -41,7 +42,7 @@ mutate terminal 's/n <= count/n < count/g'
 mutate visibility 's/PVS_R => (false, leaf)/PVS_R => (true, leaf)/'
 mutate specific 's/clients \& bit != 0/clients \& bit == 0/'
 mutate reliability 's/to >= ALL_R/to > ALL_R/'
-mutate attenuation 's/attenuation, 32.0/attenuation, 64.0/'
+mutate attenuation 's/units: 32.0/units: 64.0/' lib
 mutate precache 's/0\.\.f\.max_sounds/0..f.max_sounds - 1/'
 mutate brush 's/if brush { center }/if brush { origin }/'
 mutate stop-route 's/(SVC_STOPSOUND, ALL_R)/(SVC_STOPSOUND, ALL)/'
