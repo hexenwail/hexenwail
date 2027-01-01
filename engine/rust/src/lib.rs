@@ -785,6 +785,30 @@ pub mod vm_callback {
     pub type Cancelled = core::convert::Infallible;
     pub type VmResult<T> = Result<T, Cancelled>;
 
+    // HW startup and map changes use SV_Error, not the listen host's
+    // Host_Error. Checked callers must return immediately after recording.
+    #[cfg(all(feature = "vm_callbacks", any(feature = "sv_main_hw", feature = "sv_spawn_hw")))]
+    extern "C" {
+        pub(crate) fn VM_RecordHostError(fmt: *const c_char, ...);
+    }
+
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_spawn_hw"))]
+    macro_rules! spawn_error {
+        ($($args:expr),+) => {{
+            #[cfg(not(feature = "vm_callbacks"))]
+            // SAFETY: callers supply static formats and matching C arguments.
+            unsafe { $crate::libc_ffi::SV_Error($($args),+); }
+            #[cfg(feature = "vm_callbacks")]
+            {
+                // SAFETY: the recorder consumes the same arguments synchronously.
+                unsafe { $crate::vm_callback::VM_RecordHostError($($args),+); }
+                return Err($crate::vm_callback::Cancelled);
+            }
+        }};
+    }
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_spawn_hw"))]
+    pub(crate) use spawn_error;
+
     /// Only the listen host can recover. Record its diagnostic before returning
     /// through Rust; the outer C driver will perform the non-local exit.
     ///

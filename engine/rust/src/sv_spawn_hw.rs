@@ -66,7 +66,7 @@ use core::ptr;
 use crate::c_cast::cvt_c;
 use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
-use crate::vm_callback::VmResult;
+use crate::vm_callback::{spawn_error, VmResult};
 
 #[path = "sv_levelname.rs"]
 mod levelname;
@@ -279,8 +279,6 @@ crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_
 
 extern "C" {
     static SvSpawnHw_TargetFacts: TargetFacts;
-    #[cfg(feature = "vm_callbacks")]
-    fn VM_RecordHostError(fmt: *const c_char, ...);
     // The checked C providers return null after recording a fatal error.
     #[cfg(feature = "vm_callbacks")]
     fn SvSpawnHw_TryBaselineEdict(n: c_int) -> *mut u8;
@@ -289,7 +287,7 @@ extern "C" {
     fn Host_LoadHWStrings() -> c_int;
     fn Mod_ClearAll();
 }
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_GetString, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_LoadProgs, PR_SetEngineString, q_snprintf, strcmp, SV_Error};
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_GetString, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_LoadProgs, PR_SetEngineString, q_snprintf, strcmp};
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
     // SAFETY: the linked C target provides an immutable, layout-matched
@@ -298,20 +296,6 @@ fn facts() -> &'static TargetFacts {
 }
 
 use crate::ptr_at as at;
-
-macro_rules! spawn_error {
-    ($($args:expr),+) => {{
-        // SAFETY: the call sites supply static formats and matching C arguments.
-        #[cfg(not(feature = "vm_callbacks"))]
-        unsafe { SV_Error($($args),+); }
-        #[cfg(feature = "vm_callbacks")]
-        {
-            // SAFETY: the recording callback takes the same variadic arguments.
-            unsafe { VM_RecordHostError($($args),+); }
-            return Err(crate::vm_callback::Cancelled);
-        }
-    }};
-}
 
 crate::vm_export!(SV_ModelIndex, SV_TryModelIndex, model_index(name: *const c_char) -> c_int);
 /// # Safety
