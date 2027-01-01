@@ -41,6 +41,7 @@ extern	cvar_t	allow_download_sounds, allow_download_maps;
 extern	cvar_t	sv_phs, sv_namedistance, sv_ce_scale, sv_ce_max_size;
 extern	int	sv_protocol;
 extern	int	host_hunklevel;
+extern	char	localmodels[MAX_MODELS][8];
 
 /* sv_main.c's declarations, as it made them */
 extern	cvar_t	timeout;

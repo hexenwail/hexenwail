@@ -10,6 +10,7 @@
 #include "sv_main_hw_target.h"
 
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
+_Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
 _Static_assert (sizeof (server_state_t) == sizeof (int), "Rust HW server state");
 
@@ -64,7 +65,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	STATFRAMES,
 	svc_print, S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
 	&sv_globals.defLosses, &sv_globals.attLosses,
-	sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead, _PRINT_TERMONLY
+	ENGINE_VERSION, ss_dead, _PRINT_TERMONLY
 };
 
-char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }

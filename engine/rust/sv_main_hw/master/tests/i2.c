@@ -1137,8 +1137,7 @@ int main (int argc, char **argv)
 	for (j = 0; j < NKNOWN; j++)
 		known_strings[j] = (char *) known_cvars[j]->string;
 
-	if (h->localmodel_size != sizeof (localmodels[0]) || h->engine_version != ENGINE_VERSION
-	 || h->max_models != MAX_MODELS || h->ss_dead != ss_dead || h->print_termonly != _PRINT_TERMONLY
+	if (h->engine_version != ENGINE_VERSION || h->ss_dead != ss_dead || h->print_termonly != _PRINT_TERMONLY
 #ifdef VM_CALLBACKS
 	 || SvMainHwFacts_sizeof () != sizeof (sv_main_hw_facts_t)
 	 || SvMainHwFacts_offsetof_engine_version () != offsetof (sv_main_hw_facts_t, engine_version)
@@ -1151,7 +1150,6 @@ int main (int argc, char **argv)
 	 || h->src_command != src_command || h->print_normal != _PRINT_NORMAL
 	 || h->protocol_version != PROTOCOL_VERSION || h->protocol_version_ext != PROTOCOL_VERSION_EXT
 	 || h->protocol_version_hexenwail_1 != PROTOCOL_VERSION_HEXENWAIL_1
-	 || SvMainHw_LocalModels () != localmodels[0]
 	 || (sv.state = ss_loading, *(const server_state_t *) h->sv_state != ss_loading)
 	 || strcmp (h->exe_stamp, stamp) || h->svs != (unsigned char *) &svs)
 	{

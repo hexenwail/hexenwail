@@ -105,13 +105,11 @@ typedef struct sv_main_hw_facts_s
 	 * opens without -port */
 	int	msg_print, s2m_heartbeat, s2m_shutdown, port_server;
 	float **def_losses, **att_losses;
-	/* I2: local model stride, *version, and startup constants. */
-	size_t	localmodel_size;
+	/* I2: *version and startup constants. */
 	double	engine_version;
-	int	max_models, ss_dead, print_termonly;
+	int	ss_dead, print_termonly;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
-char		*SvMainHw_LocalModels (void);
 
 #endif	/* SV_MAIN_HW_TARGET_H */
