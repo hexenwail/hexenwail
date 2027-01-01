@@ -9,6 +9,9 @@
 use super::{run, Outcome, Statement};
 use core::slice;
 
+#[cfg(feature = "pr_exec_live")]
+use super::pr_trace;
+use super::{pr_argc, pr_xfunction, pr_xstatement};
 use crate::pr_records::{Function, Program};
 
 #[repr(C)]
@@ -401,13 +404,8 @@ extern "C" {
     static mut pr_globals: *mut f32;
     static mut pr_statements: *const Statement;
     static mut pr_functions: *mut Function;
-    static mut pr_xfunction: *mut Function;
-    static mut pr_xstatement: i32;
-    static mut pr_argc: i32;
     static mut pr_numbuiltins: i32;
     static mut is_progs_v6: i32;
-    #[cfg(feature = "pr_exec_live")]
-    static mut pr_trace: i32;
 }
 
 #[repr(C)]

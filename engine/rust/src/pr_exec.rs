@@ -21,6 +21,13 @@ pub(crate) use frames::OFS_PARM0;
 mod random;
 
 extern "C" {
+    // The frame driver and CSQC switch operate on the same active VM.
+    pub(super) static mut pr_xfunction: *mut Function;
+    pub(super) static mut pr_xstatement: i32;
+    pub(super) static mut pr_argc: i32;
+    #[cfg(any(feature = "pr_exec_live", feature = "pr_client"))]
+    pub(super) static mut pr_trace: i32;
+
     #[cfg(feature = "pr_exec_coverage")]
     fn VM_Observed(op: u16);
     #[cfg_attr(feature = "pr_exec_live", link_name = "VM_TryString")]
