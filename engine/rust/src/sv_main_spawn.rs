@@ -147,10 +147,7 @@ accessor!(
 use crate::cvar::{Cvar_Set, Cvar_SetValue};
 #[cfg(not(feature = "cvar"))]
 use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
-#[cfg(feature = "quakefs")]
-use crate::quakefs::FS_FileExists;
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::FS_FileExists;
+use crate::fs_api::{fs_gamedir_nopath, FS_FileExists};
 #[cfg(feature = "engine_storage")]
 use crate::host_reentry::save_level;
 #[cfg(not(feature = "engine_storage"))]
@@ -182,7 +179,7 @@ use crate::libc_ffi::SV_ClearWorld;
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
 use crate::libc_ffi::Hunk_AllocName;
-use crate::libc_ffi::{developer, fs_gamedir_nopath, host_frametime, hostname, pr_edict_size, randomclass, skill};
+use crate::libc_ffi::{developer, host_frametime, hostname, pr_edict_size, randomclass, skill};
 
 crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
     SV_Physics, Phys_TryPhysics, ());

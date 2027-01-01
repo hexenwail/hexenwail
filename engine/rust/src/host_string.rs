@@ -6,7 +6,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
+use core::ffi::{c_char, c_int, c_uint, CStr};
 use core::ptr::{self, null_mut};
 
 #[forbid(unsafe_code)]
@@ -16,17 +16,13 @@ use crate::print_flags::PRINT_DEVEL;
 const STRINGS: &CStr = c"strings.txt";
 
 extern "C" {
-    #[cfg(not(feature = "quakefs"))]
-    fn FS_GetGamedirPathID() -> c_uint;
     fn PR_BundleDir() -> *const c_char;
 }
 use crate::libc_ffi::{malloc, q_snprintf, q_strcasecmp, CON_Printf, Hunk_AllocName};
-#[cfg(feature = "quakefs")]
-use crate::quakefs::{self as fs, FS_GetGamedirPathID};
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi as fs;
-use fs::{fs_gamedir_nopath, FS_GetPortalsPathID, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath};
-pub(super) use fs::FS_FileExists;
+use crate::fs_api::{
+    fs_gamedir_nopath, FS_FileExists, FS_GetGamedirPathID, FS_GetPortalsPathID,
+    FS_LoadHunkFile, FS_LoadHunkFileFromOSPath,
+};
 
 #[forbid(unsafe_code)]
 mod lines {
@@ -204,17 +200,7 @@ mod h2 {
     use core::ffi::c_long;
     use crate::shared_consts::{GAME_PORTALS, GAME_REGISTERED};
 
-    pub(crate) use super::fs::FS_LoadMallocFile;
-    #[cfg(feature = "quakefs")]
-    pub(crate) use crate::quakefs::fs_filesize;
-    #[cfg(feature = "quakefs")]
-    use crate::quakefs::{gameflags, FS_QuakeModeForGame};
-    #[cfg(not(feature = "quakefs"))]
-    extern "C" {
-        static mut gameflags: c_uint;
-        fn FS_QuakeModeForGame(dir: *const c_char) -> c_int;
-        pub(crate) static mut fs_filesize: c_long;
-    }
+    use crate::fs_api::{fs_filesize, gameflags, FS_LoadMallocFile, FS_QuakeModeForGame};
     use crate::libc_ffi::Host_Error;
 
     /// # Safety
@@ -310,8 +296,6 @@ mod h2 {
 
 #[cfg(not(any(feature = "hwsv_target", feature = "sys_unix_hw")))]
 pub use h2::{Host_LoadGameTable, Host_LoadStrings};
-#[cfg(feature = "cl_string")]
-pub(super) use h2::{fs_filesize, FS_LoadMallocFile};
 
 /// HW's indexed prints use a different table from H2, and Siege differs
 /// again. Prefer the current gamedir (installed, then bundled), then HW

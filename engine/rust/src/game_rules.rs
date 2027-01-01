@@ -7,15 +7,9 @@
 
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
-#[cfg(feature = "quakefs")]
-use crate::quakefs::{fs_gamedir_nopath, gameflags};
-#[cfg(not(feature = "quakefs"))]
-extern "C" {
-    static mut gameflags: c_uint;
-}
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::fs_gamedir_nopath;
-const PORTALS: c_uint = 1 << 7;
+use crate::fs_api::{fs_gamedir_nopath, gameflags};
+use crate::shared_consts::GAME_PORTALS;
+
 const OLD_DEMO: c_uint = 1 << 11;
 const PALADIN: c_int = 1;
 const ASSASSIN: c_int = 4;
@@ -442,7 +436,7 @@ mod rules {
     }
 
     pub(super) fn has_portals(flags: c_uint) -> bool {
-        flags & PORTALS != 0
+        flags & GAME_PORTALS != 0
     }
 
     pub(super) fn portals_mod(dir: &[u8]) -> bool {
