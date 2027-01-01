@@ -88,6 +88,7 @@ use crate::svc_ops::{
 use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
+use crate::hw_protocol::PROTOCOL_VERSION_EXT;
 use crate::movement::hw::movevars;
 use crate::msg_io::{
     msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
@@ -193,7 +194,6 @@ struct TargetFacts {
     v_deadflag: usize,
     v_skin: usize,
     v_inventory: usize,
-    protocol_ext: c_int,
     max_lightstyles: c_int,
     spawn_parms_count: c_int,
     max_ospath: c_int,
@@ -257,7 +257,7 @@ extern "C" {
 use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
 server_facts!(SvUcmdHw_TargetFacts, SvUcmdHw_RustLayout,
-    g_time, client_size, protocol_ext, dead_no);
+    g_time, client_size, max_lightstyles, dead_no);
 
 mod rules {
     #![forbid(unsafe_code)]
@@ -549,7 +549,7 @@ unsafe fn list_f(models: bool) {
     if !unsafe { connecting(kind, func) } {
         return;
     }
-    if protocol < f.protocol_ext {
+    if protocol < PROTOCOL_VERSION_EXT {
         // SAFETY: list and max come from the same array. #964: the last sound
         // can be non-null. Only a full *model* list continues with sound slot 0.
         let full = unsafe {

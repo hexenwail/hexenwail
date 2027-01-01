@@ -76,8 +76,7 @@
 // G2: entity_state_t and packet_entities_t hold ints, floats and one byte,
 // so they are mirrored below as #[repr(C)]; g2_harness.c checks them against
 // HexenWorld's protocol.h.  The client_t, client_frame_t, ddef_t, edict
-// baseline and entvars model members, and
-// PROTOCOL_VERSION_HEXENWAIL_1 come from sv_ents_hw_target.c.  EDICT_NUM,
+// baseline and entvars model members come from sv_ents_hw_target.c.  EDICT_NUM,
 // SV_ModelIndex, PR_GetString, ED_NumFieldDefs and ED_FieldDefAt are the
 // engine's C, called as the C calls them.
 //
@@ -343,9 +342,6 @@ pub struct SvEntsHwFacts {
     pub v_playerclass: usize,
     pub v_colormap: usize,
     pub v_wpn_sound: usize,
-    // slice G2
-    pub protocol_hexenwail_1: c_int,
-    // slice G4
     pub entalpha_default: c_int,
     pub def_losses: *const *mut f32,
 }
@@ -375,7 +371,7 @@ macro_rules! accessor {
 accessor!(SvEntsHwFacts_sizeof, core::mem::size_of::<SvEntsHwFacts>());
 accessor!(SvEntsHwFacts_offsetof_v_scale, core::mem::offset_of!(SvEntsHwFacts, v_scale));
 accessor!(SvEntsHwFacts_offsetof_ddef_s_name, core::mem::offset_of!(SvEntsHwFacts, ddef_s_name));
-accessor!(SvEntsHwFacts_offsetof_protocol_hexenwail_1, core::mem::offset_of!(SvEntsHwFacts, protocol_hexenwail_1));
+accessor!(SvEntsHwFacts_offsetof_client_protocol, core::mem::offset_of!(SvEntsHwFacts, client_protocol));
 accessor!(SvEntsHwFacts_offsetof_v_max_mana, core::mem::offset_of!(SvEntsHwFacts, v_max_mana));
 accessor!(SvEntsHwFacts_offsetof_v_wpn_sound, core::mem::offset_of!(SvEntsHwFacts, v_wpn_sound));
 accessor!(SvEntsHwFacts_offsetof_entalpha_default, core::mem::offset_of!(SvEntsHwFacts, entalpha_default));
@@ -769,8 +765,9 @@ unsafe fn class_dependent_index(model: c_int, client: *mut u8) -> c_int {
 mod delta {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, EntityStateHw, SvEntsHwFacts};
+    use super::{c_int, EntityStateHw};
     use crate::entity_update::{hw::*, U_ALPHA};
+    use crate::hw_protocol::PROTOCOL_VERSION_HEXENWAIL_1;
 
     #[inline]
     pub(super) fn changes(from: &EntityStateHw, to: &EntityStateHw) -> c_int {
@@ -805,7 +802,7 @@ mod delta {
 
     #[inline]
     pub(super) fn finish(
-        h: &SvEntsHwFacts, from: &EntityStateHw, to: &EntityStateHw,
+        from: &EntityStateHw, to: &EntityStateHw,
         mut bits: c_int, temp_index: c_int, protocol: c_int,
     ) -> c_int {
         if temp_index != from.modelindex {
@@ -823,7 +820,7 @@ mod delta {
 
         // Protocols 24-26 have no U_ALPHA.  The gate is on the bit, so a client
         // on them gets exactly the bits it always did.
-        if protocol >= h.protocol_hexenwail_1 && to.alpha != from.alpha {
+        if protocol >= PROTOCOL_VERSION_HEXENWAIL_1 && to.alpha != from.alpha {
             bits |= U_ALPHA;
         }
 
@@ -871,7 +868,7 @@ unsafe fn write_delta(
     // SAFETY: Read the protocol and reborrow the records after the lookup.
     let bits = unsafe {
         let protocol = *client.add(h.client_protocol).cast::<c_int>();
-        delta::finish(h, &*from, &*to, bits, temp_index, protocol)
+        delta::finish(&*from, &*to, bits, temp_index, protocol)
     };
     // SAFETY: The output state is live even if the number is invalid.
     let number = unsafe { (*to).number };
