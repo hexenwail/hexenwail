@@ -197,8 +197,8 @@ mutants=(
 	'mapname is the startspot|s~\QPR_SetEngineString((&raw mut sv.name).cast::<c_char>());\E~PR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());~'
 	'startspot is the mapname|s~\QPR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());\E~PR_SetEngineString((&raw mut sv.name).cast::<c_char>());~'
 	'serverflags off by one|s~\Q= svs.serverflags as c_float;\E~= (svs.serverflags + 1) as c_float;~'
-	'loading +5 before the entities is 4|s~\Q    loading_step(5)?;\E\n(\s*)\Qcrate::vm_call!(ED_LoadFromFile\E~    loading_step(4)?;\n${1}crate::vm_call!(ED_LoadFromFile~'
-	'entities from the map name|s~\QED_TryLoadFromFile, brush::entities(worldmodel())\E~ED_TryLoadFromFile, (&raw mut sv.name).cast::<c_char>()~'
+	'loading +5 before the entities is 4|s~\Qloading_step(5)?;\E(?=\s*\Qedicts::load_entities\E)~loading_step(4)?;~'
+	'entities from the map name|s~\Qedicts::load_entities(brush::entities(worldmodel()))\E~edicts::load_entities((&raw mut sv.name).cast::<c_char>())~'
 	# activation, settle frames, baselines, serverinfo
 	'not marked active|s~\Q    sv.active = 1;\E~    sv.active = 0;~'
 	'left loading|s~\Q        SS_ACTIVE,\E~        SS_LOADING,~'

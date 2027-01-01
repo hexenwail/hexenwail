@@ -288,10 +288,8 @@ extern "C" {
     fn SvSpawnHw_TryWorld(name: *const c_char) -> *mut u8;
     fn Host_LoadHWStrings() -> c_int;
     fn Mod_ClearAll();
-    #[cfg(feature = "vm_callbacks")]
-    fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
 }
-use crate::libc_ffi::{CON_Printf, ED_LoadFromFile, EDICT_NUM, Host_GetString, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_LoadProgs, PR_SetEngineString, q_snprintf, strcmp, SV_Error};
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_GetString, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_LoadProgs, PR_SetEngineString, q_snprintf, strcmp, SV_Error};
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
     // SAFETY: the linked C target provides an immutable, layout-matched
@@ -848,7 +846,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
 
     // SAFETY: the current brush model owns its entity text through parsing.
     unsafe {
-        crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *at::<*const c_char>(*f.world, f.model_entities))?;
+        edicts::load_entities(*at::<*const c_char>(*f.world, f.model_entities))?;
     }
 
     // SAFETY: entity loading finished populating the model precache.
