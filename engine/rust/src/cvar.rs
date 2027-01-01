@@ -447,7 +447,7 @@ pub(crate) mod movement {
     pub(crate) use crate::sv_phys::settings::{sv_friction, sv_gravity, sv_maxvelocity, sv_stopspeed};
     #[cfg(not(all(feature = "engine_storage", feature = "sv_phys")))]
     extern "C" {
-        #[cfg(any(feature = "sv_phys", feature = "sv_main_init"))]
+        #[cfg(any(feature = "sv_phys", feature = "sv_main_init", feature = "sv_main_hw"))]
         pub(crate) static mut sv_maxvelocity: super::CvarC;
         #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_hw",
                   all(feature = "sv_phys", not(feature = "world_trace_hw"))))]
