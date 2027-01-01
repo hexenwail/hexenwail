@@ -19,7 +19,6 @@ _Static_assert (sizeof (((client_t *) 0)->whensaid[0]) == sizeof (double) &&
 		"client clock and rate widths");
 _Static_assert (sizeof (((client_t *) 0)->whensaid) == 10 * sizeof (double), "flood history");
 _Static_assert (sizeof (((dprograms_t *) 0)->entityfields) == sizeof (int), "entityfields");
-_Static_assert (sizeof (((struct EffectT *) 0)->type) == sizeof (int), "effect type");
 _Static_assert (sizeof (((server_t *) 0)->cd_track) == 1, "cd track byte");
 _Static_assert (sizeof (((client_t *) 0)->name) == 32, "sv_ucmd_hw.rs: client name size");
 _Static_assert (MAX_OSPATH <= 4096, "sv_ucmd_hw.rs: download name buffer");
@@ -42,8 +41,6 @@ typedef struct {
 	char		*midi_name;
 	byte		*cd_track;
 	int		*num_edicts;
-	byte		*effects;
-	size_t		effect_size;
 	dprograms_t	**progs;
 	size_t		entityfields;
 	/* each &sv_globals.x: PR_LoadProgs repoints them per map */
@@ -64,7 +61,7 @@ typedef struct {
 	size_t		v_has_portals, v_origin, v_view_ofs, v_classname, v_health, v_deadflag;
 	size_t		v_skin, v_inventory;
 	int		cs_connected, cs_spawned, protocol_ext, max_sounds, max_models, max_datagram;
-	int		max_clients, max_lightstyles, spawn_parms_count, max_effects, update_mask;
+	int		max_clients, max_lightstyles, spawn_parms_count, update_mask;
 	int		max_ospath, max_info_string, dm_siege, dead_no;
 	int		print_high, print_chat, print_sound, rd_client;
 	/* svc_*, STAT_* and clc_*: the names are the header's macros */
@@ -79,7 +76,6 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	svs.info, sv.model_precache, sv.sound_precache, sv.lightstyles,
 	&sv.num_signon_buffers, sv.signon_buffer_size, sv.signon_buffers[0], sizeof (sv.signon_buffers[0]),
 	sv.midi_name, &sv.cd_track, &sv.num_edicts,
-	(byte *) &sv.Effects[0].type, sizeof (sv.Effects[0]),
 	&progs, offsetof (dprograms_t, entityfields),
 	GLOBAL(total_secrets), GLOBAL(total_monsters), GLOBAL(found_secrets), GLOBAL(killed_monsters),
 	GLOBAL(time), GLOBAL(self), GLOBAL(parm), GLOBAL(ClientConnect), GLOBAL(PutClientInServer),
@@ -103,7 +99,7 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	V(has_portals), V(origin), V(view_ofs), V(classname), V(health), V(deadflag),
 	V(skin), V(inventory),
 	cs_connected, cs_spawned, PROTOCOL_VERSION_EXT, MAX_SOUNDS, MAX_MODELS, MAX_DATAGRAM,
-	MAX_CLIENTS, MAX_LIGHTSTYLES, NUM_SPAWN_PARMS, MAX_EFFECTS, UPDATE_MASK,
+	MAX_CLIENTS, MAX_LIGHTSTYLES, NUM_SPAWN_PARMS, UPDATE_MASK,
 	MAX_OSPATH, MAX_INFO_STRING, DM_SIEGE, DEAD_NO,
 	PRINT_HIGH, PRINT_CHAT, PRINT_SOUND, RD_CLIENT,
 	svc_serverdata, svc_cdtrack, svc_midi_name, svc_stufftext, svc_soundlist,

@@ -67,7 +67,7 @@ mutants=(
 	'INIT|effect type saturates|s/cvt_c\(self\.float\(0\)\) as u8/self.float(0) as u8/'
 	'SAVE|load does not clear the table|s/table\.clear\(\);//'
 	'WIRE|teleporter body skin not sent|s/self\.float\(e\.get\(f\.teleporter_skinnum\)\);//'
-	'INIT|bad starteffect type claims its slot (#1158)|s/if !fill\(/e.set(facts().fields.kind, kind);\n        if !fill(/'
+	'INIT|bad starteffect type claims its slot (#1158)|s/if !fill\(/e.set_kind(kind);\n        if !fill(/'
 	'INIT|bad starteffect type sets the return (#1158)|s/if !fill\(/p.result(idx as c_float);\n        if !fill(/'
 	'SAVE|a repeated load index keeps the old slot (#1158)|s/\be\.clear\(\);//'
 	'REPLAY|bad load index leaves the file open (#1158)|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_BAD_INDEX && result.status != SV_EFFECT_MISSING_INDEX)/'

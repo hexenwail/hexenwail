@@ -134,7 +134,7 @@ mod parse {
         let f = &facts().fields;
         let (idx, e) = table.iter().find(|&(_, e)| {
             let expire = e.get(f.expire_time);
-            e.get(f.kind) == 0 || (expire != 0.0 && expire as c_double <= now())
+            e.kind() == 0 || (expire != 0.0 && expire as c_double <= now())
         })?;
         if let Some(msg) = multi {
             msg.byte(idx);
@@ -155,7 +155,7 @@ mod parse {
             return Err(EffectStatus::BadParse);
         }
         // A rejected type must neither claim the slot nor change OFS_RETURN.
-        e.set(facts().fields.kind, kind);
+        e.set_kind(kind);
         p.result(idx as c_float);
         Ok((idx, e))
     }

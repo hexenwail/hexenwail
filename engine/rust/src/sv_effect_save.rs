@@ -264,7 +264,7 @@ impl Input {
         let f = &facts().fields;
         // SAFETY: the slot provides distinct writable int and float fields
         // matching %d and %f. A short scan must leave partial writes in place.
-        unsafe { fscanf(self.fh, c"%d %f: ".as_ptr(), e.ptr(f.kind), e.ptr(f.expire_time)) }
+        unsafe { fscanf(self.fh, c"%d %f: ".as_ptr(), e.kind_ptr(), e.ptr(f.expire_time)) }
     }
 
     fn tail(&self, e: Effect, field: Field<c_float>, newline: bool) -> c_int {
@@ -484,7 +484,6 @@ mod codec {
     }
 
     pub(super) fn read(mut input: Input, table: Table) -> FileResult {
-        let f = &facts().fields;
         // Clear any effects started by the freshly loaded map's spawn functions.
         table.clear();
         let Some(total) = input.count() else {
@@ -505,7 +504,7 @@ mod codec {
             let header = input.header(e);
             // Finish all scans even after a failure. Unknown type takes precedence.
             let mut err = (header != 2) as c_int;
-            let known = saved_fields(e.get(f.kind), |field| {
+            let known = saved_fields(e.kind(), |field| {
                 err += input.field(e, field);
                 if let Saved::End(_, tail) = field {
                     err += load_line_tail(&input, e, tail);

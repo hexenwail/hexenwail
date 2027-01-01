@@ -221,7 +221,7 @@ mod logic {
 
     pub(super) fn range(e: Effect) -> Result<Option<(Vec3, c_float)>, EffectStatus> {
         let f = facts();
-        match e.get(f.fields.kind) {
+        match e.kind() {
             CE_SNOW | CE_GRAVITYWELL => Ok(None),
             CE_CHUNK => Ok(Some((e.get(f.chunk_origin), 600.0))),
             kind => e.common_range(kind),

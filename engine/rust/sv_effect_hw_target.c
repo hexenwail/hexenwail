@@ -5,6 +5,7 @@
  */
 #include "quakedef.h"
 #include "sv_effect_target.h"
+#include "sv_effect_pool.inc"
 
 void SV_ParseEffect (sizebuf_t *sb)
 {

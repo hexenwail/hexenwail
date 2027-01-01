@@ -261,7 +261,7 @@ mod logic {
         let f = facts();
         let mut do_test = scale > 0.0;
         let mut test = [0.0; 3];
-        match e.get(f.fields.kind) {
+        match e.kind() {
             CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => test = e.get(f.xbow_origin.element(5)),
             CE_SCARABCHAIN | CE_TRIPMINE => test = e.get(f.chain_origin),
             CE_TRIPMINESTILL => do_test = false,
@@ -574,7 +574,7 @@ pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus 
         let Some((idx, e)) = init::take_slot(table, Some(msg)) else {
             return EffectStatus::Full;
         };
-        e.set(f.fields.kind, CE_HWRAVENPOWER);
+        e.set_kind(CE_HWRAVENPOWER);
         e.set(f.fields.missile_origin, origin);
         e.set(f.fields.missile_velocity, velocity);
         init::expire_in(e, 10.0);

@@ -61,6 +61,9 @@ __attribute__((noreturn)) static void leave (int code)
 
 /* ---- the engine's storage ---- */
 server_t	sv;
+#ifndef GENERATOR
+#include "sv_effect_pool.inc"
+#endif
 server_static_t	svs;
 client_t	*host_client;
 edict_t		*sv_player;

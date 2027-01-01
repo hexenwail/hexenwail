@@ -62,7 +62,7 @@ mutants=(
 	'INIT|expire_time may round to sv.time (#1156)|s/logic::next_up\(deadline\)/deadline/'
 	'KILL|expire_time stepped down, not up (#1156)|s/f32::from_bits\(if x > 0\.0 \{ bits \+ 1 \} else \{ bits - 1 \}\)/f32::from_bits(if x > 0.0 { bits - 1 } else { bits + 1 })/'
 	'INIT|multieffect slot not cleared (#1156)|s/e\.clear\(\);/if multi.is_none() { e.clear(); }/'
-	'INIT|bad starteffect type claims its slot (#1156)|s/if !fill\(/e.set(facts().fields.kind, kind);\n        if !fill(/'
+	'INIT|bad starteffect type claims its slot (#1156)|s/if !fill\(/e.set_kind(kind);\n        if !fill(/'
 	'INIT|bad starteffect type sets the return (#1156)|s/if !fill\(/p.result(idx as c_float);\n        if !fill(/'
 	'SAVE|line tails never saved (#1156, #1173)|s/if required \|\| fields\.iter\(\)\.any\(\|&o\| float_set\(e, o\)\) \{/if false {/'
 	'SAVE|line tails saved when unset (#1156, #1173)|s/if required \|\| fields\.iter\(\)\.any\(\|&o\| float_set\(e, o\)\) \{/if true {/'

@@ -37,6 +37,9 @@ static void record(const char *kind, int index)
 }
 
 server_t sv;
+#ifdef PR_EXEC_LIVE
+#include "sv_effect_pool.inc"
+#endif
 server_static_t svs;
 sv_globals_t sv_globals;
 client_t *host_client;

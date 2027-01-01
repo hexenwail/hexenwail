@@ -89,32 +89,23 @@ pub unsafe extern "C" fn VM_UpdateSiegeInfo(
 /// Validate the float before truncation (including NaN and negative fractions).
 ///
 /// # Safety
-/// `slots` spans `count` records; `stride` and `kind` locate their aligned
-/// integer type fields, writable for an end request. Non-null `expected`
-/// points to a readable QC word.
+/// The server thread owns the live pool. Non-null `expected` points to a
+/// readable QC word. An end request clears the type, not the payload.
 #[no_mangle]
-pub unsafe extern "C" fn VM_EffectSlot(
-    raw: f32,
-    count: i32,
-    slots: *mut u8,
-    stride: usize,
-    kind: usize,
-    expected: *const f32,
-    end: i32,
-) -> i32 {
-    let Some(index) = rules::slot(raw, count) else { return -1 };
-    // SAFETY: the validated index and C offsets select this slot's type.
-    let slot_type = unsafe { slots.add(index * stride + kind).cast::<i32>() };
-    // SAFETY: `expected` is read only for an occupied slot and if supplied.
-    let current = unsafe { *slot_type };
+pub unsafe extern "C" fn VM_EffectSlot(raw: f32, expected: *const f32, end: i32) -> i32 {
+    use crate::sv_effect_pool::Table;
+    let Some(index) = rules::slot(raw, Table::CAPACITY) else { return -1 };
+    // SAFETY: the caller owns the table and slot() validated the float index.
+    let slot = unsafe { Table::new().slot(index) };
+    let current = slot.kind();
+    // SAFETY: read the expected QC type only for an occupied slot.
     if current == 0 || (!expected.is_null() && current != cvt_c(unsafe { *expected })) {
         return -1;
     }
     if end != 0 {
-        // SAFETY: an end request owns the matching slot.
-        unsafe { *slot_type = 0; }
+        slot.set_kind(0);
     }
-    index as i32
+    index
 }
 
 use crate::Vec3;
@@ -390,8 +381,8 @@ mod rules {
         (class << 5) | (cvt_c(level) & 31)
     }
 
-    pub(super) fn slot(raw: f32, count: i32) -> Option<usize> {
-        (raw >= 0.0 && raw < count as f32).then_some(raw as usize)
+    pub(super) fn slot(raw: f32, count: i32) -> Option<i32> {
+        (raw >= 0.0 && raw < count as f32).then_some(raw as i32)
     }
 
     pub(super) fn scarab(word: f32) -> (i32, i32, i32) {

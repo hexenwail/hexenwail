@@ -12,10 +12,8 @@ ln -s "$rust/../../common" .
 ln -s "$rust"/../{h2shared,hexen2,hexenworld} engine/
 ln -s "$rust/sv_main" engine/rust/
 cp -r "$rust/$port/tests" "engine/rust/$port/"
-mkdir engine/rust/src
-ln -s "$rust"/src/{c_cast,cvar,info_str,msg_io,orientation,sizebuf,pr_builtins,strlcpy}.rs engine/rust/src/
+cp -R "$rust"/{src,build.rs,Cargo.toml} engine/rust/
 source_rs=engine/rust/src/$port.rs
-cp "$rust/src/$port.rs" "$source_rs"
 if [[ ${1:-} == -- ]]; then
     shift
     cp "$rust/../../scripts/check-rust-pr-effects.sh" scripts/
@@ -48,7 +46,7 @@ mutant class-pack 's/class << 5/class << 4/'
 mutant team-opcode 's/MSG_WriteByte(msg, 77)/MSG_WriteByte(msg, 78)/'
 mutant connected 's/< connected/<= connected/'
 mutant negative-slot 's/raw >= 0.0/raw >= -0.5/'
-mutant clear-slot 's/\*slot_type = 0;/*slot_type = 1;/'
+mutant clear-slot 's/slot.set_kind(0)/slot.set_kind(1)/'
 mutant turn-time 's/MSG_WriteFloat(msg, time)/MSG_WriteFloat(msg, -time)/'
 mutant scarab-owner 's/packed \& 0x0fff/packed \& 0x07ff/'
 mutant active-bolt 's/active) \&=/active) |=/'
