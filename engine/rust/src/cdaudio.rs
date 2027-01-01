@@ -81,12 +81,10 @@ mod backend {
         cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv},
         cvar::CvarC,
         sys_files::Sys_open,
-        host_args::QuakeParmsC,
+        libc_ffi::{atoi, host_parms, Sys_DoubleTime},
     };
     use core::ffi::{c_ulong, c_void, CStr};
-    use crate::libc_ffi::atoi;
     extern "C" {
-        static host_parms: *const QuakeParmsC;
         static bgmvolume: CvarC;
         fn close(fd: i32) -> i32;
         fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
@@ -99,7 +97,6 @@ mod backend {
         )]
         fn errno_location() -> *mut i32;
     }
-    use crate::libc_ffi::Sys_DoubleTime;
 
     #[derive(Clone, Copy)]
     struct Request(c_ulong, &'static CStr);

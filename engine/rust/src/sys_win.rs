@@ -122,11 +122,10 @@ extern "system" {
     fn Sleep(millis: u32);
 }
 
-use crate::libc_ffi::{free, malloc};
+use crate::libc_ffi::{free, host_parms, malloc};
 extern "C" {
     fn Sys_NativePath(path: Str, dst: Buf, cap: usize) -> Str;
     fn HW_WinPattern(dst: *mut u16, path: *const u16, pattern: Str) -> c_int;
-    static mut host_parms: *mut QuakeParmsC;
     #[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
     static HW_WinErrorTitle: Str;
     #[cfg(not(feature = "hwsv_target"))]

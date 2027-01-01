@@ -2,7 +2,11 @@
 // Copyright (C) 2026 Hexenwail contributors.
 use std::{env, fs, path::PathBuf, process::Command};
 
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
+
 fn main() {
+    shared_abi::generate();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=CC");
     let mut cc = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));

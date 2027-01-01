@@ -17,7 +17,8 @@ if [[ ${1:-} == -- ]]; then
     shift
     gate=("$@")
 else
-    mkdir engine/rust/platform_audio
+    mkdir engine/rust/{platform_audio,tests}
+    cp "$here/../../tests/shared_abi.rs" engine/rust/tests/
     cp -r "$here/../"{Cargo.toml,build.rs,tests} engine/rust/platform_audio/
 fi
 check() {
