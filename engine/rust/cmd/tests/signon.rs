@@ -23,10 +23,27 @@ mod sv_stats;
 mod sv_signon;
 #[path = "../../src/host_spawn.rs"]
 pub mod host_spawn;
+#[path = "../../src/cl_colors.rs"]
+mod cl_colors;
 #[path = "../../src/host_reentry.rs"]
 pub mod host_reentry;
 #[path = "../../src/host_restart.rs"]
 pub mod host_restart;
+
+#[test]
+fn player_colors() {
+    // Console and signon retain the full signed shift; HW and skins do not.
+    for (packed, raw) in [(0x12a, 18), (-214, -14)] {
+        assert_eq!(cl_colors::raw_components(packed), (raw, 10));
+        assert_eq!(cl_colors::color_components(packed), (2, 10));
+    }
+    // Mask before clamping; a missing pants color follows the shirt.
+    assert_eq!(cl_colors::from_command(0x12, Some(-1)), 0x2d);
+    assert_eq!(cl_colors::from_command(14, None), 0xdd);
+    assert_eq!(cl_colors::from_command(-13, Some(16)), 0x30);
+    assert_eq!(cl_colors::team(0x2d), 14.0);
+    assert_eq!(cl_colors::team(-1), 16.0);
+}
 
 #[test]
 fn h2_ping_report() {

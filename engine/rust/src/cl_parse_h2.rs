@@ -442,7 +442,7 @@ fn project_player(player: &mut Presentation, score: &mut Score, fallback: i32) {
     if player.class == 0 {
         player.set_class(fallback);
     }
-    score.colors = (player.top << 4) | player.bottom;
+    score.colors = crate::cl_colors::pack(player.top, player.bottom);
     score.player_class = player.class as f32;
 }
 

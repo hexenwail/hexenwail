@@ -134,7 +134,8 @@ unsafe fn signon_reply() -> VmResult<()> {
                 status(Host_TryPacketDebug(line.as_ptr()))?;
                 command(va(c"name \"%s\"\n".as_ptr(), cl_name.string));
                 command(va(c"playerclass %i\n".as_ptr(), cl_playerclass.integer));
-                command(va(c"color %i %i\n".as_ptr(), cl_color.integer >> 4, cl_color.integer & 15));
+                let (top, bottom) = crate::cl_colors::raw_components(cl_color.integer);
+                command(va(c"color %i %i\n".as_ptr(), top, bottom));
                 command(c"spawn ".as_ptr());
                 crate::sizebuf::SZ_Print(&raw mut cls.message, (&raw const cls.spawnparms).cast());
                 status(Host_TryLoadingStatus(policy::spawning(local, false).as_ptr()))?;

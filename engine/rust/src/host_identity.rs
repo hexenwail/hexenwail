@@ -12,7 +12,7 @@ use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Args, Cmd_Argv, SRC_COMMAND};
 use crate::cl_init::{cl_color, cl_name, cl_playerclass};
 #[cfg(not(feature = "h2ded_target"))]
 use crate::cvar::{Cvar_Set, Cvar_SetValue};
-use crate::host_class;
+use crate::{cl_colors, host_class};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteString};
 use crate::pr_records::progs;
 use crate::server_client_h2::{host_client, sv, sv_globals, svs, PRINT_NORMAL};
@@ -40,13 +40,6 @@ mod identity {
 
     pub(super) fn renamed(old: &CStr, new: &[u8]) -> bool {
         !old.is_empty() && old != c"unconnected" && old.to_bytes() != new
-    }
-
-    pub(super) fn colors(first: i32, second: Option<i32>) -> (i32, i32) {
-        let component = |n: i32| (n & 15).min(13);
-        let top = component(first);
-        let bottom = second.map_or(top, component);
-        (bottom, top * 16 + bottom)
     }
 }
 
@@ -251,12 +244,8 @@ pub unsafe extern "C" fn Host_Color_f() {
     if unsafe { Cmd_Argc() == 1 } {
         // SAFETY: both packed color components are passed as C integers.
         unsafe {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"\"color\" is \"%i %i\"\n".as_ptr(),
-                cl_color.integer >> 4,
-                cl_color.integer & 15,
-            );
+            let (top, bottom) = cl_colors::raw_components(cl_color.integer);
+            CON_Printf(PRINT_NORMAL, c"\"color\" is \"%i %i\"\n".as_ptr(), top, bottom);
             CON_Printf(PRINT_NORMAL, c"color <0-10> [0-10]\n".as_ptr());
         }
         return;
@@ -265,7 +254,7 @@ pub unsafe extern "C" fn Host_Color_f() {
     // arguments. atoi consumes each immediately without re-entering.
     let first = unsafe { atoi(Cmd_Argv(1)) };
     let second = unsafe { (Cmd_Argc() != 2).then(|| atoi(Cmd_Argv(2))) };
-    let (bottom, color) = identity::colors(first, second);
+    let color = cl_colors::from_command(first, second);
     #[cfg(not(feature = "h2ded_target"))]
     // SAFETY: a local command owns the registered color setting.
     if unsafe { cmd_source == SRC_COMMAND } {
@@ -284,7 +273,7 @@ pub unsafe extern "C" fn Host_Color_f() {
     // both fields before writing the packed color to the reliable stream.
     unsafe {
         (*host_client).colors = color;
-        (*(*host_client).edict).v.team = (bottom + 1) as f32;
+        (*(*host_client).edict).v.team = cl_colors::team(color);
         MSG_WriteByte(update(SVC_UPDATECOLORS), color);
     }
 }
