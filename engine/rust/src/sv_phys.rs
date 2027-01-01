@@ -217,13 +217,6 @@ mod motion {
         }
     }
 
-    #[cfg(feature = "sv_main_ents")]
-    pub(super) fn send_interval(thinktime: f32, next: f32, changed: bool) -> bool {
-        let interval = (next - thinktime) * 255.0;
-        changed && next > 0.0 && (0.0..255.5).contains(&interval)
-            && !(24.5..26.5).contains(&interval)
-    }
-
     pub(super) fn clip(input: Vec3, normal: Vec3, overbounce: f32) -> (c_int, f32) {
         let mut blocked = 0;
         if normal[2] > 0.0 {
@@ -533,7 +526,7 @@ pub(crate) unsafe fn run_think(ent: *mut u8) -> VmResult<c_int> {
         // only when the callback left the slot occupied.
         let send = live && unsafe {
             let changed = *v(ent, facts().v_movetype) == qc::STEP || *v(ent, p.v_frame) != frame;
-            motion::send_interval(thinktime, *nextthink, changed)
+            crate::entity_update::h2::lerp_finish::send_interval(thinktime, *nextthink, changed)
         };
         // SAFETY: sendinterval is part of the persistent slot header.
         unsafe { *ent.add(p.edict_sendinterval).cast::<c_int>() = send as c_int };
