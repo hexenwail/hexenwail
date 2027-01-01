@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gl_pipeline.h"
 #include "gl_vbo.h"
 #include "gl_sky.h"
+#include "gl_skyroom_math.h"
 
 // There is no gl_texmgr.h; declare what we need from gl_texmgr.c
 extern gltexture_t *notexture;
@@ -112,6 +113,36 @@ cvar_t r_skywind = {"r_skywind", "1", CVAR_ARCHIVE};			/* per-skybox wind speed 
  * on because it is the one that gets the wind right across face edges; 0 is
  * the escape hatch if a driver mishandles the cubemap.  uhexen2-ctk9. */
 cvar_t r_skycubemap = {"r_skycubemap", "1", CVAR_ARCHIVE};
+cvar_t r_skyroom = {"r_skyroom", "1", CVAR_ARCHIVE};
+cvar_t skyroom = {"skyroom", "", CVAR_NONE};
+
+qboolean r_skyroom_pass = false;
+qboolean r_skyroom_active = false;
+static skyroom_cfg_t skyroom_map_cfg;
+
+qboolean Sky_SkyroomEnabled (void)
+{
+	skyroom_cfg_t	override_cfg;
+
+	if (!r_skyroom.integer)
+		return false;
+	if (skyroom.string[0] && SKYROOM_Parse (skyroom.string, &override_cfg))
+		return true;
+	return skyroom_map_cfg.enabled != 0;
+}
+
+qboolean Sky_SkyroomCamera (const float vieworg[3], const float viewangles[3],
+			    double time, float out_org[3], float out_angles[3])
+{
+	skyroom_cfg_t	override_cfg;
+	const skyroom_cfg_t *cfg = &skyroom_map_cfg;
+
+	if (!r_skyroom.integer)
+		return false;
+	if (skyroom.string[0] && SKYROOM_Parse (skyroom.string, &override_cfg))
+		cfg = &override_cfg;
+	return SKYROOM_Camera (cfg, vieworg, viewangles, time, out_org, out_angles) != 0;
+}
 
 static float sky_box_scroll; // UV scroll offset applied each frame in Sky_DrawSkyBox
 /* The same scroll as a yaw angle, for the cubemap path.  One face width is a
@@ -1191,6 +1222,7 @@ void Sky_NewMap (void)
 	// initially no sky
 	//
 	skybox_name[0] = 0;
+	memset (&skyroom_map_cfg, 0, sizeof(skyroom_map_cfg));
 	for (i=0; i<6; i++)
 	{
 		skybox_textures[i] = NULL;
@@ -1237,6 +1269,8 @@ void Sky_NewMap (void)
 
 		if (!strcmp("skyfog", key))
 			skyfog = atof(value);
+		if (!strcmp("skyroom", key))
+			SKYROOM_Parse (value, &skyroom_map_cfg);
 
 #if 1 //also accept non-standard keys
 		else if (!strcmp("skyname", key)) //half-life
@@ -1317,6 +1351,8 @@ void Sky_Init (void)
 	Cvar_RegisterVariable (&r_skybox_speed);
 	Cvar_RegisterVariable (&r_skywind);
 	Cvar_RegisterVariable (&r_skycubemap);
+	Cvar_RegisterVariable (&r_skyroom);
+	Cvar_RegisterVariable (&skyroom);
 
 	Cmd_AddCommand ("sky",Sky_SkyCommand_f);
 	Cmd_AddCommand ("skywind", Skywind_f);
@@ -1867,6 +1903,10 @@ called once per frame before drawing anything else
 void Sky_DrawSky (void)
 {
 	int				i;
+
+	// If a skyroom already painted the sky pixels, skip the skybox fill.
+	if (r_skyroom_active)
+		return;
 
 	// If no skybox is loaded, scrolling sky is handled by R_DrawSkyChain
 	if (!skybox_name[0])

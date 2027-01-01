@@ -31,6 +31,7 @@ extern float sky_box_rot;	/* r_skybox_speed as a yaw angle for the cubemap (uhex
 extern cvar_t gl_farclip;	/* projection far plane; defined here because the
 				 * ported sky code needed the name.  Read by
 				 * R_SetupGL (uhexen2-li13). */
+extern cvar_t r_fastsky;
 
 void Sky_Init (void);
 void Sky_NewMap (void);
@@ -51,5 +52,15 @@ void Sky_CacheFlush (void);
  * names the new context has already reissued (issue #205). */
 void Sky_ContextLost (void);
 void Sky_ContextRestored (void);
+
+/* Skyrooms (#1304 S1): a second scene rendered from a camera inside the map
+ * (worldspawn _skyroom / skyroom key or `skyroom` cvar) behind sky surfaces. */
+extern cvar_t r_skyroom;
+extern cvar_t skyroom;
+extern qboolean r_skyroom_pass;
+extern qboolean r_skyroom_active;
+qboolean Sky_SkyroomEnabled (void);
+qboolean Sky_SkyroomCamera (const float vieworg[3], const float viewangles[3],
+			    double time, float out_org[3], float out_angles[3]);
 
 #endif /* GL_SKY_H */

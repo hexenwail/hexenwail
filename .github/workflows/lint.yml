@@ -255,3 +255,6 @@ jobs:
 
       - name: Crepuscular rays / sun shafts math and wiring (#1304 P2)
         run: python3 tools/test_sunshafts.py
+
+      - name: Skyrooms math and wiring (#1304 S1)
+        run: python3 tools/test_skyroom.py

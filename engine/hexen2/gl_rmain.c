@@ -6588,7 +6588,10 @@ static void R_RenderScene (void)
 			R_DrawDecals ();
 			RPROF_CPU_END (rprof_cpu_drawworld);
 			break;
-		case RFSC_CAPTURE: R_SSAO_CaptureWorld (); break;
+		case RFSC_CAPTURE:
+			if (!r_skyroom_pass)
+				R_SSAO_CaptureWorld ();
+			break;
 		case RFSC_SKY:
 			RPROF_CPU_BEGIN ();
 			Sky_DrawSky ();
@@ -6600,7 +6603,10 @@ static void R_RenderScene (void)
 			R_DrawEntitiesOnList ();
 			RPROF_CPU_END (rprof_cpu_ents);
 			break;
-		case RFSC_SSAO: R_SSAO_Apply (); break;
+		case RFSC_SSAO:
+			if (!r_skyroom_pass)
+				R_SSAO_Apply ();
+			break;
 		case RFSC_DISABLE_FOG: Fog_DisableGFog (); break;
 		case RFSC_DLIGHTS:
 			RPROF_CPU_BEGIN ();
@@ -8167,6 +8173,89 @@ static void R_EnvMap_ClearWorldChains (void)
 			m->textures[i]->texturechain = NULL;
 }
 
+/* Skyrooms (#1304 S1): render the skyroom scene into the colour buffer before
+ * the main world, then clear depth+stencil only so main-world sky surfaces
+ * (which write depth/stencil with colour masked off while r_skyroom_active)
+ * reveal the skyroom behind them without depth-range conflict. */
+static qboolean R_DrawSkyRoom (void)
+{
+	static entity_t		*saved_visedicts[MAX_VISEDICTS];
+	static qboolean		warned_solid;
+	reflected_view_t	saved;
+	vec3_t			sky_org, sky_angles;
+	mleaf_t			*leaf;
+	byte			*vis;
+	int			i, n_saved, n_kept;
+
+	if (!Sky_SkyroomEnabled () || r_fastsky.value || r_skyroom_pass ||
+	    mirror || r_waterpass || r_envmap || !cl.worldmodel || !cl.worldmodel->has_sky_surf)
+		return false;
+
+	if (!Sky_SkyroomCamera (r_refdef.vieworg, r_refdef.viewangles, cl.time, sky_org, sky_angles))
+		return false;
+
+	leaf = Mod_PointInLeaf (sky_org, cl.worldmodel);
+	if (!leaf || leaf->contents == CONTENTS_SOLID)
+	{
+		if (!warned_solid)
+		{
+			Con_DPrintf ("Skyroom position %.1f %.1f %.1f is in solid\n",
+				     sky_org[0], sky_org[1], sky_org[2]);
+			warned_solid = true;
+		}
+		return false;
+	}
+	warned_solid = false;
+
+	R_SaveView (&saved);
+	n_saved = cl_numvisedicts;
+	if (n_saved > MAX_VISEDICTS)
+		n_saved = MAX_VISEDICTS;
+	memcpy (saved_visedicts, cl_visedicts, n_saved * sizeof(saved_visedicts[0]));
+
+	/* Keep only entities in the skyroom's PVS (never the player body). */
+	vis = Mod_LeafPVS (leaf, cl.worldmodel);
+	n_kept = 0;
+	for (i = 0; i < n_saved; i++)
+	{
+		entity_t *e = saved_visedicts[i];
+		mleaf_t	*eleaf;
+		int	leafnum;
+
+		if (!e || e == &cl_entities[cl.viewentity])
+			continue;
+		eleaf = Mod_PointInLeaf (e->origin, cl.worldmodel);
+		if (!eleaf || eleaf == cl.worldmodel->leafs)
+			continue;
+		leafnum = (int)(eleaf - cl.worldmodel->leafs) - 1;
+		if (leafnum >= 0 && (vis[leafnum >> 3] & (1 << (leafnum & 7))))
+			cl_visedicts[n_kept++] = e;
+	}
+	cl_numvisedicts = n_kept;
+	cl_numtransvisedicts = 0;
+	cl_numtranswateredicts = 0;
+
+	r_skyroom_pass = true;
+	VectorCopy (sky_org, r_refdef.vieworg);
+	VectorCopy (sky_angles, r_refdef.viewangles);
+	r_oldviewleaf = NULL;
+
+	R_RenderScene ();
+
+	r_skyroom_pass = false;
+	R_RestoreView (&saved);
+	r_oldviewleaf = NULL;
+	memcpy (cl_visedicts, saved_visedicts, n_saved * sizeof(saved_visedicts[0]));
+	cl_numvisedicts = n_saved;
+	cl_numtransvisedicts = 0;
+	cl_numtranswateredicts = 0;
+
+	R_SetDepthMask (true);
+	R_SetClearStencil (0);
+	R_ClearBuffers (GL_DEPTH_BUFFER_BIT | (have_stencil ? GL_STENCIL_BUFFER_BIT : 0));
+	return true;
+}
+
 static void R_EnvMap_UpdateDynamic (void)
 {
 	static int		envmap_framecount = -1000000;
@@ -8379,7 +8468,9 @@ void R_RenderView (void)
 			break;
 		case RF_SCENE:
 			R_EnvMap_UpdateDynamic ();
+			r_skyroom_active = R_DrawSkyRoom ();
 			R_RenderScene ();
+			r_skyroom_active = false;
 			break;
 		case RF_PROFILE_WORLD_END: rprof_cpu_world = Sys_DoubleTime () - cpu_start; break;
 		case RF_WATER_FRAME:
