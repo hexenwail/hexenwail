@@ -411,15 +411,22 @@ pub(crate) mod libc_ffi {
         pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
         pub static mut com_token: [c_char; 1024];
         pub static mut sv_player: *mut u8;
-        #[cfg(feature = "cvar")]
+        #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "playback_client", feature = "snd_mix"))]
         pub static mut developer: crate::cvar::CvarC;
-        #[cfg(feature = "cvar")]
+        #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "host_spawn_replay",
+                  all(feature = "host_save", feature = "sv_main_inv")))]
         pub static mut skill: crate::cvar::CvarC;
-        #[cfg(feature = "cvar")]
+        #[cfg(any(feature = "cvar", feature = "sv_main_spawn"))]
         pub static mut randomclass: crate::cvar::CvarC;
-        #[cfg(feature = "cvar")]
+        #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "net_loop_h2",
+                  feature = "net_dgrm_control", feature = "engine_storage"))]
         pub static mut hostname: crate::cvar::CvarC;
+        #[cfg(any(feature = "msg_io", feature = "net_loop_h2", feature = "net_dgrm_h2"))]
         pub static mut net_message: crate::sizebuf::SizeBufC;
+        #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
+                  all(feature = "engine_storage", feature = "host_tick"),
+                  feature = "sv_main_init", feature = "net_win_h2",
+                  all(feature = "net_udp_h2", not(windows))))]
         pub static mut host_parms: *mut crate::host_args::QuakeParmsC;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);

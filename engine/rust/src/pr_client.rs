@@ -10,7 +10,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::cvt_c;
-use crate::pr_exec::{Function, Program};
+use crate::pr_exec::{pr_argc, pr_trace, pr_xfunction, pr_xstatement, Function, Program};
 use core::ffi::{c_char, CStr};
 use core::{mem, ptr, slice};
 
@@ -145,10 +145,6 @@ extern "C" {
     fn PR_SaveVMState(state: *mut VmState);
     fn PR_RestoreVMState(state: *const VmState);
     static mut sv_globals: [*mut u8; 53];
-    static mut pr_xfunction: *mut Function;
-    static mut pr_xstatement: i32;
-    static mut pr_argc: i32;
-    static mut pr_trace: i32;
 }
 
 /// # Safety
