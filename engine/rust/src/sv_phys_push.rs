@@ -79,10 +79,7 @@ use crate::shared_consts::YAW;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::shared_consts::DIST_EPSILON;
 
-extern "C" {
-    fn Phys_EdictSize() -> c_int;
-}
-use crate::libc_ffi::{abort, CON_Printf, NUM_FOR_EDICT, PR_GetString};
+use crate::libc_ffi::{abort, pr_edict_size, CON_Printf, NUM_FOR_EDICT, PR_GetString};
 
 use crate::libc_ffi::{Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
@@ -114,10 +111,9 @@ static mut PUSH_MOVED: Moved = Moved::new();
 /// target stride must advance within it or to its one-past address.
 #[inline(always)]
 pub(crate) unsafe fn next_edict(e: *mut u8) -> *mut u8 {
-    // SAFETY: the server exports its current edict stride.
-    let stride = unsafe { Phys_EdictSize() } as usize;
-    // SAFETY: the caller guarantees space for this stride.
-    unsafe { e.add(stride) }
+    // SAFETY: the server thread owns the current VM stride and the caller
+    // guarantees space for this step.
+    unsafe { e.add(pr_edict_size as usize) }
 }
 
 // Edicts are handles to slots, not references to their contents. The server

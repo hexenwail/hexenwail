@@ -41,8 +41,7 @@ typedef struct phys_target_facts_s
 
 extern const phys_target_facts_t	Phys_TargetFacts;
 
-/* pr_edict_size and sv.num_edicts, for the entity walk */
-int		Phys_EdictSize (void);
+/* sv.num_edicts, for the entity walk */
 int		Phys_NumEdicts (void);
 /* Shared VM frame entry points. */
 float		*Phys_ForceRetouch (void);

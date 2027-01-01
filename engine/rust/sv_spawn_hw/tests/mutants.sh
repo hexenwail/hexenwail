@@ -48,7 +48,7 @@ mutants=(
 	'KILL|last client slot not reserved|s/\Q|| f.max_clients,\E/|| f.max_clients - 1,/'
 	'KILL|old frags not reset|s/\Q*at::<c_int>(cl, f.client_old_frags) = 0\E/*at::<c_int>(cl, f.client_old_frags) = 1/'
 	'KILL|world name uses server storage|s/\Q(*f.world).add(f.model_name).cast()\E/f.modelname/'
-	'KILL|world cleared as in Hexen II|s/\Q    edicts::init_world\E/    memset(ent.cast(), 0, *f.edict_size as usize);\n    edicts::init_world/'
+	'KILL|world cleared as in Hexen II|s/\Q    edicts::init_world\E/    memset(ent.cast(), 0, pr_edict_size as usize);\n    edicts::init_world/'
 )
 
 export OUT="$work/out"

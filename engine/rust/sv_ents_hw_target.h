@@ -107,10 +107,8 @@ typedef struct sv_ents_hw_facts_s
 extern const sv_ents_hw_facts_t	SvEntsHw_TargetFacts;
 
 /* G4: what SV_WriteEntitiesToClient and SV_WritePlayersToClient read from
- * the server's own globals, at call time: svs.clients, sv.num_edicts,
- * and pr_edict_size. */
+ * the server's own globals, at call time: svs.clients and sv.num_edicts. */
 unsigned char	*SvEntsHw_Clients (void);
 int		SvEntsHw_NumEdicts (void);
-int		SvEntsHw_EdictSize (void);
 
 #endif	/* SV_ENTS_HW_TARGET_H */
