@@ -90,7 +90,7 @@ enum Action {
 }
 use Action::*;
 
-use crate::Vec3;
+use crate::{ClientStats, Vec3};
 use crate::ModelPtr as Model;
 type Path = [c_char; crate::shared_consts::MAX_QPATH];
 
@@ -608,7 +608,7 @@ struct Fields {
     recording: *const i32, forced: *const i32, music_type: *const *const c_char,
     active: *const i32, precache: *const i32, gl: i32,
     styles: *mut [crate::brush_types::Style; 256],
-    stats: *mut [i32; 32], viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
+    stats: *mut ClientStats, viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
     live_velocity: *mut Vec3,
     punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
     viewheight: *mut f32, crouch: *mut f32, pitch: *mut f32, roll: *mut f32,
@@ -844,7 +844,7 @@ extern "C" {
 }
 use crate::c_rand as rand;
 
-use crate::shared_consts::NET_MAXMESSAGE;
+use crate::shared_consts::{MAX_CL_STATS, NET_MAXMESSAGE};
 pub(crate) use crate::shared_consts::HW_MAX_EDICTS as HW_MAX_ENTITIES;
 
 // MSG scalar readers already bound each field and preserve sticky badread.
@@ -1670,7 +1670,7 @@ fn normalized(mut a: f32) -> f32 {
 }
 // H2 rejects a bad index before reading its value. HW discards the
 // complete record instead, so the next command stays aligned.
-fn read_stat(wire: &reader::Wire, stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
+fn read_stat(wire: &reader::Wire, stats: &mut ClientStats, index: i32, compact: bool) -> Option<i32> {
     let value = if compact { wire.byte() } else { wire.long() };
     stats.get_mut(index as usize).map(|slot| core::mem::replace(slot, value))
 }
@@ -3055,10 +3055,10 @@ unsafe fn read_frags(score: Option<*mut Score>) {
 }
 
 /// # Safety
-/// Own the HW message, 32 disjoint HUD stats and any live scoreboard.
+/// Own the HW message, disjoint HUD stats and any live scoreboard.
 /// Only scoreboard records depend on the allocated player slots.
 #[cfg(feature = "cl_hw_serverdata")]
-pub(super) unsafe fn hw_hud(service: i32, stats: &mut [i32; 32]) {
+pub(super) unsafe fn hw_hud(service: i32, stats: &mut ClientStats) {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let slot = wire.byte();
@@ -3199,14 +3199,14 @@ impl Packet {
                 return Signon;
             }
             KILLED_MONSTER | FOUND_SECRET => {
-                // SAFETY: Both counters are in the fixed 32-slot client stat array.
+                // SAFETY: Both counters are in the fixed client stat array.
                 let stat = unsafe { &mut (*F.stats)[if self.cmd == KILLED_MONSTER { 14 } else { 13 }] };
                 *stat = stat.wrapping_add(1);
             }
             UPDATE_STAT => {
                 self.x = wire.byte();
-                if !(0..32).contains(&self.x) { return BadStat; }
-                // SAFETY: The checked index is in the exclusive 32-slot stat array.
+                if self.x as usize >= MAX_CL_STATS { return BadStat; }
+                // SAFETY: The checked index is in the exclusive stat array.
                 self.y = read_stat(&wire, unsafe { &mut *F.stats }, self.x, false).unwrap();
                 return Stat;
             }
@@ -3231,20 +3231,20 @@ impl Packet {
                 if unsafe { *F.seeking } == 0 { return Music; }
             }
             INTERMISSION => {
-                // SAFETY: The HUD selector is the last of the 32 client stats.
+                // SAFETY: The HUD selector is in the client stat array.
                 if unsafe { (*F.stats)[STAT_QUAKEHUD] } == QHUD_QUAKE { return QuakeIntermission; }
                 self.x = wire.byte();
                 return Intermission;
             }
             FINALE => {
-                // SAFETY: The HUD selector is the last of the 32 client stats.
+                // SAFETY: The HUD selector is in the client stat array.
                 let quake = unsafe { (*F.stats)[STAT_QUAKEHUD] } == QHUD_QUAKE;
                 // SAFETY: The engine thread owns the active filesystem mode.
                 if !quake && unsafe { FS_QuakeMode() } != QUAKEMAPS { return BadFinale; }
                 self.s = wire.string();
                 return if quake { Finale } else { MapsFinale };
             }
-            // SAFETY: The HUD selector is the last of the 32 client stats.
+            // SAFETY: The HUD selector is in the client stat array.
             SELL_SCREEN => { if unsafe { (*F.stats)[STAT_QUAKEHUD] } != QHUD_QUAKE { return BadSell; } }
             START_EFFECT => return StartEffect,
             END_EFFECT => return EndEffect,

@@ -177,7 +177,7 @@ static void client_frame (session_t *s, double frametime)
 	s->cl_time += frametime;
 
 	/* HWCL_ApplyState */
-	new_update = HWCL_LatchFrame (&s->clock, s->mtime, (int[32]){0}, (int[32]){0});
+	new_update = HWCL_LatchFrame (&s->clock, s->mtime, (int[MAX_CL_STATS]){0}, (int[MAX_CL_STATS]){0});
 	s->forcelink = false;
 	if (s->have_state)
 	{	/* HWCL_CopyEntity */
@@ -483,8 +483,8 @@ static void test_latch_once_per_frame (void)
 {
 	hwcl_clock_t clock;
 	double mtime[2] = { 3.0, 2.9 };
-	int source[32], stats[32] = {0};
-	for (int i = 0; i < 32; i++) source[i] = i - 17;
+	int source[MAX_CL_STATS], stats[MAX_CL_STATS] = {0};
+	for (int i = 0; i < MAX_CL_STATS; i++) source[i] = i - 17;
 
 	memset (&clock, 0, sizeof(clock));
 	CHECK (!HWCL_LatchFrame (&clock, mtime, source, stats) && mtime[0] == 3.0 && mtime[1] == 2.9,
@@ -547,7 +547,7 @@ static void compare_original (void)
 			entity_update (&b, now + j * 0.001);
 		}
 		int advance = Original_Latch (&a, ta);
-		int actual = HWCL_LatchFrame (&b, tb, (int[32]){0}, (int[32]){0});
+		int actual = HWCL_LatchFrame (&b, tb, (int[MAX_CL_STATS]){0}, (int[MAX_CL_STATS]){0});
 		CHECK (advance == actual && !memcmp (ta, tb, sizeof(ta)) &&
 			a.update_pending == b.update_pending && a.update_time == b.update_time &&
 			a.server_time_offset == b.server_time_offset, "clock at frame %d", i);

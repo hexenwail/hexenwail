@@ -68,11 +68,11 @@ pub(crate) unsafe extern "C" fn read_server_time(clock: &mut Clock, now: f64) {
 #[cfg(feature = "cl_entities_hw")]
 mod hw {
     use super::{push_pose, Clock};
-    use crate::Vec3;
+    use crate::{ClientStats, Vec3};
 
     #[no_mangle]
     extern "C" fn HWCL_LatchFrame(
-        clock: &mut Clock, times: &mut [f64; 2], server_stats: &[i32; 32], stats: &mut [i32; 32],
+        clock: &mut Clock, times: &mut [f64; 2], server_stats: &ClientStats, stats: &mut ClientStats,
     ) -> i32 {
         // Reliable stat changes need not coincide with an entity update.
         *stats = *server_stats;

@@ -30,6 +30,8 @@ _Static_assert (sizeof (sv.model_precache) == MAX_MODELS * sizeof (sv.model_prec
 _Static_assert (MAX_LIGHTSTYLES == 64 &&
 		sizeof (sv.lightstyles) == MAX_LIGHTSTYLES * sizeof (sv.lightstyles[0]),
 		"HW signon lightstyle capacity");
+_Static_assert (MAX_CL_STATS == 32 && sizeof (((client_t *) 0)->stats) == MAX_CL_STATS * sizeof (int),
+		"HW signon stat capacity");
 _Static_assert (PRINT_HIGH == 2 && PRINT_CHAT == 3 && PRINT_SOUND == 4, "Rust HW print levels");
 _Static_assert (DEAD_NO == 0, "player_commands.rs: live player deadflag");
 _Static_assert (svc_serverdata == 11 && svc_cdtrack == 32 && svc_midi_name == 65 &&
@@ -67,7 +69,7 @@ typedef struct {
 	size_t		client_size;
 	size_t		state_off, protocol, spectator, sendinfo, portals, userinfo, localtime;
 	size_t		cl_maxspeed, entgravity, edict, name, siege_team, next_playerclass;
-	size_t		messagelevel, connection_started, send_message, spawn_parms, stats, stats_size;
+	size_t		messagelevel, connection_started, send_message, spawn_parms, stats;
 	size_t		frames, frame_size, senttime, ping_time, download, downloadsize, downloadcount;
 	size_t		spec_track, whensaid, whensaidhead, lockedtill, delta_sequence, message;
 	size_t		frame_latency, frame_rate, drop_count, good_count, rate;
@@ -92,7 +94,6 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	CL(state), CL(protocol), CL(spectator), CL(sendinfo), CL(portals), CL(userinfo), CL(localtime),
 	CL(maxspeed), CL(entgravity), CL(edict), CL(name), CL(siege_team), CL(next_playerclass),
 	CL(messagelevel), CL(connection_started), CL(send_message), CL(spawn_parms), CL(stats),
-	sizeof (((client_t *) 0)->stats),
 	CL(frames), sizeof (client_frame_t), offsetof (client_frame_t, senttime),
 	offsetof (client_frame_t, ping_time), CL(download), CL(downloadsize), CL(downloadcount),
 	CL(spec_track), CL(whensaid), CL(whensaidhead), CL(lockedtill), CL(delta_sequence),

@@ -152,7 +152,7 @@ use crate::print_flags::PRINT_NORMAL;
 use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED};
 use crate::shared_consts::{
     HW_MAX_CLIENTS as MAX_CLIENTS, HW_MAX_DATAGRAM as MAX_DATAGRAM,
-    HW_MAX_MODELS as MAX_MODELS, HW_MAX_PLAYER_CLASS, STAT_WEAPON,
+    HW_MAX_MODELS as MAX_MODELS, HW_MAX_PLAYER_CLASS, MAX_CL_STATS, STAT_WEAPON,
 };
 
 // Server-thread storage shared directly with sv_ents_hw. Map setup resets
@@ -166,7 +166,6 @@ pub(crate) static mut sv_ravenmodel: c_int = 0;
 #[no_mangle]
 pub(crate) static mut sv_raven2model: c_int = 0;
 
-const MAX_CL_STATS: usize = 32;
 const MODEL_NAMES: [&core::ffi::CStr; 8] = [
     c"models/paladin.mdl",
     c"models/crusader.mdl",
@@ -349,12 +348,12 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
     };
 
     let msg = message(cl);
-    let current = at::<c_int>(cl, f.stats);
+    let current = at::<crate::ClientStats>(cl, f.stats);
     for i in 0..MAX_CL_STATS {
         let stat = if i == STAT_WEAPON { weapon } else { 0 };
         // SAFETY: the target asserts MAX_CL_STATS slots. The short exclusive
         // borrow ends before any message write can reenter the engine.
-        let changed = unsafe { crate::sv_stats::update(&mut *current.add(i), stat, false) };
+        let changed = unsafe { crate::sv_stats::update(&mut (*current)[i], stat, false) };
         if changed {
             if (0..=255).contains(&stat) {
                 // SAFETY: the reliable sizebuf stays live through these writes.

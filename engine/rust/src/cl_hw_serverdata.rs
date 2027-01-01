@@ -846,7 +846,7 @@ pub struct ServerSettings {
 #[repr(C)]
 pub struct CommandFields {
     settings: *mut ServerSettings,
-    stats: *mut [c_int; 32],
+    stats: *mut crate::ClientStats,
     entity: *mut c_int,
     flags: *mut c_int,
     clock: *mut crate::cl_clock::Clock,

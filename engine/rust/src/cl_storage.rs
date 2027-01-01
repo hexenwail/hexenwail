@@ -167,7 +167,7 @@ pub(crate) unsafe fn publish_temp_entity(
 pub(crate) struct ClientState {
     pub move_messages: i32,
     pub cmd: UserCommand,
-    pub stats: [i32; 32],
+    pub stats: crate::ClientStats,
     inventory_count: i32,
     inventory_start: i32,
     inventory_selected: i32,

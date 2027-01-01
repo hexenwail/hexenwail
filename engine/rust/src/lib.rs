@@ -799,6 +799,7 @@ pub(crate) mod shared_consts {
     pub const MAX_STATICS: i32 = 2048;
     // client.h, checked by the cl_storage pool assertions in cl_entities.h.
     pub const MAX_VISEDICTS: usize = 16384;
+    pub const MAX_CL_STATS: usize = 32;
     pub const STAT_WEAPON: usize = 2;
     // game_defs.h: entity draw flags shared by the clients and renderer.
     pub const MLS_ABSLIGHT: i32 = 7;
@@ -834,6 +835,9 @@ const _: () = {
     assert!(core::mem::offset_of!(NetAdrC, pad) == 6);
     assert!(core::mem::size_of::<NetAdrC>() == 8);
 };
+
+/// `game_defs.h` client stats, shared by H2 and HW independently of player count.
+pub type ClientStats = [i32; shared_consts::MAX_CL_STATS];
 
 /// Three-component single-precision vector (`vec3_t`) shared across H2 and HW.
 pub type Vec3 = [f32; 3];
