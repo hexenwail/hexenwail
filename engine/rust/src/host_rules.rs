@@ -99,8 +99,17 @@ pub static mut map_checks: CvarC = CvarC::new(c"map_checks", c"0", 0);
 
 use crate::libc_ffi::h2_print::{SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, PR_GetString};
+#[cfg(any(feature = "sys_win", feature = "sys_unix"))]
+use crate::sys_start::sys_nostdout;
+#[cfg(all(any(feature = "sys_win", feature = "sys_unix"),
+          not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target"))))]
+use crate::sys_start::sys_throttle;
 extern "C" {
+    #[cfg(not(any(feature = "sys_win", feature = "sys_unix")))]
     static mut sys_nostdout: CvarC;
+    #[cfg(all(not(feature = "h2ded_target"), any(feature = "sys_unix_server", feature = "hwsv_target",
+              not(any(feature = "sys_win", feature = "sys_unix")))))]
+    static mut sys_throttle: CvarC;
 }
 
 /// # Safety
@@ -326,10 +335,6 @@ pub unsafe extern "C" fn Host_InitLocal() {
     use crate::host_frame::{host_framerate, host_timescale, serverprofile};
     #[cfg(not(feature = "h2ded_target"))]
     use crate::host_render::{cl_fixangle_hold, host_maxfps, host_speeds, map_checks_changed, startmap, sv_physfps, tick_changed};
-    #[cfg(not(feature = "h2ded_target"))]
-    extern "C" {
-        static mut sys_throttle: CvarC;
-    }
     // SAFETY: the command registry is open and retains only static names
     // and host-thread callbacks. Localization follows command registration.
     unsafe {
