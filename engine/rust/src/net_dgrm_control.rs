@@ -103,7 +103,8 @@ extern "C" {
     static unreliableMessagesReceived: c_int;
 }
 use crate::libc_ffi::h2_print::SV_ClientPrintf;
-use crate::libc_ffi::{hostname, net_activeconnections, net_driverlevel, safemode, COM_CheckParm};
+use crate::cvar::host::hostname;
+use crate::libc_ffi::{net_activeconnections, net_driverlevel, safemode, COM_CheckParm};
 use crate::libc_ffi::{q_strcasecmp, strcmp};
 
 // Land drivers may cast qsockaddr to sockaddr_in.

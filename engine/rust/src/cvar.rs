@@ -186,6 +186,34 @@ extern "C" {
     pub fn Cvar_SetCallback(var: *mut CvarC, func: CvarCallback);
 }
 
+// H2 registers hostname with the network drivers, HW during server init.
+// Only HW publishes it in serverinfo. H2 alone saves developer to config.
+#[allow(dead_code)]
+pub(crate) mod host {
+    use super::CvarC;
+    const HW: bool = cfg!(feature = "sv_main_hw");
+
+    #[cfg(any(feature = "net_dispatch_h2", all(feature = "engine_storage", feature = "sv_main_hw")))]
+    #[no_mangle]
+    pub static mut hostname: CvarC = CvarC::new(
+        c"hostname", if HW { c"unnamed" } else { c"UNNAMED" },
+        if HW { crate::shared_consts::CVAR_SERVERINFO } else { 0 },
+    );
+    #[cfg(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw")))]
+    #[no_mangle]
+    pub static mut developer: CvarC = CvarC::new(
+        c"developer", c"0", if HW { 0 } else { crate::shared_consts::CVAR_ARCHIVE },
+    );
+
+    // Detached hosts supply any nodes they register themselves.
+    extern "C" {
+        #[cfg(not(any(feature = "net_dispatch_h2", all(feature = "engine_storage", feature = "sv_main_hw"))))]
+        pub static mut hostname: CvarC;
+        #[cfg(not(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw"))))]
+        pub static mut developer: CvarC;
+    }
+}
+
 // One registry node per game rule. HW advertises its mode settings and
 // starts in deathmatch; H2 selects its mode when allocating client slots.
 #[cfg(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw")))]

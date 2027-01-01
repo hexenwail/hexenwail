@@ -41,7 +41,7 @@ mutants=(
 	# SV_InitLocal: the first calls and -developer
 	'KILL|the user commands before the operator ones|s/\Q        SV_InitOperatorCommands();\E\n\Q        SV_UserInit();\E\n\Q\E/        SV_UserInit();\n        SV_InitOperatorCommands();\n/'
 	'KILL|no user commands|s/\Q        SV_UserInit();\E\n\Q\E//'
-	'KILL|developer registered after -developer|s/\Q        Cvar_RegisterVariable(g.developer);\E\n\Q\E//; s/\Q            Cvar_LockVar(c"developer".as_ptr());\E\n\Q        }\E\n\Q\E/            Cvar_LockVar(c"developer".as_ptr());\n        }\n        Cvar_RegisterVariable(g.developer);\n/'
+	'KILL|developer registered after -developer|s/\Q        Cvar_RegisterVariable(&raw mut host::developer);\E\n\Q\E//; s/\Q            Cvar_LockVar(c"developer".as_ptr());\E\n\Q        }\E\n\Q\E/            Cvar_LockVar(c"developer".as_ptr());\n        }\n        Cvar_RegisterVariable(&raw mut host::developer);\n/'
 	'KILL|-developer misspelt|s/\QCOM_CheckParm(c"-developer".as_ptr())\E/COM_CheckParm(c"-devel".as_ptr())/'
 	'KILL|-developer sets 2|s/\QCvar_Set(c"developer".as_ptr(), c"1".as_ptr());\E/Cvar_Set(c"developer".as_ptr(), c"2".as_ptr());/'
 	'KILL|developer not locked|s/\Q        Cvar_LockVar(c"developer".as_ptr());\E\n//'
@@ -55,7 +55,7 @@ mutants=(
 	'KILL|a serverinfo callback on skill|s/\Q        &raw mut game::noexit,\E\n\Q        g.sv_maxspeed,\E\n\Q\E/        &raw mut game::noexit,\n        &raw mut game::skill,\n        g.sv_maxspeed,\n/'
 	'KILL|the callbacks for coop and deathmatch swapped|s/\Q        &raw mut game::deathmatch,\E\n\Q        &raw mut game::coop,\E\n\Q        &raw mut game::fraglimit,\E\n\Q        &raw mut game::timelimit,\E\n\Q        &raw mut game::teamplay,\E\n\Q        &raw mut game::samelevel,\E\n\Q        g.maxclients,\E\n\Q        g.maxspectators,\E\n\Q        &raw mut game::randomclass,\E/        &raw mut game::coop,\n        &raw mut game::deathmatch,\n        &raw mut game::fraglimit,\n        &raw mut game::timelimit,\n        &raw mut game::teamplay,\n        &raw mut game::samelevel,\n        g.maxclients,\n        g.maxspectators,\n        &raw mut game::randomclass,/'
 	'KILL|the callbacks set after the registrations|s/(\Q    for var in [\E\n\Q        &raw mut game::deathmatch,\E.*?\QCvar_SetCallback(var, serverinfo) };\E\n\Q    }\E\n\n)(\Q    for var in [\E\n\Q        &raw mut game::fraglimit,\E.*?\QCvar_RegisterVariable(var) };\E\n\Q    }\E\n)/$2$1/s'
-	'KILL|skill registered before hostname|s/\Q        g.hostname,\E\n\Q        &raw mut game::skill,\E\n/        &raw mut game::skill,\n        g.hostname,\n/'
+	'KILL|skill registered before hostname|s/\Q        &raw mut host::hostname,\E\n\Q        &raw mut game::skill,\E\n/        &raw mut game::skill,\n        &raw mut host::hostname,\n/'
 	'KILL|timeout and zombietime not registered|s/\Q        g.timeout,\E\n\Q        g.zombietime,\E\n//'
 	'KILL|sv_debugmovestep without its callback|s/\QCvar_SetCallback(g.sv_debugmovestep, Some(SV_DebugMoveStep_Changed))\E/Cvar_SetCallback(g.sv_debugmovestep, None)/'
 	'KILL|sv_debugmovestep given the serverinfo callback|s/\QCvar_SetCallback(g.sv_debugmovestep, Some(SV_DebugMoveStep_Changed))\E/Cvar_SetCallback(g.sv_debugmovestep, serverinfo)/'

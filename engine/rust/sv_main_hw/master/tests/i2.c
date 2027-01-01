@@ -81,7 +81,7 @@ void SV_WriteIP_f (void);
 size_t SvMainHwInitFacts_sizeof (void);
 size_t SvMainHwInitFacts_offsetof_engine_version (void);
 size_t SvMainHwInitFacts_offsetof_print_termonly (void);
-size_t SvMainHwInitFacts_offsetof_developer (void);
+size_t SvMainHwInitFacts_offsetof_sys_nostdout (void);
 size_t SvMainHwInitFacts_offsetof_sv_ce_max_size (void);
 
 /* --- the engine's storage --------------------------------------------------- */
@@ -1148,7 +1148,7 @@ int main (int argc, char **argv)
 	parms.memsize = 4242;
 	if (g->localmodel_size != sizeof (localmodels[0]) || g->engine_version != ENGINE_VERSION
 	 || g->max_models != MAX_MODELS || g->ss_dead != ss_dead || g->print_termonly != _PRINT_TERMONLY
-	 || g->developer != &developer || g->sys_nostdout != &sys_nostdout || g->rcon_password != &rcon_password
+	 || g->sys_nostdout != &sys_nostdout || g->rcon_password != &rcon_password
 	 || g->password != &password || g->spectator_password != &spectator_password
 	 || g->sv_mintic != &sv_mintic || g->sv_maxtic != &sv_maxtic
 	 || g->maxclients != &maxclients || g->maxspectators != &maxspectators
@@ -1157,7 +1157,7 @@ int main (int argc, char **argv)
 	 || g->tomerespawn != &tomeRespawn || g->w2respawn != &w2Respawn || g->altrespawn != &altRespawn
 	 || g->fixedlevel != &fixedLevel || g->autoitems != &autoItems || g->dmmode != &dmMode
 	 || g->easyfourth != &easyFourth || g->patternrunner != &patternRunner || g->spawn != &spawn
-	 || g->hostname != &hostname || g->sv_maxspeed != &sv_maxspeed
+	 || g->sv_maxspeed != &sv_maxspeed
 	 || g->timeout != &timeout || g->zombietime != &zombietime
 	 || g->sv_maxvelocity != &sv_maxvelocity || g->sv_gravity != &sv_gravity
 	 || g->sv_stopspeed != &sv_stopspeed || g->sv_spectatormaxspeed != &sv_spectatormaxspeed
@@ -1175,7 +1175,7 @@ int main (int argc, char **argv)
 	 || SvMainHwInitFacts_sizeof () != sizeof (sv_main_hw_init_facts_t)
 	 || SvMainHwInitFacts_offsetof_engine_version () != offsetof (sv_main_hw_init_facts_t, engine_version)
 	 || SvMainHwInitFacts_offsetof_print_termonly () != offsetof (sv_main_hw_init_facts_t, print_termonly)
-	 || SvMainHwInitFacts_offsetof_developer () != offsetof (sv_main_hw_init_facts_t, developer)
+	 || SvMainHwInitFacts_offsetof_sys_nostdout () != offsetof (sv_main_hw_init_facts_t, sys_nostdout)
 	 || SvMainHwInitFacts_offsetof_sv_ce_max_size () != offsetof (sv_main_hw_init_facts_t, sv_ce_max_size)
 #endif
 	 || h->svs_info != offsetof (server_static_t, info) || h->svs_logsequence != offsetof (server_static_t, logsequence)

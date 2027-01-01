@@ -9,7 +9,7 @@
 
 use crate::cmd::{cmd_source, SRC_COMMAND};
 use crate::host_commands::Host_InitCommands;
-use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
+use crate::cvar::{host::developer, CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
 use crate::server_client_h2::{sv, svs, PRINT_NORMAL};
 use core::ffi::c_char;
 
@@ -74,8 +74,6 @@ pub(crate) unsafe extern "C" fn Host_Callback_Notify(var: *mut CvarC) {
 
 #[no_mangle]
 pub static mut sys_ticrate: CvarC = CvarC::new(c"sys_ticrate", c"0.05", 0);
-#[no_mangle]
-pub static mut developer: CvarC = CvarC::new(c"developer", c"0", crate::cvar::CVAR_ARCHIVE);
 #[no_mangle]
 pub static mut map_checks: CvarC = CvarC::new(c"map_checks", c"0", 0);
 
