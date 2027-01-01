@@ -15,19 +15,13 @@ use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteShort
 use crate::sizebuf::SizeBufC;
 use core::{ffi::{c_char, CStr}, ptr};
 
-use crate::Vec3;
-use crate::libc_ffi::sprintf;
-use crate::Text;
-use crate::libc_ffi::strcmp;
+use crate::{Text, Vec3};
+use crate::libc_ffi::{sprintf, strcmp, VM_TryString};
 
 #[cfg(any(feature = "mathlib", feature = "world_trace"))]
 use crate::mathlib::anglemod;
 #[cfg(not(any(feature = "mathlib", feature = "world_trace")))]
 use crate::libc_ffi::anglemod;
-
-extern "C" {
-    fn VM_TryString(handle: i32) -> Text;
-}
 
 #[no_mangle]
 pub extern "C" fn VM_Roll(draw: i32, maximum: i32, fixed: f32) -> f32 {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #![no_std]
 
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 #[path = "../../src/c_cast.rs"]
 mod c_cast;
 #[path = "../../src/pr_movement.rs"]

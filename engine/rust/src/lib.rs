@@ -333,6 +333,8 @@ pub(crate) mod libc_ffi {
         pub fn FS_GetUserdir() -> *const c_char;
         pub fn Sys_Quit() -> !;
         pub fn PR_GetString(num: c_int) -> *const c_char;
+        // Unlike PR_GetString, this returns null rather than aborting through a Rust frame.
+        pub fn VM_TryString(num: c_int) -> *const c_char;
         pub fn EDICT_NUM(n: c_int) -> *mut u8;
         pub fn World_SvTime() -> f64;
         pub fn World_GlobalSelf() -> *mut c_int;

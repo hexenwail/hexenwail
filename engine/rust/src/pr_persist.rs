@@ -20,10 +20,7 @@ use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
 
-use crate::libc_ffi::{atof, atoi, com_token, COM_Parse, q_snprintf};
-extern "C" {
-    fn VM_TryString(handle: i32) -> *const c_char;
-}
+use crate::libc_ffi::{atof, atoi, com_token, COM_Parse, q_snprintf, VM_TryString};
 
 const SAVE: u16 = 1 << 15;
 const VOID: u16 = 0;

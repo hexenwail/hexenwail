@@ -32,13 +32,14 @@ extern "C" {
 extern "C" {
     #[cfg(feature = "pr_exec_coverage")]
     fn VM_Observed(op: u16);
-    #[cfg_attr(feature = "pr_exec_live", link_name = "VM_TryString")]
-    #[cfg_attr(not(feature = "pr_exec_live"), link_name = "PR_GetString")]
-    fn lookup_string(n: i32) -> *const c_char;
     fn VM_RandMax() -> i32;
 }
 use crate::c_rand as rand;
 use crate::libc_ffi::strcmp;
+#[cfg(feature = "pr_exec_live")]
+use crate::libc_ffi::VM_TryString as lookup_string;
+#[cfg(not(feature = "pr_exec_live"))]
+use crate::libc_ffi::PR_GetString as lookup_string;
 
 const BAD_STRING: i32 = 26;
 const STEP_LIMIT: i32 = 100_000;
