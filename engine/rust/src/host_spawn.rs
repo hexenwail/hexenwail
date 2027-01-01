@@ -44,6 +44,15 @@ extern "C" {
 #[cfg(not(feature = "engine_storage"))]
 use crate::libc_ffi::cmd_source;
 
+// The fixture generator and command replay both build this H2 host module
+// without the live command registry. Share its player and VM bindings.
+#[cfg(not(feature = "engine_storage"))]
+#[path = "player_commands.rs"]
+mod player_commands;
+#[cfg(not(feature = "engine_storage"))]
+#[path = "host_kill.rs"]
+mod host_kill;
+
 extern "C" {
     fn PR_InitSpawnParms();
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]

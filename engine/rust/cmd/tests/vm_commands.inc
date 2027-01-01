@@ -77,7 +77,12 @@ edict_t *EDICT_NUM(int n) { return entities + n; }
 void SV_SpawnQuakeStats(client_t *cl) { event('Q'); }
 void SV_UpdateEffects(sizebuf_t *msg) { event('E'); }
 void SV_WriteClientdataToMessage(client_t *cl, edict_t *e, sizebuf_t *msg) { event('W'); }
-void SV_ClientPrintf(unsigned flags, const char *fmt, ...) { event('!'); }
+void SV_ClientPrintf(unsigned flags, const char *fmt, ...)
+{
+	check(cmd_source == src_client && !flags && !strcmp(fmt, "Can't suicide -- already dead!\n"),
+	      "unexpected kill reply: %s", fmt);
+	event('!');
+}
 #ifdef SERVERONLY
 static ex_inventory_page_t pages[2];
 /* Observe the actual assignment before the next callback, not just an
@@ -91,18 +96,17 @@ static void check_page(int index)
 #endif
 int PR_TryExecuteProgram(int fn, const char *name)
 {
+	if (fn == kill_fn) {
+		check(cmd_source == src_client, "kill must run from a client");
+		check(*sv_globals.time == (float)sv.time && *sv_globals.self == EDICT_TO_PROG(sv_player),
+		      "wrong ClientKill globals");
+	}
 #ifdef SERVERONLY
 	if (fn == reenter_fn && host_client == peers + 1) check_page(0);
 #endif
 	return try_program(fn, name);
 }
-extern void Host_ClientKill(float, float, double, int, float *, int *, int);
-void Host_Kill_f(void)
-{
-	check(cmd_source == src_client, "kill must run from a client");
-	Host_ClientKill(sv_player->v.health, sv_player->v.deadflag, sv.time,
-	                EDICT_TO_PROG(sv_player), sv_globals.time, sv_globals.self, *sv_globals.ClientKill);
-}
+extern void Host_Kill_f(void);
 int LoadGamestate(const char *level, const char *spot, int mode)
 {
 	/* No saved level: Host_Restart respawns, then restores both clients. */
@@ -270,6 +274,15 @@ void run_vm_failures(void)
 #else
 	cancel_command("spawn", src_client, "ClientConnect", "P1");
 	cancel_command("spawn", src_client, "PutClientInServer", "P12");
+	inject = diagnostic = NULL;
+	nevents = 0;
+	*sv_globals.time = -1;
+	*sv_globals.self = -1;
+	sv_player->v.deadflag = DEAD_DEAD;
+	check(!Cmd_TryExecuteString("kill", src_client) && !strcmp(events, "!"),
+	      "dead player kill trace: %s", events);
+	check(*sv_globals.time == -1 && *sv_globals.self == -1, "dead kill changed VM globals");
+	sv_player->v.deadflag = DEAD_NO;
 	cancel_command("kill", src_client, "ClientKill", "4");
 #ifndef SERVERONLY
 	cancel_command("create monster", src_command, "monster", "A5");
