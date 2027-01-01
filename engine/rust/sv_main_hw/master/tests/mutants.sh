@@ -30,6 +30,7 @@ for n in "${selected[@]}"; do
 	name=${rest%%|*}; sub=${rest#*|}
 	file=sv_main_hw.rs
 	if [[ $kind == ARGS:KILL ]]; then file=lib.rs; kind=KILL; fi
+	if [[ $kind == MODELS:KILL ]]; then file=sv_localmodels.rs; kind=KILL; fi
 	orig=$rust_root/src/$file
 	src=$crate/src/$file
 	# Require each step of a multi-edit mutation, not just any source diff.

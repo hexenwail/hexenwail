@@ -12,6 +12,7 @@ _Static_assert (sizeof (qboolean) == sizeof (int) && sizeof (string_t) == sizeof
 		sizeof (func_t) == sizeof (int), "qboolean, string_t and func_t are ints");
 _Static_assert (sizeof (((entity_state_t *) 0)->frame) == sizeof (int) &&
 		sizeof (((entity_state_t *) 0)->scale) == sizeof (int), "baseline fields are ints");
+_Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
 
 /* SV_SpawnServer's `static char dummy[8]`: one zeroed object, the same
  * address for every map, as the C function-local static was. */
@@ -39,8 +40,7 @@ typedef struct {
 	qmodel_t	**world, **models;
 	const char	**models_precache, **sounds_precache;
 	byte		**pvs, **phs;
-	char		*dummy, *localmodels;
-	size_t		localmodel_size;
+	char		*dummy;
 	char		*name, *startspot, *modelname, *info;
 	size_t		name_size, startspot_size, modelname_size, info_size;
 	spawn_buffer_t	datagram, reliable, multicast, master, signon;
@@ -62,7 +62,7 @@ typedef struct {
 	void		*g_spartan_print, *g_melee_scale, *g_mana_scale, *g_tome_mode, *g_tome_respawn;
 	void		*g_w2_respawn, *g_alt_respawn, *g_fixed_level, *g_auto_items, *g_dm_mode;
 	void		*g_easy_fourth, *g_pattern_runner, *g_max_players;
-	int		max_models, max_signon, max_clients, spawn_parms, max_leafs;
+	int		max_signon, max_clients, spawn_parms, max_leafs;
 	int		connected, spawned, dead, loading, active;
 	int		spawnbaseline, normal, developer;
 	double		frame_time;
@@ -71,7 +71,7 @@ typedef struct {
 const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	(byte *) &sv, sizeof (sv), &sv.state, &sv.time, &sv.current_skill, &sv.num_edicts, &sv.edicts,
 	&sv.worldmodel, sv.models, sv.model_precache, sv.sound_precache, &sv.pvs, &sv.phs,
-	SvSpawnHw_Dummy, localmodels[0], sizeof (localmodels[0]),
+	SvSpawnHw_Dummy,
 	sv.name, sv.startspot, sv.modelname, svs.info,
 	sizeof (sv.name), sizeof (sv.startspot), sizeof (sv.modelname), MAX_SERVERINFO_STRING,
 	BUFFER(datagram), BUFFER(reliable_datagram), BUFFER(multicast), BUFFER(master),
@@ -95,7 +95,7 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	GLOBAL(tomeRespawn), GLOBAL(w2Respawn), GLOBAL(altRespawn), GLOBAL(fixedLevel),
 	GLOBAL(autoItems), GLOBAL(dmMode), GLOBAL(easyFourth), GLOBAL(patternRunner),
 	GLOBAL(max_players),
-	MAX_MODELS, MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS,
+	MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS,
 	cs_connected, cs_spawned, ss_dead, ss_loading, ss_active,
 	svc_spawnbaseline, _PRINT_NORMAL, _PRINT_DEVEL,
 	HX_FRAME_TIME

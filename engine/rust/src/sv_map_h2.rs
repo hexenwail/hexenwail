@@ -56,8 +56,7 @@ pub struct ClientState2 {
     pub frames: [ClientFrames; MAX_FRAMES + 2],
 }
 
-pub type LocalModel = [c_char; 8];
-pub type LocalModels = [LocalModel; MAX_MODELS];
+pub type LocalModels = [crate::sv_localmodels::LocalModel; MAX_MODELS];
 
 #[cfg(feature = "engine_storage")]
 #[no_mangle]

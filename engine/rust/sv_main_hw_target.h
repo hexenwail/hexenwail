@@ -97,10 +97,9 @@ typedef struct sv_main_hw_facts_s
 	 * opens without -port */
 	int	msg_print, s2m_heartbeat, s2m_shutdown, port_server;
 	float **def_losses, **att_losses;
-	/* I2: local model stride, *version, and startup constants. */
-	size_t	localmodel_size;
+	/* I2: *version and startup constants. */
 	double	engine_version;
-	int	max_models, ss_dead, print_termonly;
+	int	ss_dead, print_termonly;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
@@ -131,10 +130,9 @@ float		*SvMainHw_Parms (void);
 /* H4c: &sv.time, which SV_Frame advances. */
 double		*SvMainHw_SvTimeAddr (void);
 
-/* I2: localmodels, sv.state, and "Exe: " __TIME__ " " __DATE__ "\n", the
+/* I2: sv.state and "Exe: " __TIME__ " " __DATE__ "\n", the
  * line SV_Init prints as its own format, compiled here: it is this file's
  * build stamp, where the C's was sv_main.c's. */
-char		*SvMainHw_LocalModels (void);
 int		SvMainHw_SvState (void);
 const char	*SvMainHw_ExeStamp (void);
 

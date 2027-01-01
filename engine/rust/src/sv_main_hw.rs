@@ -754,8 +754,7 @@
 // engine reaches the callback only through the pointer SV_InitLocal hands
 // Cvar_SetCallback, and the harness calls it the same way. All cvars bind
 // directly. The shared target facts in sv_main_hw_target.c include
-// sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
-// _PRINT_TERMONLY. The target exposes localmodels and
+// ENGINE_VERSION, ss_dead and _PRINT_TERMONLY. The target exposes
 // sv.state, read at call time.  The "Exe: " __TIME__ " " __DATE__ "\n"
 // line comes from the same file (SvMainHw_ExeStamp), so it is that file's
 // build stamp where the C printed sv_main.c's; in a nix build every stamp
@@ -791,8 +790,8 @@
 //     sv_debugmovestep callback (sv_move.c's SV_DebugMoveStep_Changed) after
 //     its registration.  -developer is COM_CheckParm's, so "-developer"
 //     exactly; Cvar_Set ("developer", "1") comes before Cvar_LockVar.
-//   * localmodels is written with the C library's sprintf ("*%i"), every
-//     one of MAX_MODELS (512) entries, at sizeof (localmodels[0]) apart.
+//   * Both servers write the inline model names in place, preserving stale
+//     bytes after each NUL. HexenWorld has 512 slots.
 //   * "*version" is va ("%4.2f", ENGINE_VERSION), the double the C passes,
 //     through Info_SetValueForStarKey into MAX_SERVERINFO_STRING bytes:
 //     refused, with its message, when svs.info has no room.  logsequence
@@ -941,9 +940,7 @@ pub struct SvMainHwFacts {
     pub port_server: c_int,
     pub def_losses: *const *mut f32,
     pub att_losses: *const *mut f32,
-    pub localmodel_size: usize,
     pub engine_version: f64,
-    pub max_models: c_int,
     pub ss_dead: c_int,
     pub print_termonly: c_int,
 }
@@ -1107,7 +1104,6 @@ extern "C" {
     fn SvMainHw_SvTimeAddr() -> *mut f64;
 
     // I2
-    fn SvMainHw_LocalModels() -> *mut c_char;
     fn SvMainHw_SvState() -> c_int;
     fn SvMainHw_ExeStamp() -> *const c_char;
     #[cfg(feature = "vm_callbacks")]
@@ -3366,17 +3362,8 @@ unsafe fn sv_init_local() {
         Cmd_AddCommand(c"writeip".as_ptr(), Some(SV_WriteIP_f));
     }
 
-    // The C library's sprintf, as the C calls it: "*0" to "*511" fit the
-    // 8-byte names with room to spare.
-    // SAFETY: The shim returns the fixed array of inline model names.
-    let localmodels = unsafe { SvMainHw_LocalModels() };
-    let mut i: c_int = 0;
-    while i < h.max_models {
-        // SAFETY: i is a target model index and its formatted name fits the
-        // corresponding eight-byte target row as above.
-        unsafe { sprintf(localmodels.add(i as usize * h.localmodel_size), c"*%i".as_ptr(), i) };
-        i += 1;
-    }
+    // SAFETY: Startup owns the names; formatting makes no host calls.
+    crate::sv_localmodels::init(unsafe { &mut *(&raw mut crate::sv_localmodels::hw::LOCALMODELS) });
 
     // SAFETY: The target offset and capacity select writable svs.info. The
     // setter consumes the formatted version before any further va call.

@@ -34,9 +34,6 @@ cp -r "$root"/{Cargo.toml,build.rs,src} "$crate/"
 ln -s "$root"/{mathlib,hashindex} "$crate/"
 ln -s "$root"/../{hexenworld,hexen2} "$work/engine/"
 export MAP_MUTATION=1 CARGO_INCREMENTAL=1
-src="$crate/src/sv_main_init.rs"
-orig="$work/sv_main_init.rs.orig"
-cp "$src" "$orig"
 export HARNESS_CASES="${HARNESS_CASES:-20000}"
 export HARNESS_FAIL_FAST=1
 
@@ -61,14 +58,14 @@ mutants=(
 	'KILL|the verb does not store|s/sv_protocol = i;//'
 	'KILL|next-map note without a map|s/(Re-read after[^\n]*\n\s+)if unsafe \{ sv\.active \} != 0/${1}if true/'
 	'KILL|usage printed normal|s/PRINT_SAFE, c"usage/PRINT_NORMAL, c"usage/'
-	# write_localmodel and the loop
-	'KILL|model digits reversed|s/digits\[len - 1 - k\]/digits[k]/'
-	'KILL|model name not terminated|s/\n    dst\[1 \+ len\] = 0;\n/\n/'
-	'KILL|model name without its star|s/dst\[0\] = b.\*. as c_char;/dst[0] = b'"'"'#'"'"' as c_char;/'
-	'KILL|model slot padded with a NUL|s/(dst\[1 \+ len\] = 0;\n)/$1    dst[dst.len() - 1] = 0;\n/'
-	'EQUIVALENT|localmodel bound one tighter|s/DIGITS \+ 2 <=/DIGITS + 3 <=/'
-	'KILL|last model unnamed|s/0\.\.map::MAX_MODELS \{/0..map::MAX_MODELS - 1 {/'
-	'KILL|model slots overlap|s/mut localmodels\[i\]/mut localmodels[i \& !1]/'
+	# Shared inline model names
+	'MODELS:KILL|model digits reversed|s/\.iter_mut\(\)\.rev\(\)/.iter_mut()/'
+	'MODELS:KILL|model name not terminated|s/\n        dst\[1 \+ len\] = 0;\n/\n/'
+	'MODELS:KILL|model name without its star|s/dst\[0\] = b.\*. as c_char;/dst[0] = b'"'"'#'"'"' as c_char;/'
+	'MODELS:KILL|model slot padded with a NUL|s/(dst\[1 \+ len\] = 0;\n)/$1        dst[dst.len() - 1] = 0;\n/'
+	'MODELS:EQUIVALENT|localmodel bound one tighter|s/digits \+ 2 <=/digits + 3 <=/'
+	'MODELS:KILL|last model unnamed|s/for i in 0\.\.N \{/for i in 0..N - 1 {/'
+	'MODELS:KILL|model slots overlap|s/mut names\[i\]/mut names[i \& !1]/'
 	# SV_Init's registrations
 	'KILL|sv_sound_distance not registered|s/Cvar_RegisterVariable\(&raw mut settings::sv_sound_distance\);//'
 	'KILL|two registrations swapped|s/(Cvar_RegisterVariable\(&raw mut settings::sv_update_player\);)(\s+)(Cvar_RegisterVariable\(&raw mut settings::sv_update_monsters\);)/$3$2$1/'
@@ -130,6 +127,10 @@ for n in "${sel[@]}"; do
 	m="${mutants[$((n - 1))]}"
 	kind="${m%%|*}"; rest="${m#*|}"
 	name="${rest%%|*}"; sub="${rest#*|}"
+	file=sv_main_init.rs
+	if [[ $kind == MODELS:* ]]; then file=sv_localmodels.rs; kind=${kind#MODELS:}; fi
+	src="$crate/src/$file"
+	orig="$root/src/$file"
 	perl -0pe "$sub" "$orig" >"$src"
 	if cmp -s "$src" "$orig"; then
 		echo "BROKEN MUTANT #$n (no change): $name" >&2
@@ -159,8 +160,8 @@ for n in "${sel[@]}"; do
 	CONTROL:survived) echo "control    #$n: $name (survives)" ;;
 	*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict ${why}" ;;
 	esac
+	cp "$orig" "$src"
 done
-cp "$orig" "$src"
 echo "mutants: ${#sel[@]} run, $killed killed, $equivalent equivalent, $bad unexpected"
 [ "$bad" -eq 0 ] || { echo "FAIL: $bad mutant(s) did not behave as declared" >&2; exit 1; }
 echo "PASS"

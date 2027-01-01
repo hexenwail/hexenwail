@@ -248,7 +248,6 @@ qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data) { (void) cha
  * are the crate's in this union of features); none is ever used. */
 cvar_t sys_nostdout;
 cvar_t sv_spectatormaxspeed, sv_airaccelerate, sv_wateraccelerate, sv_waterfriction;
-char *SvMainHw_LocalModels (void) { return NULL; }
 int host_hunklevel;
 int SvMainHw_SvState (void) { return 0; }
 const char *SvMainHw_ExeStamp (void) { return NULL; }

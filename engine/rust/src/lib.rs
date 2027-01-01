@@ -1332,6 +1332,9 @@ pub mod sv_main_inv;
 // E2 / slice E of #469: Hexen II's SV_SpawnServer and the map_checks readout.
 #[cfg(feature = "sv_main_spawn")]
 pub mod sv_main_spawn;
+#[cfg(any(feature = "engine_storage", feature = "sv_main_sound", feature = "sv_main_init",
+          feature = "sv_main_spawn", feature = "sv_main_hw", feature = "sv_spawn_hw"))]
+mod sv_localmodels;
 // Slice F of #469: Hexen II's SV_Init, its console verbs and SV_Edicts.
 #[cfg(feature = "sv_main_init")]
 pub mod sv_main_init;

@@ -273,8 +273,6 @@ extern	cvar_t	easyFourth;
 extern	cvar_t	patternRunner;
 extern	cvar_t	noexit;
 
-extern	char		localmodels[MAX_MODELS][8];	// inline model names for precache
-
 extern	char		localinfo[MAX_LOCALINFO_STRING+1];
 
 extern	FILE		*sv_logfile;

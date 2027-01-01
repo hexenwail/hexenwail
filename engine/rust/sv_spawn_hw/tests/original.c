@@ -23,11 +23,12 @@
 #include "quakedef.h"
 
 extern int host_hunklevel;
+extern char localmodels[MAX_MODELS][8];
 
 /* The C original of engine/rust/src/sv_spawn_hw.rs (#1136), frozen from
  * hexenworld/server/sv_init.c at #1147, after #1131's SV_CalcPHS fix.  The
  * harness prefixes each function with c_; keep the diagnostics unchanged.
- * sv, svs, localmodels and localinfo stay in sv_init.c. */
+ * The harness supplies the server globals and inline model names. */
 #undef __thisfunc__
 #define __thisfunc__ (__func__ + 2)
 
