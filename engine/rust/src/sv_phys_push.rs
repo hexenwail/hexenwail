@@ -60,10 +60,10 @@ use crate::mathlib::Vec3;
 #[cfg(feature = "world_trace_hw")]
 use crate::movement::length_f32;
 use crate::movement::rotation;
-use crate::sv_phys::{copy3, free, pf, push_entity, slot::Slot, vi, PhysTargetFacts};
+use crate::sv_phys::{copy3, free, pf, push_entity, vi, PhysTargetFacts};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::Phys_MaxClients;
-use crate::world_hull::{edict_to_prog, facts, prog_to_edict, v, WorldTargetFacts, PROG_WORLD};
+use crate::world_hull::{edict_to_prog, facts, prog_to_edict, slot::Slot, v, WorldTargetFacts, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_TestEntityPosition;
 
@@ -249,12 +249,6 @@ mod engine {
             unsafe { *v(self.0, facts().v_angles).add(YAW) -= yaw }
         }
 
-        pub(super) fn bounds(self) -> (Vec3, Vec3) {
-            let (f, _) = self.layout();
-            // SAFETY: the target supplies both absolute bounding vectors.
-            unsafe { (*v(self.0, f.v_absmin).cast::<Vec3>(), *v(self.0, f.v_absmax).cast::<Vec3>()) }
-        }
-
         pub(super) fn width_limits(self) -> (f32, f32) {
             let (f, _) = self.layout();
             // SAFETY: read only the X component of each local bound.
@@ -405,15 +399,15 @@ mod motion {
 
     impl Bounds {
         fn destination(pusher: Edict, delta: Vec3) -> Self {
-            let (mins, maxs) = pusher.bounds();
-            Self { mins: add(mins, delta), maxs: add(maxs, delta) }
+            let bounds = pusher.slot().bounds();
+            Self { mins: add(bounds.min, delta), maxs: add(bounds.max, delta) }
         }
 
         fn overlaps(&self, check: Edict) -> bool {
-            let (lo, hi) = check.bounds();
+            let bounds = check.slot().bounds();
             // Keep the C's separating comparisons even for unordered floats.
-            !(lo[0] >= self.maxs[0] || lo[1] >= self.maxs[1] || lo[2] >= self.maxs[2]
-                || hi[0] <= self.mins[0] || hi[1] <= self.mins[1] || hi[2] <= self.mins[2])
+            !(bounds.min[0] >= self.maxs[0] || bounds.min[1] >= self.maxs[1] || bounds.min[2] >= self.maxs[2]
+                || bounds.max[0] <= self.mins[0] || bounds.max[1] <= self.mins[1] || bounds.max[2] <= self.mins[2])
         }
     }
 
@@ -671,8 +665,8 @@ mod motion {
                 rider.set_origin(add(from, delta));
                 // Models have their origin at the bottom. Rotate about the
                 // absolute bounds' midpoint and the pusher's live origin.
-                let (mins, maxs) = check.bounds();
-                let center = add(mins, maxs).map(|v| v / 2.0);
+                let bounds = rider.bounds();
+                let center = add(bounds.min, bounds.max).map(|v| v / 2.0);
                 let org = sub(center, slot.origin());
                 rider.set_origin(sub(rider.origin(), delta));
                 let move3 = add(delta, sub(rotate(org), org));

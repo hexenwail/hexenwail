@@ -398,73 +398,32 @@ pub(crate) unsafe fn free(ent: *mut u8) -> bool {
     unsafe { *ent.add(facts().edict_free).cast::<c_int>() != 0 }
 }
 
-// The pusher and client adapters keep their own handles and callback
-// contracts. Share only live, by-value accesses, never a borrow of entvars.
 #[cfg(any(feature = "sv_phys_push", feature = "sv_phys_walk"))]
-pub(crate) mod slot {
-    use super::*;
+use crate::world_hull::slot::Slot;
 
-    #[derive(Clone, Copy)]
-    pub(crate) struct Slot(*mut u8);
+#[cfg(any(feature = "sv_phys_push", feature = "sv_phys_walk"))]
+impl Slot {
+    pub(crate) fn movetype(self) -> f32 {
+        // SAFETY: movetype is an initialized target float in this slot.
+        unsafe { *v(self.pointer(), facts().v_movetype) }
+    }
+}
 
-    impl Slot {
-        /// # Safety
-        /// The server thread must own this initialized, writable edict and
-        /// keep its slot and target layout valid for every use, including
-        /// after callbacks that can replace the contents.
-        pub(crate) unsafe fn new(ent: *mut u8) -> Self {
-            Self(ent)
-        }
-
-        pub(crate) fn movetype(self) -> f32 {
-            // SAFETY: movetype is an initialized target float in this slot.
-            unsafe { *v(self.0, facts().v_movetype) }
-        }
-
-        pub(crate) fn set_origin(self, origin: Vec3) {
-            // SAFETY: origin is an aligned, writable three-float vector.
-            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() = origin }
-        }
+#[cfg(any(feature = "sv_phys_push", all(feature = "sv_phys_walk", not(feature = "world_trace_hw"))))]
+impl Slot {
+    pub(crate) fn velocity(self) -> Vec3 {
+        // SAFETY: velocity is an initialized vector in the same slot.
+        unsafe { *v(self.pointer(), pf().v_velocity).cast::<Vec3>() }
     }
 
-    // The standalone HW client sweep only needs movetype and set_origin.
-    #[cfg(any(feature = "sv_phys_push", not(feature = "world_trace_hw")))]
-    impl Slot {
-        pub(crate) fn origin(self) -> Vec3 {
-            // SAFETY: the target supplies an aligned origin vector.
-            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() }
-        }
+    pub(crate) fn solid(self) -> f32 {
+        // SAFETY: solid is a target float, reloaded after any touches.
+        unsafe { *v(self.pointer(), facts().v_solid) }
+    }
 
-        pub(crate) fn velocity(self) -> Vec3 {
-            // SAFETY: velocity is an initialized vector in the same slot.
-            unsafe { *v(self.0, pf().v_velocity).cast::<Vec3>() }
-        }
-
-        pub(crate) fn solid(self) -> f32 {
-            // SAFETY: solid is a target float, reloaded after any touches.
-            unsafe { *v(self.0, facts().v_solid) }
-        }
-
-        pub(crate) fn flags(self) -> c_int {
-            // SAFETY: read through the target's float-to-int conversion.
-            unsafe { flags(self.0) }
-        }
-
-        pub(crate) fn set_flags(self, bits: c_int) {
-            // SAFETY: the server stores the flags in a writable float.
-            unsafe { *v(self.0, facts().v_flags) = bits as f32 }
-        }
-
-        pub(crate) fn clear_ground(self) -> bool {
-            let bits = self.flags();
-            self.set_flags(bits & !FL_ONGROUND);
-            bits & FL_ONGROUND != 0
-        }
-
-        pub(crate) fn frame_time(self) -> f64 {
-            // SAFETY: the server thread owns the current frame clock.
-            unsafe { host_frametime }
-        }
+    pub(crate) fn frame_time(self) -> f64 {
+        // SAFETY: the server thread owns the current frame clock.
+        unsafe { host_frametime }
     }
 }
 
