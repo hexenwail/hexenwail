@@ -76,8 +76,7 @@
 // G2: entity_state_t and packet_entities_t hold ints, floats and one byte,
 // so they are mirrored below as #[repr(C)]; g2_harness.c checks them against
 // HexenWorld's protocol.h.  The client_t, client_frame_t, ddef_t, edict
-// baseline and entvars model members,
-// UPDATE_MASK and
+// baseline and entvars model members, and
 // PROTOCOL_VERSION_HEXENWAIL_1 come from sv_ents_hw_target.c.  EDICT_NUM,
 // SV_ModelIndex, PR_GetString, ED_NumFieldDefs and ED_FieldDefAt are the
 // engine's C, called as the C calls them.
@@ -92,8 +91,7 @@
 // G4: the client_t members the two functions read (state, spectator,
 // lastcmd, localtime, edict, spec_track, netchan.incoming_sequence) and its
 // size, the entvars members not already listed, cs_spawned, EF_NODRAW,
-// DM_SIEGE, CLASS_DWARF, HULL_CROUCH, MAX_CLIENTS, MAX_PACKET_ENTITIES,
-// and ENTALPHA_DEFAULT come from
+// DM_SIEGE, CLASS_DWARF, HULL_CROUCH and ENTALPHA_DEFAULT come from
 // sv_ents_hw_target.c, along with the addresses of svs.clients, sv.num_edicts
 // and the defLosses binding slot. The VM supplies pr_edict_size directly.
 // usercmd_t is msg_io.rs's UsercmdC. SV_WritePlayersToClient compares all
@@ -345,7 +343,6 @@ pub struct SvEntsHwFacts {
     pub v_colormap: usize,
     pub v_wpn_sound: usize,
     // slice G2
-    pub update_mask: c_int,
     pub protocol_hexenwail_1: c_int,
     // slice G4
     pub cs_spawned: c_int,
@@ -353,8 +350,6 @@ pub struct SvEntsHwFacts {
     pub dm_siege: c_int,
     pub class_dwarf: c_int,
     pub hull_crouch: c_int,
-    pub max_clients: c_int,
-    pub max_packet_entities: c_int,
     pub entalpha_default: c_int,
     pub def_losses: *const *mut f32,
 }
@@ -402,7 +397,7 @@ use crate::sv_spawn_hw::SV_ModelIndex;
 #[cfg(not(all(feature = "sv_spawn_hw", not(all(feature = "pr_exec_live", feature = "vm_callbacks")))))]
 use crate::libc_ffi::SV_ModelIndex;
 
-use crate::shared_consts::HW_MAX_PLAYER_CLASS as PLAYER_MODELS;
+use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_PLAYER_CLASS as PLAYER_MODELS};
 #[cfg(feature = "sv_send_hw")]
 use crate::sv_send_hw::{sv_magicmissmodel, sv_playermodel, sv_ravenmodel, sv_raven2model};
 // Detached entity hosts supply the map indices in place of SV_FindModelNumbers.
@@ -996,7 +991,7 @@ pub unsafe extern "C" fn SV_EmitPacketEntities(client: *mut u8, to: *const Packe
     if delta_sequence != -1 {
         // SAFETY: Mask the sequence to a slot of the active client's frame ring.
         unsafe {
-            let fromframe = client.add(h.client_frames + (delta_sequence & h.update_mask) as usize * h.client_frame_size);
+            let fromframe = client.add(h.client_frames + crate::hw_frame_offset(delta_sequence, h.client_frame_size));
             from = fromframe.add(h.client_frame_entities).cast::<PacketEntitiesHw>();
             oldmax = (*from).num_entities;
         }
@@ -1301,7 +1296,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
     // client matches a player model every later one counts as matching.
     let mut playermodel = false;
 
-    for j in 0..h.max_clients {
+    for j in 0..HW_MAX_CLIENTS as c_int {
         let cl = crate::hw_client_at(h.clients, h.client_size, j as usize);
         // SAFETY: j selects a complete slot. Read fields beyond state only if spawned.
         if unsafe { *cl.add(h.client_state).cast::<c_int>() } != h.cs_spawned {
@@ -1483,7 +1478,7 @@ unsafe fn add_to_frame(pack: *mut PacketEntitiesHw, e: c_int, ent: *mut u8, pvs:
     let n = unsafe { (*pack).num_entities };
     // SAFETY: The server does not switch maps during packet assembly.
     let packed = unsafe { packed_model(modelindex) };
-    if n == h.max_packet_entities && packed.is_none() {
+    if n == MAX_PACKET_ENTITIES as c_int && packed.is_none() {
         return;
     }
 
@@ -1568,7 +1563,7 @@ pub unsafe extern "C" fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut Siz
         (facts(), sequence, *client.add(h.client_edict).cast::<*mut u8>())
     };
     // SAFETY: The mask selects the current frame within the client's ring.
-    let frame = unsafe { client.add(h.client_frames + (sequence & h.update_mask) as usize * h.client_frame_size) };
+    let frame = unsafe { client.add(h.client_frames + crate::hw_frame_offset(sequence, h.client_frame_size)) };
     // SAFETY: Both client view vectors are initialized in the active layout.
     let org = unsafe { visibility::eye(vp(clent, w.v_origin), vp(clent, w.v_view_ofs)) };
     // SAFETY: The local eye is a vec3 and this writer owns the scratch row.
@@ -1587,7 +1582,7 @@ pub unsafe extern "C" fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut Siz
     // EDICT_NUM runs (and can stop the server) even when the loop does not
     // SAFETY: The running VM supplies the edict stride for this map.
     let edict_size = unsafe { pr_edict_size } as isize;
-    let mut e = h.max_clients + 1;
+    let mut e = HW_MAX_CLIENTS as c_int + 1;
     // SAFETY: The checked lookup returns the arena slot or reports an error.
     let mut ent = unsafe { EDICT_NUM(e) };
     // SAFETY: The server owns the count slot throughout this pass. Recheck

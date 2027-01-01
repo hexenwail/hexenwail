@@ -93,6 +93,7 @@ use crate::msg_io::{
 };
 use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
+use crate::shared_consts::HW_MAX_CLIENTS;
 use crate::vm_callback::{execute, VmResult};
 
 #[no_mangle]
@@ -195,10 +196,8 @@ struct TargetFacts {
     max_sounds: c_int,
     max_models: c_int,
     max_datagram: c_int,
-    max_clients: c_int,
     max_lightstyles: c_int,
     spawn_parms_count: c_int,
-    update_mask: c_int,
     max_ospath: c_int,
     max_info_string: c_int,
     dm_siege: c_int,
@@ -682,7 +681,7 @@ unsafe fn spawn_f() {
 
     // SAFETY: clear the live channel before writing bounded client updates.
     unsafe { SZ_Clear(out()) };
-    for i in 0..f.max_clients {
+    for i in 0..HW_MAX_CLIENTS as c_int {
         // SAFETY: i indexes svs.clients; reload the channel after every update.
         unsafe { SV_FullClientUpdate(client(i), out()) };
     }
@@ -719,7 +718,7 @@ unsafe fn spawn_spectator() {
         *at::<[c_float; 3]>(player(), f.v_view_ofs) = [0.0, 0.0, 22.0];
     }
 
-    let mut i = f.max_clients - 1;
+    let mut i = HW_MAX_CLIENTS as c_int - 1;
     // SAFETY: num_edicts belongs to the active level.
     while i < unsafe { *f.num_edicts } {
         // SAFETY: i is a live edict number, and classname is a QC string index.
@@ -1147,7 +1146,7 @@ unsafe fn ptrack_f() {
     let track = if unsafe { Cmd_Argc() } == 2 {
         // SAFETY: argument 1 is the requested client number.
         let i = unsafe { arg_int(1) };
-        if i >= 0 && i < f.max_clients
+        if i >= 0 && i < HW_MAX_CLIENTS as c_int
             // SAFETY: both bounds precede indexing the target client array.
             && unsafe { int_of(client(i), f.state_off) == f.cs_spawned && !is_spectator(client(i)) }
         {
@@ -1293,10 +1292,10 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
     let f = facts();
     let this = c"SV_ExecuteClientMessage".as_ptr();
     let frames = cl.wrapping_add(f.frames);
-    // SAFETY: the target's update mask bounds both frame indexes. Record
+    // SAFETY: the shared history mask bounds both frame indexes. Record
     // the acknowledged frame before possibly reusing it for this reply.
     let (incoming, outgoing) = unsafe {
-        let frame = frames.add((int_of(cl, f.incoming_acknowledged) & f.update_mask) as usize * f.frame_size);
+        let frame = frames.add(crate::hw_frame_offset(int_of(cl, f.incoming_acknowledged), f.frame_size));
         *at::<c_float>(frame, f.ping_time) = (realtime - *at::<c_double>(frame, f.senttime)) as c_float;
         (int_of(cl, f.incoming_sequence), int_of(cl, f.outgoing_sequence))
     };
@@ -1311,7 +1310,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
     // SAFETY: timestamp the masked outgoing frame and install this client
     // and its edict for command callbacks before reading the first opcode.
     unsafe {
-        let frame = frames.add((int_of(cl, f.outgoing_sequence) & f.update_mask) as usize * f.frame_size);
+        let frame = frames.add(crate::hw_frame_offset(int_of(cl, f.outgoing_sequence), f.frame_size));
         *at::<c_double>(frame, f.senttime) = realtime;
         *at::<c_float>(frame, f.ping_time) = -1.0;
         select_client(cl);

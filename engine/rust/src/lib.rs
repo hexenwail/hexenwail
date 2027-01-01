@@ -637,6 +637,14 @@ pub(crate) fn hw_client_at(clients: *mut u8, client_size: usize, index: usize) -
     ptr_at(clients, index.wrapping_mul(client_size))
 }
 
+/// HW frame history wraps by the low sequence bits, including for signed
+/// sequence values. The caller handles any sentinel before indexing.
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) fn hw_frame_offset(sequence: i32, stride: usize) -> usize {
+    (sequence as usize & (shared_consts::HW_UPDATE_BACKUP - 1)) * stride
+}
+
 #[allow(dead_code)]
 #[inline(always)]
 pub(crate) fn edict_offset(base: *mut u8, edict: *mut u8) -> core::ffi::c_int {
@@ -654,6 +662,7 @@ pub(crate) mod shared_consts {
     pub const H2_MAX_CLIENTS: usize = 16;
     pub const HW_MAX_EDICTS: usize = 768;
     pub const HW_MAX_CLIENTS: usize = 32;
+    pub const HW_UPDATE_BACKUP: usize = 64;
     pub const HW_MAX_PLAYER_CLASS: usize = 6;
     pub const PTR_SIZE: usize = core::mem::size_of::<*mut core::ffi::c_void>();
     pub const PTR_ALIGN: usize = core::mem::align_of::<*mut core::ffi::c_void>();
