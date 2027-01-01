@@ -557,6 +557,12 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" "$hwents"
     done
     check_count "$binary" Master_Shutdown 0
+    for sym in damageScale shyRespawn spartanPrint meleeDamScale manaScale \
+        tomeMode tomeRespawn w2Respawn altRespawn fixedLevel autoItems dmMode \
+        easyFourth patternRunner spawn; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
     # Only hwsv registers and enforces the download policy.
     for sym in allow_download allow_download_skins allow_download_models \
         allow_download_sounds allow_download_maps; do
