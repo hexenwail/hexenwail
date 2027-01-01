@@ -20,6 +20,13 @@ extern crate std;
 // BEGIN shared replay ABI
 #[allow(dead_code)]
 #[forbid(unsafe_code)]
+pub(crate) fn hex_byte(byte: u8) -> [u8; 2] {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]]
+}
+
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
 pub(crate) fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
     let value = value.into();
     let mut start = dst.len();
