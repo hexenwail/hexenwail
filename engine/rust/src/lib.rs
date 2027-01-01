@@ -401,6 +401,10 @@ pub(crate) mod libc_ffi {
         pub fn MSG_ReadString() -> *const c_char;
         pub fn NET_GetMessage(sock: *mut u8) -> c_int;
         pub fn NET_CanSendMessage(sock: *mut u8) -> c_int;
+        #[cfg(feature = "msg_io")]
+        pub fn NET_SendMessage(sock: *mut u8, msg: *mut crate::sizebuf::SizeBufC) -> c_int;
+        #[cfg(feature = "msg_io")]
+        pub fn NET_SendUnreliableMessage(sock: *mut u8, msg: *mut crate::sizebuf::SizeBufC) -> c_int;
         pub fn NET_IsLocalConnection(sock: *mut u8) -> c_int;
         pub fn NET_MaxUnreliableMessage(sock: *mut u8) -> c_int;
         pub fn Sys_CheckSDL();

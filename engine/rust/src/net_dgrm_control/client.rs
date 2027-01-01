@@ -8,8 +8,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::*;
+use crate::net_loop_h2::{hostCacheCount, hostcache, PollProcedure, HOST_CACHE_SIZE};
 
-const HOST_CACHE_SIZE: usize = 8;
 const MAX_CLIENTS: c_int = crate::shared_consts::H2_MAX_CLIENTS as c_int;
 
 mod exchange {
@@ -64,8 +64,6 @@ mod exchange {
     }
 }
 
-use crate::net_loop_h2::PollProcedure;
-
 impl PollProcedure {
     const fn new(procedure: unsafe extern "C" fn(*mut c_void)) -> Self {
         Self { next: ptr::null_mut(), next_time: 0.0, procedure, arg: ptr::null_mut() }
@@ -81,8 +79,6 @@ extern "C" {
 }
 
 extern "C" {
-    static mut hostCacheCount: c_int;
-    static mut hostcache: [HostCache; HOST_CACHE_SIZE];
     static mut net_connect_no_response: c_int;
     static mut m_state: c_int;
     static mut m_return_state: c_int;

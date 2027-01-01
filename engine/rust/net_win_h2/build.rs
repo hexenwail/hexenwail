@@ -2,8 +2,11 @@
 // The engine's native socket bridge, with the deterministic Winsock API
 // below it. Neither of the original drivers is linked into the replay.
 use std::{env, path::Path, process::Command};
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
 
 fn main() {
+    shared_abi::generate();
     let out = env::var_os("OUT_DIR").unwrap();
     let includes = ["tests", "../../hexen2", "../../h2shared", "../../../common"];
     for dir in includes {

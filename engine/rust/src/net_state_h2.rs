@@ -61,13 +61,15 @@ globals! {
     net_time: f64 = 0.0;
 }
 #[cfg(not(feature = "h2ded_target"))]
+use crate::net_loop_h2::{HostCache, HOST_CACHE_SIZE};
+#[cfg(not(feature = "h2ded_target"))]
 globals! {
     net_listening: i32 = 0;
     slistInProgress: i32 = 0;
     slistSilent: i32 = 0;
     slistLocal: i32 = 1;
     hostCacheCount: i32 = 0;
-    hostcache: [crate::net_loop_h2::HostCache; 8] = [initial::HOST; 8];
+    hostcache: [HostCache; HOST_CACHE_SIZE] = [initial::HOST; HOST_CACHE_SIZE];
     net_connect_no_response: i32 = 0;
 }
 

@@ -15,7 +15,7 @@ use crate::server_client_h2::{sv, sv_globals, svs};
 use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa};
 use crate::cvar::CvarC;
 use super::driver;
-use crate::net_loop_h2::{QSockAddr, QSocket, Socket};
+use crate::net_loop_h2::{net_activeSockets, net_freeSockets, QSockAddr, QSocket, Socket};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 use core::ptr;
@@ -132,8 +132,6 @@ extern "C" {
 }
 
 extern "C" {
-    static mut net_activeSockets: *mut QSocket;
-    static mut net_freeSockets: *mut QSocket;
     static messagesSent: c_int;
     static messagesReceived: c_int;
     static unreliableMessagesSent: c_int;
@@ -336,8 +334,6 @@ unsafe extern "C" fn ban() {
     }
 }
 
-#[cfg(not(feature = "h2ded_target"))]
-use crate::net_loop_h2::HostCache;
 #[cfg(not(feature = "h2ded_target"))]
 use core::ffi::c_void;
 #[cfg(all(not(feature = "h2ded_target"), feature = "engine_storage", feature = "sv_main_init"))]

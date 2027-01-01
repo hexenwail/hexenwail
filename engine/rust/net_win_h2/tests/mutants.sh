@@ -37,6 +37,8 @@ if [[ ${1:-} == -- ]]; then
     shift
     kill_cmd=("$@")
 else
+    mkdir tests
+    cp "$here/../tests/shared_abi.rs" tests/
     cp "$here"/{Cargo.toml,build.rs} net_win_h2/
     kill_cmd=(replay)
 fi
