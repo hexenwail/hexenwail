@@ -84,7 +84,7 @@ cvar_t		r_simd = {"r_simd", "1", CVAR_NONE};
 static cvar_t	r_embeddedmipmaps = {"r_embeddedmipmaps", "0", CVAR_ARCHIVE};
 static cvar_t	gl_constretch = {"gl_constretch", "0", CVAR_ARCHIVE};
 static cvar_t	gl_texturemode = {"gl_texturemode", "", CVAR_ARCHIVE};
-static cvar_t	gl_menu_linear = {"gl_menu_linear", "0", CVAR_ARCHIVE};
+static cvar_t	gl_menu_linear = {"gl_menu_linear", "1", CVAR_ARCHIVE};
 static cvar_t	gl_hud_linear = {"gl_hud_linear", "0", CVAR_ARCHIVE};
 cvar_t	gl_texture_anisotropy = {"gl_texture_anisotropy", "8", CVAR_ARCHIVE};
 /* Compress engine-generated textures to BC7 on upload.  Default off, matching
