@@ -144,7 +144,7 @@ pub unsafe extern "C" fn Host_PrintAll(text: *const c_char) {
 
 use crate::svc_ops::{
     SVC_CDTRACK, SVC_MIDI_NAME, SVC_MOD_NAME, SVC_PRINT, SVC_SERVERINFO, SVC_SETVIEW,
-    SVC_SIGNONNUM, SVC_SKYBOX, SVC_STUFFTEXT,
+    SVC_SKYBOX, SVC_STUFFTEXT,
 };
 use crate::libc_ffi::strcmp;
 const GAME_COOP: c_int = 0;
@@ -568,8 +568,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     // Prespawn restarts from zero; discard any previous map's pending list.
     unsafe {
         MSG_WriteShort(msg, view);
-        MSG_WriteByte(msg, SVC_SIGNONNUM);
-        MSG_WriteByte(msg, 1);
+        crate::sv_signon::write_stage(msg, 1);
         (*client).sendsignon = 1;
         (*client).spawned = 0;
         (*client).signon_buffer = -1;
@@ -901,8 +900,7 @@ pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut ServerClient) {
         // SAFETY: Mark the cursor complete before sending its final stage.
         unsafe {
             (*client).signon_buffer = -1;
-            MSG_WriteByte(msg, SVC_SIGNONNUM);
-            MSG_WriteByte(msg, 2);
+            crate::sv_signon::write_stage(msg, 2);
         }
     }
     // SAFETY: Publish only after the complete buffer and any trailer.

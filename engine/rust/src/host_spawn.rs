@@ -12,7 +12,7 @@ use crate::cmd_api::cmd_source;
 use crate::edict_h2::Edict;
 use crate::libc_ffi::{sv_player, CON_Printf, EDICT_NUM, Sys_DoubleTime};
 use crate::msg_io::{
-    MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort, MSG_WriteString,
+    MSG_WriteByte, MSG_WriteShort, MSG_WriteString,
 };
 use crate::pr_records::progs;
 use crate::server_client_h2::{
@@ -62,7 +62,7 @@ extern "C" {
 
 use crate::sv_stats::write_prefix;
 use crate::svc_ops::{
-    SVC_SETANGLE, SVC_SIGNONNUM, SVC_TIME, SVC_UPDATECLASS, SVC_UPDATECOLORS,
+    SVC_SETANGLE, SVC_UPDATECLASS, SVC_UPDATECOLORS,
     SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
 };
 
@@ -158,8 +158,7 @@ pub unsafe extern "C" fn Host_Spawn_f() {
     // use the initialized sizebuf and its normal overflow policy.
     let msg = unsafe { &raw mut (*host_client).message };
     let count = unsafe {
-        MSG_WriteByte(msg, SVC_TIME);
-        MSG_WriteFloat(msg, sv.time as f32);
+        crate::sv_signon::write_time(msg, || sv.time);
         svs.maxclients
     };
     for i in 0..count {
@@ -220,8 +219,7 @@ pub unsafe extern "C" fn Host_Spawn_f() {
         write_angle(msg, (*ent).v.angles[1], js);
         write_angle(msg, 0.0, js);
         SV_WriteClientdataToMessage(host_client, sv_player.cast(), msg);
-        MSG_WriteByte(msg, SVC_SIGNONNUM);
-        MSG_WriteByte(msg, 3);
+        crate::sv_signon::write_stage(msg, 3);
         (*host_client).sendsignon = 1;
     }
 }

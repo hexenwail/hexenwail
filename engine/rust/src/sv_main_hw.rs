@@ -846,7 +846,7 @@ use crate::shared_consts::{HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_SERVERINF
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::svc_ops::{
     HW_SVC_UPDATEDMINFO, HW_SVC_UPDATEENTERTIME, HW_SVC_UPDATEPING, HW_SVC_UPDATESIEGEINFO,
-    HW_SVC_UPDATESIEGETEAM, HW_SVC_UPDATEUSERINFO, SVC_DISCONNECT, SVC_PRINT, SVC_TIME,
+    HW_SVC_UPDATESIEGETEAM, HW_SVC_UPDATEUSERINFO, SVC_DISCONNECT, SVC_PRINT,
 };
 use crate::vm_callback::{execute, VmResult};
 
@@ -1380,8 +1380,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
             crate::hw_score::write_losses(buf, h.def_losses, h.att_losses);
 
             // send server time upon connection
-            MSG_WriteByte(buf, SVC_TIME);
-            MSG_WriteFloat(buf, *h.sv_time as f32);
+            crate::sv_signon::write_time(buf, || *h.sv_time);
         }
     }
 
