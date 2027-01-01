@@ -35,8 +35,8 @@
 // LAYOUTS AND C STATE
 //
 // The entity layout comes through world_target.c, as for the world.c ports,
-// plus engine/rust/phys_target.c for the fields and globals only physics
-// reads: velocity, nextthink, think, hoverz, sv_maxvelocity and gravity.
+// plus engine/rust/phys_target.c for physics fields such as velocity,
+// nextthink, think and hoverz. Read the movement settings by value.
 //
 // FLOAT ARITHMETIC
 //
@@ -49,7 +49,13 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_uint};
+use core::ffi::{c_int, c_uint};
+
+use crate::cvar::movement::sv_maxvelocity;
+#[cfg(not(feature = "world_trace_hw"))]
+use crate::cvar::movement::sv_gravity;
+#[cfg(feature = "world_trace_hw")]
+use crate::movement::hw::movevars;
 
 use crate::mathlib::Vec3;
 use crate::movement::clip_component;
@@ -377,7 +383,6 @@ mod motion {
 
 extern "C" {
     static Phys_TargetFacts: PhysTargetFacts;
-    fn Phys_MaxVelocity() -> f32;
     #[cfg(all(feature = "sv_phys_push", not(feature = "world_trace_hw")))]
     pub(crate) fn Phys_MaxClients() -> c_int;
 }
@@ -385,7 +390,7 @@ extern "C" {
 use crate::libc_ffi::{host_frametime, CON_Printf, PR_GetString};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::{sv_player, GetEdictFieldValue, Sys_Error};
-use crate::libc_ffi::{Phys_Gravity, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
 
 #[cfg(feature = "world_trace_hw")]
 use crate::libc_ffi::SV_Error;
@@ -543,7 +548,7 @@ pub unsafe extern "C" fn SV_CheckVelocity(ent: *mut u8) {
     }
     let velocity = velocity.cast::<Vec3>();
     // SAFETY: read the slot afresh after diagnostics, with the host cvar live.
-    let limited = unsafe { motion::limit(*velocity, Phys_MaxVelocity()) };
+    let limited = unsafe { motion::limit(*velocity, sv_maxvelocity.value) };
     if let Some(value) = limited {
         // SAFETY: this vec3 is writable by the server thread.
         unsafe { *velocity = value };
@@ -805,12 +810,24 @@ pub unsafe extern "C" fn SV_AddGravity(ent: *mut u8, scale: f32) {
 }
 
 /// # Safety
+/// The server thread must have registered H2's cvars or loaded HW's map settings.
+#[inline]
+pub(crate) unsafe fn world_gravity() -> f32 {
+    #[cfg(not(feature = "world_trace_hw"))]
+    // SAFETY: the server owns the live registry node.
+    unsafe { sv_gravity.value }
+    #[cfg(feature = "world_trace_hw")]
+    // SAFETY: SV_SetMoveVars populated this map snapshot before physics.
+    unsafe { movevars.gravity }
+}
+
+/// # Safety
 /// The server must own `ent` and have initialized gravity and frame time.
 unsafe fn add_gravity(ent: *mut u8, scale: f32) {
     // SAFETY: v_velocity spans three writable floats in the current slot.
     let vz = unsafe { v(ent, pf().v_velocity).add(2) };
-    // SAFETY: both host getters read scalars without invoking the VM.
-    unsafe { *vz = motion::gravity(*vz, scale, Phys_Gravity(), host_frametime) };
+    // SAFETY: the server owns the settings and clock throughout this update.
+    unsafe { *vz = motion::gravity(*vz, scale, world_gravity(), host_frametime) };
 }
 
 crate::vm_export!(SV_PushEntity, Phys_TryPushEntity, push_entity(ent: *mut u8, push: *const f32) -> Trace);

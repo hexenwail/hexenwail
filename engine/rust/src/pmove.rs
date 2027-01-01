@@ -17,6 +17,7 @@ use core::ffi::c_int;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::mathlib::Vec3;
+use crate::movement::hw::{movevars, MoveVars};
 #[cfg(feature = "sv_user_hw")]
 pub(super) use crate::pmovetst::MAX_PHYSENTS;
 pub(super) use crate::pmovetst::pmove;
@@ -24,20 +25,6 @@ use crate::pmovetst::{
     layout, player_mins, PmTrace,
     PM_InitBoxHull, PM_PlayerMove, PM_PointContents, PM_TestPlayerPosition,
 };
-
-#[repr(C)]
-pub(super) struct MoveVars {
-    gravity: f32,
-    stopspeed: f32,
-    pub(super) maxspeed: f32,
-    spectatormaxspeed: f32,
-    accelerate: f32,
-    airaccelerate: f32,
-    wateraccelerate: f32,
-    friction: f32,
-    waterfriction: f32,
-    pub(super) entgravity: f32,
-}
 
 // The isolated collision replay links the original pmove.c instead. Keep the
 // engine's bounds writable: callers change them when switching player hulls.
@@ -71,10 +58,9 @@ pub(super) mod storage {
 }
 
 #[cfg(feature = "engine_storage")]
-pub(super) use storage::{movevars, onground, waterlevel, watertype};
+pub(super) use storage::{onground, waterlevel, watertype};
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    pub(super) static mut movevars: MoveVars;
     pub(super) static mut onground: c_int;
     pub(super) static mut waterlevel: c_int;
     pub(super) static mut watertype: c_int;

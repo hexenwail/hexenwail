@@ -11,11 +11,8 @@
 #include "phys_target.h"
 #include "quake_sound.h"
 
-/* sv_phys.c's cvars; no header declares them */
-extern	cvar_t	sv_maxvelocity;
 #ifndef H2W
 const int sv_aot_friction = USE_AOT_FRICTION;
-extern	cvar_t	sv_gravity;
 extern	cvar_t	sv_gameplayfix_elevators;
 extern	cvar_t	sv_nostep;
 extern	cvar_t	sv_freezenonclients;
@@ -46,20 +43,6 @@ const phys_target_facts_t Phys_TargetFacts =
 	0, V(frame), offsetof (edict_t, sendinterval)
 #endif
 };
-
-float Phys_MaxVelocity (void)
-{
-	return sv_maxvelocity.value;
-}
-
-float Phys_Gravity (void)
-{
-#ifdef H2W
-	return movevars.gravity;
-#else
-	return sv_gravity.value;
-#endif
-}
 
 int Phys_EdictSize (void)
 {
