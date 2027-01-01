@@ -41,11 +41,6 @@ const phys_target_facts_t Phys_TargetFacts =
 #endif
 };
 
-int Phys_EdictSize (void)
-{
-	return pr_edict_size;
-}
-
 int Phys_NumEdicts (void)
 {
 	return sv.num_edicts;

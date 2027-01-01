@@ -27,7 +27,7 @@ const struct {
 	client_t *clients;
 	client_t **host_client;
 	edict_t **edicts;
-	int *num_edicts, *edict_size;
+	int *num_edicts;
 	const char **models;
 	int *players, *missile, *raven, *raven2;
 	double *time, *next_piv;
@@ -43,7 +43,7 @@ const struct {
 	int high;
 	unsigned int normal;
 } SvSendHw_TargetFacts = {
-	svs.clients, &host_client, &sv.edicts, &sv.num_edicts, &pr_edict_size, sv.model_precache,
+	svs.clients, &host_client, &sv.edicts, &sv.num_edicts, sv.model_precache,
 	sv_playermodel, &sv_magicmissmodel, &sv_ravenmodel, &sv_raven2model,
 	&sv.time, &sv.next_PIV_time, &sv_globals.defLosses, &sv_globals.attLosses,
 	&sv.datagram, &sv.reliable_datagram,

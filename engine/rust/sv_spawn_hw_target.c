@@ -52,7 +52,7 @@ typedef struct {
 	byte		*clients;
 	client_t	**host_client;
 	size_t		client_size, client_state, client_edict, client_old_frags, client_spawn_parms;
-	const int	*edict_size, *hunklevel, *string_count;
+	const int	*hunklevel, *string_count;
 	size_t		model_name, model_submodels, model_entities, model_numleafs, model_leafs, leaf_size;
 	size_t		e_free, es_origin, es_angles, es_modelindex, es_frame, es_colormap, es_skin;
 	size_t		es_scale, es_drawflags, es_abslight;
@@ -64,7 +64,6 @@ typedef struct {
 	void		*g_spartan_print, *g_melee_scale, *g_mana_scale, *g_tome_mode, *g_tome_respawn;
 	void		*g_w2_respawn, *g_alt_respawn, *g_fixed_level, *g_auto_items, *g_dm_mode;
 	void		*g_easy_fourth, *g_pattern_runner, *g_max_players;
-	const int	*temp_edicts;
 	int		max_models, max_signon, max_clients, spawn_parms, max_leafs, max_edicts;
 	int		connected, spawned, dead, loading, active;
 	int		spawnbaseline, normal, developer;
@@ -85,7 +84,7 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	(byte *) svs.clients, &host_client,
 	sizeof (client_t), offsetof (client_t, state), offsetof (client_t, edict),
 	offsetof (client_t, old_frags), offsetof (client_t, spawn_parms),
-	&pr_edict_size, &host_hunklevel, &host_string_count,
+	&host_hunklevel, &host_string_count,
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels), offsetof (qmodel_t, entities),
 	offsetof (qmodel_t, numleafs), offsetof (qmodel_t, leafs), sizeof (mleaf_t),
 	offsetof (edict_t, free), BASE(origin), BASE(angles), BASE(modelindex), BASE(frame),
@@ -99,7 +98,6 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	GLOBAL(tomeRespawn), GLOBAL(w2Respawn), GLOBAL(altRespawn), GLOBAL(fixedLevel),
 	GLOBAL(autoItems), GLOBAL(dmMode), GLOBAL(easyFourth), GLOBAL(patternRunner),
 	GLOBAL(max_players),
-	&max_temp_edicts.integer,
 	MAX_MODELS, MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS, MAX_EDICTS,
 	cs_connected, cs_spawned, ss_dead, ss_loading, ss_active,
 	svc_spawnbaseline, _PRINT_NORMAL, _PRINT_DEVEL,

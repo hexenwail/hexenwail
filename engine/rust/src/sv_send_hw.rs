@@ -61,7 +61,6 @@ struct TargetFacts {
     host_client: *mut *mut u8,
     edicts: *const *mut u8,
     num_edicts: *const c_int,
-    edict_size: *const c_int,
     models: *const *const c_char,
     players: *mut c_int,
     missile: *mut c_int,
@@ -167,7 +166,7 @@ use crate::libc_ffi::hw_print::SV_BroadcastPrintf;
 extern "C" {
     static SvSendHw_TargetFacts: TargetFacts;
 }
-use crate::libc_ffi::{strcmp, CON_Printf, GetEdictFieldValue, PR_GetString};
+use crate::libc_ffi::{pr_edict_size, strcmp, CON_Printf, GetEdictFieldValue, PR_GetString};
 
 use crate::shared_consts::HW_MAX_CLIENTS as MAX_CLIENTS;
 const MAX_CL_STATS: usize = 32;
@@ -691,12 +690,12 @@ unsafe fn update_to_reliable_messages() {
 }
 
 /// # Safety
-/// The VM edict array must be writable for num_edicts slots at edict_size
+/// The VM edict array must be writable for num_edicts slots at pr_edict_size
 /// stride, including each slot's effects and weapon sound fields.
 unsafe fn cleanup_ents() {
     let f = facts();
     // SAFETY: all three globals describe the same live VM allocation.
-    let (edicts, count, stride) = unsafe { (*f.edicts, *f.num_edicts, *f.edict_size as usize) };
+    let (edicts, count, stride) = unsafe { (*f.edicts, *f.num_edicts, pr_edict_size as usize) };
     // SAFETY: the target exposes aligned float fields inside each slot.
     unsafe {
         crate::sv_cleanup::clear_transients(edicts, count, stride, f.muzzleflash,

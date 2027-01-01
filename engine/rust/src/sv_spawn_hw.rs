@@ -65,7 +65,7 @@ use core::ptr;
 
 use crate::c_cast::cvt_c;
 use crate::cvar::{game, hw_game};
-use crate::libc_ffi::{host_frametime, realtime};
+use crate::libc_ffi::{host_frametime, pr_edict_size, realtime};
 use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
 use crate::vm_callback::{spawn_error, VmResult};
@@ -138,7 +138,6 @@ struct TargetFacts {
     client_edict: usize,
     client_old_frags: usize,
     client_spawn_parms: usize,
-    edict_size: *const c_int,
     hunklevel: *const c_int,
     string_count: *const c_int,
     model_name: usize,
@@ -194,7 +193,6 @@ struct TargetFacts {
     g_easy_fourth: *const *mut c_float,
     g_pattern_runner: *const *mut c_float,
     g_max_players: *const *mut c_float,
-    temp_edicts: *const c_int,
     max_models: c_int,
     max_signon: c_int,
     max_clients: c_int,
@@ -675,7 +673,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // SAFETY: the loaded VM supplies edict size, and the hunk returns
     // initialized storage for the target's edict array.
     unsafe {
-        *f.edicts = Hunk_AllocName(f.max_edicts.wrapping_mul(*f.edict_size), c"edicts".as_ptr()).cast();
+        *f.edicts = Hunk_AllocName(f.max_edicts.wrapping_mul(pr_edict_size), c"edicts".as_ptr()).cast();
     }
 
     // SAFETY: the reserved client slots are within that array. Client offsets
@@ -683,7 +681,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     unsafe {
         edicts::reserve_clients(
             f.num_edicts,
-            *f.temp_edicts,
+            game::max_temp_edicts.integer,
             || f.max_clients,
             |i, ent| {
                 let cl = f.clients.add(i as usize * f.client_size);

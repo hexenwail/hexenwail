@@ -781,8 +781,6 @@ static field_cache_t field_cache[FIELD_CACHE_SIZE];
 static field_cache_t *last_field = field_cache;
 static field_cache_t *previous_field = field_cache;
 
-cvar_t	max_temp_edicts = {"max_temp_edicts", "30", CVAR_ARCHIVE};
-
 /* The gamecode filename, absent a maplist.txt override.  Up here rather than
  * beside PR_GetProgFilename() because the gamecode-source predicates below
  * need it too, and they must not call PR_GetProgFilename() itself -- see
@@ -830,7 +828,7 @@ static const struct {
 };
 #define PR_GAMECODE_COUNT ((int)(sizeof(pr_gamecode_packages) / sizeof(pr_gamecode_packages[0])))
 
-cvar_t	sv_gamecode = {"sv_gamecode", "1", CVAR_ARCHIVE};
+extern cvar_t	sv_gamecode;
 static cvar_t sv_skullblinkcooldown = {"sv_skullblinkcooldown", "0", CVAR_ARCHIVE};
 
 /* The latched copy.  -1 means "never latched", in which case the cvar is read
