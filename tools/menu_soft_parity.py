@@ -93,13 +93,26 @@ def software_translation_units():
         tus.update(cmake_files(ENGINE, platform.group(1)))
     # Drawing the current settings in menu.c is not evidence of their use.
     tus.discard(MENU)
-    # Only the input module and its declared children, not desktop drivers
-    # or the test oracles next to the production Rust sources.
-    if re.search(r'list\(APPEND RUST_ENGINE_CLIENT_FEATURES\s+[^)]*\bplatform_input\b', cmake):
-        root = ENGINE / 'rust/src/platform_input.rs'
-        tus.add(root)
-        for name in re.findall(r'^mod (\w+);', root.read_text(), re.M):
-            tus.add(root.with_suffix('') / (name + '.rs'))
+    # Follow the shared client features, not desktop-only drivers or replay crates.
+    rust = ENGINE / 'rust/src'
+    features = set()
+    for block in re.findall(r'(?:set\(|list\(APPEND )RUST_ENGINE_(?:CLIENT|COMMON|H2_SERVER)_FEATURES\s+([^)]*)\)', cmake):
+        features.update(block.split())
+    for feature in ('cl_string', 'cl_entities', 'platform_input'):
+        if feature in features:
+            tus.add(rust / (feature + '.rs'))
+    if 'render_frame' in features:
+        tus.update((rust / 'cl_palette.rs', rust / 'cl_gun.rs'))
+    if {'engine_storage', 'sv_main_init'} <= features:
+        tus.add(rust / 'cl_view.rs')
+    if {'platform_input', 'cl_input'} <= features:
+        tus.add(rust / 'cl_buttons.rs')
+    if 'platform_input' in features:
+        root = rust / 'platform_input.rs'
+        # Explicit #[path] is relative to the parent file, not its module directory.
+        modules = r'^(?:#\[path\s*=\s*"([^"]+)"\]\s+)?mod (\w+);'
+        for path, name in re.findall(modules, root.read_text(), re.M):
+            tus.add(root.parent / path if path else root.with_suffix('') / (name + '.rs'))
     return tus
 
 
@@ -291,6 +304,7 @@ def software_readers(sources):
                 src = src[:start] + src[start + len(body):]
         # Console names can differ from identifiers (showclock / scr_showclock).
         declarations.update(re.findall(r'\bcvar_t\s+(\w+)\s*=\s*\{\s*"(\w+)"', src))
+        declarations.update(re.findall(r'\bstatic mut (\w+):\s*CvarC\s*=\s*CvarC::new\(c"(\w+)"', src))
         code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', src)
         fields.update(re.findall(r'\b(\w+)\s*\.\s*(?:integer|value|string)\b', code))
     readers = {declarations.get(ident, ident) for ident in fields}
