@@ -8,15 +8,14 @@ link=-Wl,--gc-sections
 if [[ $(uname -s) == Darwin ]]; then link=-Wl,-dead_strip; fi
 for renderer in GLQUAKE WEBSOFT; do
     features=cl_entities,cl_parse_h2,cl_hw_serverdata
-    cfg=(--cfg 'feature="engine_storage"')
+    impact_features=engine_storage
     if [[ $renderer == WEBSOFT ]]; then
         features+=,platform_web_soft
-        cfg+=(--cfg 'feature="platform_web_soft"')
+        impact_features+=,platform_web_soft
     fi
     echo "$renderer: Hexen II impacts"
-    rustc --edition=2021 --test -O "${cfg[@]}" engine/rust/cl_parse_h2/tests/impacts.rs \
-        -o "$work/impacts"
-    "$work/impacts"
+    cargo test --quiet --release --offline --manifest-path engine/rust/cl_parse_h2/Cargo.toml \
+        --target-dir "$work" --test impacts --features "$impact_features"
     echo "$renderer: HexenWorld temp entities"
     cargo build --quiet --release --offline --manifest-path engine/rust/Cargo.toml \
         --target-dir "$work" --features "$features"
