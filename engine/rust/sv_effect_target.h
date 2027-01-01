@@ -111,6 +111,7 @@ typedef struct {
 
 sv_effect_file_result_t SvEffect_Save (FILE *fh);
 sv_effect_file_result_t SvEffect_Load (FILE *fh);
+const char *effect_file_error (sv_effect_file_result_t result, int writing, char (*text)[128]);
 sv_effect_status_t SvEffect_Parse (sizebuf_t *sb);
 #ifdef H2W
 #ifdef VM_CALLBACKS

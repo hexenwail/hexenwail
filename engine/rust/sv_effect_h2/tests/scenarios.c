@@ -56,7 +56,6 @@ ORACLE ()
 ORACLE (f_)
 #define ENTRY(fn) (side == FAST_SIDE ? f_##fn : fn)
 #else
-extern const char *effect_file_error (sv_effect_file_result_t result, int writing, char (*buf)[128]);
 static void finish_file (FILE *file, sv_effect_file_result_t result, int writing)
 {
 	char buf[128];

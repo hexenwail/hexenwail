@@ -183,7 +183,7 @@ engine/rust/src/sv_command_fields_hw.rs	#2110: Use the HW host's field offsets o
 engine/rust/src/sv_effect_h2.rs	#2110: Read only the active variant of an initialized effect in the H2 effect array; serialize its fields to a live message and stop on cancellation.
 engine/rust/src/sv_effect_hw.rs	#2110: Keep the table and message live while publishing each multieffect index, then initialize the cleared slot before recording its ID. Snapshot payloads before multicast and propagate failure before subsequent message writes.
 engine/rust/src/sv_effect_init.rs	#2110: Use the selected server's effect layout and active VM slots. Initialize the chosen union variant before any host publication.
-engine/rust/src/sv_effect_save.rs	#2110: Serialize only initialized effect variants to a live save stream and retain no pointers into replaced input or engine state.
+engine/rust/src/sv_effect_save.rs	#2110: HW errors return static strings; only H2 formats into host storage. Serialize initialized effects to a live stream and leave close and error delivery to the caller.
 engine/rust/src/sv_effect_wire.rs	#2110: Use a live effect record of the selected type and write its fields in order to caller-owned message storage without retaining buffer pointers.
 engine/rust/src/sv_ents_hw.rs	#2110: Use the selected live client, frame history and initialized entity spans for one visibility and serialization pass. No borrowed packet survives a host callback.
 engine/rust/src/sv_event_wire.rs	#2110: Copy the live event fields before serialization and issue ordered writes only against the supplied message descriptor.

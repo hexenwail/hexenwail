@@ -26,7 +26,7 @@ extern "C" {
 }
 
 // sv_effect_target.h: failed loads leave the stream at the failed record.
-// Only the C owner closes it and delivers the target's diagnostic.
+// The caller owns the stream and delivers the diagnostic after Rust returns.
 #[repr(C)]
 pub enum FileStatus {
     Ok,
@@ -53,6 +53,56 @@ impl FileStatus {
     pub(super) fn at(self, index: c_int) -> FileResult {
         FileResult { status: self, index }
     }
+}
+
+/// # Safety
+/// H2 supplies 128 writable bytes for formatted errors and consumes the
+/// result before releasing that buffer. HW uses only static messages.
+#[cfg_attr(not(feature = "host_save"), no_mangle)]
+pub(crate) unsafe extern "C" fn effect_file_error(
+    result: FileResult, writing: c_int, _text: *mut [c_char; 128],
+) -> *const c_char {
+    use FileStatus::*;
+    #[cfg(feature = "sv_effect_h2")]
+    use crate::libc_ffi::q_snprintf;
+    #[cfg(feature = "sv_effect_h2")]
+    let (buf, i) = (_text.cast::<c_char>(), result.index);
+    match result.status {
+        Ok => return ptr::null(),
+        BadType if writing != 0 => return c"SV_SaveEffects: bad type".as_ptr(),
+        BadType => return c"SV_LoadEffects: bad type".as_ptr(),
+        BadIndex => return c"SV_LoadEffects: bad index".as_ptr(),
+        #[cfg(feature = "sv_effect_hw")]
+        BadCount => return c"SV_LoadEffects: bad numeffects".as_ptr(),
+        #[cfg(feature = "sv_effect_hw")]
+        MissingCount | MissingIndex | Malformed => return c"Error while loading effects.".as_ptr(),
+        #[cfg(feature = "sv_effect_h2")]
+        MissingCount | BadCount => return c"SV_LoadEffects: missing or invalid effect count".as_ptr(),
+        #[cfg(feature = "sv_effect_h2")]
+        MissingIndex => return c"SV_LoadEffects: bad index".as_ptr(),
+        #[cfg(feature = "sv_effect_h2")]
+        MissingStyle => {
+            // SAFETY: the caller provides 128 bytes and i matches %d.
+            unsafe { q_snprintf(buf, 128, c"Truncated savefile: missing light style %d".as_ptr(), i) }
+        }
+        #[cfg(feature = "sv_effect_h2")]
+        EarlyHeader => {
+            let suffix = if i == 64 { c" (jsHexen2 layout)" } else { c"" };
+            // SAFETY: two C ints and a static NUL-terminated suffix match
+            // %d%d%s; q_snprintf is bounded by the caller's storage.
+            unsafe {
+                q_snprintf(buf, 128, c"Incompatible version-5 save: %d light styles, expected %d%s".as_ptr(),
+                           i, facts().max_lightstyles, suffix.as_ptr())
+            }
+        }
+        #[cfg(feature = "sv_effect_h2")]
+        Malformed => {
+            // SAFETY: the caller provides 128 bytes and i matches %d.
+            unsafe { q_snprintf(buf, 128, c"SV_LoadEffects: truncated or malformed effect %d".as_ptr(), i) }
+        }
+    };
+    #[cfg(feature = "sv_effect_h2")]
+    buf
 }
 
 pub(super) use codec::*;
