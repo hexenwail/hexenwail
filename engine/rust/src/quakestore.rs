@@ -142,9 +142,9 @@ const SEEK_END: c_int = 2;
 
 
 #[cfg(feature = "sys_win")]
-use crate::sys_win::{Sys_FileType, Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
-#[cfg(feature = "sys_unix")]
-use crate::sys_unix::{Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
+use crate::sys_win::Sys_FileType;
+#[cfg(any(feature = "sys_win", feature = "sys_unix"))]
+use crate::sys_start::{Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
 #[cfg(not(any(feature = "sys_win", feature = "sys_unix")))]
 extern "C" {
     fn Sys_FindClose(ctx: *mut FSFindC);
