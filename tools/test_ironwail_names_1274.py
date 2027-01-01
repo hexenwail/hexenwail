@@ -370,10 +370,10 @@ FINISH_MUTANTS = [
 # Link the production callbacks against the same small player/command fixture
 # as the C checks. Keep its field layout independent of the full engine ABI.
 FLY_TYPES = RUST_PRELUDE + r'''
-mod cvar;
 mod sizebuf;
 mod host_args;
 mod player_commands;
+mod sv_settings_h2;
 mod host_client_commands {
     extern "C" { #[link_name = "Cmd_ForwardToServer"] pub fn forward_to_server(); }
 }
@@ -381,9 +381,11 @@ mod cmd {
     pub const SRC_COMMAND: i32 = 1;
     pub use crate::libc_ffi::{cmd_source, Cmd_Argc, Cmd_Argv};
 }
-mod host_rules {
-    #[repr(C)] pub struct Skill { pub integer: i32 }
-    extern "C" { pub static mut skill: Skill; }
+mod cvar {
+    #[repr(C)] pub struct CvarC { pub integer: i32 }
+    pub mod game {
+        extern "C" { pub static mut skill: super::CvarC; }
+    }
 }
 mod server_client_h2 {
     #[repr(C)] pub struct Globals { pub deathmatch: *mut f32, pub coop: *mut f32 }
@@ -413,13 +415,18 @@ struct { int integer; } skill;
 struct { struct { float movetype, flags, items, health; } v; } player, *sv_player = &player;
 static int argc_; static const char *argv_[4];
 int Cmd_Argc (void) { return argc_; }
-const char *Cmd_Argv (int i) { return i < argc_ ? argv_[i] : ""; }
+static int amounts;
+const char *Cmd_Argv (int i) { if (i == 2) amounts++; return i < argc_ ? argv_[i] : ""; }
 static int forwarded;
 void Cmd_ForwardToServer (void) { forwarded++; }
 static char printed[256];
 void SV_ClientPrintf (unsigned int u, const char *fmt, ...)
 { va_list a; (void)u; va_start (a, fmt); vsnprintf (printed, sizeof printed, fmt, a); va_end (a); }
 void Host_Fly_f(void);
+void Host_God_f(void);
+void Host_Notarget_f(void);
+void Host_Noclip_f(void);
+void Host_Give_f(void);
 ''' + CHECK_MACRO + r'''
 static float run (int src, float mt, int n, const char *a1, const char *a2)
 {
@@ -461,6 +468,50 @@ int main (void)
 #else
 	CHECK (forwarded == 0, "the dedicated server forwards");
 #endif
+
+	cmd_source = src_client;
+	player.v.flags = 128;
+	player.v.movetype = MOVETYPE_FLY;
+	coop = 1;
+	Host_God_f ();
+	Host_Noclip_f ();
+	CHECK (player.v.flags == 128 && player.v.movetype == MOVETYPE_FLY && !printed[0],
+	       "coop accepted god or noclip");
+	argc_ = 3; argv_[0] = "give"; argv_[1] = "9"; argv_[2] = "-21";
+	player.v.items = 3;
+	Host_Give_f ();
+	CHECK (player.v.items == 131 && !amounts, "coop give 9 lost items or read an amount");
+	argv_[1] = "s";
+	Host_Give_f ();
+	CHECK (player.v.items == 131 && player.v.health == 0 && !amounts, "give s was not ignored");
+	argv_[1] = "health";
+	Host_Give_f ();
+	CHECK (player.v.health == -21 && amounts == 1 && !printed[0], "give h amount or output");
+	argc_ = 2;
+	Host_Give_f ();
+	CHECK (player.v.health == 0 && amounts == 2, "missing give h amount did not clear health");
+	coop = 0;
+	argv_[1] = "2";
+	player.v.items = 3e9f;
+	Host_Give_f ();
+	CHECK (player.v.items == 2147483648.0f, "give used the HW overflow conversion");
+
+	Host_God_f ();
+	CHECK (player.v.flags == 192 && !strcmp (printed, "godmode ON\n"), "god lost notarget");
+	Host_God_f ();
+	CHECK (player.v.flags == 128 && !strcmp (printed, "godmode OFF\n"), "god did not toggle off");
+	Host_Notarget_f ();
+	CHECK (player.v.flags == 0 && !strcmp (printed, "notarget OFF\n"), "notarget did not toggle off");
+	player.v.flags = 1073741824.0f;
+	Host_God_f ();
+	CHECK (player.v.flags == 1073741824.0f && !strcmp (printed, "godmode OFF\n"),
+	       "god reported a bit lost on storage in QC");
+	Host_Noclip_f ();
+	CHECK (player.v.movetype == MOVETYPE_NOCLIP && !strcmp (printed, "noclip ON\n"),
+	       "noclip from fly");
+	Host_Noclip_f ();
+	CHECK (player.v.movetype == MOVETYPE_WALK && !strcmp (printed, "noclip OFF\n"),
+	       "noclip off did not walk");
 	return fails != 0;
 }
 '''
@@ -492,6 +543,8 @@ FLY_MUTANTS = [
     (ADMIN, "None => *movetype != FLY,", "None => true,", "no toggle"),
     (HOST, 'Cmd_AddCommand(c"fly".as_ptr(), Some(Host_Fly_f));', "", "hosts never register fly"),
     (ADMIN, "unsafe { crate::host_client_commands::forward_to_server() };", "{}", "typed fly not forwarded"),
+    (ADMIN, "(*sv_player).v.health = atoi(Cmd_Argv(2))", "(*sv_player).v.health = atoi(Cmd_Argv(1))",
+     "give h reads the key instead of the amount"),
 ]
 
 ITEMS = (
