@@ -344,6 +344,9 @@ derived_map() {
 	engine/rust/src/player_commands.rs   engine/rust/sv_ccmds_hw/tests/original.c
 	engine/rust/src/player_commands.rs   engine/rust/sv_ucmd_hw/tests/original.c
 	engine/rust/src/host_rules.rs        engine/hexen2/host_admin.notice
+	engine/rust/src/ping.rs              engine/hexen2/host_cmd.notice
+	engine/rust/src/ping.rs              engine/hexen2/server/host_cmd.notice
+	engine/rust/src/ping.rs              engine/hexenworld/server/sv_main.c
 	engine/rust/src/host_chat.rs         engine/hexen2/host_admin.notice
 	engine/rust/src/chat_tail.rs         engine/hexen2/host_admin.notice
 	engine/rust/src/chat_tail.rs         engine/hexen2/host_cmd.notice
