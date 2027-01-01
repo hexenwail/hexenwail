@@ -7,11 +7,13 @@
 
 use super::*;
 use core::ffi::c_void;
+use crate::libc_ffi::Host_TryWaitingForServer;
+#[cfg(feature = "cl_hw_serverdata")]
+use crate::libc_ffi::{realtime, Host_TryPacketPrint};
 
 extern "C" {
     fn Host_TryNetConnect(name: *const c_char, socket: *mut *mut c_void) -> i32;
     fn Host_TryConnected(name: *const c_char) -> i32;
-    fn Host_TryWaitingForServer() -> i32;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -20,7 +22,6 @@ extern "C" {
     static mut net_connect_no_response: i32;
     fn Host_TryHWConnect(name: *const c_char, connected: *mut i32) -> i32;
 }
-use crate::libc_ffi::{realtime, Host_TryPacketPrint};
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[no_mangle]

@@ -16,15 +16,16 @@ use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_Pac
 
 #[path = "info_pair.rs"]
 mod info_pair;
-use crate::libc_ffi::{Cmd_TryInvoke, Host_TryLoadingStatus, Host_TryPacketPrint};
+use crate::libc_ffi::{
+    Cmd_TryInvoke, Host_TryHWDisconnect, Host_TryLoadingStatus, Host_TryPacketPrint,
+    Host_TryWaitingForServer,
+};
 
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
-    fn Host_TryHWDisconnect() -> c_int;
     fn Host_TryHWRequestNextDownload(list: DownloadList) -> c_int;
     fn Host_TrySendConnect(send: unsafe extern "C" fn(c_int, *mut c_char),
                            length: c_int, data: *mut c_char) -> c_int;
-    fn Host_TryWaitingForServer() -> c_int;
     fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
 }
@@ -939,6 +940,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
 ) -> c_int {
     use crate::cl_parse_h2::{self as parse, EffectReport};
     use crate::cl_packed_hw::{HWCL_ReadPackedMissiles, HWCL_ReadPackedRavens};
+    use crate::libc_ffi::Host_TryHWCancelDownload;
     let settings = fields.settings;
     // SAFETY: the packet thread owns the cursor and disjoint live fields.
     // Borrow only for each decoder, never across the latch callback.
@@ -1004,7 +1006,6 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),
                 command @ (45 | 46) => {
-                    extern "C" { fn Host_TryHWCancelDownload() -> c_int; }
                     let models = command == 45;
                     let mut end = 0;
                     let status = HWCL_TryPrecacheList(

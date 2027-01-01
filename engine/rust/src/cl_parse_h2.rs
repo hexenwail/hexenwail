@@ -3427,9 +3427,8 @@ pub(crate) unsafe fn try_server_signon(
     players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC,
 ) -> i32 {
     use crate::cl_hw_serverdata::{ServerData, HWCL_TryReadServerData};
+    use crate::libc_ffi::{Host_TryHWCancelDownload, Host_TryHWDisconnect};
     extern "C" {
-        fn Host_TryHWCancelDownload() -> i32;
-        fn Host_TryHWDisconnect() -> i32;
         fn Host_TryHWLevel(data: *const ServerData, requested_class: *mut i32) -> i32;
     }
     // A new level invalidates the previous download walk, even if the
