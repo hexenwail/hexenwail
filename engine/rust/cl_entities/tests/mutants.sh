@@ -43,7 +43,9 @@ if [[ ${1:-} == -- && $# -gt 1 ]]; then
     check=("$@")
 elif (($# == 0)); then
     mkdir -p cl_entities/tests
-    cp "$here/../Cargo.toml" cl_entities/
+    cp "$here/../"{Cargo.toml,build.rs,wire.rs} cl_entities/
+    mkdir -p tests
+    cp "$here/../../tests/shared_abi.rs" tests/
     cp -r "$here/replay.rs" "$here/fixtures" cl_entities/tests/
     (
         cd "$here/../../../.."

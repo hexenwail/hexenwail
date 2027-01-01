@@ -3,3 +3,8 @@ name = "cl-entities-replay"
 version = "0.0.0"
 edition = "2021"
 publish = false
+
+[lib]
+path = "wire.rs"
+crate-type = ["staticlib"]
+test = false

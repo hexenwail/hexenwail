@@ -19,8 +19,9 @@ mod cl_stream;
 mod cl_debris;
 #[path = "../../src/cl_visible.rs"]
 mod cl_visible;
-#[path = "../../src/cl_effect.rs"]
-mod cl_effect;
+#[path = "../wire.rs"]
+mod wire;
+use wire::*;
 include!("../../src/cl_entities.rs");
 
 use std::mem::{offset_of, size_of, zeroed};
