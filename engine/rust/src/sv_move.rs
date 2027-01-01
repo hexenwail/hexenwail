@@ -84,8 +84,6 @@ mod pursuit;
 const DI_NODIR: f32 = -1.0;
 /// `YAW`, mathlib.h.
 use crate::shared_consts::YAW;
-/// `M_PI`, as the C's double literal.
-const M_PI: f64 = core::f64::consts::PI;
 /// common/pr_comp.h.
 use crate::shared_consts::{OFS_PARM0, OFS_RETURN};
 
@@ -423,7 +421,7 @@ pub unsafe extern "C" fn SV_CheckBottom(ent: *mut u8) -> c_int {
 mod steps {
     #![forbid(unsafe_code)]
 
-    use super::{Actor, Point, VmResult, DI_NODIR, M_PI, STEP_SIZE, c_int, cvt_c};
+    use super::{Actor, Point, VmResult, DI_NODIR, STEP_SIZE, c_int, cvt_c};
     use super::server::{random, trig, wrap};
     use crate::world_consts::{FL_FLY, FL_ONGROUND, FL_PARTIALGROUND, FL_SWIM};
 
@@ -601,9 +599,7 @@ mod steps {
 
     fn step_direction(actor: Actor, yaw: f32, dist: f32) -> VmResult<bool> {
         actor.turn(yaw);
-        // The C rounds the angle to float before passing it to libm.
-        let yaw = ((yaw as f64 * M_PI * 2.0) / 360.0) as f32;
-        let (cos, sin) = trig(yaw as f64);
+        let (cos, sin) = trig(crate::angles::radians(yaw).into());
         let motion = [(cos * dist as f64) as f32, (sin * dist as f64) as f32, 0.0];
         let slot = actor.slot();
         let old = slot.origin();

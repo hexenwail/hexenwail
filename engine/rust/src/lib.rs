@@ -198,6 +198,22 @@ pub(crate) mod movetypes {
     }
 }
 
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod angles {
+    // Match C's double arithmetic and round to float before calling libm.
+    pub fn radians(degrees: f32) -> f32 {
+        (degrees as f64 * core::f64::consts::PI * 2.0 / 360.0) as f32
+    }
+
+    // Interpolation corrects at most one turn and keeps the sign of ±180°.
+    pub fn half_turn(angle: f32) -> f32 {
+        if angle > 180.0 { angle - 360.0 }
+        else if angle < -180.0 { angle + 360.0 }
+        else { angle }
+    }
+}
+
 // Safe libm scalar math wrappers shared across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod libm_math {

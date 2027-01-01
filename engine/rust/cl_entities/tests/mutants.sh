@@ -65,7 +65,7 @@ mutants=(
     'repeat-view@*count = state.count;@*count = state.count + 1;'
     'tick-cap@msg[0] - 0.1@msg[0] - 0.2'
     'extrapolation@frac.clamp(0.0, 2.0)@frac.clamp(0.0, 1.0)'
-    'wrap-angle@d -= 360.0;@d -= 180.0;'
+    'wrap-angle@crate::angles::half_turn(d)@if d > 180.0 { d - 180.0 } else { crate::angles::half_turn(d) }'
     'step-finish@(now - start) / (finish - start)@1.0'
     'step-reset@*self.flags() &= !RESETMOVE;@*self.flags() |= RESETMOVE;'
     'teleport@.abs() > 100.0@.abs() > 101.0'
