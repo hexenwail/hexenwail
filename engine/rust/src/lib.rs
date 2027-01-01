@@ -1288,6 +1288,14 @@ mod sv_clientdata;
 #[cfg(any(feature = "sv_main_sound", feature = "sv_multicast_hw"))]
 mod sv_event_wire;
 
+#[cfg(any(
+    feature = "sv_main_sound",
+    feature = "sv_multicast_hw",
+    feature = "sv_main_connect",
+    feature = "sv_spawn_hw"
+))]
+mod sv_precache_index;
+
 #[cfg(any(feature = "sv_main_datagram", feature = "sv_ents_hw"))]
 mod sv_artifacts;
 

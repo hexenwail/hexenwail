@@ -65,7 +65,7 @@ for i in "${!mutants[@]}"; do
 	if ((i && ${#pick[@]})) && ! printf '%s\n' "${pick[@]}" | grep -qx "$i"; then continue; fi
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
 	case $kind in
-		INDEX) file=sv_model_index.rs ;;
+		INDEX) file=sv_precache_index.rs ;;
 		LEVEL) file=sv_levelname.rs ;;
 		APPEARANCE) file=sv_appearance.rs ;;
 		EDICTS) file=sv_spawn_edicts.rs ;;

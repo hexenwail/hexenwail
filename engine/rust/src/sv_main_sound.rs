@@ -74,8 +74,7 @@ const DEFAULT_SOUND_PACKET_ATTENUATION: f64 = 1.0;
 
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
-use crate::libc_ffi::{q_strcasecmp, strcmp};
-use crate::libc_ffi::{CON_Printf, NUM_FOR_EDICT};
+use crate::libc_ffi::{q_strcasecmp, CON_Printf, NUM_FOR_EDICT};
 
 mod packet {
     #![forbid(unsafe_code)]
@@ -378,15 +377,11 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
         return SoundResult::Ok;
     }
 
-    let sound = (1..MAX_SOUNDS).map_while(|i| {
-        // SAFETY: these are the fixed precache bounds. Stop at its first hole.
-        let name = unsafe { sv.map.sound_precache[i] };
-        (!name.is_null()).then_some((i, name))
-    }).find(|&(_, name)| {
-        // SAFETY: both names are live C strings.
-        unsafe { strcmp(sample, name) == 0 }
-    });
-    let Some((index, _)) = sound else {
+    // SAFETY: the map owns MAX_SOUNDS slots and live names up to the first hole.
+    let sound = unsafe {
+        crate::sv_precache_index::lookup(sample, (&raw const sv.map.sound_precache).cast(), 1..MAX_SOUNDS as c_int)
+    };
+    let Some(sound_num) = sound else {
         // SAFETY: the two %s arguments are terminated strings.
         unsafe {
             CON_Printf(
@@ -405,7 +400,6 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
     if !sound_entity_fits(ent, &mut large, protocol) {
         return SoundResult::Ok;
     }
-    let sound_num = index as c_int;
     let limit = packet::max_sounds(protocol);
     if sound_num >= limit {
         // The protocol changed after precaching.
