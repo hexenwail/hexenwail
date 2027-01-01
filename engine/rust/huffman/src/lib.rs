@@ -4,6 +4,8 @@
 // frozen C fixtures against it (tests/replay.rs).  Test-only; the engine
 // links the file through the engine-rs staticlib, not this crate.
 
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 #[path = "../../src/huffman.rs"]
 pub mod huffman;
 
