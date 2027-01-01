@@ -12,7 +12,7 @@ use crate::host_rules::skill;
 use crate::player_h2::sv_player;
 use crate::server_client_h2::sv_globals;
 use crate::player_commands::cheats::{self, Give};
-use core::ffi::{c_char, CStr};
+use core::ffi::CStr;
 
 const WALK: f32 = 3.0;
 const FLY: f32 = 5.0;
@@ -43,10 +43,7 @@ mod rules {
     }
 }
 
-use crate::libc_ffi::{atof, atoi};
-extern "C" {
-    fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
-}
+use crate::libc_ffi::{atof, atoi, h2_print::SV_ClientPrintf};
 
 /// Even a listen server routes a typed player command through its connection.
 ///

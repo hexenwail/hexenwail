@@ -185,9 +185,7 @@ unsafe fn kick_target(by_number: bool) -> Option<*mut ServerClient> {
 #[no_mangle]
 pub unsafe extern "C" fn Host_Kick_f() {
     use crate::server_client_h2::{sv, sv_globals, PRINT_NORMAL};
-    extern "C" {
-        fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
-    }
+    use crate::libc_ffi::h2_print::SV_ClientPrintf;
     // SAFETY: dispatch establishes the source; console commands need no peer.
     let who = if unsafe { cmd_source } == SRC_COMMAND {
         if unsafe { sv.active } == 0 {

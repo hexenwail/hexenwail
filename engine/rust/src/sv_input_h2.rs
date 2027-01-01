@@ -14,7 +14,7 @@ use crate::msg_io::{
 use crate::sizebuf::SizeBufC;
 use crate::sv_buttons::Buttons;
 use crate::vm_callback::VmResult;
-use core::ffi::{c_char, c_int, c_uint, CStr};
+use core::ffi::{c_char, c_int, CStr};
 
 use crate::server_client_h2::{host_client, is_js19, sv, sv_protocol, sv_protocol_userset, svs, PROTOCOL_RAVEN_112};
 
@@ -40,10 +40,8 @@ crate::vm_import!(all(feature = "sv_main_init", not(feature = "sv_main_hw")),
     host_shutdown::drop_client, SV_DropClient, SV_TryDropClient, (crash: c_int));
 
 use crate::libc_ffi::{isDedicated, net_message, COM_CheckParm, CON_Printf};
-extern "C" {
-    #[cfg(not(all(feature = "engine_storage", feature = "sv_main_connect")))]
-    fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
-}
+#[cfg(not(all(feature = "engine_storage", feature = "sv_main_connect")))]
+use crate::libc_ffi::h2_print::SV_ClientPrintf;
 #[cfg(not(feature = "h2ded_target"))]
 use crate::libc_ffi::Key_GetDest;
 

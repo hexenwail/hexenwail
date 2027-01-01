@@ -7,6 +7,9 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(feature = "engine_storage")]
+use crate::libc_ffi::h2_print::SV_ClientPrintf;
+#[cfg(not(feature = "engine_storage"))]
 use core::ffi::c_char;
 
 // The command replay compiles this file as its crate root.
@@ -69,6 +72,7 @@ pub unsafe extern "C" fn client_kill(
     vm_self: *mut i32,
     function: i32,
 ) {
+    #[cfg(not(feature = "engine_storage"))]
     extern "C" {
         fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     }

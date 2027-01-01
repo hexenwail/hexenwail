@@ -97,10 +97,9 @@ pub static mut developer: CvarC = CvarC::new(c"developer", c"0", crate::cvar::CV
 #[no_mangle]
 pub static mut map_checks: CvarC = CvarC::new(c"map_checks", c"0", 0);
 
+use crate::libc_ffi::h2_print::{SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, PR_GetString};
 extern "C" {
-    fn SV_BroadcastPrintf(fmt: *const c_char, ...);
-    fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     static mut sys_nostdout: CvarC;
 }
 
