@@ -804,8 +804,7 @@ int main (int argc, char **argv)
 	 || h->port_server != PORT_SERVER || h->print_normal != _PRINT_NORMAL
 	 || SvMainHw_Svs () != (unsigned char *) &svs || SvMainHw_NetMessage () != &net_message
 	 || SvMainHw_Clients () != (unsigned char *) svs.clients
-	 || SvMainHw_MasterAdr () != (unsigned char *) master_adr || SvMainHw_LogFileAddr () != &sv_logfile
-	 || (host_parms = &parms, parms.argc = 3, parms.argv = argv, SvMainHw_Argc () != 3 || SvMainHw_Argv () != argv))
+	 || SvMainHw_MasterAdr () != (unsigned char *) master_adr || SvMainHw_LogFileAddr () != &sv_logfile)
 	{
 		fprintf (stderr, "FAIL: I1 facts table does not match the headers\n");
 		return 1;

@@ -391,10 +391,28 @@ pub(crate) mod libc_ffi {
         pub static mut host_frametime: f64;
         pub static mut realtime: f64;
         #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
-                  feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
+                  feature = "sv_main_init", feature = "sv_main_hw", feature = "net_lifecycle_h2", feature = "net_win_h2",
                   all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
         pub static mut host_parms: *mut crate::host_args::QuakeParmsC;
     }
+
+    #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw"))]
+    /// # Safety
+    /// `i` must be a COM_CheckParm result for the live host argument vector.
+    pub(crate) unsafe fn option_value(i: c_int) -> Option<c_int> {
+        if i == 0 {
+            return None;
+        }
+        // SAFETY: A found switch implies initialized host parameters.
+        let argc = unsafe { (*host_parms).argc };
+        if i < argc.wrapping_sub(1) {
+            // SAFETY: The word following the switch exists and is NUL-terminated.
+            Some(unsafe { atoi(*(*host_parms).argv.add(i as usize + 1)) })
+        } else {
+            None
+        }
+    }
+
     #[cfg(all(any(feature = "sys_win", feature = "sys_unix"),
               not(any(feature = "sys_unix_hw", feature = "hwsv_target"))))]
     pub(crate) use crate::sys_start::isDedicated;
@@ -1607,7 +1625,7 @@ pub mod quakefs;
 pub mod quakestore;
 
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
-          all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw")),
+          feature = "sv_main_hw", all(feature = "engine_storage", feature = "host_tick"),
           feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
           all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
 pub mod host_args;

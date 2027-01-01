@@ -472,10 +472,9 @@
 //
 // SVC_DirectConnect keeps its C name, exported as sv_main.c exported it for
 // slice H3; SV_ConnectionlessPacket above now calls it in the crate.
-// sv_main.c's sv_protocol, which SV_Init sets and which was static there,
-// is a plain global now and comes through engine/rust/sv_main_hw_target.c,
-// with sv_highchars.integer, the maxclients and maxspectators cvars,
-// *sv_globals.SetNewParms and sv_globals.parm, all read at call time.  The
+// SV_Init stores the protocol override here. Connection setup reads it,
+// the client limits and high-character policy, and the live VM bindings
+// for SetNewParms and spawn parameters at call time. The
 // function-local `static int userid' is the private static USERID, and the
 // 314 KB `client_t temp' on the C's stack is CLIENT_TEMP_BUF, a private
 // static of 1 MB (a byte buffer client_size of which is used; the harness
@@ -676,9 +675,9 @@
 // prototypes and C names.  SV_InitNet was static in sv_main.c and is
 // exported under its C name for SV_Init (still C then, this module's since
 // slice I2, and the I2 harness's C original calls it too);
-// Master_Shutdown was static there and is private here.  master_adr,
-// &sv_logfile, com_argc and com_argv come through
-// engine/rust/sv_main_hw_target.c, read at call time, as do svs.last_heartbeat
+// Master_Shutdown was static there and is private here. master_adr and
+// &sv_logfile come through the adapter. SV_InitNet reads the live host
+// arguments directly. The facts table supplies svs.last_heartbeat
 // and svs.heartbeat_sequence (the facts' offsets), netadr_t's port and the
 // header constants (svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN,
 // PORT_SERVER) in the facts table. The variadic CON_Printf and q_snprintf stay C.
@@ -757,8 +756,7 @@
 // Cvar_SetCallback, and the harness calls it the same way. All cvars bind
 // directly. The shared target facts in sv_main_hw_target.c include
 // sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
-// _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
-// host_parms' membase and memsize, &host_hunklevel and
+// _PRINT_TERMONLY. The target exposes localmodels and
 // sv.state, read at call time.  The "Exe: " __TIME__ " " __DATE__ "\n"
 // line comes from the same file (SvMainHw_ExeStamp), so it is that file's
 // build stamp where the C printed sv_main.c's; in a nix build every stamp
@@ -1080,6 +1078,19 @@ crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_
 crate::vm_import!(feature = "sv_send_hw", sv_send_hw::send_client_messages,
     SV_SendClientMessages, SV_TrySendClientMessages, ());
 
+// The host supplies these globals in detached server replays.
+#[cfg(feature = "engine_storage")]
+static mut PROTOCOL_OVERRIDE: c_int = 0;
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut host_hunklevel: c_int = 0;
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    #[link_name = "sv_protocol"]
+    static mut PROTOCOL_OVERRIDE: c_int;
+    static mut host_hunklevel: c_int;
+}
+
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
     fn SvMainHw_Clients() -> *mut u8;
@@ -1101,7 +1112,6 @@ extern "C" {
     fn SvMainHw_SpectatorDisconnect() -> c_int;
 
     // H4b
-    fn SvMainHw_Protocol() -> c_int;
     fn SvMainHw_SetNewParms() -> c_int;
     fn SvMainHw_Parms() -> *mut u32;
 
@@ -1111,15 +1121,9 @@ extern "C" {
     // I1
     fn SvMainHw_MasterAdr() -> *mut u8;
     fn SvMainHw_LogFileAddr() -> *mut *mut CFile;
-    fn SvMainHw_Argc() -> c_int;
-    fn SvMainHw_Argv() -> *const *const c_char;
 
     // I2
     fn SvMainHw_LocalModels() -> *mut c_char;
-    fn SvMainHw_ProtocolAddr() -> *mut c_int;
-    fn SvMainHw_MemBase() -> *mut c_void;
-    fn SvMainHw_MemSize() -> c_int;
-    fn SvMainHw_HostHunkLevel() -> *mut c_int;
     fn SvMainHw_SvState() -> c_int;
     fn SvMainHw_ExeStamp() -> *const c_char;
     #[cfg(feature = "vm_callbacks")]
@@ -1132,6 +1136,7 @@ use crate::CFile;
 use crate::libc_ffi::{host_initialized, realtime};
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_EndRedirect};
 use crate::libc_ffi::{COM_Init, Mod_Init, PR_Init, SV_DebugMoveStep_Changed};
+use crate::libc_ffi::{host_parms, option_value};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, ED_ClearEdict, EDICT_NUM, fprintf, PR_GetString, sprintf, SV_Error, Sys_ConsoleInput, Sys_DoubleTime, Sys_Error, Sys_fopen, va};
 pub use crate::NetAdrC;
 use crate::libc_ffi::{atoi, fclose, q_snprintf, q_strcasecmp, strcmp, strlen};
@@ -2747,7 +2752,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     unsafe { core::ptr::copy_nonoverlapping(temp.cast_const(), newcl, h.client_size) };
 
     // SAFETY: The protocol setting is owned by the server thread.
-    let protocol = unsafe { SvMainHw_Protocol() };
+    let protocol = unsafe { PROTOCOL_OVERRIDE };
     let newproto = newcl.wrapping_add(h.client_protocol).cast::<c_int>();
     if protocol != 0 {
         // SAFETY: The target protocol int is in the selected writable slot.
@@ -3222,13 +3227,10 @@ pub unsafe extern "C" fn SV_InitNet() {
     // SAFETY: The command line is installed and the option is terminated.
     let p = unsafe { COM_CheckParm(c"-port".as_ptr()) };
     // SAFETY: Read the current argument count after the option lookup.
-    if p != 0 && p < unsafe { SvMainHw_Argc() }.wrapping_sub(1) {
-        // SAFETY: COM_CheckParm returned a positive index with a following
-        // terminated argument. The diagnostic consumes one int.
-        unsafe {
-            port = atoi(*SvMainHw_Argv().offset(p as isize + 1));
-            CON_Printf(print_normal(), c"Port: %i\n".as_ptr(), port);
-        }
+    if let Some(value) = unsafe { option_value(p) } {
+        port = value;
+        // SAFETY: The diagnostic consumes one int.
+        unsafe { CON_Printf(print_normal(), c"Port: %i\n".as_ptr(), port) };
     }
     // SAFETY: Initialize the socket before its channels on this thread.
     unsafe {
@@ -3488,14 +3490,9 @@ unsafe fn init() -> VmResult<()> {
     // SAFETY: Command-line processing is available before heap init.
     let i = unsafe { COM_CheckParm(c"-protocol".as_ptr()) };
     // SAFETY: Read argc after the option lookup, before dereferencing argv.
-    if i != 0 && i < unsafe { SvMainHw_Argc() }.wrapping_sub(1) {
-        // SAFETY: The positive option index has a following terminated value.
-        // Store even an unsupported value in the target protocol int.
-        let p = unsafe {
-            let protocol = SvMainHw_ProtocolAddr();
-            *protocol = atoi(*SvMainHw_Argv().offset(i as isize + 1));
-            *protocol
-        };
+    if let Some(p) = unsafe { option_value(i) } {
+        // SAFETY: Publish even unsupported requests before reporting failure.
+        unsafe { PROTOCOL_OVERRIDE = p };
         if rules::supported(h, p) {
             // SAFETY: The terminal format takes one promoted protocol int.
             unsafe { CON_Printf(termonly, c"Server using protocol %i\n".as_ptr(), p) };
@@ -3523,7 +3520,7 @@ unsafe fn init() -> VmResult<()> {
     // SAFETY: The installed base and size designate the host arena. Establish
     // allocation before initializing the codec, command buffer and registry.
     unsafe {
-        Memory_Init(SvMainHw_MemBase(), SvMainHw_MemSize());
+        Memory_Init((*host_parms).membase, (*host_parms).memsize);
         HuffInit();
         Cbuf_Init();
         Cmd_Init();
@@ -3552,7 +3549,7 @@ unsafe fn init() -> VmResult<()> {
     // writable. Publish the mark before marking startup complete.
     unsafe {
         Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());
-        *SvMainHw_HostHunkLevel() = Hunk_LowMark();
+        host_hunklevel = Hunk_LowMark();
 
         host_initialized = 1;
     }
@@ -3564,7 +3561,7 @@ unsafe fn init() -> VmResult<()> {
         CON_Printf(
             print_normal(),
             c"%4.1f megabyte heap\n".as_ptr(),
-            SvMainHw_MemSize() as f64 / (1024.0 * 1024.0),
+            (*host_parms).memsize as f64 / (1024.0 * 1024.0),
         );
         CON_Printf(print_normal(), c"======== HexenWorld Initialized ========\n".as_ptr());
     }

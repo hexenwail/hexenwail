@@ -61,9 +61,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead, _PRINT_TERMONLY
 };
 
-/* sv_protocol is private to sv_main.c and this adapter. */
-extern int	sv_protocol;
-
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
 double SvMainHw_SvTime (void)		{ return sv.time; }
 unsigned char *SvMainHw_NetFrom (void)	{ return (unsigned char *) &net_from; }
@@ -75,22 +72,13 @@ sizebuf_t *SvMainHw_ReliableDatagram (void)	{ return &sv.reliable_datagram; }
 int *SvMainHw_GlobalSelf (void)		{ return sv_globals.self; }
 int SvMainHw_ClientDisconnect (void)	{ return *sv_globals.ClientDisconnect; }
 int SvMainHw_SpectatorDisconnect (void)	{ return SpectatorDisconnect; }
-int SvMainHw_Protocol (void)		{ return sv_protocol; }
 int SvMainHw_SetNewParms (void)		{ return *sv_globals.SetNewParms; }
 float *SvMainHw_Parms (void)		{ return sv_globals.parm; }
 double *SvMainHw_SvTimeAddr (void)	{ return &sv.time; }
 unsigned char *SvMainHw_MasterAdr (void)	{ return (unsigned char *) master_adr; }
 FILE **SvMainHw_LogFileAddr (void)	{ return &sv_logfile; }
-int SvMainHw_Argc (void)		{ return com_argc; }
-char **SvMainHw_Argv (void)		{ return com_argv; }
-
-extern int	host_hunklevel;
 
 char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }
-int *SvMainHw_ProtocolAddr (void)	{ return &sv_protocol; }
-void *SvMainHw_MemBase (void)		{ return host_parms->membase; }
-int SvMainHw_MemSize (void)		{ return host_parms->memsize; }
-int *SvMainHw_HostHunkLevel (void)	{ return &host_hunklevel; }
 /* qboolean is a 4-byte enum, which GCC gives unsigned int: written as an
  * int, true (1) is the same bytes */
 int SvMainHw_SvState (void)		{ return sv.state; }
