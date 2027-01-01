@@ -2,6 +2,23 @@
 
 This file provides instructions and context for AI coding agents working on this project.
 
+## omp and Antigravity
+
+Either agent can work on any subsystem. Claims reserve paths only for the
+current task. If work overlaps, agree on a split or handoff before editing.
+
+From your own worktree, run `scripts/agent-work status`, then
+`scripts/agent-work claim 123 --agent omp --paths engine/rust/src/foo.rs`
+(or `--agent antigravity`). List repo-relative files or directories, and note
+exported symbols, dependencies and checks on the GitHub issue. Local locking
+covers linked worktrees only; check GitHub for work in other clones.
+Run `scripts/agent-work conflicts [paths...]` before expanding scope (defaults
+to uncommitted changes). Keep blocked claims reserved (`status:blocked`).
+After pushing, `scripts/agent-work handoff 123 --note 'PR #456; checks passed'`
+frees paths for review. Use `scripts/agent-work release 123` for abandoned
+work, before removing its worktree. Merge after the other
+agent reviews and CI passes.
+
 ## Work in a worktree
 
 More than one agent session runs against this checkout at a time. A git checkout

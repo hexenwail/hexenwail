@@ -1490,10 +1490,9 @@ individual strengths. Set it to `100` for full strength. To switch tints
 off temporarily, use `gl_polyblend 0`; `gl_polyblend 1` restores them.
 
 In GL, set `gl_menu_linear` for fonts and `gl_hud_linear` for HUD and menu
-pictures (including large number graphics). Use `0` for sharp pixels or `1`
-for smoothing. Defaults: `gl_menu_linear -1` keeps only the big menu font
-smooth; `gl_hud_linear 0` keeps pictures sharp. Both apply immediately,
-including to replacement art, independently of `gl_texturemode`.
+pictures (including large number graphics). Use `0` for sharp pixels (the
+default for both) or `1` for smoothing. Both apply immediately, including to
+replacement art, independently of `gl_texturemode`.
 
 Set `scr_sbaralpha` for the full bar, `scr_minialpha` for the mini HUD
 (`viewsize 120`) and `scr_inventoryalpha` for the inventory strip. Each
