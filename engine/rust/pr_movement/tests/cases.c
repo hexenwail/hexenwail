@@ -193,6 +193,24 @@ const char *PR_GetString(int id)
 
 void Cbuf_AddText(const char *text) { printf("local %s", text); }
 #ifdef H2W
+#ifdef PR_EXEC_LIVE
+static byte opcode;
+static sizebuf_t *pending;
+void *SZ_GetSpace(sizebuf_t *msg, int length)
+{
+	assert(!pending && msg == &host_client->netchan.message && length == 1);
+	pending = msg;
+	printf("byte %td ", host_client - svs.clients);
+	return &opcode;
+}
+void SZ_Write(sizebuf_t *msg, const void *data, int length)
+{
+	assert(msg == pending && msg == &host_client->netchan.message);
+	assert(length == (int)strlen(data) + 1);
+	printf("%d\nstring %s", opcode, (const char *)data);
+	pending = NULL;
+}
+#else
 void MSG_WriteByte(sizebuf_t *msg, int code)
 {
 	assert(msg == &host_client->netchan.message);
@@ -203,6 +221,7 @@ void MSG_WriteString(sizebuf_t *msg, const char *text)
 	assert(msg == &host_client->netchan.message);
 	printf("string %s", text);
 }
+#endif
 #else
 void Host_ClientCommands(const char *fmt, ...)
 {

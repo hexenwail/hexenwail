@@ -55,3 +55,42 @@ fn coords_across_overflow() {
     assert_eq!((msg.overflowed, msg.cursize), (1, 4));
     assert_eq!(data, [16, 0, 48, 0]);
 }
+
+#[test]
+fn text_after_opcode_overflow() {
+    use std::cell::Cell;
+
+    let mut old = [0; 4];
+    let mut first = sizebuf::SizeBufC {
+        allowoverflow: 1,
+        overflowed: 0,
+        data: old.as_mut_ptr(),
+        maxsize: 4,
+        cursize: 4,
+        name: std::ptr::null(),
+    };
+    let mut new = [0; 4];
+    let mut second = sizebuf::SizeBufC { data: new.as_mut_ptr(), cursize: 0, ..first };
+    let initial = &raw mut first;
+    let channel = Cell::new(initial);
+    // Like HW's va(), formatting runs after the first reservation and can
+    // change the active client before the string's destination is selected.
+    unsafe {
+        msg_io::write_text(|| channel.get(), msg_io::TextOpcode::Byte(9), || {
+            channel.set(&raw mut second);
+            if (*initial).overflowed != 0 { c"new" } else { c"old" }.as_ptr()
+        });
+    }
+    assert_eq!((first.cursize, old[0]), (1, 9));
+    assert_eq!((second.cursize, new), (4, *b"new\0"));
+
+    // A fixed destination with room for just the char opcode must restart
+    // at the text, not reserve the complete record in one piece.
+    first.cursize = 3;
+    first.overflowed = 0;
+    unsafe {
+        msg_io::write_text(|| initial, msg_io::TextOpcode::Char(9), || c"go".as_ptr());
+    }
+    assert_eq!((first.overflowed, first.cursize), (1, 3));
+    assert_eq!(old, [b'g', b'o', 0, 9]);
+}

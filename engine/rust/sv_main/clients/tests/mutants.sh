@@ -18,7 +18,7 @@ run() {
 	bash "$here/target.sh" "$part"
 }
 
-if (($# == 0)); then set -- ents datagram datagram-clientdata datagram-mask datagram-page connect; fi
+if (($# == 0)); then set -- ents datagram datagram-clientdata datagram-mask datagram-page connect connect-text; fi
 for mutant in "$@"; do
 	part=${mutant%%-*}
 	file=src/sv_main_$part.rs
@@ -32,6 +32,7 @@ for mutant in "$@"; do
 			# shellcheck disable=SC2016
 			change='s/INV_UpdateExItem(ex, \$id, n, 0);/INV_UpdateExItem(ex, $id, n + 1, 0);/' ;;
 		connect) change='s@Raven/H2/1.11@Raven/H2/1.10@' ;;
+		connect-text) change='s/Byte(SVC_SKYBOX)/Byte(SVC_MOD_NAME)/' ;;
 		*) exit 2 ;;
 	esac
 	run

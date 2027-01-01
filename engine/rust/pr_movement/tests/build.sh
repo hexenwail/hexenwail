@@ -25,7 +25,7 @@ if [[ $1 == production ]]; then
     rustc_flags=(--edition=2021 --crate-type=lib --emit=obj -C panic=abort -O -D warnings)
     rustc "${rustc_flags[@]}" -o "$work/h2.o" engine/rust/pr_movement/tests/native.rs
     rustc "${rustc_flags[@]}" --cfg 'feature="world_trace_hw"' --cfg 'feature="pr_exec_live"' \
-        -o "$work/hw.o" engine/rust/pr_movement/tests/native.rs
+        --cfg 'feature="msg_io"' -o "$work/hw.o" engine/rust/pr_movement/tests/native.rs
 fi
 for target in h2 h2-checked hw; do
     if [[ $target != hw ]]; then
