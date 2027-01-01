@@ -21,10 +21,10 @@ void VM_RecordRunError (const char *fmt, ...);
 
 int SV_TrySendEffect (sizebuf_t *sb, int idx)
 {
-	const char *message = SvEffect_Diagnostic (SvEffect_Send (sb, idx));
-	if (!message)
+	sv_effect_status_t status = SvEffect_Send (sb, idx);
+	if (status == SV_EFFECT_OK)
 		return 0;
-	VM_RecordRunError ("%s", message);
+	VM_RecordRunError ("%s", SvEffect_Diagnostic (status));
 	return 1;
 }
 #endif
