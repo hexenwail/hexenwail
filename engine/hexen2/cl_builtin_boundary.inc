@@ -34,7 +34,7 @@ struct csqc_command {
 
 extern int VM_CSQCBuiltin (int id, int step, const float *args, float *result, int argc,
 			  int height, const int *stats, int stat_count, int clients,
-			  float extensions, struct csqc_command *cmd);
+			  struct csqc_command *cmd);
 extern const char *VM_CSQCPlayer (const char *key, const char *name,
 				 int frags, int colors, float playerclass);
 
@@ -47,8 +47,7 @@ static void CSQC_Builtin (int id)
 	for (;;)
 	{
 		int action = VM_CSQCBuiltin (id, step++, &G_FLOAT(OFS_PARM0), &G_FLOAT(OFS_RETURN),
-				pr_argc, vid.height, cl.stats, MAX_CL_STATS, cl.maxclients,
-				pr_checkextension.value, &cmd);
+				pr_argc, vid.height, cl.stats, MAX_CL_STATS, cl.maxclients, &cmd);
 		switch (action)
 		{
 		case CSQC_DONE:

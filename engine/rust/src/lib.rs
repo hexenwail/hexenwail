@@ -892,7 +892,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "sv_phys", feature = "sv_ents_hw",
+#[cfg(any(feature = "sv_phys", feature = "sv_ents_hw", feature = "pr_exec_live", feature = "pr_client",
     feature = "sv_effect_h2", feature = "sv_effect_hw", feature = "sv_multicast_hw", feature = "sv_send_hw", feature = "render_frame", feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv"), feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_connect", feature = "sv_user_h2", feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "cl_entities", feature = "lightmap_policy", feature = "sys_win", feature = "sys_unix", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "sv_spawn_hw", feature = "sv_ucmd_hw", feature = "sv_ccmds_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 

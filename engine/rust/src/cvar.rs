@@ -255,6 +255,15 @@ pub(crate) mod game {
     pub static mut sv_ce_scale: CvarC = CvarC::new(c"sv_ce_scale", if HW { c"1" } else { c"0" }, CVAR_ARCHIVE);
     #[no_mangle]
     pub static mut sv_ce_max_size: CvarC = CvarC::new(c"sv_ce_max_size", c"0", CVAR_ARCHIVE);
+
+    // HW keeps the legacy roll distribution and silent extension queries
+    // unless the operator opts in. Only the random policy goes in the config.
+    #[no_mangle]
+    pub static mut sv_gameplayfix_random: CvarC =
+        CvarC::new(c"sv_gameplayfix_random", if HW { c"0" } else { c"1" }, CVAR_ARCHIVE);
+    #[no_mangle]
+    pub static mut pr_checkextension: CvarC =
+        CvarC::new(c"pr_checkextension", if HW { c"0" } else { c"1" }, 0);
 }
 
 // Standalone replays register the host's independent per-case objects.
@@ -276,6 +285,8 @@ pub(crate) mod game {
         pub static mut sv_aim: CvarC;
         pub static mut sv_ce_scale: CvarC;
         pub static mut sv_ce_max_size: CvarC;
+        pub static mut sv_gameplayfix_random: CvarC;
+        pub static mut pr_checkextension: CvarC;
     }
 }
 

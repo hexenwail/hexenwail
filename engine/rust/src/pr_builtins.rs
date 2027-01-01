@@ -23,9 +23,12 @@ use crate::mathlib::anglemod;
 #[cfg(not(any(feature = "mathlib", feature = "world_trace")))]
 use crate::libc_ffi::anglemod;
 
+/// # Safety
+/// Run on the VM thread, serialized with changes to the random policy.
 #[no_mangle]
-pub extern "C" fn VM_Roll(draw: i32, maximum: i32, fixed: f32) -> f32 {
-    if fixed != 0.0 {
+pub unsafe extern "C" fn VM_Roll(draw: i32, maximum: i32) -> f32 {
+    // SAFETY: the VM thread owns the live cvar or the replay's equivalent.
+    if unsafe { crate::cvar::game::sv_gameplayfix_random.value } != 0.0 {
         ((f64::from(draw & 0x7fff) + 0.5) * (1.0 / 32768.0)) as f32
     } else {
         (f64::from(draw) * (1.0 / f64::from(maximum))) as f32

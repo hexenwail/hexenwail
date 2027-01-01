@@ -258,11 +258,8 @@ extern "C" {
     static mut sv_freezenonclients: CvarC;
 }
 
+#[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    static mut sv_gameplayfix_random: CvarC;
-    static mut pr_checkextension: CvarC;
-
-    #[cfg(not(feature = "engine_storage"))]
     fn Host_Callback_Notify(var: *mut CvarC);
 }
 
@@ -449,8 +446,8 @@ pub unsafe extern "C" fn SV_Init() {
         Cvar_RegisterVariable(&raw mut settings::sv_maxdatagram);
         Cvar_SetCallback(&raw mut settings::max_edicts, Some(max_edicts_f));
         Cvar_RegisterVariable(&raw mut settings::sv_cheats);
-        Cvar_RegisterVariable(&raw mut sv_gameplayfix_random);
-        Cvar_RegisterVariable(&raw mut pr_checkextension);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::sv_gameplayfix_random);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::pr_checkextension);
         Cvar_RegisterVariable(&raw mut settings::hexenwail_version);
         // CVAR_ROM: only this setter can stamp the real version.
         Cvar_SetValueROM(c"hexenwail".as_ptr(), HW_VERSION_NUM as f32);

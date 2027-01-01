@@ -12,7 +12,7 @@ ln -s "$PWD/common" "$work/"
 ln -s "$PWD"/engine/{h2shared,hexen2,hexenworld} "$work/engine/"
 ln -s "$PWD"/engine/rust/*.h "$rust/"
 cp engine/rust/{Cargo.toml,build.rs} "$rust/"
-cp -r engine/rust/src/{lib.rs,c_cast.rs,orientation.rs,packet_error.rs,pr_*,msg_io.rs,sizebuf.rs} "$rust/src/"
+cp -r engine/rust/src/{lib.rs,c_cast.rs,cvar.rs,orientation.rs,packet_error.rs,pr_*,msg_io.rs,sizebuf.rs} "$rust/src/"
 cp scripts/check-rust-pr-client.sh "$work/scripts/"
 cp -r engine/rust/pr_client/tests "$rust/pr_client/"
 orig=$PWD/engine/rust/src/pr_client.rs
@@ -53,7 +53,7 @@ mutant shutdown 's/event == SHUTDOWN/event == SCORES/'
 mutant version-word 's/p\[6\] = version;/p[6] = version + 1.0;/'
 mutant hud-size 's/p\[1\] = height/p[1] = width/'
 mutant print-order 's/word(step as usize)/word((argc - step - 1) as usize)/'
-mutant extension 's/99 if extensions !=/99 if extensions ==/'
+mutant extension 's/pr_checkextension\.value } !=/pr_checkextension.value } ==/'
 mutant substring 's/(length as usize)/(length.max(0) as usize)/'
 mutant text-width 's/wrapping_mul(8)/wrapping_mul(7)/'
 mutant subpic 's/args\[10\] \* h/args[10] * w/'
