@@ -82,6 +82,8 @@ mod model_index;
 mod baseline;
 use crate::sv_appearance::{light_byte, percent_byte};
 
+#[path = "sv_spawn_map.rs"]
+mod map;
 #[path = "sv_spawn_edicts.rs"]
 mod edicts;
 #[path = "sv_spawn_precache.rs"]
@@ -643,11 +645,11 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         *f.num_signon = 1;
     }
 
-    // SAFETY: the name is still live and the target supplies the array bound.
-    unsafe { q_strlcpy(f.name, server, f.name_size); }
-    if !startspot.is_null() {
-        // SAFETY: non-null startspot is a C string with a separate destination.
-        unsafe { q_strlcpy(f.startspot, startspot, f.startspot_size); }
+    let name = map::MapName { server, name: f.name, name_size: f.name_size };
+    // SAFETY: the caller's strings survived reset and the target supplies
+    // both writable arrays and their bounds.
+    unsafe {
+        name.before_progs(startspot, f.startspot, f.startspot_size);
     }
 
     // SAFETY: the reset server can load progs. Resolve alpha only after
@@ -665,7 +667,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // SAFETY: the loaded VM supplies edict size, and the hunk returns
     // initialized storage for the target's edict array.
     unsafe {
-        *f.edicts = Hunk_AllocName(MAX_EDICTS.wrapping_mul(pr_edict_size), c"edicts".as_ptr()).cast();
+        *f.edicts = edicts::allocate(MAX_EDICTS);
     }
 
     // SAFETY: the reserved client slots are within that array. Client offsets
@@ -686,9 +688,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // SAFETY: the map fields are writable; server is still a C string
     // and both destinations use their target capacities.
     unsafe {
-        *f.time = 1.0;
-        q_strlcpy(f.name, server, f.name_size);
-        q_snprintf(f.modelname, f.modelname_size, c"maps/%s.bsp".as_ptr(), server);
+        name.before_world(f.time, f.modelname, f.modelname_size);
     }
     // SAFETY: q_snprintf terminated the map path; null reports cancellation.
     #[cfg(feature = "vm_callbacks")]
@@ -740,11 +740,8 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         );
     }
 
-    // SAFETY: coop is registered and both setter arguments are static strings.
-    if unsafe { game::coop.integer } != 0 {
-        // SAFETY: cvars are live; re-read their values after the callback.
-        unsafe { Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr()); }
-    }
+    // SAFETY: resolve coop against the live cvars before reading their values.
+    unsafe { map::resolve_coop(); }
 
     // SAFETY: PR_LoadProgs bound the required floats. Only v0.12 and later
     // bind spartanPrint and maxPlayers; test those slots before writing.
@@ -777,8 +774,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // the skill cvar and its latch are live throughout the setter.
     unsafe {
         **f.g_startspot = PR_SetEngineString(f.startspot);
-        *f.current_skill = game::skill.integer.clamp(0, 3);
-        Cvar_SetValue(c"skill".as_ptr(), *f.current_skill as c_float);
+        map::latch_skill(f.current_skill, 3);
     }
 
     // SAFETY: the server name survives the map and these globals are bound.
@@ -791,20 +787,15 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // through StartFrame, or proceed if it fails.
     unsafe { prog_start_frame()?; }
 
-    // SAFETY: the current brush model owns its entity text through parsing.
+    // SAFETY: read the live model's entity text after StartFrame. Resolve
+    // model numbers only on successful spawn, before closing precaching.
+    // Both clocks remain writable across physics callbacks.
     unsafe {
-        edicts::load_entities(*at::<*const c_char>(*f.world, f.model_entities))?;
-    }
-
-    // SAFETY: entity loading finished populating the model precache.
-    unsafe { SV_FindModelNumbers(); }
-
-    // SAFETY: the engine owns these clocks through both physics callbacks.
-    unsafe {
-        edicts::activate_and_settle(
+        edicts::spawn_and_settle(
+            *at::<*const c_char>(*f.world, f.model_entities),
+            || SV_FindModelNumbers(),
             f.state,
             f.active,
-            &raw mut host_frametime,
             f.frame_time,
             Some(&raw mut realtime),
             || physics_frame_hw(),
