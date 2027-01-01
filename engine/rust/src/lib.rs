@@ -1446,6 +1446,8 @@ mod host_frame;
 mod host_boot;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_rules;
+#[cfg(any(feature = "sv_main_hw", all(feature = "engine_storage", feature = "sv_main_init")))]
+mod ping;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
 mod host_stats;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]

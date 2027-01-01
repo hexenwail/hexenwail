@@ -1125,25 +1125,9 @@ mod rules {
     #![forbid(unsafe_code)]
 
     use super::{
-        c_char, c_int, c_uint, cvt_c, CStr, IpFilter, SvMainHwFacts, FREE, HEARTBEAT_SECONDS,
+        c_char, c_int, c_uint, CStr, IpFilter, SvMainHwFacts, FREE, HEARTBEAT_SECONDS,
         LOG_FLUSH, LOG_HIGHWATER, NEWNAME,
     };
-
-    pub(super) fn ping(times: impl Iterator<Item = f32>) -> c_int {
-        let mut ping: f32 = 0.0;
-        let mut count: c_int = 0;
-        for t in times {
-            if t > 0.0 {
-                ping += t;
-                count += 1;
-            }
-        }
-        if count == 0 {
-            return 9999;
-        }
-        ping /= count as f32;
-        cvt_c(ping * 1000.0)
-    }
 
     // Truncate before filtering. A name of spaces retains its first space;
     // filtered quotes do not count, even at the ends (#679, #687).
@@ -1404,7 +1388,7 @@ unsafe fn v_float(ent: *mut u8, member: usize) -> *mut f32 {
 #[no_mangle]
 pub unsafe extern "C" fn SV_CalcPing(cl: *mut u8) -> c_int {
     let h = f();
-    rules::ping((0..h.update_backup).map(|i| {
+    crate::ping::hw((0..h.update_backup).map(|i| {
         let ofs = h.client_frames + i as usize * h.frame_size + h.frame_ping_time;
         // SAFETY: i ranges over the target frame ring and ping_time is an aligned float.
         unsafe { *cl.add(ofs).cast::<f32>() }
