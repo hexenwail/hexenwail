@@ -40,10 +40,10 @@ pub(crate) unsafe fn shared_config_path(
     write: bool,
     out: &mut [core::ffi::c_char],
 ) -> bool {
+    use crate::file_kind::FS_ENT_FILE;
     use crate::fs_bases::{MAKEPATH_BASEDIR, MAKEPATH_USERBASE};
     use crate::quakefs::{
         file_from_pak, fs_gamedir_nopath, FS_LastFileSource, FS_MakePath_BUF, FS_OpenFile_Silent,
-        FS_ENT_FILE,
     };
     use core::ffi::{c_char, CStr};
     use core::ptr::null_mut;

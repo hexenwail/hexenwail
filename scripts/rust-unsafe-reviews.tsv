@@ -78,7 +78,7 @@ engine/rust/hashindex/src/ffi.rs	#2114: The host owns the hash descriptor and al
 engine/rust/mathlib/src/ffi.rs	#2114: Inputs provide the documented vector or matrix extents. Load operands before writing potentially aliased output coordinates.
 engine/rust/src/byteorder.rs	#2114: Initialization selects compatible scalar conversion functions on the host thread before publishing them to the engine.
 engine/rust/src/cfgfile.rs	#2114: Keep the startup filename disjoint from the local redirect path. #2114: Bound reads by the loaded configuration text and finish using the active buffer before closing it or executing commands.
-engine/rust/src/cfgshare.rs	#2114: Paths remain terminated and live through the lookup. Do not retain transient directory pointers when the selected game changes.
+engine/rust/src/cfgshare.rs	#2114: Keep paths terminated through both file probes and recheck the file bit after copying. Do not retain transient directory pointers when the selected game changes.
 engine/rust/src/chat_tail.rs	#2114: Read only the supplied initialized text and retain the caller's storage lifetime for the returned tail.
 engine/rust/src/brush_types.rs	#2111: Copy a bounded lightstyle into the selected writable slot; the caller supplies a terminated string.
 engine/rust/src/bspx.rs	#2111: Treat the map as immutable for the load. Validate lump offsets and lengths before accessing bytes or deriving lightmap views.
@@ -126,7 +126,7 @@ engine/rust/src/platform_flags.rs	#2114: Query immutable engine arguments on the
 engine/rust/src/platform_input.rs	#2114: SDL input is dispatched on the main thread. Copy each active event variant and release input state before calling engine commands or event handlers. Query mouse overrides only after argument setup.
 engine/rust/src/platform_input/devices.rs	#2114: On the device thread, use only opened SDL handles until removal and release cached device access before notifications or close. Peek at the two static gyro names without overrides and copy the registered strings before setters can invalidate them. Read gamepad switches before starting SDL on the initialized client thread.
 engine/rust/src/platform_input/motion.rs	#2114: Sample initialized device and cvar values on the input thread, write only the supplied movement slots and hold no borrowed state over event callbacks.
-engine/rust/src/platform_loader.rs	#2114: Keep the loaded library alive while calling resolved functions with their declared ABI. Invalidate pointers before releasing the library.
+engine/rust/src/platform_loader.rs	#2114: Probe the terminated local path before retrying a library load. Keep the library live through calls with the declared ABI and invalidate pointers before release.
 engine/rust/src/platform_web.rs	#2114: The web event loop owns callback registration and canvas state. Do not retain browser input pointers beyond the current callback.
 engine/rust/src/platform_web/canvas.rs	#2114: The browser provides callback data only during dispatch. Use the active canvas on the main thread and copy dimensions before calling back into the host.
 engine/rust/src/platform_web/soft.rs	#2114: Use the current software framebuffer dimensions and row stride during presentation and release pixel access before the buffer can be replaced.
@@ -146,7 +146,7 @@ engine/rust/audio/src/lib.rs	#2107: Registry handles own decoder state until clo
 engine/rust/audio/src/midi.rs	#2107: Read initialized volume cvars on the audio control thread.
 engine/rust/audio/src/opus.rs	#2107: Callbacks require a live stream; op_read receives aligned output and capacity in i16 samples.
 engine/rust/audio/src/registry.rs	#2107: Dispatch on live handles only; closing consumes ownership and callbacks can invalidate stream pointers.
-engine/rust/audio/src/soundfont.rs	#2107: Paths stay terminated throughout filesystem calls; scans cannot retain borrowed file buffers.
+engine/rust/audio/src/soundfont.rs	#2107: Probe a terminated path synchronously and accept only regular files. Soundfont scans cannot retain borrowed file buffers.
 engine/rust/audio/src/timidity.rs	#2107: Input callbacks borrow the open stream; release songs before shutting down the synthesizer.
 engine/rust/audio/src/umx.rs	#2107: Bound container offsets by the input; forwarding transfers stream handling to the selected codec.
 engine/rust/audio/src/winmm.rs	#2107: Submitted headers and MIDI buffers must stay pinned until returned by the driver.
