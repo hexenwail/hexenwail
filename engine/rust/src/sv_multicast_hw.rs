@@ -14,12 +14,13 @@
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::cvar::visibility::sv_phs;
-use crate::libc_ffi::{clients_multicast, strcmp, CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
+use crate::libc_ffi::{strcmp, CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_event_wire as wire;
 use wire::SoundResult;
 
+use crate::HW_RECIPIENTS;
 use crate::{ModelPtr, Vec3};
 
 #[repr(C)]
@@ -159,7 +160,7 @@ unsafe fn distribute(reliable: bool, mut include: impl FnMut(*mut u8, c_uint) ->
             // SAFETY: only the server thread updates the mask. Publish the
             // bit before copying from the live, disjoint staging buffer.
             unsafe {
-                clients_multicast |= bit;
+                HW_RECIPIENTS |= bit;
                 SZ_Write(client.add(dest).cast(), (*msg).data.cast(), (*msg).cursize);
             }
         }
@@ -177,7 +178,7 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
     let f = facts();
     // SAFETY: exclusive server-thread access; reset before the first BSP query.
     let (world, count) = unsafe {
-        clients_multicast = 0;
+        HW_RECIPIENTS = 0;
         let world = *f.world;
         (world, *world.add(f.numleafs).cast::<c_int>() as usize)
     };
@@ -222,7 +223,7 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_MulticastSpecific(clients: c_uint, reliable: c_int) {
     // SAFETY: the recipient mask belongs to this server thread.
-    unsafe { clients_multicast = 0 };
+    unsafe { HW_RECIPIENTS = 0 };
     // SAFETY: the caller provides all slots and buffers; the filter is local.
     unsafe { distribute(reliable != 0, |_, bit| clients & bit != 0) };
 }

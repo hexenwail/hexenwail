@@ -83,12 +83,7 @@ void SV_Error (const char *error, ...)
 //====================================================================
 
 /* SV_CalcPing and SV_FullClientUpdate are engine/rust/src/sv_main_hw.rs
- * (#469 slice H1); their prototypes stay in server.h.  These two globals,
- * which sat between them, are declared in server.h and read nowhere: the
- * siege loss counts are the progs' (sv_globals.defLosses, attLosses). */
-unsigned int	defLosses;	// Defenders losses in Siege
-unsigned int	attLosses;	// Attackers Losses in Siege
-
+ * (#469 slice H1); their prototypes stay in server.h. */
 
 /*
 ==============================================================================

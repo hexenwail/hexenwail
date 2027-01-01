@@ -508,11 +508,16 @@ for target in hexenwail h2ded hwsv; do
     if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi
     check_count "$archive" SV_ReplayCommands "$hwents"
     check_count "$binary" SV_ReplayCommands "$hwents"
+    # HW delivery publishes its mask inside Rust; Siege counts belong to QC.
+    for sym in clients_multicast defLosses attLosses; do
+        check_count "$binary" "$sym" 0
+    done
     # Slice G2 owns packet entities and the per-map alpha field offset.
     # Slice G3 likewise: the inventory update.  Slice G4 likewise: the player
     # and entity frame, which hwsv's own C defined before (sv_ents.c, gone).
     for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect \
             SV_FindModelNumbers SV_SendMessagesToAll \
+            sv_playermodel sv_magicmissmodel sv_ravenmodel sv_raven2model \
             SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities \
             SV_ResolveAlphaField SV_EmitPacketEntities SV_WriteInventory \
             SV_WriteEntitiesToClient; do
@@ -521,11 +526,6 @@ for target in hexenwail h2ded hwsv; do
     done
     check_count "$archive" sv_alpha_field_ofs "$hwents"
     check_count "$binary" sv_alpha_field_ofs "$hwents"
-    # The model numbers SV_FindModelNumbers sets are sv_send_hw_target.c's.
-    for sym in sv_playermodel sv_magicmissmodel sv_ravenmodel sv_raven2model; do
-        check_count "$archive" "$sym" 0
-        check_count "$binary" "$sym" "$hwents"
-    done
     # Slice H1 likewise: HexenWorld's sv_main.c scoreboard and userinfo
     # functions, which hwsv's own C defined before.  Hexen II has none.
     for sym in SV_CalcPing SV_FullClientUpdate SV_ExtractFromUserinfo; do

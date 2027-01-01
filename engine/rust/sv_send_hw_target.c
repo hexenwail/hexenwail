@@ -1,13 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
- * HexenWorld-only storage, layout and wire constants for sv_send_hw.rs.
+ * HexenWorld-only layout and wire constants for sv_send_hw.rs.
  */
 #include "quakedef.h"
-
-/* Set per map by SV_FindModelNumbers, read by sv_ents_hw.rs. Index 5, the
- * sixth class, is never assigned and stays zero, as in sv_send.c. */
-int sv_magicmissmodel, sv_playermodel[MAX_PLAYER_CLASS];
-int sv_ravenmodel, sv_raven2model;
 
 _Static_assert (MAX_CLIENTS == 32 && sizeof (client_state_t) == sizeof (int), "client mask and state");
 _Static_assert (cs_free == 0 && cs_zombie < cs_connected && cs_connected < cs_spawned, "client state order");
@@ -28,7 +23,6 @@ const struct {
 	edict_t **edicts;
 	int *num_edicts;
 	const char **models;
-	int *players, *missile, *raven, *raven2;
 	double *time, *next_piv;
 	float **def_losses, **att_losses;
 	sizebuf_t *datagram, *reliable;
@@ -43,7 +37,6 @@ const struct {
 	unsigned int normal;
 } SvSendHw_TargetFacts = {
 	svs.clients, &sv.edicts, &sv.num_edicts, sv.model_precache,
-	sv_playermodel, &sv_magicmissmodel, &sv_ravenmodel, &sv_raven2model,
 	&sv.time, &sv.next_PIV_time, &sv_globals.defLosses, &sv_globals.attLosses,
 	&sv.datagram, &sv.reliable_datagram,
 	sizeof (client_t), C(state), C(spectator), C(sendinfo), C(maxspeed), C(entgravity), C(edict), C(name), C(playerclass),
