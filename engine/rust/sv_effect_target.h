@@ -9,8 +9,6 @@
 
 /* wire::Runtime holds addresses, not snapshots of mutable server state. */
 typedef struct {
-	byte		*effects;
-	size_t		effect_size;
 	double		*time;
 	float		**globals;
 	size_t		edict_origin;
@@ -18,18 +16,16 @@ typedef struct {
 } sv_effect_runtime_t;
 
 #define SV_EFFECT_RUNTIME { \
-	(byte *) sv.Effects, sizeof (struct EffectT), &sv.time, &pr_globals, \
+	&sv.time, &pr_globals, \
 	offsetof (edict_t, v.origin), svc_start_effect \
 }
 
-_Static_assert (sizeof (((struct EffectT *) 0)->type) == sizeof (int) &&
-		sizeof (((struct EffectT *) 0)->expire_time) == sizeof (float),
-		"effect slot header");
+_Static_assert (sizeof (((struct EffectT *) 0)->expire_time) == sizeof (float), "effect expiry");
 _Static_assert (sizeof (vec3_t) == 3 * sizeof (float), "vectors");
 
 /* Same fields, different EffectT layouts. Keep this order in wire::Fields. */
 typedef struct {
-	size_t	kind, expire_time;
+	size_t	expire_time;
 	size_t	rain_min_org, rain_max_org, rain_e_size, rain_dir;
 	size_t	rain_next_time, rain_wait, rain_color, rain_count;
 	size_t	fountain_pos, fountain_angle, fountain_movedir;
@@ -46,7 +42,7 @@ typedef struct {
 _Static_assert (EF(ef.Flash.origin) == EF(ef.Smoke.origin), "flash wire origin");
 
 #define SV_EFFECT_FIELDS { \
-	EF(type), EF(expire_time), \
+	EF(expire_time), \
 	EF(ef.Rain.min_org), EF(ef.Rain.max_org), EF(ef.Rain.e_size), EF(ef.Rain.dir), \
 	EF(ef.Rain.next_time), EF(ef.Rain.wait), EF(ef.Rain.color), EF(ef.Rain.count), \
 	EF(ef.Fountain.pos), EF(ef.Fountain.angle), EF(ef.Fountain.movedir), \
@@ -63,7 +59,6 @@ _Static_assert (OFS_RETURN == 1 && OFS_PARM0 == 4 && OFS_PARM1 == 7 && OFS_PARM2
 		OFS_PARM7 == 25, "QuakeC parameter offsets");
 
 /* Shared by sv_effect_wire.rs and sv_effect_kinds.rs on both servers. */
-_Static_assert (MAX_EFFECTS == 256, "effect slots fit the byte index on the wire");
 _Static_assert (CE_RAIN == 1 && CE_FOUNTAIN == 2 && CE_QUAKE == 3 && CE_WHITE_SMOKE == 4 &&
 		CE_BLUESPARK == 5 && CE_YELLOWSPARK == 6 && CE_SM_CIRCLE_EXP == 7 &&
 		CE_BG_CIRCLE_EXP == 8 && CE_SM_WHITE_FLASH == 9 && CE_WHITE_FLASH == 10 &&

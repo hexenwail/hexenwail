@@ -20,15 +20,9 @@ sed -n '/^ex_inventory_page_t \*SV_ClientInventoryPage (/,/^}/p
 case $mode in
     audit) sources=(engine/h2shared/{msg_io,sizebuf}.c common/strlcpy.c) ;;
     replay)
-        {
-            echo '#![no_std]'
-            for m in c_cast orientation pr_builtins pr_effects sizebuf msg_io strlcpy; do
-                printf '#[path = "%s/engine/rust/src/%s.rs"] pub mod %s;\n' "$PWD" "$m" "$m"
-            done
-        } > "$out/effects.rs"
-        rustc --edition=2021 --crate-type=lib --emit=obj -O -D warnings -C panic=abort \
-            --cfg 'feature="pr_exec_live"' --cfg 'feature="sizebuf"' "$out/effects.rs" -o "$out/effects.o"
-        sources=(-DPR_EXEC_LIVE "$out/effects.o") ;;
+        cargo build --offline --quiet --release --manifest-path engine/rust/Cargo.toml \
+            --target-dir "$out/target" --features pr_exec_live,strlcpy
+        sources=(-DPR_EXEC_LIVE "$out/target/release/libengine_rs.a") ;;
     *) exit 2 ;;
 esac
 for target in listen h2ded hwsv; do

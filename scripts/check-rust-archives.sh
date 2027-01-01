@@ -447,6 +447,8 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" 0
         check_count "$binary" "$sym" "$hwspawn"
     done
+    check_count "$archive" SvEffectPool 0
+    check_count "$binary" SvEffectPool 1
     for sym in SvEffect_Parse SvEffect_Save SvEffect_Load SvEffect_Diagnostic; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1

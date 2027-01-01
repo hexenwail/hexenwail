@@ -5415,15 +5415,9 @@ static void PF_updateSiegeInfo (void)
 }
 #endif
 
-static int PF_EffectSlot (float raw, const float *expected, int end)
-{
-	return VM_EffectSlot (raw, MAX_EFFECTS, sv.Effects, sizeof(sv.Effects[0]),
-			      offsetof(struct EffectT, type), expected, end);
-}
-
 static void PF_endeffect (void)
 {
-	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM1), NULL, true);
+	int idx = VM_EffectSlot (G_FLOAT(OFS_PARM1), NULL, true);
 #ifdef H2W
 	sizebuf_t *msg = &sv.multicast;
 #else
@@ -5440,7 +5434,7 @@ static void PF_endeffect (void)
 #ifdef H2W
 static void PF_turneffect (void)
 {
-	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM0), NULL, false);
+	int idx = VM_EffectSlot (G_FLOAT(OFS_PARM0), NULL, false);
 	if (idx < 0)
 		return;
 	VM_TurnEffect (&sv.multicast, idx, sv.time, sv.Effects[idx].ef.Missile.origin,
@@ -5467,7 +5461,7 @@ static const pr_effect_fields_t pr_effect_fields = {
 
 static void PF_updateeffect (void)
 {
-	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM0), G_VECTOR(OFS_PARM1), false);
+	int idx = VM_EffectSlot (G_FLOAT(OFS_PARM0), G_VECTOR(OFS_PARM1), false);
 	if (idx < 0)
 		return;
 	if (VM_UpdateEffect (&sv.multicast, idx, &pr_effect_fields, &sv.Effects[idx],

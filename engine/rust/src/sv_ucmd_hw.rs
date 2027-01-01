@@ -111,8 +111,6 @@ struct TargetFacts {
     midi_name: *const c_char,
     cd_track: *const u8,
     num_edicts: *const c_int,
-    effects: *const u8,
-    effect_size: usize,
     progs: *const *const u8,
     entityfields: usize,
     g_total_secrets: *const *mut c_float,
@@ -193,7 +191,6 @@ struct TargetFacts {
     max_clients: c_int,
     max_lightstyles: c_int,
     spawn_parms_count: c_int,
-    max_effects: c_int,
     update_mask: c_int,
     max_ospath: c_int,
     max_info_string: c_int,
@@ -1440,10 +1437,9 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
             Message::Effect => {
                 // SAFETY: read a single packet byte; -1 is not an effect index.
                 let c = unsafe { MSG_ReadByte() };
-                if c >= 0 && c < f.max_effects
-                    // SAFETY: the bounded index and C stride select a type int.
-                    && unsafe { *f.effects.add(c as usize * f.effect_size).cast::<c_int>() != 0 }
-                {
+                // SAFETY: this server thread owns the pool until the next callback.
+                let table = unsafe { crate::sv_effect_pool::Table::new() };
+                if table.get(c).is_some_and(|e| e.kind() != 0) {
                     // SAFETY: the effect exists; fetch the channel after printing.
                     unsafe {
                         CON_Printf(PRINT_NORMAL, c"Getting effect %d\n".as_ptr(), c);

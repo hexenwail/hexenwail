@@ -971,6 +971,8 @@ pub mod pr_builtins;
 pub mod pr_movement;
 #[cfg(feature = "pr_exec_live")]
 pub mod pr_network;
+#[cfg(any(feature = "sv_effect_h2", feature = "sv_effect_hw", feature = "sv_ucmd_hw", feature = "pr_exec_live"))]
+mod sv_effect_pool;
 #[cfg(feature = "pr_exec_live")]
 pub mod pr_effects;
 #[cfg(any(feature = "pr_client", all(feature = "pr_exec_live", feature = "vm_callbacks")))]
