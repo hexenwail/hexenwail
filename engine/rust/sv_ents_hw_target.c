@@ -69,7 +69,6 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	sizeof (client_t),
 	V(velocity), V(skin), V(effects), V(drawflags), V(abslight),
 	V(weaponframe), V(playerclass), V(colormap), V(wpn_sound),
-	PROTOCOL_VERSION_HEXENWAIL_1,
 	ENTALPHA_DEFAULT,
 	&sv_globals.defLosses
 };

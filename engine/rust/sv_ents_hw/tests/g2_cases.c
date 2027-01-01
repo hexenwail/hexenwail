@@ -827,7 +827,7 @@ static int check_layouts (void)
 	CK (offsetof (packet_entities_t, entities), SvEntsHw_PacketEntities_offsetof_entities ());
 #endif
 	CK (SvEntsHw_TargetFacts.client_frame_size, sizeof (client_frame_t));
-	CK (SvEntsHw_TargetFacts.protocol_hexenwail_1, PROTOCOL_VERSION_HEXENWAIL_1);
+	CK (SvEntsHw_TargetFacts.client_protocol, offsetof (client_t, protocol));
 #undef CK
 	return bad;
 }

@@ -62,7 +62,6 @@ typedef struct sv_ents_hw_facts_s
 	 * model and health above) */
 	size_t	v_velocity, v_skin, v_effects, v_drawflags, v_abslight;
 	size_t	v_weaponframe, v_playerclass, v_colormap, v_wpn_sound;
-	int	protocol_hexenwail_1;
 	/* G4: ENTALPHA_DEFAULT */
 	int	entalpha_default;
 	float **def_losses;
