@@ -8,7 +8,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::c_char;
-#[cfg(feature = "engine_storage")]
 use crate::libc_ffi::{CON_Printf, SCR_EndLoadingPlaque, Sys_Error};
 
 extern "C" {
@@ -17,13 +16,7 @@ extern "C" {
 }
 
 #[cfg(not(feature = "engine_storage"))]
-extern "C" {
-    fn CL_Disconnect();
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn Host_ShutdownServer(crash: i32);
-    fn SCR_EndLoadingPlaque();
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
-}
+use crate::libc_ffi::{CL_Disconnect, Host_ShutdownServer};
 #[cfg(feature = "engine_storage")]
 use crate::vm_callback::invoke;
 #[cfg(feature = "engine_storage")]

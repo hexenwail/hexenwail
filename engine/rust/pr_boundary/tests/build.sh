@@ -45,32 +45,26 @@ for target in listen h2ded hwsv; do
     family=h2
     features=sv_main_sound,sv_effect_h2
     adapters=(engine/rust/{world,sv_effect_h2}_target.c)
+    VM_HOST_CHECK=$(bash scripts/build-vm-disposition.sh "$work" "$target")
     case $target in
-        listen) host=engine/hexen2/host.c
-            flags=(-DGLQUAKE -Iengine/hexen2)
-            rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
-                engine/rust/src/host_recovery.rs -o "$work/recovery.o"
-            adapters+=("$work/recovery.o")
+        listen) flags=(-DGLQUAKE -Iengine/hexen2)
             cases+=(image image-error) ;;
-        h2ded) host=engine/hexen2/host_lifecycle.inc
-            rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
-                engine/rust/src/host_fatal.rs -o "$work/fatal.o"
-            adapters+=("$work/fatal.o")
-            flags=(-DSERVERONLY -Iengine/hexen2/server -Iengine/hexen2) ;;
-        hwsv) host=engine/hexenworld/server/sv_main.c
-            family=hw
+        h2ded) flags=(-DSERVERONLY -Iengine/hexen2/server -Iengine/hexen2) ;;
+        hwsv) family=hw
             features=sv_main_hw,sv_spawn_hw,sv_multicast_hw,sv_effect_hw,world_trace_hw
             adapters=(engine/rust/{world,sv_main_hw,sv_spawn_hw,sv_multicast_hw,sv_effect_hw}_target.c)
             cases+=(model-bad)
             flags=(-DSERVERONLY -DH2W -Iengine/hexenworld/server -Iengine/hexenworld/shared) ;;
     esac
-    if [[ $target != hwsv ]]; then cases+=(pursue-ok pursue-error); fi
+    if [[ $target != hwsv ]]; then
+        adapters+=("${VM_HOST_CHECK%.so}.o")
+        cases+=(pursue-ok pursue-error)
+    fi
     sed -n '/qboolean SV_RunThink (/,/^}/p' \
         "engine/rust/sv_phys/tests/sv_phys_base_$family.c" > "$work/think.inc"
-    sed -n '/^void Host_Error (/,/^}/p; /^void SV_Error (/,/^}/p' "$host" > "$work/host.inc"
     cflags=(-std=gnu11 -O2 -fno-strict-aliasing -ffunction-sections -fdata-sections
         -Wall -Wextra -Werror "${flags[@]}" -Iengine/h2shared -Iengine/rust
-        -Icommon -I"$work" '-Wl,--gc-sections')
+        -Icommon -I"$work" -I"${VM_HOST_CHECK%/*}" '-Wl,--gc-sections')
     features+=,sv_move,sv_phys,vm_callbacks
     if [[ $lane == replay ]]; then
         features+=,pr_exec
@@ -86,7 +80,6 @@ for target in listen h2ded hwsv; do
         -lm -o "$work/$target"
     printf '%s\n' "${cases[@]}" >"$work/$target.cases"
     if [[ $lane == original ]]; then continue; fi
-    VM_HOST_CHECK=$(bash scripts/build-vm-disposition.sh "$work" "$target")
     host_checks[$target]=$VM_HOST_CHECK
     export VM_HOST_CHECK
     cc "${cflags[@]}" -DVM_CALLBACKS "$src/entities.c" \
@@ -107,7 +100,7 @@ for target in listen h2ded hwsv; do
             /^int Host_TryModalMessage (/,/^}/p' engine/hexen2/host_vm.inc > "$work/modal.inc"
         cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
             --target-dir "$work/shutdown" --features sv_main_init,net_loop_h2,pr_client,strlcpy
-        cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c "$work/recovery.o" \
+        cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c "${VM_HOST_CHECK%.so}.o" \
             "$work/shutdown/release/libengine_rs.a" -lm -o "$work/recovery"
         "$work/recovery"
     fi
