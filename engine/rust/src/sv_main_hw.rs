@@ -836,6 +836,7 @@ use crate::msg_io::{
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
 use crate::hw_redirect::{A2C_PRINT, RD_PACKET};
 use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, SRC_COMMAND};
+use crate::shared_consts::{HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_SERVERINFO_STRING};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::svc_ops::{
     HW_SVC_UPDATEDMINFO, HW_SVC_UPDATEENTERTIME, HW_SVC_UPDATEPING, HW_SVC_UPDATESIEGEINFO,
@@ -875,7 +876,6 @@ pub struct SvMainHwFacts {
     pub client_netchan_rate: usize,
     pub client_size: usize,
     pub name_size: usize,
-    pub userinfo_size: usize,
     pub frame_size: usize,
     pub frame_ping_time: usize,
     pub edict_v: usize,
@@ -916,15 +916,12 @@ pub struct SvMainHwFacts {
     pub stats_latched_packets: usize,
     pub svs_last_heartbeat: usize,
     pub svs_heartbeat_sequence: usize,
-    pub max_info_string: c_int,
     pub fs_userdir: c_int,
     pub a2a_ping: c_int,
     pub a2a_ack: c_int,
     pub a2a_nack: c_int,
     pub a2s_echo: c_int,
-    pub max_datagram: c_int,
     pub cvar_changed: c_int,
-    pub max_serverinfo_string: c_int,
     pub s2c_connection: c_int,
     pub protocol_version: c_int,
     pub protocol_version_ext: c_int,
@@ -951,13 +948,13 @@ macro_rules! accessor {
 }
 accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
-accessor!(SvMainHwFacts_offsetof_max_info_string, core::mem::offset_of!(SvMainHwFacts, max_info_string));
+accessor!(SvMainHwFacts_offsetof_client_userinfo, core::mem::offset_of!(SvMainHwFacts, client_userinfo));
 accessor!(SvMainHwFacts_offsetof_def_losses, core::mem::offset_of!(SvMainHwFacts, def_losses));
 accessor!(SvMainHwFacts_offsetof_fs_userdir, core::mem::offset_of!(SvMainHwFacts, fs_userdir));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
-accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
+accessor!(SvMainHwFacts_offsetof_svs_log_buf, core::mem::offset_of!(SvMainHwFacts, svs_log_buf));
 accessor!(SvMainHwFacts_offsetof_v_puzzle_inv1, core::mem::offset_of!(SvMainHwFacts, v_puzzle_inv1));
-accessor!(SvMainHwFacts_offsetof_max_serverinfo_string, core::mem::offset_of!(SvMainHwFacts, max_serverinfo_string));
+accessor!(SvMainHwFacts_offsetof_svs_info, core::mem::offset_of!(SvMainHwFacts, svs_info));
 accessor!(SvMainHwFacts_offsetof_client_spawn_parms, core::mem::offset_of!(SvMainHwFacts, client_spawn_parms));
 accessor!(SvMainHwFacts_offsetof_whensaid_count, core::mem::offset_of!(SvMainHwFacts, whensaid_count));
 accessor!(SvMainHwFacts_offsetof_stats_latched_packets, core::mem::offset_of!(SvMainHwFacts, stats_latched_packets));
@@ -1096,10 +1093,6 @@ use crate::c_rand as rand;
 
 /// sv_main.c's `char newname[80]`.
 const NEWNAME: usize = 80;
-
-/// The largest MAX_INFO_STRING the userinfo copy has room for; HexenWorld's
-/// is 196, which the harness checks.
-const INFO_BUF: usize = 512;
 
 // Value decisions live here. Engine state, rotating Info_* slots and callback
 // lifetimes stay in the adapters below; the facts tables themselves are const.
@@ -1340,8 +1333,8 @@ fn client_slots() -> impl Iterator<Item = *mut u8> {
 /// rewritten by any serverinfo update. Do not retain borrows across one.
 pub(crate) unsafe fn serverinfo() -> (*mut c_char, usize) {
     let h = f();
-    // SAFETY: The table supplies &svs; the target supplies its info offset and capacity.
-    (unsafe { h.svs.add(h.svs_info) }.cast(), h.max_serverinfo_string as usize)
+    // SAFETY: the header check ties the capacity to the live svs.info array.
+    (unsafe { h.svs.add(h.svs_info) }.cast(), HW_MAX_SERVERINFO_STRING)
 }
 
 ///
@@ -1448,12 +1441,12 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     }
 
     // strcpy (info, client->userinfo): see DEPARTURES for the bound.
-    let mut info = [0 as c_char; INFO_BUF];
+    let mut info = [0 as c_char; HW_MAX_INFO_STRING];
     // SAFETY: The target userinfo array spans MAX_INFO_STRING bytes. Check the
     // copy bound before reading; leave room in the local array for NUL.
     unsafe {
         let src = client.add(h.client_userinfo).cast::<c_char>();
-        let room = (h.max_info_string as usize).min(INFO_BUF) - 1;
+        let room = info.len() - 1;
         let mut n = 0;
         while n < room && *src.add(n) != 0 {
             info[n] = *src.add(n);
@@ -1486,7 +1479,7 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     let h = f();
     // SAFETY: The target offset selects this slot's writable userinfo.
     let userinfo = unsafe { cl.add(h.client_userinfo) }.cast::<c_char>();
-    let maxsize = h.max_info_string as usize;
+    let maxsize = HW_MAX_INFO_STRING;
     let mut newname = [0 as c_char; NEWNAME];
     // the name as client_t's name will hold it (name_size <= NEWNAME)
     let mut name = [0 as c_char; NEWNAME];
@@ -1837,9 +1830,8 @@ pub static mut rcon_password: CvarC = CvarC::new(c"rcon_password", c"", 0);
 const LOG_HIGHWATER: c_int = 4096;
 const LOG_FLUSH: c_int = 10 * 60;
 
-/// The largest `MAX_DATAGRAM+64' SVC_Log's buffer has room for; HexenWorld's
-/// is 1464, which the harness checks.
-const LOG_DATA: usize = 4096;
+/// SVC_Log reserves room for its sequence header in addition to the datagram.
+const LOG_DATA: usize = HW_MAX_DATAGRAM as usize + 64;
 
 /// SVC_RemoteCommand's `char remaining[1024]'.
 const REMAINING: usize = 1024;
@@ -1970,19 +1962,14 @@ pub unsafe extern "C" fn SV_CheckLog() {
 /// The current packet, tokens, channel and log buffers must be live. The
 /// selected log text must have a NUL in the backing log array.
 unsafe fn svc_log() {
-    let h = f();
-    let mut data = [0 as c_char; LOG_DATA];
-    let size = (h.max_datagram as usize + 64).min(LOG_DATA);
-
     // SAFETY: The command owns the terminated second token when present.
     let seq = unsafe { if Cmd_Argc() == 2 { atoi(Cmd_Argv(1)) } else { -1 } };
 
     // SAFETY: The active server owns the sequence and fraglog handle.
     if unsafe { seq == (*logsequence()).wrapping_sub(1) || sv_fraglogfile.is_null() } {
         // they already have this data, or we aren't logging frags
-        data[0] = h.a2a_nack as c_char;
-        // SAFETY: Send one initialized byte synchronously to the packet source.
-        unsafe { NET_SendPacket(1, data.as_mut_ptr().cast(), net_from()) };
+        // SAFETY: reply synchronously to this packet's sender.
+        unsafe { reply_byte(f().a2a_nack) };
         return;
     }
 
@@ -1997,6 +1984,8 @@ unsafe fn svc_log() {
         );
     }
 
+    let mut data = [0 as c_char; LOG_DATA];
+    let size = data.len();
     // SAFETY: size bounds both writes and includes room for the terminator.
     // log_buf is terminated in the backing array; send consumes the result.
     unsafe {
@@ -2007,12 +1996,12 @@ unsafe fn svc_log() {
     }
 }
 
-/// SVC_Ping: just responds with an acknowledgement.
+/// Send a ping acknowledgement or a negative log reply.
 ///
 /// # Safety
 /// Run on the server thread with an initialized socket and packet source.
-unsafe fn svc_ping() {
-    let mut data = f().a2a_ack as c_char;
+unsafe fn reply_byte(opcode: c_int) {
+    let mut data = opcode as c_char;
 
     // SAFETY: The synchronous send reads only this acknowledgement byte.
     unsafe { NET_SendPacket(1, (&raw mut data).cast(), net_from()) };
@@ -2131,7 +2120,7 @@ unsafe fn connectionless_packet() -> VmResult<()> {
     match packet {
         // SAFETY: each handler has the current packet and sender. Commands
         // may enter the VM but cannot recursively read network packets.
-        Packet::Ping => unsafe { svc_ping() },
+        Packet::Ping => unsafe { reply_byte(f().a2a_ack) },
         // SAFETY: use the address string before it can be overwritten.
         Packet::Ack => unsafe {
             CON_Printf(PRINT_NORMAL, c"A2A_ACK from %s\n".as_ptr(), NET_AdrToString(net_from()));
@@ -2284,7 +2273,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
         *drop.add(h.client_old_frags).cast::<c_int>() = 0;
         *v_float(edict_of(drop), h.v_frags) = 0.0;
         *name = 0;
-        core::ptr::write_bytes(drop.add(h.client_userinfo), 0, h.userinfo_size);
+        core::ptr::write_bytes(drop.add(h.client_userinfo), 0, HW_MAX_INFO_STRING);
     }
 
     // send notification to all remaining clients
@@ -2391,7 +2380,7 @@ pub unsafe extern "C" fn SV_CheckVars() {
     unsafe { CON_Printf(PRINT_NORMAL, c"Updated needpass.\n".as_ptr()) };
     // SAFETY: The target supplies the offset of writable svs.info.
     let info = unsafe { h.svs.add(h.svs_info) }.cast::<c_char>();
-    let size = h.max_serverinfo_string as usize;
+    let size = HW_MAX_SERVERINFO_STRING;
     if v == 0 {
         // SAFETY: size is the target capacity; a static empty value removes the key.
         unsafe { Info_SetValueForKey(info, c"needpass".as_ptr(), c"".as_ptr(), size) };
@@ -2505,7 +2494,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         // SAFETY: Both edits use bounded, terminated local storage. The star
         // key setter uses the smaller target info limit.
         unsafe {
-            Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), h.max_info_string as usize);
+            Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), HW_MAX_INFO_STRING);
             spectator = 1;
             Info_RemoveKey(ui, c"spectator".as_ptr()); // remove passwd
         }
@@ -2553,13 +2542,13 @@ unsafe fn direct_connect() -> VmResult<()> {
     if unsafe { hw_game::sv_highchars.integer } == 0 {
         // SAFETY: the target userinfo fits the zeroed scratch. Reserve its
         // last byte for NUL. The source is a distinct terminated local copy.
-        let dst = unsafe { core::slice::from_raw_parts_mut(temp.add(h.client_userinfo), h.userinfo_size - 1) };
+        let dst = unsafe { core::slice::from_raw_parts_mut(temp.add(h.client_userinfo), HW_MAX_INFO_STRING - 1) };
         // SAFETY: local Info_* edits preserve termination; no callbacks
         // occur while either buffer is borrowed.
         rules::filter_userinfo(unsafe { CStr::from_ptr(ui) }.to_bytes(), dst);
     } else {
         // SAFETY: disjoint local and target strings, with the target capacity.
-        unsafe { q_strlcpy(temp.add(h.client_userinfo).cast::<c_char>(), ui, h.userinfo_size) };
+        unsafe { q_strlcpy(temp.add(h.client_userinfo).cast::<c_char>(), ui, HW_MAX_INFO_STRING) };
     }
 
     // if there is already a slot for this ip, drop it
@@ -3120,7 +3109,7 @@ unsafe extern "C" fn sv_callback_serverinfo(var: *mut CvarC) {
     // SAFETY: The target capacity bounds the setter. The broadcast consumes
     // the resulting terminated string; no cvar borrow crosses either call.
     unsafe {
-        Info_SetValueForKey(info, (*var).name, (*var).string, h.max_serverinfo_string as usize);
+        Info_SetValueForKey(info, (*var).name, (*var).string, HW_MAX_SERVERINFO_STRING);
         SV_BroadcastCommand(c"fullserverinfo \"%s\"\n".as_ptr(), info);
     }
 }
@@ -3281,7 +3270,7 @@ unsafe fn sv_init_local() {
             h.svs.add(h.svs_info).cast::<c_char>(),
             c"*version".as_ptr(),
             va(c"%4.2f".as_ptr(), h.engine_version),
-            h.max_serverinfo_string as usize,
+            HW_MAX_SERVERINFO_STRING,
         );
     }
 

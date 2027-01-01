@@ -417,16 +417,16 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_entalpha_default)
 /* slice H1: sv_main_hw.rs's facts table, size_ts, ints and VM binding slots */
 RUST_ACCESSOR(SvMainHwFacts_sizeof)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_max_info_string)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_client_userinfo)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_def_losses)
 /* slice H2 */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_fs_userdir)
 /* slice H3: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_log_buf_size)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_max_datagram)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_log_buf)
 /* slice H4a: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_puzzle_inv1)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_max_serverinfo_string)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_info)
 /* slice H4b: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_client_spawn_parms)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_whensaid_count)
@@ -807,16 +807,16 @@ int main (void)
 	/* slice H1 */
 	SIZE(sv_main_hw_facts_t, SvMainHwFacts);
 	OFF(sv_main_hw_facts_t, v_next_playerclass, SvMainHwFacts, v_next_playerclass);
-	OFF(sv_main_hw_facts_t, max_info_string, SvMainHwFacts, max_info_string);
+	OFF(sv_main_hw_facts_t, client_userinfo, SvMainHwFacts, client_userinfo);
 	OFF(sv_main_hw_facts_t, def_losses, SvMainHwFacts, def_losses);
 	/* slice H2 */
 	OFF(sv_main_hw_facts_t, fs_userdir, SvMainHwFacts, fs_userdir);
 	/* slice H3 */
 	OFF(sv_main_hw_facts_t, log_buf_size, SvMainHwFacts, log_buf_size);
-	OFF(sv_main_hw_facts_t, max_datagram, SvMainHwFacts, max_datagram);
+	OFF(sv_main_hw_facts_t, svs_log_buf, SvMainHwFacts, svs_log_buf);
 	/* slice H4a */
 	OFF(sv_main_hw_facts_t, v_puzzle_inv1, SvMainHwFacts, v_puzzle_inv1);
-	OFF(sv_main_hw_facts_t, max_serverinfo_string, SvMainHwFacts, max_serverinfo_string);
+	OFF(sv_main_hw_facts_t, svs_info, SvMainHwFacts, svs_info);
 	/* slice H4b */
 	OFF(sv_main_hw_facts_t, client_spawn_parms, SvMainHwFacts, client_spawn_parms);
 	OFF(sv_main_hw_facts_t, whensaid_count, SvMainHwFacts, whensaid_count);

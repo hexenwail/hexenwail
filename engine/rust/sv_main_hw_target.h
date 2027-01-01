@@ -35,7 +35,7 @@ typedef struct sv_main_hw_facts_s
 	size_t	client_edict, client_name, client_playerclass, client_siege_team;
 	size_t	client_next_playerclass, client_messagelevel;
 	size_t	client_connection_started, client_old_frags, client_frames;
-	size_t	client_netchan_rate, client_size, name_size, userinfo_size;
+	size_t	client_netchan_rate, client_size, name_size;
 	/* H1: sizeof (client_frame_t) and its ping_time */
 	size_t	frame_size, frame_ping_time;
 	/* H1: edict_t's v; the entvars_t members, relative to v */
@@ -65,17 +65,13 @@ typedef struct sv_main_hw_facts_s
 	size_t	stats_latched_active, stats_latched_idle, stats_latched_packets;
 	/* I1: server_static_t's last_heartbeat and heartbeat_sequence */
 	size_t	svs_last_heartbeat, svs_heartbeat_sequence;
-	/* H1: MAX_INFO_STRING */
-	int	max_info_string;
 	/* H2: FS_USERDIR for writeip's FS_MakePath */
 	int	fs_userdir;
 	/* H3: one-character requests and replies A2A_PING, A2A_ACK,
-	 * A2A_NACK and A2S_ECHO, as the C's char literals read; and
-	 * MAX_DATAGRAM, which sizes SVC_Log's buffer */
-	int	a2a_ping, a2a_ack, a2a_nack, a2s_echo, max_datagram;
-	/* H4a: CVAR_CHANGED, the flag SV_CheckVars tests and clears;
-	 * and MAX_SERVERINFO_STRING, the size of svs.info */
-	int	cvar_changed, max_serverinfo_string;
+	 * A2A_NACK and A2S_ECHO */
+	int	a2a_ping, a2a_ack, a2a_nack, a2s_echo;
+	/* H4a: CVAR_CHANGED, the flag SV_CheckVars tests and clears */
+	int	cvar_changed;
 	/* H4b: S2C_CONNECTION, the byte a new client is accepted with; the
 	 * three protocols a client can get (PROTOCOL_VERSION,
 	 * PROTOCOL_VERSION_EXT and PROTOCOL_VERSION_HEXENWAIL_1);

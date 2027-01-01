@@ -59,7 +59,7 @@ mutants=(
 	'KILL|rcon test inverted|s/\Qc == b"rcon"\E/c != b"rcon"/'
 	'KILL|bad packet prints the token|s/\Q                s,\E\n\Q            );\E\n\Q        },\E/                c,\n            );\n        },/'
 	# SVC_Ping
-	'KILL|ping answered with A2A_NACK|s/\Qlet mut data = f().a2a_ack as c_char;\E/let mut data = f().a2a_nack as c_char;/'
+	'KILL|ping answered with A2A_NACK|s/\Qreply_byte(f().a2a_ack)\E/reply_byte(f().a2a_nack)/'
 	# SVC_Status
 	'KILL|status not retokenized|s/\Q    Cmd_TokenizeString(c"status".as_ptr());\E\n//'
 	'KILL|status redirected to a client|s/\Q        SV_BeginRedirect(RD_PACKET);\E\n\Q        CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), h.svs.add(h.svs_info));\E\n\Q\E/        SV_BeginRedirect(RD_PACKET - 1);\n        CON_Printf(PRINT_NORMAL, c"%s\\n".as_ptr(), h.svs.add(h.svs_info));\n/'
@@ -87,10 +87,10 @@ mutants=(
 	'KILL|a sequence taken from more arguments|s/\Qif Cmd_Argc() == 2 {\E/if Cmd_Argc() >= 2 {/'
 	'KILL|NACK for the current sequence|s/\Qseq == (*logsequence()).wrapping_sub(1)\E/seq == *logsequence()/'
 	'KILL|no fraglog file not NACKed|s/\Q || sv_fraglogfile.is_null()\E//'
-	'KILL|NACK sent as ACK|s/\Qdata[0] = h.a2a_nack as c_char;\E/data[0] = h.a2a_ack as c_char;/'
+	'KILL|NACK sent as ACK|s/\Qreply_byte(f().a2a_nack)\E/reply_byte(f().a2a_ack)/'
 	'KILL|sending printed as normal|s/\Q            PRINT_DEVEL,\E/            PRINT_NORMAL,/'
 	'KILL|the current buffer sent|s/\Qlog_buf((*logsequence()).wrapping_sub(1))\E/log_buf(*logsequence())/'
-	'KILL|room without the 64|s/\Q(h.max_datagram as usize + 64).min(LOG_DATA)\E/(h.max_datagram as usize).min(LOG_DATA)/'
+	'KILL|room without the 64|s/\QHW_MAX_DATAGRAM as usize + 64\E/HW_MAX_DATAGRAM as usize/'
 	'KILL|the NUL not sent|s/\Q(strlen(data.as_ptr()) + 1) as c_int\E/strlen(data.as_ptr()) as c_int/'
 	'KILL|stdlog without its newline|s/\Qc"stdlog %i\E\\n\Q"\E/c"stdlog %i"/'
 	# Rcon_Validate

@@ -72,7 +72,7 @@ mutants=(
 	'KILL|connected time reversed|s/\(realtime - \*client.add\(h.client_connection_started\).cast::<f64>\(\)\)/(*client.add(h.client_connection_started).cast::<f64>() - realtime)/'
 	'KILL|passwords sent|s/    Info_RemovePrefixedKeys\(info.as_mut_ptr\(\), b.\_. as c_char\);\n//'
 	'KILL|star keys stripped|s/Info_RemovePrefixedKeys\(info.as_mut_ptr\(\), b.\_. as c_char\);/Info_RemovePrefixedKeys(info.as_mut_ptr(), b'"'"'*'"'"' as c_char);/'
-	'KILL|userinfo copy short|s/let room = \(h.max_info_string as usize\).min\(INFO_BUF\) - 1;/let room = 64;/'
+	'KILL|userinfo copy short|s/let room = info\.len\(\) - 1;/let room = 64;/'
 	'KILL|userid as a short|s/MSG_WriteLong\(buf, int_at\(client, h.client_userid\)\);/MSG_WriteShort(buf, int_at(client, h.client_userid));/'
 	# SV_ExtractFromUserinfo: the name
 	'EQUIVALENT|leading spaces also stop at NUL|s/\Qlen == 0 && r == b'"'"' '"'"'\E/len == 0 && r != 0 && r == b'"'"' '"'"'/'

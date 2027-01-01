@@ -1146,7 +1146,7 @@ int main (int argc, char **argv)
 	 || h->svs_info != offsetof (server_static_t, info) || h->svs_logsequence != offsetof (server_static_t, logsequence)
 	 || h->svs_logtime != offsetof (server_static_t, logtime) || h->svs_log != offsetof (server_static_t, log)
 	 || h->svs_log_buf != offsetof (server_static_t, log_buf) || h->sizebuf_size != sizeof (sizebuf_t)
-	 || h->log_buf_size != sizeof (svs.log_buf[0]) || h->max_serverinfo_string != MAX_SERVERINFO_STRING
+	 || h->log_buf_size != sizeof (svs.log_buf[0])
 	 || h->protocol_version != PROTOCOL_VERSION || h->protocol_version_ext != PROTOCOL_VERSION_EXT
 	 || h->protocol_version_hexenwail_1 != PROTOCOL_VERSION_HEXENWAIL_1
 	 || (sv.state = ss_loading, *(const server_state_t *) h->sv_state != ss_loading)
