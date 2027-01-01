@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Coordinate GitHub issue ownership across linked worktrees (requires gh)."""
+import argparse
+import fcntl
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+AGENTS = ('pi', 'antigravity')
+BUSY = {'status:active', 'status:blocked'}
+INTEGRATION = ('engine/rust/src/lib.rs', 'engine/rust/Cargo.toml',
+               'engine/CMakeLists.txt', '.github/workflows')
+LABELS = BUSY | {'status:review', *(f'agent:{a}' for a in AGENTS)}
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).rstrip('\n')
+
+
+def scope(value):
+    path = Path(value)
+    if path.is_absolute() or '..' in path.parts or not path.parts:
+        raise argparse.ArgumentTypeError('use a repository-relative file or directory')
+    return str(path)
+
+
+def overlaps(paths, reserved):
+    return any(a.is_relative_to(b) or b.is_relative_to(a)
+               for a in map(Path, paths) for b in map(Path, reserved))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='action', required=True)
+    commands.add_parser('status', help='list local reservations')
+    conflicts = commands.add_parser('conflicts', help='check paths or current uncommitted changes')
+    conflicts.add_argument('paths', nargs='*', type=scope)
+    claim = commands.add_parser('claim', help='reserve an issue and its paths')
+    claim.add_argument('--agent', choices=AGENTS, required=True)
+    claim.add_argument('--paths', nargs='+', type=scope, required=True)
+    handoff = commands.add_parser('handoff', help='request review and free paths')
+    handoff.add_argument('--note', required=True)
+    release = commands.add_parser('release', help='abandon a claim and free paths')
+    for command in (claim, handoff, release):
+        command.add_argument('issue', type=int)
+    args = parser.parse_args()
+    root = output('git', 'rev-parse', '--show-toplevel')
+    directory = Path(output('git', 'rev-parse', '--path-format=absolute', '--git-common-dir')) / 'agent-work'
+    directory.mkdir(exist_ok=True)
+    # Keep the lock through the GitHub update, not just the local read/write.
+    with (directory / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        claims = {int(p.stem): json.loads(p.read_text()) for p in directory.glob('*.json')}
+        if args.action == 'conflicts' and not args.paths:
+            changed = output('git', '-C', root, 'diff', '--no-renames', '--name-only', '-z', 'HEAD')
+            changed += output('git', '-C', root, 'ls-files', '-z', '--others', '--exclude-standard')
+            args.paths = changed.rstrip('\0').split('\0') if changed else []
+        if args.action in ('status', 'conflicts', 'claim'):
+            if args.action == 'claim' and args.agent != 'pi' and overlaps(args.paths, INTEGRATION):
+                sys.exit('Split shared integration files into a Pi claim.')
+            found = False
+            for number, item in sorted(claims.items()):
+                if args.action == 'conflicts' and item['root'] == root:
+                    continue
+                if (args.action == 'status' or number == getattr(args, 'issue', None)
+                        or overlaps(args.paths, item['paths'])):
+                    print(f"#{number} {item['agent']} {item['root']}: {', '.join(item['paths'])}")
+                    found = True
+            if args.action == 'status':
+                return 0
+            if found or args.action == 'conflicts':
+                return int(found)
+
+        issue = str(args.issue)
+        record = directory / f'{issue}.json'
+        if args.action != 'claim':
+            owner = claims.get(args.issue)
+            if not owner or owner['root'] != root:
+                sys.exit('Run this command in the claiming worktree.')
+        info = json.loads(output('gh', 'issue', 'view', issue, '--json', 'state,labels'))
+        labels = {label['name'] for label in info['labels']} & LABELS
+        if args.action == 'claim':
+            if info['state'] != 'OPEN' or labels & BUSY:
+                sys.exit(f'#{issue} is closed or already reserved on GitHub.')
+            wanted = {f'agent:{args.agent}', 'status:active'}
+            note = f"{args.agent} claimed: " + ', '.join(f'`{p}`' for p in args.paths)
+        else:
+            if labels - BUSY - {f"agent:{owner['agent']}"}:
+                sys.exit('GitHub ownership changed; reconcile the issue before releasing.')
+            wanted = {'status:review'} if args.action == 'handoff' else set()
+            note = args.note if args.action == 'handoff' else 'Claim released.'
+
+        edit = ['gh', 'issue', 'edit', issue]
+        for flag, changes in [('--add-label', wanted - labels), ('--remove-label', labels - wanted)]:
+            if changes:
+                edit.extend([flag, ','.join(sorted(changes))])
+        if wanted != labels:
+            subprocess.run(edit, check=True)
+        if args.action == 'claim':
+            tmp = record.with_suffix('.tmp')
+            tmp.write_text(json.dumps(dict(agent=args.agent, paths=args.paths, root=root)))
+            tmp.replace(record)
+        else:
+            record.unlink()
+        subprocess.run(['gh', 'issue', 'comment', issue, '--body', note], check=True)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

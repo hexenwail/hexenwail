@@ -2,6 +2,24 @@
 
 This file provides instructions and context for AI coding agents working on this project.
 
+## Pi and Antigravity
+
+Pi owns VM, server, networking and Rust integration. Antigravity owns rendering,
+models, menus and HUD. Route shared ABI, Cargo, CMake and CI changes through
+Pi; split out an integration PR when both agents need the same files.
+
+From your own worktree, run `scripts/agent-work status`, then
+`scripts/agent-work claim 123 --agent pi --paths engine/rust/src/foo.rs`
+(or `--agent antigravity`). List repo-relative files or directories, and note
+exported symbols, dependencies and checks on the GitHub issue. Local locking
+covers linked worktrees only; check GitHub for work in other clones.
+Run `scripts/agent-work conflicts [paths...]` before expanding scope (defaults
+to uncommitted changes). Keep blocked claims reserved (`status:blocked`).
+After pushing, `scripts/agent-work handoff 123 --note 'PR #456; checks passed'`
+frees paths for review. Use `scripts/agent-work release 123` for abandoned
+work, before removing its worktree. Merge after the other
+agent reviews and CI passes.
+
 ## Work in a worktree
 
 More than one agent session runs against this checkout at a time. A git checkout
