@@ -219,5 +219,5 @@ engine/rust/src/server_client_h2.rs	#2097: Zero denotes empty server state and n
 engine/rust/src/sv_baseline.rs	#2097: The signon buffer is writable throughout the record and both source vectors have three live components.
 engine/rust/src/sv_cleanup.rs	#2097: The server visits allocated non-world slots and projects writable transient fields only for that slot, skipping absent sound fields.
 engine/rust/src/sv_edict_fields.rs	#2097: The caller supplies a live edict and matching layout offset; read each aligned field with its actual VM representation.
-engine/rust/src/sv_map_h2.rs	#2097: Map startup owns the fixed local model name table, skill and entity limit before spawning the world.
+engine/rust/src/sv_map_h2.rs	#2097: Map startup owns the fixed local model name table, skill and entity limit before spawning the world. On the host thread, page allocation returns null or a pointer into the current map's inventory pool, valid only until map teardown.
 engine/rust/src/sv_settings_h2.rs	#2097: Server cvars have stable process addresses and one definition per target. The engine thread serializes registration and updates.

@@ -9,18 +9,13 @@
 
 use crate::edict_h2::Edict;
 use crate::host_save::{reentry_delta, restore_page};
-use crate::server_client_h2::{host_client, sv, sv_globals, svs};
+use crate::server_client_h2::{host_client, map::SV_ClientInventoryPage, sv, sv_globals, svs};
 use crate::vm_callback::{execute, VmResult};
 use core::ffi::c_char;
-
-#[cfg(feature = "sv_main_inv")]
-use crate::sv_main_inv::SV_ClientInventoryPage;
 
 extern "C" {
     static mut pr_globals: *mut f32;
     fn PR_SetEngineString(name: *const c_char) -> i32;
-    #[cfg(not(feature = "sv_main_inv"))]
-    fn SV_ClientInventoryPage(index: i32) -> *mut crate::server_client_h2::InventoryPage;
 }
 
 #[forbid(unsafe_code)]
