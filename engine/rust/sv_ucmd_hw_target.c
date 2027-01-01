@@ -69,7 +69,7 @@ typedef struct {
 	const char	*fp_msg;
 	const int	*file_from_pak;
 	size_t		client_size;
-	size_t		state, protocol, spectator, sendinfo, portals, userinfo, localtime;
+	size_t		state_off, protocol, spectator, sendinfo, portals, userinfo, localtime;
 	size_t		cl_maxspeed, entgravity, edict, name, siege_team, next_playerclass;
 	size_t		messagelevel, connection_started, send_message, spawn_parms, stats, stats_size;
 	size_t		frames, frame_size, senttime, ping_time, download, downloadsize, downloadcount;
@@ -79,7 +79,7 @@ typedef struct {
 	size_t		v_entvars, v_colormap, v_team, v_siege_team, v_netname, v_next_playerclass;
 	size_t		v_has_portals, v_origin, v_view_ofs, v_classname, v_health, v_deadflag;
 	size_t		v_skin, v_inventory;
-	int		connected, spawned, protocol_ext, max_sounds, max_models, max_datagram;
+	int		cs_connected, cs_spawned, protocol_ext, max_sounds, max_models, max_datagram;
 	int		max_clients, max_lightstyles, spawn_parms_count, max_effects, update_mask;
 	int		max_ospath, max_info_string, dm_siege, dead_no;
 	int		print_high, print_chat, print_sound, rd_client;

@@ -272,7 +272,7 @@ extern "C" {
     static SvCcmdsHw_TargetFacts: TargetFacts;
 }
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_ClientPrintf};
-use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
 
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
@@ -283,7 +283,10 @@ fn facts() -> &'static TargetFacts {
 
 #[path = "sv_command_fields_hw.rs"]
 mod fields;
-use fields::{at, client, edict_of, edict_to_prog, host, int_of, player};
+use fields::{
+    arg_int, at, client, edict_of, for_each_spawned, host, int_of, is_spectator, player,
+    progs_have_siege, select_client, set_qc_context,
+};
 
 fn floor_int(value: c_double) -> c_int {
     // SAFETY: libm floor accepts every double, including NaNs and infinities.
@@ -395,15 +398,6 @@ mod rules {
 unsafe fn con(fmt: &CStr) {
     // SAFETY: the supplied C string needs no variadic arguments.
     unsafe { CON_Printf(PRINT_NORMAL, fmt.as_ptr()) };
-}
-
-/// # Safety
-/// The server owns the mode and current QC global bindings.
-#[inline(always)]
-unsafe fn progs_have_siege() -> bool {
-    let f = facts();
-    // SAFETY: both addresses are permanent; test, don't dereference, the binding.
-    unsafe { *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null() }
 }
 
 /// # Safety
@@ -611,16 +605,12 @@ unsafe fn find_user(uid: c_int, spawned: bool) -> Option<*mut u8> {
 /// # Safety
 /// Run during server dispatch with live client edicts and writable selection.
 unsafe fn set_player() -> bool {
-    let f = facts();
     // SAFETY: Cmd_Argv returns a C string even for a missing argument.
-    let idnum = unsafe { atoi(Cmd_Argv(1)) };
+    let idnum = unsafe { arg_int(1) };
     // SAFETY: the server owns the slot array throughout lookup.
     if let Some(cl) = unsafe { find_user(idnum, false) } {
         // SAFETY: publish the selected slot and its current edict together.
-        unsafe {
-            *f.host_client = cl;
-            *f.sv_player = edict_of(host());
-        }
+        unsafe { select_client(cl) };
         return true;
     }
     // SAFETY: one int for %i.
@@ -678,7 +668,7 @@ unsafe extern "C" fn give_f() {
     }
 
     // SAFETY: Cmd_Argv supplies terminated strings, including "" if missing.
-    let (key, v) = unsafe { (*Cmd_Argv(2) as u8, atoi(Cmd_Argv(3))) };
+    let (key, v) = unsafe { (*Cmd_Argv(2) as u8, arg_int(3)) };
     match cheats::give(key, f.it_shotgun) {
         Give::Item(mask) => {
             // SAFETY: exclusive float field of the selected live edict.
@@ -775,7 +765,7 @@ unsafe extern "C" fn kick_f() {
 unsafe fn kick() -> VmResult<()> {
     let f = facts();
     // SAFETY: even a missing argument is a terminated string.
-    let uid = unsafe { atoi(Cmd_Argv(1)) };
+    let uid = unsafe { arg_int(1) };
     // SAFETY: the initialized client array is stable during dispatch.
     if let Some(cl) = unsafe { find_user(uid, false) } {
         // SAFETY: populated slot with terminated name. Print directly too:
@@ -816,7 +806,7 @@ unsafe fn smite() -> VmResult<()> {
     }
 
     // SAFETY: Cmd_Argv returns a terminated string even if the id is missing.
-    let uid = unsafe { atoi(Cmd_Argv(1)) };
+    let uid = unsafe { arg_int(1) };
     // SAFETY: only spawned clients have usable QC state.
     if let Some(cl) = unsafe { find_user(uid, true) } {
         let name = at::<c_char>(cl, f.cl_name);
@@ -833,8 +823,7 @@ unsafe fn smite() -> VmResult<()> {
         // client's edict belongs to this VM. Keep only scalar values across QC.
         let old_self = unsafe {
             let old_self = **f.g_self;
-            **f.g_time = *f.time as c_float;
-            **f.g_self = edict_to_prog(edict_of(cl));
+            set_qc_context(edict_of(cl));
             old_self
         };
         // SAFETY: SmitePlayer is bound and the current self and time are set.
@@ -974,7 +963,7 @@ unsafe fn status_identity(cl: *mut u8, remote: bool) {
                        cvt_c(*at::<c_float>(edict_of(cl), f.v_frags)));
         }
         // SAFETY: the spectator field is a live int; both suffixes are plain.
-        let spectator = unsafe { int_of(cl, f.spectator) } != 0;
+        let spectator = unsafe { is_spectator(cl) };
         // SAFETY: format the client's address directly from its target offset.
         unsafe {
             con(if spectator { c" (s)\n" } else { c"\n" });
@@ -1003,7 +992,7 @@ unsafe fn status_identity(cl: *mut u8, remote: bool) {
 unsafe fn status_siege(cl: *mut u8) {
     let f = facts();
     // SAFETY: this slot has the target's spectator int.
-    if unsafe { int_of(cl, f.spectator) } != 0 {
+    if unsafe { is_spectator(cl) } {
         // SAFETY: plain console literal.
         unsafe { con(c" (s)\n") };
         return;
@@ -1049,14 +1038,11 @@ unsafe extern "C" fn consay_f() {
         crate::chat_tail::append(&mut text, tail, quoted);
     }
 
-    for j in 0..f.max_clients {
-        let cl = client(j);
-        // SAFETY: j selects a complete slot with a state int.
-        if unsafe { int_of(cl, f.state_off) } != f.cs_spawned {
-            continue;
-        }
-        // SAFETY: the client is spawned and the local string is terminated.
-        unsafe { SV_ClientPrintf(cl, f.print_chat, c"%s\n".as_ptr(), text.as_ptr()) };
+    // SAFETY: each spawned slot is live for its print; text is terminated.
+    unsafe {
+        for_each_spawned(|_, cl| {
+            SV_ClientPrintf(cl, f.print_chat, c"%s\n".as_ptr(), text.as_ptr());
+        });
     }
 }
 
@@ -1241,7 +1227,7 @@ unsafe extern "C" fn floodprot_f() {
     }
 
     // SAFETY: three terminated arguments. Keep the target's atoi semantics.
-    let (arg1, arg2, arg3) = unsafe { (atoi(Cmd_Argv(1)), atoi(Cmd_Argv(2)), atoi(Cmd_Argv(3))) };
+    let (arg1, arg2, arg3) = unsafe { (arg_int(1), arg_int(2), arg_int(3)) };
     if let Some(error) = rules::flood_error(arg1, arg2, arg3) {
         // SAFETY: both error messages are plain literals.
         unsafe { con(error) };

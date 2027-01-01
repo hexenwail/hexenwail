@@ -177,9 +177,9 @@ engine/rust/src/world_move.rs	#2109: Read-only vectors may alias each other or l
 engine/rust/src/world_trace.rs	#2109: Hull data belongs to the current model. Point traces read aliased zero bounds and stack endpoints synchronously with a live mover and exclusive scratch hull.
 engine/rust/src/game_rules.rs	#2110: Class sharing exposes only immutable process-lifetime C literals and integer arrays through the const class table; edition state is read on the host thread. #3347/#3357: During callback-free compaction the host exclusively lends the initialized 15-int stock order or eight disjoint 32-int orders with separate ownership masks. #3361: Ability labels borrow a host string through NUL or 20 bytes without callbacks.
 engine/rust/src/sv_artifacts.rs	#2110: Use the selected live player's initialized VM fields and preserve their alignment and scalar widths during inventory updates.
-engine/rust/src/sv_ccmds_hw.rs	#2110: Server console arguments are terminated for the current command. Copy transient fields before calling handlers that can redirect output or replace command state.
+engine/rust/src/sv_ccmds_hw.rs	#2110: Operator arguments are terminated for this dispatch. Smite binds the victim's live edict after broadcast and restores self through the current binding only on VM success.
 engine/rust/src/sv_clientdata.rs	#2110: The current player owns the initialized client fields. Stage values by copy before message writes and update only the selected client.
-engine/rust/src/sv_command_fields_hw.rs	#2110: Use the HW host's field offsets only on the corresponding live, correctly aligned client and player records.
+engine/rust/src/sv_command_fields_hw.rs	#2110: The server thread owns the active argv and aligned HW slots. Check each slot's state after prior visits and resolve the current level's edict base and QC bindings for every call.
 engine/rust/src/sv_effect_h2.rs	#2110: Read only the active variant of an initialized effect in the H2 effect array; serialize its fields to a live message and stop on cancellation.
 engine/rust/src/sv_effect_hw.rs	#2110: Keep the table and message live while publishing each multieffect index, then initialize the cleared slot before recording its ID. Snapshot payloads before multicast and propagate failure before subsequent message writes.
 engine/rust/src/sv_effect_init.rs	#2110: Use the selected server's effect layout and active VM slots. Initialize the chosen union variant before any host publication.
@@ -208,7 +208,7 @@ engine/rust/src/sv_spawn_edicts.rs	#2110: The host supplies initialized server a
 engine/rust/src/sv_spawn_hw.rs	#2110: Read the current HW model's entity text after StartFrame succeeds. Keep no map borrows across spawn callbacks and resolve precached model numbers only after entity loading succeeds.
 engine/rust/src/sv_spawn_precache.rs	#2110: Only access initialized precache entries owned by the active level and release all borrows before model loading callbacks.
 engine/rust/src/sv_stats.rs	#2110: Read only initialized statistics from the active server record and write into the caller's live result storage.
-engine/rust/src/sv_ucmd_hw.rs	#2110: The current HW command owns its arguments through dispatch. Reacquire live player state after VM entry and preserve the first cancellation before further writes.
+engine/rust/src/sv_ucmd_hw.rs	#2110: HW commands own argv through dispatch. Reload the live host and spectator policy for each recipient, and rebind QC to the current player after callbacks only on success.
 engine/rust/src/sv_user_h2.rs	#2110: Copy pitch and friction probe endpoints before querying the world. Do not borrow player fields across traces; restore the live player's hull on exit.
 engine/rust/src/sv_user_hw.rs	#2110: Read movement arguments by value and release edict access before movement, linking or game callbacks can change the current player. #3429: The physent walk uses the shared area walker in first-found order and stops the whole traversal when the MAX_PHYSENTS budget is exhausted.
 engine/rust/src/cl_init.rs	#2097: Client startup registers stable cvar addresses and invokes initializers on the engine thread before frame updates.
