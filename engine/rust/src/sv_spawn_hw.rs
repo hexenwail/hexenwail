@@ -13,8 +13,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // HexenWorld only: hwsv alone links the sv_spawn_hw feature.  Hexen II's map
-// spawn is sv_main_spawn.rs.  Layouts, constants and globals come through
-// engine/rust/sv_spawn_hw_target.c.
+// spawn is sv_main_spawn.rs.  Target-specific layouts, constants and globals
+// come through engine/rust/sv_spawn_hw_target.c.
 //
 // The standalone harness records calls to subsystems it does not link.
 // SV_Error is C-variadic and stays C.
@@ -65,6 +65,7 @@ use core::ptr;
 
 use crate::c_cast::cvt_c;
 use crate::cvar::game;
+use crate::libc_ffi::{host_frametime, realtime};
 use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
 use crate::vm_callback::{spawn_error, VmResult};
@@ -140,8 +141,6 @@ struct TargetFacts {
     edict_size: *const c_int,
     hunklevel: *const c_int,
     string_count: *const c_int,
-    frametime: *mut c_double,
-    realtime: *mut c_double,
     model_name: usize,
     model_submodels: usize,
     model_entities: usize,
@@ -837,9 +836,9 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         edicts::activate_and_settle(
             f.state,
             f.active,
-            f.frametime,
+            &raw mut host_frametime,
             f.frame_time,
-            Some(f.realtime),
+            Some(&raw mut realtime),
             || physics_frame_hw(),
         )?;
     }

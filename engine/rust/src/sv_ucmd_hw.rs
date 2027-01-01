@@ -11,8 +11,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // hwsv only.  sv_user.c keeps sv_player. A clc_move runs sv_user_hw.rs's
-// replay directly when it is linked. Layouts, globals and constants come from
-// engine/rust/sv_ucmd_hw_target.c.  The C is frozen in
+// replay directly when it is linked. Target-specific layouts, globals and
+// constants come from engine/rust/sv_ucmd_hw_target.c.  The C is frozen in
 // engine/rust/sv_ucmd_hw/tests/original.c, which supplies the command
 // and message records for the replay.
 //
@@ -96,7 +96,6 @@ struct TargetFacts {
     host_client: *mut *mut u8,
     sv_player: *mut *mut u8,
     edicts: *const *mut u8,
-    realtime: *const c_double,
     time: *const c_double,
     spawncount: *const c_int,
     info: *mut c_char,
@@ -242,7 +241,7 @@ const NAME_SIZE: usize = 32;
 /// At least MAX_OSPATH, pinned by sv_ucmd_hw_target.c.
 const OSPATH_BUF: usize = 4096;
 use crate::print_flags::{PRINT_NORMAL, PRINT_TERMONLY};
-use crate::libc_ffi::{atoi, fclose, fread, memset, q_snprintf, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, fread, memset, q_snprintf, realtime, strcmp, strlen};
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
@@ -530,7 +529,7 @@ unsafe fn new_f() {
             return;
         }
         *at::<c_int>(hc, f.state_off) = f.cs_connected;
-        *at::<c_double>(hc, f.connection_started) = *f.realtime;
+        *at::<c_double>(hc, f.connection_started) = realtime;
         *at::<c_int>(hc, f.sendinfo) = 1;
     }
 
@@ -1002,10 +1001,10 @@ unsafe fn chat_blocked() -> bool {
     if messages == 0 {
         return false;
     }
-    // SAFETY: both clocks have the target's double width.
+    // SAFETY: the server thread owns the clock and the live client's lock.
     let (hc, now, locked) = unsafe {
         let hc = host();
-        (hc, *f.realtime, *at::<c_double>(hc, f.lockedtill))
+        (hc, realtime, *at::<c_double>(hc, f.lockedtill))
     };
     if let Some(left) = rules::lock_remaining(now, locked) {
         // SAFETY: %d takes the remaining seconds as a C int.
@@ -1363,7 +1362,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
     // the acknowledged frame before possibly reusing it for this reply.
     let (incoming, outgoing) = unsafe {
         let frame = frames.add((int_of(cl, f.incoming_acknowledged) & f.update_mask) as usize * f.frame_size);
-        *at::<c_float>(frame, f.ping_time) = (*f.realtime - *at::<c_double>(frame, f.senttime)) as c_float;
+        *at::<c_float>(frame, f.ping_time) = (realtime - *at::<c_double>(frame, f.senttime)) as c_float;
         (int_of(cl, f.incoming_sequence), int_of(cl, f.outgoing_sequence))
     };
     if let Some(seq) = rules::reply_sequence(incoming, outgoing) {
@@ -1378,7 +1377,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
     // and its edict for command callbacks before reading the first opcode.
     unsafe {
         let frame = frames.add((int_of(cl, f.outgoing_sequence) & f.update_mask) as usize * f.frame_size);
-        *at::<c_double>(frame, f.senttime) = *f.realtime;
+        *at::<c_double>(frame, f.senttime) = realtime;
         *at::<c_float>(frame, f.ping_time) = -1.0;
         select_client(cl);
         *at::<c_double>(cl, f.localtime) = *f.time;
