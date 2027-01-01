@@ -27,7 +27,7 @@ export OUT=$work/out RUST_LIB=$private/target/release/libengine_rs.a
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
 	'CONTROL|a comment changes|s/has no NULL terminator\./has no NULL terminator at all./'
-	'KILL|chunks stop at a third of a datagram|s/f\.max_datagram \/ 2 \{/f.max_datagram \/ 3 {/'
+	'KILL|chunks stop at a third of a datagram|s/HW_MAX_DATAGRAM \/ 2 \{/HW_MAX_DATAGRAM \/ 3 {/'
 	'KILL|classic sound list drops the last of a full precache (#964)|s/\Qclassic_list(list, 1, max)\E/classic_list(list, 1, if models { max } else { max - 1 })/'
 	'KILL|classic model list bounded by the array|s/if full \&\& models \{/if false {/'
 	'KILL|prespawn accepts a negative index (#1161)|s/if buf < 0 \|\| buf >= count \{/if buf >= count {/'

@@ -116,7 +116,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
-use crate::shared_consts::HW_MAX_CLIENTS;
+use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_SERVERINFO_STRING, MAX_QPATH};
 use crate::hw_redirect::RD_NONE;
 use core::ptr;
 
@@ -179,17 +179,14 @@ struct TargetFacts {
     cvar_string: usize,
     port_master: c_int,
     a2a_ping: c_int,
-    max_qpath: c_int,
     max_ospath: c_int,
-    max_serverinfo: c_int,
     fs_userdir: c_int,
     it_shotgun: c_int,
     st_defender: c_int,
     st_attacker: c_int,
 }
 
-/// At least MAX_QPATH and MAX_OSPATH, pinned by sv_ccmds_hw_target.c.
-const QPATH_BUF: usize = 256;
+/// At least MAX_OSPATH, pinned by sv_ccmds_hw_target.c.
 const OSPATH_BUF: usize = 4096;
 /// SV_ConSay_f's text[1024].
 const SAY_SIZE: usize = 1024;
@@ -662,10 +659,6 @@ unsafe extern "C" fn map_f() {
 /// map changes and their synchronous callbacks are permitted.
 unsafe fn map() -> VmResult<()> {
     let f = facts();
-    let mut level: [c_char; QPATH_BUF] = [0; QPATH_BUF];
-    let mut expanded: [c_char; QPATH_BUF] = [0; QPATH_BUF];
-    let mut startspot_buf: [c_char; QPATH_BUF] = [0; QPATH_BUF];
-    let qpath = f.max_qpath as usize;
 
     // SAFETY: command arguments are live during dispatch.
     if unsafe { Cmd_Argc() } < 2 {
@@ -679,19 +672,22 @@ unsafe fn map() -> VmResult<()> {
         return Ok(());
     }
 
-    // SAFETY: MAX_QPATH fits both local buffers, argv strings are terminated.
-    unsafe { q_strlcpy(level.as_mut_ptr(), Cmd_Argv(1), qpath) };
+    let mut level = [0; MAX_QPATH];
+    let mut startspot_buf = [0; MAX_QPATH];
+    // SAFETY: argv strings are terminated; bound each copy by its destination.
+    unsafe { q_strlcpy(level.as_mut_ptr(), Cmd_Argv(1), level.len()) };
     // SAFETY: re-read argc after copying the level.
     let startspot = if unsafe { Cmd_Argc() } == 2 {
         ptr::null()
     } else {
         // SAFETY: the optional argument is present and fits via bounded copy.
-        unsafe { q_strlcpy(startspot_buf.as_mut_ptr(), Cmd_Argv(2), qpath) };
+        unsafe { q_strlcpy(startspot_buf.as_mut_ptr(), Cmd_Argv(2), startspot_buf.len()) };
         startspot_buf.as_ptr()
     };
 
+    let mut expanded = [0; MAX_QPATH];
     // SAFETY: local non-overlapping paths, bounded by MAX_QPATH.
-    unsafe { q_snprintf(expanded.as_mut_ptr(), qpath, c"maps/%s.bsp".as_ptr(), level.as_ptr()) };
+    unsafe { q_snprintf(expanded.as_mut_ptr(), expanded.len(), c"maps/%s.bsp".as_ptr(), level.as_ptr()) };
     // SAFETY: expanded is terminated; path_id is optional.
     if unsafe { FS_FileExists(expanded.as_ptr(), ptr::null_mut()) } == 0 {
         // SAFETY: the local path remains live for this %s.
@@ -1076,7 +1072,7 @@ unsafe extern "C" fn serverinfo_f() {
     // SAFETY: both strings are live; the target pins the writable info
     // capacity. Broadcast its terminated contents only after the update.
     unsafe {
-        Info_SetValueForKey(f.info, Cmd_Argv(1), value, f.max_serverinfo as usize);
+        Info_SetValueForKey(f.info, Cmd_Argv(1), value, HW_MAX_SERVERINFO_STRING);
         SV_BroadcastCommand(c"fullserverinfo \"%s\"\n".as_ptr(), f.info);
     }
 }
@@ -1150,7 +1146,7 @@ unsafe extern "C" fn sv_gamedir() {
     }
 
     // SAFETY: dir is still live and separate from the target-sized info.
-    unsafe { Info_SetValueForStarKey(f.info, c"*gamedir".as_ptr(), dir, f.max_serverinfo as usize) };
+    unsafe { Info_SetValueForStarKey(f.info, c"*gamedir".as_ptr(), dir, HW_MAX_SERVERINFO_STRING) };
 }
 
 /// SV_Floodprot_f.
@@ -1290,7 +1286,7 @@ pub unsafe extern "C" fn SV_InitOperatorCommands() {
         // SAFETY: server owns the flag and target-sized info during startup.
         unsafe {
             ALLOW_CHEATS = 1;
-            Info_SetValueForStarKey(f.info, c"*cheats".as_ptr(), c"ON".as_ptr(), f.max_serverinfo as usize);
+            Info_SetValueForStarKey(f.info, c"*cheats".as_ptr(), c"ON".as_ptr(), HW_MAX_SERVERINFO_STRING);
         }
     }
 

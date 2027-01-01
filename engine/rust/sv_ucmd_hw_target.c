@@ -24,6 +24,9 @@ _Static_assert (sizeof (((client_t *) 0)->whensaid) == 10 * sizeof (double), "fl
 _Static_assert (sizeof (((dprograms_t *) 0)->entityfields) == sizeof (int), "entityfields");
 _Static_assert (sizeof (((server_t *) 0)->cd_track) == 1, "cd track byte");
 _Static_assert (sizeof (((client_t *) 0)->name) == 32, "sv_ucmd_hw.rs: client name size");
+_Static_assert (sizeof (((client_t *) 0)->userinfo) == MAX_INFO_STRING, "HW client info capacity");
+_Static_assert (sizeof (sv.model_precache) == MAX_MODELS * sizeof (sv.model_precache[0]) &&
+		sizeof (sv.sound_precache) == MAX_SOUNDS * sizeof (sv.sound_precache[0]), "HW precache capacities");
 _Static_assert (MAX_OSPATH <= 4096, "sv_ucmd_hw.rs: download name buffer");
 _Static_assert (PRINT_HIGH == 2 && PRINT_CHAT == 3 && PRINT_SOUND == 4, "Rust HW print levels");
 _Static_assert (svc_serverdata == 11 && svc_cdtrack == 32 && svc_midi_name == 65 &&
@@ -69,9 +72,8 @@ typedef struct {
 	size_t		v_entvars, v_colormap, v_team, v_siege_team, v_netname, v_next_playerclass;
 	size_t		v_has_portals, v_origin, v_view_ofs, v_classname, v_health, v_deadflag;
 	size_t		v_skin, v_inventory;
-	int		protocol_ext, max_sounds, max_models, max_datagram;
-	int		max_lightstyles, spawn_parms_count;
-	int		max_ospath, max_info_string, dead_no;
+	int		protocol_ext, max_lightstyles, spawn_parms_count;
+	int		max_ospath, dead_no;
 } sv_ucmd_hw_facts_t;
 
 const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
@@ -101,7 +103,6 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	offsetof (edict_t, v), V(colormap), V(team), V(siege_team), V(netname), V(next_playerclass),
 	V(has_portals), V(origin), V(view_ofs), V(classname), V(health), V(deadflag),
 	V(skin), V(inventory),
-	PROTOCOL_VERSION_EXT, MAX_SOUNDS, MAX_MODELS, MAX_DATAGRAM,
-	MAX_LIGHTSTYLES, NUM_SPAWN_PARMS,
-	MAX_OSPATH, MAX_INFO_STRING, DEAD_NO
+	PROTOCOL_VERSION_EXT, MAX_LIGHTSTYLES, NUM_SPAWN_PARMS,
+	MAX_OSPATH, DEAD_NO
 };
