@@ -229,7 +229,7 @@ mod live {
         ]
     };
 
-    use crate::libc_ffi::AngleVectors;
+    use crate::libc_ffi::{r_origin, AngleVectors};
 
     /// # Safety
     /// Own the active MSG cursor at a volley origin or turned bolt.
@@ -1286,7 +1286,6 @@ mod live {
     }
 
     extern "C" {
-        static mut r_origin: Vec3;
         fn R_RainEffect(top: &Vec3, size: &Vec3, x: i32, y: i32, z: i32, color: i32, count: i32);
         fn R_SnowEffect(min: &Vec3, max: &Vec3, flags: i32, dir: &Vec3, count: i32);
         fn R_RunQuakeEffect(pos: &Vec3, radius: f32);

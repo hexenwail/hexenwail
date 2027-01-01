@@ -699,6 +699,7 @@ mod presentation {
     use crate::{cl_storage::{cl_entity_layout, cl_visedicts}, client_static::cls,
         cl_init::{cl_nolerp, r_lerpmove, r_dlight_profiles}, chase::chase_active, cl_demo::intro_playing};
     use crate::cvar::CvarC;
+    use crate::libc_ffi::r_origin;
 
     #[repr(C)]
     struct RenderLayout { kind: usize, flags: usize, profile: usize, extra: usize, renderer: i32 }
@@ -724,7 +725,6 @@ mod presentation {
     };
 
     extern "C" {
-        static r_origin: Vec3;
         static CL_RenderLayout: RenderLayout;
         static mut gl_flashintensity: CvarC;
         static mut r_dynamic: CvarC;

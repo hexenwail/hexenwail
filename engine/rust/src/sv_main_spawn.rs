@@ -222,11 +222,9 @@ fn facts() -> SvMainSpawnFacts {
     let loading = {
         extern "C" {
             static mut scr_centertime_off: c_float;
-            static mut total_loading_size: c_int;
-            static mut current_loading_size: c_int;
             fn D_ShowLoadingSize();
         }
-        use crate::libc_ffi::{loading_stage, SCR_EndLoadingPlaque};
+        use crate::libc_ffi::{current_loading_size, loading_stage, total_loading_size, SCR_EndLoadingPlaque};
         static mut LOADING: Loading = Loading {
             center_time_off: &raw mut scr_centertime_off,
             total: &raw mut total_loading_size,

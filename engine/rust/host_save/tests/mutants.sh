@@ -9,7 +9,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rust=engine/rust
 port=$rust/host_save
-mkdir -p "$work/$port"
+mkdir -p "$work/$port" "$work/$rust/tests"
+cp "$root/$rust/tests/shared_abi.rs" "$work/$rust/tests/"
+cp "$root/$port"/{Cargo.toml,build.rs} "$work/$port/"
 cd "$work"
 
 replay() {
@@ -31,8 +33,7 @@ if [[ ${1-} == -- && $# -gt 1 ]]; then
     kill_cmd=("$@")
 else
     mkdir -p "$rust/src" "$port/tests"
-    cp "$root/$rust/src/host_save.rs" "$rust/src/"
-    cp "$root/$port/Cargo.toml" "$port/"
+    cp "$root/$rust/src"/{host_save.rs,lib.rs} "$rust/src/"
     cp "$root/$port/tests"/{replay.rs,*.txt} "$port/tests/"
     kill_cmd=(replay)
 fi

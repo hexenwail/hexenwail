@@ -9,7 +9,7 @@
 
 use crate::edict_h2::Edict;
 use crate::pr_records::{progs, Function};
-use crate::libc_ffi::{CON_Printf, PR_GetString};
+use crate::libc_ffi::{r_origin, CON_Printf, PR_GetString};
 #[cfg(not(feature = "engine_storage"))]
 use crate::libc_ffi::skill;
 #[cfg(not(feature = "cmd"))]
@@ -31,7 +31,6 @@ extern "C" {
     static mut edit_line: i32;
     static mut key_linepos: i32;
     static mut ignore_precache: i32;
-    static mut r_origin: [f32; 3];
     static mut vpn: [f32; 3];
     fn ED_FindFunctioni(name: *const c_char) -> *mut Function;
     fn Host_TryAllocEdict(out: *mut *mut Edict) -> i32;

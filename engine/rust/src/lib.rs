@@ -431,6 +431,9 @@ pub(crate) mod libc_ffi {
         pub static mut realtime: f64;
         pub static mut isDedicated: c_int;
         pub static mut loading_stage: c_int;
+        pub static mut total_loading_size: c_int;
+        pub static mut current_loading_size: c_int;
+        pub static mut r_origin: crate::Vec3;
         pub static mut safemode: c_int;
         pub static mut net_activeconnections: c_int;
         pub static mut net_time: f64;
