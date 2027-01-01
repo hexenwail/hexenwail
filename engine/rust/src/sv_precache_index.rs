@@ -23,14 +23,13 @@ fn find(slots: Range<c_int>, mut matches: impl FnMut(c_int) -> Option<bool>) -> 
     None
 }
 
-/// First exact match before the first null slot. H2 skips sound slot zero;
-/// HW searches it, even for an empty sample.
+/// First exact match before the first null slot.
 ///
 /// # Safety
 /// `slots` must be a nonnegative range in `precache`, readable through the
 /// first null or the end of the range. `name` and each non-null entry must
 /// remain valid C strings throughout the search.
-pub(super) unsafe fn lookup(
+unsafe fn lookup(
     name: *const c_char, precache: *const *const c_char, slots: Range<c_int>,
 ) -> Option<c_int> {
     find(slots, |i| {
@@ -42,6 +41,33 @@ pub(super) unsafe fn lookup(
         // SAFETY: both names are live, terminated strings.
         Some(unsafe { strcmp(entry, name) == 0 })
     })
+}
+
+/// H2 skips slot zero; HW searches it even for an empty sample. Campaign
+/// maps that exhausted the HW precache already warned at load time.
+///
+/// # Safety
+/// On the server thread, supply a live sample and table as for `lookup`.
+/// Keep the sample valid through the overflow check and console diagnostic.
+#[cfg(any(feature = "sv_main_sound", feature = "sv_multicast_hw"))]
+pub(super) unsafe fn sound(
+    sample: *const c_char, precache: *const *const c_char, slots: Range<c_int>,
+    overflowed: impl FnOnce() -> bool,
+) -> Option<c_int> {
+    use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
+
+    // SAFETY: the host supplies its sound slot range and live names.
+    let index = unsafe { lookup(sample, precache, slots) };
+    if index.is_none() {
+        let flags = if overflowed() { PRINT_DEVEL } else { PRINT_NORMAL };
+        // SAFETY: both %s arguments are terminated strings.
+        unsafe {
+            crate::libc_ffi::CON_Printf(
+                flags, c"%s: %s not precached\n".as_ptr(), c"SV_StartSound".as_ptr(), sample,
+            );
+        }
+    }
+    index
 }
 
 /// Null and empty names are valid requests for slot zero. Only an absent

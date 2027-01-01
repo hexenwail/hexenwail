@@ -39,6 +39,8 @@ mutant attenuation 's/units: 64.0/units: 63.0/' lib
 mutant high 's/const SND_OVERFLOW2: i32 = 1 << 3/const SND_OVERFLOW2: i32 = 1 << 2/' lib
 mutant low 's/const SND_OVERFLOW: i32 = 1 << 2/const SND_OVERFLOW: i32 = 0/' lib
 mutant volume 's/flags |= self.volume;/flags |= self.attenuation;/' lib
+mutant precache-zero 's/1\.\.MAX_SOUNDS as c_int/0..MAX_SOUNDS as c_int/'
+mutant precache-warning 's/%s: %s not precached/%s: %s missing/' sv_precache_index
 mutant direction-room 's/(SVC_PARTICLE, 16)/(SVC_PARTICLE, 15)/'
 mutant bounds-room 's/(SVC_PARTICLE2, 36)/(SVC_PARTICLE2, 35)/'
 mutant box-room 's/(SVC_PARTICLE3, 15)/(SVC_PARTICLE3, 14)/'

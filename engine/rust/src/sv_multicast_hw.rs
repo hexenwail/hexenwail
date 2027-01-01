@@ -16,7 +16,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use crate::cvar::visibility::sv_phs;
 use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::hw_client_state::CS_SPAWNED;
-use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
+use crate::print_flags::PRINT_TERMONLY;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::shared_consts::HW_MAX_SOUNDS as MAX_SOUNDS;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
@@ -248,17 +248,15 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32,
 ) -> SoundResult {
     let f = facts();
-    let name = c"SV_StartSound".as_ptr();
     if let Err(status) = wire::validate_sound(channel, volume, attenuation, CHANNEL_MASK | PHS_OVERRIDE_R) {
         return status;
     }
-    // SAFETY: the target checks MAX_SOUNDS; names are live up to the first hole.
-    let sound = unsafe { crate::sv_precache_index::lookup(sample, f.sounds, 0..MAX_SOUNDS as c_int) };
+    // SAFETY: the target checks MAX_SOUNDS and supplies live names up to
+    // the first hole and a readable overflow flag on a miss.
+    let sound = unsafe {
+        crate::sv_precache_index::sound(sample, f.sounds, 0..MAX_SOUNDS as c_int, || *f.overflow != 0)
+    };
     let Some(sound) = sound else {
-        // Campaign maps that exhausted the precache warned at map load.
-        // SAFETY: live overflow flag and two terminated strings for the format.
-        let flags = if unsafe { *f.overflow } != 0 { PRINT_DEVEL } else { PRINT_NORMAL };
-        unsafe { CON_Printf(flags, c"%s: %s not precached\n".as_ptr(), name, sample) };
         return SoundResult::Ok;
     };
     // SAFETY: the edict is in the server's VM array.

@@ -745,6 +745,22 @@ static void check_sound_errors (void)
 	c.volume = -1;
 	if (record_call (k, &c, 0) != 3)
 		problem (k, &c, "expected a packed stop despite invalid sound arguments");
+
+	/* Slot zero is reserved in H2. A full datagram suppresses even the
+	 * missing-sample warning; once admitted it must print at normal level. */
+	static const char warning[] = "con0|SV_StartSound: s0000.wav not precached\n\n";
+	call_t zero = { .fn = F_SOUND, .protocol = 100, .ent = 37,
+		.sample = "s0000.wav", .nprecache = 1, .volume = 255, .attn = 1,
+		.maxsize = sizeof sv.datagram_buf, .cursize = MAX_DATAGRAM };
+	setup (&zero);
+	call_side (replay, &zero);
+	if (loglen || sv.datagram.cursize != zero.cursize)
+		problem (k + 1, &zero, "expected silent drop before precache lookup");
+	zero.cursize = 0;
+	setup (&zero);
+	call_side (replay, &zero);
+	if (sv.datagram.cursize || loglen != sizeof warning - 1 || memcmp (logbuf, warning, loglen))
+		problem (k + 2, &zero, "expected missing sound warning for slot zero");
 }
 
 static void check_packets (void)
