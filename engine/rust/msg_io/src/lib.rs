@@ -67,6 +67,27 @@ fn coords_across_overflow() {
 }
 
 #[test]
+fn floats_across_overflow() {
+    let mut data = [0; 8];
+    let mut msg = sizebuf::SizeBufC {
+        allowoverflow: 1,
+        overflowed: 0,
+        data: data.as_mut_ptr(),
+        maxsize: 8,
+        cursize: 4,
+        name: std::ptr::null(),
+    };
+    // Y triggers the reset after its load. Only Z sees the new position.
+    POSITION.with(|v| {
+        v.set([1., 2., 3.]);
+        unsafe { msg_io::write_floats::<3>(&mut msg, v.as_ptr().cast()) };
+    });
+    assert_eq!((msg.overflowed, msg.cursize), (1, 8));
+    assert_eq!(data[..4], 2f32.to_le_bytes());
+    assert_eq!(data[4..], 6f32.to_le_bytes());
+}
+
+#[test]
 fn command_across_overflow() {
     let mut data = [0; 8];
     let mut msg = sizebuf::SizeBufC {

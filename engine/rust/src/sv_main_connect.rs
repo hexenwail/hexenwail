@@ -73,7 +73,7 @@ use crate::server_client_h2::{is_js19, sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_int, c_uint, c_ushort, c_void};
 
 use crate::msg_io::{
-    write_text, TextOpcode::{Byte, Char}, MSG_WriteByte, MSG_WriteFloat,
+    write_floats, write_text, TextOpcode::{Byte, Char}, MSG_WriteByte,
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
@@ -405,9 +405,7 @@ unsafe fn send_extensions(msg: *mut SizeBufC) {
             unsafe {
                 MSG_WriteString(msg, name);
                 MSG_WriteShort(msg, GlModel::flags(model));
-                for j in 0..4 {
-                    MSG_WriteFloat(msg, (*model).glow[j]);
-                }
+                write_floats::<4>(msg, (&raw const (*model).glow).cast());
             }
         }
     }

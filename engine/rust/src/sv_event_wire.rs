@@ -13,7 +13,7 @@
 use core::ffi::{c_char, c_int};
 
 use crate::c_cast::cvt_c;
-use crate::msg_io::{write_coords, MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat, MSG_WriteShort};
+use crate::msg_io::{write_coords, write_floats, MSG_WriteByte, MSG_WriteChar, MSG_WriteShort};
 use crate::particle_wire::{encode_direction, Particle};
 use crate::sizebuf::SizeBufC;
 use crate::sound_bits::{packed_channel, OptionBits};
@@ -225,9 +225,7 @@ pub unsafe extern "C" fn SV_StartParticle2(
     unsafe {
         dispatch_particle(org, Particle::Bounds, |msg| {
             for bound in [dmin, dmax] {
-                for i in 0..3 {
-                    MSG_WriteFloat(msg, *bound.add(i));
-                }
+                write_floats::<3>(msg, bound);
             }
             particle_end(msg, color, effect, count);
         });

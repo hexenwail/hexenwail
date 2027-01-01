@@ -387,6 +387,19 @@ pub unsafe extern "C" fn MSG_WriteFloat(sb: *mut SizeBufC, f: c_float) {
     unsafe { SZ_Write(sb, bytes.as_ptr().cast(), 4) };
 }
 
+/// Write consecutive floats with a separate sizebuf reservation per lane.
+/// An overflow callback can change values not yet read.
+///
+/// # Safety
+/// Uphold `MSG_WriteFloat`'s contract for N writes. `v` must point to N
+/// aligned, readable floats outside the buffer through any callbacks.
+pub(crate) unsafe fn write_floats<const N: usize>(sb: *mut SizeBufC, v: *const f32) {
+    for i in 0..N {
+        // SAFETY: read the current lane by value before its reservation.
+        unsafe { MSG_WriteFloat(sb, *v.add(i)) };
+    }
+}
+
 /// # Safety
 /// Uphold `MSG_WriteChar`'s contract for the string including NUL. `s`
 /// must be null or a disjoint C string, stable across diagnostics.
