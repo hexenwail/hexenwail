@@ -52,7 +52,7 @@ mod imp {
 
     /// `HWNET_MAX_MSGLEN` from hexenworld/shared/net.h.
     use crate::shared_consts::HWNET_MAX_MSGLEN;
-    use crate::libc_ffi::{atoi, host_parms, COM_CheckParm, CON_Printf, sprintf, strncpy, Sys_Error};
+    use crate::libc_ffi::{atoi, CON_Printf, sprintf, strncpy, Sys_Error};
 
     /// `MAX_UDP_PACKET` -- one more than the message plus the header, and the
     /// size of both receive buffers.
@@ -447,18 +447,9 @@ mod imp {
         // SAFETY: the native shim describes this stack address's layout.
         unsafe { sys::set_inet_family(&mut address) };
 
-        // `-ip` / `-bindip`, through the same COM_CheckParm the C uses.
-        // SAFETY: host argv is live; the option is NUL-terminated.
-        let mut i = unsafe { COM_CheckParm(c"-ip".as_ptr()) };
-        if i == 0 {
-            // SAFETY: query the fallback option against the same live argv.
-            i = unsafe { COM_CheckParm(c"-bindip".as_ptr()) };
-        }
-        // SAFETY: the host publishes the layout-checked startup prefix.
-        let (argc, argv) = unsafe { ((*host_parms).argc, (*host_parms).argv) };
-        if i != 0 && i < argc - 1 {
-            // SAFETY: a found option is positive and has a following argv entry.
-            let arg = unsafe { *argv.add((i + 1) as usize) };
+        // SAFETY: startup argv stays live through socket configuration.
+        let arg = unsafe { sys::options::bind_ip() };
+        if !arg.is_null() {
             // SAFETY: the argument is a stable, terminated startup string.
             address.sin_addr = unsafe { sys::inet_addr(arg) };
             if address.sin_addr == 0xffff_ffff {

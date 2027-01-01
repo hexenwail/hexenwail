@@ -20,7 +20,7 @@ use crate::net_udp_socket::ioctl;
 #[cfg(feature = "net_win_h2")]
 use crate::net_win_h2 as wins;
 
-use crate::libc_ffi::{host_parms, isDedicated, COM_CheckParm, CON_Printf, strcpy, strncpy, Sys_Error};
+use crate::libc_ffi::{isDedicated, COM_CheckParm, CON_Printf, strcpy, strncpy, Sys_Error};
 macro_rules! driver_fn {
     ($name:literal) => {{
         if cfg!(feature = "net_win_h2") {
@@ -185,20 +185,6 @@ fn error_string() -> *const c_char {
 }
 
 /// # Safety
-/// The engine's command-line prefix and argc entries remain live for startup.
-#[inline]
-unsafe fn parm_value(i: c_int) -> *const c_char {
-    // SAFETY: host_parms is null or points to the initialized startup prefix.
-    let parms = unsafe { host_parms };
-    if i <= 0 || parms.is_null() || i >= unsafe { (*parms).argc } - 1 {
-        ptr::null()
-    } else {
-        // SAFETY: i + 1 is in the live argv array.
-        unsafe { *(*parms).argv.add((i + 1) as usize) }
-    }
-}
-
-/// # Safety
 /// `arg` is null or a stable argv string. `slot` is an engine-thread address
 /// setting; publish it before reporting, without borrowing it across callbacks.
 /// `fmt` must expect exactly one C string argument.
@@ -342,16 +328,10 @@ pub unsafe extern "C" fn init() -> Socket {
     // SAFETY: the engine owns MY_ADDR; use the temporary string immediately.
     unsafe { CON_Printf(address_flags, c"UDP local address: %s\n".as_ptr(), inet_ntoa(MY_ADDR)) };
 
-    // SAFETY: all option names are terminated and startup argv is stable.
-    let mut i = unsafe { COM_CheckParm(c"-ip".as_ptr()) };
-    if i == 0 {
-        // SAFETY: look up the fallback only when -ip is absent.
-        i = unsafe { COM_CheckParm(c"-bindip".as_ptr()) };
-    }
-    // SAFETY: both settings are private to this driver and use one %s each.
-    unsafe { configure_ip(parm_value(i), &raw mut BIND_ADDR, address_flags, c"UDP bind address: %s\n") };
+    // SAFETY: startup argv is stable and the driver owns the bind setting.
+    unsafe { configure_ip(sys::options::bind_ip(), &raw mut BIND_ADDR, address_flags, c"UDP bind address: %s\n") };
     // SAFETY: consult argv again after the bind-address diagnostic.
-    let localip = unsafe { parm_value(COM_CheckParm(c"-localip".as_ptr())) };
+    let localip = unsafe { sys::options::value(COM_CheckParm(c"-localip".as_ptr())) };
     // SAFETY: the advertised setting is writable and localip stays live.
     unsafe { configure_ip(localip, &raw mut LOCAL_ADDR, address_flags, c"UDP advertised address: %s\n") };
     // SAFETY: socket startup and bind configuration are complete.
