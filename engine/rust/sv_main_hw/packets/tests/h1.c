@@ -1270,7 +1270,6 @@ int main (int argc, char **argv)
 	 || SvMainHw_TargetFacts.client_netchan_rate != offsetof (client_t, netchan.rate)
 	 || SvMainHw_TargetFacts.frame_ping_time != offsetof (client_frame_t, ping_time)
 	 || SvMainHw_TargetFacts.v_next_playerclass != offsetof (entvars_t, next_playerclass)
-	 || SvMainHw_TargetFacts.name_size != 32
 	 || sizeof (svs.clients[0].userinfo) != MAX_INFO_STRING
 	 || sizeof (((client_t *) 0)->frames) != UPDATE_BACKUP * sizeof (client_frame_t))
 	{

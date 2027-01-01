@@ -98,7 +98,7 @@ use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::shared_consts::{
     HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_LIGHTSTYLES, HW_MAX_MODELS,
-    HW_MAX_SOUNDS, MAX_CL_STATS, NUM_SPAWN_PARMS, PATH_MAX,
+    HW_MAX_SOUNDS, MAX_CL_STATS, MAX_SCOREBOARDNAME, NUM_SPAWN_PARMS, PATH_MAX,
 };
 use crate::hw_redirect::RD_CLIENT;
 use crate::vm_callback::{execute, VmResult};
@@ -198,8 +198,6 @@ struct TargetFacts {
     v_inventory: usize,
 }
 
-/// client_t's name[32], pinned by sv_ucmd_hw_target.c.
-const NAME_SIZE: usize = 32;
 use crate::chat_tail::{open, Ending, Message};
 use crate::print_flags::{PRINT_NORMAL, PRINT_TERMONLY};
 use crate::libc_ffi::{atoi, fclose, fread, memset, realtime, strcmp};
@@ -1222,7 +1220,7 @@ unsafe fn setinfo_f() {
     unsafe {
         Info_SetValueForKey(at(host(), f.userinfo), Cmd_Argv(1), Cmd_Argv(2), HW_MAX_INFO_STRING);
         let name = Info_ValueForKey(at(host(), f.userinfo), c"name".as_ptr());
-        q_strlcpy(at(host(), f.name), name, NAME_SIZE);
+        q_strlcpy(at(host(), f.name), name, MAX_SCOREBOARDNAME);
         *at::<c_int>(host(), f.sendinfo) = 1;
         SV_ExtractFromUserinfo(host());
     }

@@ -670,10 +670,11 @@ pub struct ConnectInfo {
     colors: c_int,
 }
 
+const CONNECT_NAME_MAX: usize = crate::shared_consts::MAX_SCOREBOARDNAME - 1;
 // Fixed wire bytes, two signed integers, two color nibbles and filtered text.
 const CONNECT_MAX: usize =
     b"\xff\xff\xff\xffconnect  \"\\name\\\\playerclass\\\\topcolor\\\\bottomcolor\\\\spectator\\\\*cap\\A\"\n".len()
-    + 2 * 11 + 2 * 2 + 31 + 47;
+    + 2 * 11 + 2 * 2 + CONNECT_NAME_MAX + 47;
 
 struct ByteWriter<'a> {
     buf: &'a mut [u8],
@@ -724,7 +725,7 @@ fn build_connect(
     out.put(b"\xff\xff\xff\xffconnect ");
     out.number(portals);
     out.put(b" \"\\name\\");
-    out.field(name, 31);
+    out.field(name, CONNECT_NAME_MAX);
     out.put(b"\\playerclass\\");
     out.number(class);
     out.put(b"\\topcolor\\");

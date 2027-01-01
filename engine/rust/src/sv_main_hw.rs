@@ -840,7 +840,7 @@ use crate::hw_protocol::{
 };
 use crate::hw_redirect::RD_PACKET;
 use crate::fs_bases::MAKEPATH_USERDIR;
-use crate::shared_consts::HW_FLOOD_HISTORY;
+use crate::shared_consts::{HW_FLOOD_HISTORY, MAX_SCOREBOARDNAME};
 use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, NUM_SPAWN_PARMS, SRC_COMMAND};
 use crate::shared_consts::{HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_SERVERINFO_STRING};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
@@ -881,7 +881,6 @@ pub struct SvMainHwFacts {
     pub client_frames: usize,
     pub client_netchan_rate: usize,
     pub client_size: usize,
-    pub name_size: usize,
     pub frame_size: usize,
     pub frame_ping_time: usize,
     pub edict_v: usize,
@@ -1083,6 +1082,7 @@ use crate::c_rand as rand;
 
 /// sv_main.c's `char newname[80]`.
 const NEWNAME: usize = 80;
+const _: () = assert!(MAX_SCOREBOARDNAME <= NEWNAME);
 
 // Value decisions live here. Engine state, rotating Info_* slots and callback
 // lifetimes stay in the adapters below; the facts tables themselves are const.
@@ -1097,7 +1097,7 @@ mod rules {
         A2A_ACK, A2A_PING, A2S_ECHO, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT, PROTOCOL_VERSION_HEXENWAIL_1,
     };
     use crate::player_class::{CLASS_DEMON, CLASS_PALADIN};
-    use crate::shared_consts::HW_MAX_PLAYER_CLASS;
+    use crate::shared_consts::{HW_MAX_PLAYER_CLASS, MAX_SCOREBOARDNAME};
 
     // Truncate before filtering. A name of spaces retains its first space;
     // filtered quotes do not count, even at the ends (#679, #687).
@@ -1126,8 +1126,8 @@ mod rules {
     }
 
     // Filter to the stored width, not the rotating Info_* slot's width.
-    pub(super) fn stored_name(value: &[u8], out: &mut [c_char; NEWNAME], name_size: usize, highchars: c_int) {
-        let mut dest = out.iter_mut().take(name_size - 1);
+    pub(super) fn stored_name(value: &[u8], out: &mut [c_char; MAX_SCOREBOARDNAME], highchars: c_int) {
+        let mut dest = out.iter_mut().take(MAX_SCOREBOARDNAME - 1);
         for &r in value {
             let mut c = r as c_int;
             if highchars == 0 {
@@ -1144,7 +1144,7 @@ mod rules {
         // The caller supplies a fresh zeroed buffer, including the last byte.
     }
 
-    pub(super) fn prefix(nm: &[c_char; NEWNAME]) -> usize {
+    pub(super) fn prefix(nm: &[c_char; MAX_SCOREBOARDNAME]) -> usize {
         if nm[0] == b'(' as c_char && nm[1] != 0 {
             if nm[2] == b')' as c_char {
                 return 3;
@@ -1463,9 +1463,7 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     let userinfo = unsafe { cl.add(h.client_userinfo) }.cast::<c_char>();
     let maxsize = HW_MAX_INFO_STRING;
     let mut newname = [0 as c_char; NEWNAME];
-    // the name as client_t's name will hold it (name_size <= NEWNAME)
-    let mut name = [0 as c_char; NEWNAME];
-    let name_size = (h.name_size as usize).min(NEWNAME);
+    let mut name = [0 as c_char; MAX_SCOREBOARDNAME];
     let mut dupc: c_int = 1;
 
     // SAFETY: the current Info_* slot is terminated and remains unchanged
@@ -1503,7 +1501,7 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     // dropped the `"' unless the trimmed name was too long to store.
     // SAFETY: val still denotes the most recent terminated lookup result;
     // filter it into local storage before any further Info_* call.
-    unsafe { rules::stored_name(CStr::from_ptr(val).to_bytes(), &mut name, name_size, sv_highchars_integer()) };
+    unsafe { rules::stored_name(CStr::from_ptr(val).to_bytes(), &mut name, sv_highchars_integer()) };
     loop {
         let nm = name.as_ptr();
         let duplicate = hw_client_slots(h.clients, h.client_size).any(|client| {
@@ -1527,15 +1525,15 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
         // SAFETY: prefix skips only a present prefix. Format into a separate
         // bounded buffer; the setter and copy consume nn synchronously.
         unsafe {
-            q_snprintf(nn, name_size, c"(%d)%-.40s".as_ptr(), dupc, ptr);
+            q_snprintf(nn, MAX_SCOREBOARDNAME, c"(%d)%-.40s".as_ptr(), dupc, ptr);
             dupc += 1;
             Info_SetValueForKey(userinfo, c"name".as_ptr(), nn, maxsize);
-            q_strlcpy(name.as_mut_ptr(), nn, name_size);
+            q_strlcpy(name.as_mut_ptr(), nn, name.len());
         }
     }
 
-    // SAFETY: The client name field holds name_size target bytes and name is terminated.
-    unsafe { q_strlcpy(cl.add(h.client_name).cast::<c_char>(), name.as_ptr(), h.name_size) };
+    // SAFETY: The target checks the client name width and name is terminated.
+    unsafe { q_strlcpy(cl.add(h.client_name).cast::<c_char>(), name.as_ptr(), MAX_SCOREBOARDNAME) };
 
     // rate command
     // SAFETY: Consume the terminated rotation slot before the next lookup;

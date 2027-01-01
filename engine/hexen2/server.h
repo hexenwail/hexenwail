@@ -230,7 +230,7 @@ typedef struct client_s
 	byte		datagram_buf[NET_MAXMESSAGE];
 
 	edict_t		*edict;		// EDICT_NUM(clientnum+1)
-	char		name[32];	// for printing to other people
+	char		name[MAX_SCOREBOARDNAME];	// for printing to other people
 	int		colors;
 	float		playerclass;
 
