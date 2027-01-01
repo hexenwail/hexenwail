@@ -373,14 +373,17 @@ fn player<'a>(
     state.frame = msg.byte();
     if flags & PF_MSEC != 0 { msg.byte(); }
     if flags & PF_COMMAND != 0 { msg.skip_command(); }
-    for (axis, value) in state.velocity.iter_mut().enumerate() {
-        *value = if flags & (PF_VELOCITY1 << axis) != 0 { msg.short() as f32 } else { 0.0 };
+    state.velocity = [0.0; 3];
+    for axis in playerinfo::velocity_axes(flags) {
+        state.velocity[axis] = msg.short() as f32;
     }
     // Model and skin persist; the remaining omitted fields reset each frame.
     if flags & PF_MODEL != 0 { state.model = msg.short(); }
     if flags & PF_SKINNUM != 0 { state.skin = msg.byte(); }
-    state.effects = if flags & PF_EFFECTS != 0 { msg.byte() } else { 0 };
-    if flags & PF_EFFECTS2 != 0 { state.effects |= msg.byte() << 8; }
+    state.effects = 0;
+    for shift in playerinfo::effect_shifts(flags) {
+        state.effects |= msg.byte() << shift;
+    }
     state.weaponframe = if flags & PF_WEAPONFRAME != 0 { msg.byte() } else { 0 };
     state.drawflags = if flags & PF_DRAWFLAGS != 0 { msg.byte() } else { 0 };
     state.scale = if flags & PF_SCALE != 0 { msg.byte() } else { 0 };
