@@ -2,12 +2,12 @@
 // Transport scenarios from the net_udp_hw loopback gate.
 // Copyright (C) 2026 Hexenwail contributors.
 #![allow(dead_code, non_snake_case)]
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 #[path = "../../src/huffman.rs"]
 mod huffman;
 #[cfg(not(feature = "c-oracle"))]
 #[path = "../../src/net_ipv4.rs"]
 mod net_ipv4;
-#[cfg(not(feature = "c-oracle"))]
 #[path = "../../src/host_args.rs"]
 mod host_args;
 #[cfg(not(feature = "c-oracle"))]

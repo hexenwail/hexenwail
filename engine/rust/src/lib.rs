@@ -17,6 +17,7 @@
 #[cfg(feature = "audio_runtime")]
 extern crate std;
 
+// BEGIN shared replay ABI
 // engine/h2shared/printsys.h: CON_Printf routing bits shared across H2 and HW.
 #[allow(dead_code)]
 pub(crate) mod print_flags {
@@ -425,8 +426,8 @@ pub(crate) mod libc_ffi {
         pub static mut net_message: crate::sizebuf::SizeBufC;
         #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
                   all(feature = "engine_storage", feature = "host_tick"),
-                  feature = "sv_main_init", feature = "net_win_h2",
-                  all(feature = "net_udp_h2", not(windows))))]
+                  feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
+                  all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
         pub static mut host_parms: *mut crate::host_args::QuakeParmsC;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
@@ -460,6 +461,7 @@ pub(crate) mod libc_ffi {
         pub fn exit(status: c_int) -> !;
     }
 }
+// END shared replay ABI
 
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.

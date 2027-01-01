@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Standalone replay crates compile selected engine modules against C oracles.
+// Use the production ABI without linking a second engine or panic runtime.
+use std::{env, fs, path::PathBuf};
+
+pub fn generate() {
+    println!("cargo:rerun-if-changed=../src/lib.rs");
+    let root = fs::read_to_string("../src/lib.rs").unwrap();
+    let (_, abi) = root.split_once("// BEGIN shared replay ABI\n").unwrap();
+    let (abi, _) = abi.split_once("// END shared replay ABI").unwrap();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("shared_abi.rs"), abi).unwrap();
+}
