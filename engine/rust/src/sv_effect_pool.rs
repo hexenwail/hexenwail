@@ -25,7 +25,7 @@ extern "C" {
 pub(crate) struct Effect(*mut u8);
 
 impl Table {
-    pub(crate) const CAPACITY: c_int = u8::MAX as c_int + 1;
+    pub(crate) const CAPACITY: c_int = crate::shared_consts::MAX_EFFECTS as c_int;
 
     /// # Safety
     /// The server thread serializes access to the initialized, writable

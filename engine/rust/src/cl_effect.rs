@@ -156,7 +156,13 @@ pub unsafe extern "C" fn CL_ParseHWEffect(packet: *const u8, size: i32) -> HWSta
     result
 }
 
-type Slots = [u32; 8];
+// Render children are allocated independently of wire effect indices.
+const ENTITY_COUNT: usize = 256;
+const WORD_BITS: usize = u32::BITS as usize;
+const ENTITY_WORDS: usize = ENTITY_COUNT / WORD_BITS;
+// reserve() hands out every bit, including the last word's high bit.
+const _: () = assert!(ENTITY_WORDS * WORD_BITS == ENTITY_COUNT);
+type Slots = [u32; ENTITY_WORDS];
 
 // Choose the lowest unused index, not the most recently released one. Only
 // occupied bits need to travel with a rewind; the count was redundant.
@@ -166,7 +172,7 @@ fn reserve(used: &mut Slots) -> Option<usize> {
         if *word != u32::MAX {
             let bit = word.trailing_ones();
             *word |= 1 << bit;
-            return Some(i * 32 + bit as usize);
+            return Some(i * WORD_BITS + bit as usize);
         }
     }
     None
@@ -175,8 +181,8 @@ fn reserve(used: &mut Slots) -> Option<usize> {
 #[forbid(unsafe_code)]
 fn release(used: &mut Slots, index: i32) {
     // Some effects have optional children or fail partway through creation.
-    if let Some(word) = used.get_mut(index as usize / 32) {
-        *word &= !(1 << (index & 31));
+    if let Some(word) = used.get_mut(index as usize / WORD_BITS) {
+        *word &= !(1 << (index as usize % WORD_BITS));
     }
 }
 
@@ -196,10 +202,10 @@ mod live {
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
 
-    const ENTITY_COUNT: usize = 256;
+    use crate::shared_consts::EFFECT_WORDS;
     // SAFETY: both entity layouts consist of numbers and nullable pointers.
     static mut EFFECT_ENTITIES: [RenderEntity; ENTITY_COUNT] = unsafe { zeroed() };
-    static mut USED: Slots = [0; 8];
+    static mut USED: Slots = [0; ENTITY_WORDS];
     use crate::server_client_h2::map::effect_types::{Effect, Xbow};
     use crate::Vec3;
 
@@ -1832,14 +1838,14 @@ mod live {
         let glows = unsafe { gl_missile_glows.integer };
         // Snapshot one word at a time. Updates can release slots, and both
         // RNG consumption and visible-list insertion follow ascending slots.
-        for word in 0..8 {
-            // SAFETY: the client owns all eight active words. Copy just
+        for word in 0..EFFECT_WORDS {
+            // SAFETY: the client owns the active bitmap. Copy just
             // this one before callbacks that can observe the effect table.
             let mut pending = unsafe { cl.active_effects[word] };
             while pending != 0 {
-                let index = word * 32 + pending.trailing_zeros() as usize;
+                let index = word * WORD_BITS + pending.trailing_zeros() as usize;
                 pending &= pending - 1;
-                // SAFETY: eight 32-bit words cover exactly the effect array.
+                // SAFETY: each set bit names a slot initialized by start_effect.
                 // Each arm below selects the corresponding live payload;
                 // paths that can load models pass only an index to the host adapter.
                 let effect = unsafe { &mut cl.effects[index] };
@@ -1988,7 +1994,7 @@ mod live {
         // checked slot determines the word and bit to clear.
         unsafe {
             ptr::write_bytes(e, 0, 1);
-            cl.active_effects[index / 32] &= !(1 << (index % 32));
+            cl.active_effects[index / WORD_BITS] &= !(1 << (index % WORD_BITS));
         }
     }
 
@@ -2005,7 +2011,7 @@ mod live {
         // SAFETY: publish the new tag and matching active bit together.
         unsafe {
             cl.effects[index].kind = kind;
-            cl.active_effects[index / 32] |= 1 << (index % 32);
+            cl.active_effects[index / WORD_BITS] |= 1 << (index % WORD_BITS);
         }
     }
 
@@ -2038,8 +2044,8 @@ mod live {
         // effect table before making its child slots available again.
         unsafe { ptr::write_bytes(&raw mut cl.effects, 0, 1) };
         unsafe {
-            cl.active_effects = [0; 8];
-            USED = [0; 8];
+            cl.active_effects = [0; EFFECT_WORDS];
+            USED = [0; ENTITY_WORDS];
         }
     }
 
@@ -2080,7 +2086,7 @@ mod tests {
 
     #[test]
     fn effect_slot_reuse_and_rewind() {
-        let mut used = [0; 8];
+        let mut used = [0; ENTITY_WORDS];
         for i in 0..256 {
             assert_eq!(reserve(&mut used), Some(i));
         }

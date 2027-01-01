@@ -53,7 +53,7 @@ mutants=(
 	'SAVE|quake radius without its newline|s/visit\(Saved::FloatLine\(f\.quake_radius\)\);/visit(Saved::Float(f.quake_radius));/'
 	'SAVE|load ignores a bad effect header|s/let mut err = \(header != 2\) as c_int;/let mut err = 0;/'
 	'SAVE|load refuses 256 effects|s/0\.\.=Table::CAPACITY/0..Table::CAPACITY/'
-	'WIRE|load takes index 256|s/0\.\.Self::CAPACITY\)\.contains/0..=Self::CAPACITY).contains/'
+	'POOL|load takes index 256|s/0\.\.Self::CAPACITY\)\.contains/0..=Self::CAPACITY).contains/'
 	'SAVE|load keeps the old slots|s/table\.clear\(\);//'
 	'ADAPTER|load bad type leaves the file open|s/fclose \(fh\);/if (result.status != SV_EFFECT_BAD_TYPE) fclose (fh);/'
 	'KILL|multieffect ids off by one|s/count\.wrapping_sub\(1\)/count/'
@@ -93,7 +93,7 @@ for i in "${!mutants[@]}"; do
 	if (( i && $# )) && ! printf '%s\n' "$@" | grep -Fxq "$i"; then continue; fi
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
 	case $kind in
-		INIT|SAVE|WIRE) file=src/sv_effect_${kind,,}.rs ;;
+		INIT|SAVE|WIRE|POOL) file=src/sv_effect_${kind,,}.rs ;;
 		SEED) file=src/effect_seed.rs ;;
 		ADAPTER) file=sv_effect_hw_target.c ;;
 		*) file=src/sv_effect_hw.rs ;;
