@@ -10,7 +10,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::net_loop_h2::{PollProcedure, QSocket};
+use crate::net_loop_h2::{net_activeSockets, net_freeSockets, PollProcedure, QSocket};
 use core::ffi::{c_char, c_int};
 use core::mem::size_of;
 use core::ptr;
@@ -21,8 +21,6 @@ use crate::zone::Hunk_AllocName;
 use crate::libc_ffi::Hunk_AllocName;
 
 extern "C" {
-    static mut net_activeSockets: *mut QSocket;
-    static mut net_freeSockets: *mut QSocket;
     static mut net_numsockets: c_int;
 }
 use crate::libc_ffi::{net_activeconnections, net_driverlevel, net_time, Sys_DoubleTime, Sys_Error};

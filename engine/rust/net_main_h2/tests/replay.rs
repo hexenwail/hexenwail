@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 #[path = "../../src/edict_h2.rs"]
 mod edict_h2;
 #[path = "../../src/server_client_h2.rs"]
@@ -11,6 +12,7 @@ mod net_loop_h2;
 #[path = "../../src/net_main_h2.rs"]
 mod net_main_h2;
 
+use libc_ffi::{net_activeconnections, net_time};
 use net_loop_h2::PollProcedure;
 use net_main_h2::*;
 use std::ffi::{c_char, c_int, c_void, CStr};
@@ -25,8 +27,6 @@ extern "C" {
     fn reset_pool();
     fn max_clients(n: c_int);
     fn set_clock(t: f64);
-    static mut net_time: f64;
-    static mut net_activeconnections: c_int;
 }
 
 #[cfg(feature = "h2ded_target")]

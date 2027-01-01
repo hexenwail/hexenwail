@@ -115,12 +115,27 @@ pub extern "C" fn H2HostCache_sizeof() -> usize { core::mem::size_of::<HostCache
 #[no_mangle]
 pub extern "C" fn H2HostCache_addr_offset() -> usize { core::mem::offset_of!(HostCache, addr) }
 
+// net_state_h2 or the replay host owns these lists and discovery records.
+#[cfg(any(feature = "net_main_h2", feature = "net_dgrm_control"))]
+extern "C" {
+    pub(crate) static mut net_activeSockets: *mut QSocket;
+    pub(crate) static mut net_freeSockets: *mut QSocket;
+}
+
+#[cfg(any(feature = "net_loop_h2", all(feature = "net_dgrm_control", not(feature = "h2ded_target"))))]
+pub(crate) const HOST_CACHE_SIZE: usize = 8;
+#[cfg(any(feature = "net_loop_h2", all(feature = "net_dgrm_control", not(feature = "h2ded_target"))))]
+extern "C" {
+    pub(crate) static mut hostCacheCount: c_int;
+    pub(crate) static mut hostcache: [HostCache; HOST_CACHE_SIZE];
+}
+
 #[cfg(feature = "net_loop_h2")]
 pub use imp::*;
 #[cfg(feature = "net_loop_h2")]
 mod imp {
 use crate::server_client_h2::{sv, svs};
-use super::{HostCache, QSocket, NET_MAXMESSAGE};
+use super::{hostCacheCount, hostcache, QSocket, NET_MAXMESSAGE};
 use core::ffi::{c_char, c_int, CStr};
 use core::ptr;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
@@ -132,10 +147,6 @@ extern "C" {
     fn NET_NewQSocket() -> *mut QSocket;
 }
 
-extern "C" {
-    static mut hostCacheCount: c_int;
-    static mut hostcache: [HostCache; 8];
-}
 use crate::libc_ffi::{hostname, net_activeconnections, net_driverlevel, net_message, CON_Printf, Sys_Error};
 static mut LOCAL_CONNECT_PENDING: bool = false;
 static mut LOOP_CLIENT: *mut QSocket = ptr::null_mut();

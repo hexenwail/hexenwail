@@ -234,12 +234,10 @@ use crate::net_dispatch_h2::{
     NET_SendUnreliableMessage,
 };
 #[cfg(not(feature = "net_dispatch_h2"))]
-extern "C" {
-    fn NET_SendMessage(sock: *mut u8, msg: *mut SizeBufC) -> c_int;
-    fn NET_SendUnreliableMessage(sock: *mut u8, msg: *mut SizeBufC) -> c_int;
-}
-#[cfg(not(feature = "net_dispatch_h2"))]
-use crate::libc_ffi::{NET_CanSendMessage, NET_IsLocalConnection, NET_MaxUnreliableMessage};
+use crate::libc_ffi::{
+    NET_CanSendMessage, NET_IsLocalConnection, NET_MaxUnreliableMessage, NET_SendMessage,
+    NET_SendUnreliableMessage,
+};
 #[cfg(feature = "sv_main_connect")]
 use crate::sv_main_connect::{SV_ModelIndex, SV_SendSignonBuffer};
 #[cfg(not(feature = "sv_main_connect"))]

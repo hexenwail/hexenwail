@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Compile the same modules as the two net_win_h2 engine archives.
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 #[path = "../../src/edict_h2.rs"]
 mod edict_h2;
 #[path = "../../src/server_client_h2.rs"]
