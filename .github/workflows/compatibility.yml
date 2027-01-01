@@ -48,7 +48,7 @@ jobs:
       - name: centerprint and plaque line bounds
         run: python3 tools/test_centerprint_bounds.py --no-mutants
 
-      - name: Big menu font point-samples by default
+      - name: Big menu font filtering
         run: python3 tools/test_menufont_filter.py --no-mutants
 
       - name: HexenWorld pmove carry-over

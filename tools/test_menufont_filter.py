@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Verify the big menu font (bigfont2 / menufont) point-samples by default (#3630).
+"""Verify filtering of the big menu font (bigfont2 / menufont).
 
 Compiles the real Draw_Init, Draw_ApplyExternalFonts, GL_LoadTexture,
 GL_SetTextureFilter, Draw_SetUIFilter and Draw_UIFilter_f from
@@ -8,7 +8,7 @@ engine/h2shared/gl_draw.c and checks observable R_TexSetFilter sampler state
 for charset, smallcharset, menufont, external gfx/menu/bigfont2 and conback:
   - out-of-the-box startup (registered gl_menu_linear default),
   - an archived gl_menu_linear "-1" carried over from a 0.8.1.12 config.cfg,
-  - explicit gl_menu_linear "1" smoothing opt-in, and
+  - explicit gl_menu_linear "0" for sharp pixels, and
   - r_texture_external_hud "1" replacement font packs.
 """
 import argparse
@@ -286,18 +286,18 @@ int main (void)
 	cls.state = ca_connected;
 	Draw_Init();
 
-	/* 1. Registered default of gl_menu_linear must be 0, not -1 (#3630). */
-	if (gl_menu_linear.integer != 0 || strcmp(gl_menu_linear.string, "0") != 0)
+	/* 1. Check the registered default before applying overrides. */
+	if (gl_menu_linear.integer != 1 || strcmp(gl_menu_linear.string, "1") != 0)
 	{
-		fprintf(stderr, "gl_menu_linear default is %s (%d), expected 0\n",
+		fprintf(stderr, "gl_menu_linear default is %s (%d), expected 1\n",
 			gl_menu_linear.string, gl_menu_linear.integer);
 		return 3;
 	}
 
-	/* 2. Out of the box, all three UI fonts point-sample; conback stays linear. */
-	assert_nearest(char_texture.texnum);
-	assert_nearest(char_smalltexture.texnum);
-	assert_nearest(char_menufonttexture.texnum);
+	/* 2. All three UI fonts and conback start with linear filtering. */
+	assert_linear(char_texture.texnum);
+	assert_linear(char_smalltexture.texnum);
+	assert_linear(char_menufonttexture.texnum);
 	assert_linear(conback);
 
 	/* 3. Players upgrading from 0.8.1.12 with archived gl_menu_linear "-1" in
@@ -308,12 +308,12 @@ int main (void)
 	assert_nearest(char_smalltexture.texnum);
 	assert_nearest(char_menufonttexture.texnum);
 
-	/* 4. Explicit gl_menu_linear "1" opts into smoothing for all UI fonts. */
-	gl_menu_linear.integer = 1;
+	/* 4. Explicit 0 disables smoothing for all UI fonts. */
+	gl_menu_linear.integer = 0;
 	Draw_UIFilter_f(&gl_menu_linear);
-	assert_linear(char_texture.texnum);
-	assert_linear(char_smalltexture.texnum);
-	assert_linear(char_menufonttexture.texnum);
+	assert_nearest(char_texture.texnum);
+	assert_nearest(char_smalltexture.texnum);
+	assert_nearest(char_menufonttexture.texnum);
 
 	/* 5. External replacement packs (r_texture_external_hud 1) also point-sample
 	 *    gfx/menu/bigfont2 at both 0 and -1, and smooth at 1. */
@@ -341,7 +341,7 @@ MUTANTS = [
     (
         "gl_menu_linear default reverts to -1",
         3,
-        'static cvar_t\tgl_menu_linear = {"gl_menu_linear", "0", CVAR_ARCHIVE};',
+        'static cvar_t\tgl_menu_linear = {"gl_menu_linear", "1", CVAR_ARCHIVE};',
         'static cvar_t\tgl_menu_linear = {"gl_menu_linear", "-1", CVAR_ARCHIVE};',
     ),
     (
@@ -419,7 +419,7 @@ def main() -> int:
                 caught += 1
 
     suffix = "" if args.no_mutants else f"; {caught} mutants caught"
-    print(f"PASS menufont point-sampling (#3630){suffix}")
+    print(f"PASS menufont filtering{suffix}")
     return 0
 
 
