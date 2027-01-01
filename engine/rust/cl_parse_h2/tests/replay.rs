@@ -95,19 +95,22 @@ fn palette() {
     let source: [u8; 64 * 256] = std::array::from_fn(|i| (i % 256 + i / 256) as u8);
     let mut dest = [0u8; 64 * 256];
     let mut data = [255u8; 14 * 256];
-    let offsets = [0, 256, 0, 0, 0];
+    let offsets = [256, 256, 0, 0, 256];
     let masks = &mut data[512..];
     masks[0..2].fill(0);
     masks[257..259].fill(0);
     masks[512..514].fill(73);
     masks[2817..2819].fill(91);
-    for (class, colors) in [(2, 0x1a), (2, -230), (2, 0xbf), (2, 0), (6, 0x1a)] {
+    // Raw invalid H2 scores keep the source palette, even though HW player
+    // presentation falls back to the Paladin (which has a nonempty ramp).
+    for (class, colors) in [(2, 0x1a), (2, -230), (2, 0xbf), (2, 0), (5, 0x1a),
+                            (6, 0x1a), (0, 0x1a), (i32::MIN, 0x1a)] {
         unsafe {
             translate_palette(dest.as_mut_ptr(), source.as_ptr(), data.as_ptr(), &offsets,
                 class, color_components(colors));
         }
         for (d, s) in dest.chunks_exact(256).zip(source.chunks_exact(256)) {
-            if class == 2 && matches!(colors, 0x1a | -230) {
+            if matches!(class, 2 | 5) && matches!(colors, 0x1a | -230) {
                 assert_eq!(&d[..3], &[s[73], s[91], s[91]]);
                 assert_eq!(&d[3..], &s[3..]);
             } else { assert_eq!(d, s); }

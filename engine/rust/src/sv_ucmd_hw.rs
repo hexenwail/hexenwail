@@ -322,9 +322,8 @@ mod rules {
     pub(super) fn download(bytes: &mut [u8], allow: Downloads) -> Option<bool> {
         bytes.make_ascii_lowercase();
         let is_map = bytes.starts_with(b"maps/");
-        if bytes.windows(2).any(|w| w == b"..")
-            || !allow.enabled
-            || bytes.first() == Some(&b'.')
+        if !allow.enabled
+            || crate::path_checks::invalid_dots(bytes)
             || bytes.first() == Some(&b'/')
             || bytes.first() == Some(&b'\\')
             || (bytes.starts_with(b"skins/") && !allow.skins)

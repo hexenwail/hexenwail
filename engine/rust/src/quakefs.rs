@@ -1889,8 +1889,7 @@ mod path_rules {
     }
 
     pub(super) fn single_component(dir: &[u8]) -> bool {
-        !dir.is_empty() && dir != b"." && !dir.windows(2).any(|w| w == b"..")
-            && !dir.iter().any(|&c| matches!(c, b'/' | b'\\' | b':'))
+        !dir.is_empty() && dir != b"." && !crate::path_checks::has_path_syntax(dir)
     }
 
     pub(super) fn wire_component(dir: &[u8]) -> bool {
@@ -2558,7 +2557,7 @@ pub unsafe extern "C" fn FS_CreatePath(path: *mut c_char) -> c_int {
     }
     // SAFETY: path remains readable until the mutable view below.
     let bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
-    if bytes.windows(2).any(|w| w == b"..") {
+    if crate::path_checks::has_double_dot(bytes) {
         // SAFETY: static format with no arguments.
         unsafe { CON_Printf(PRINT_NORMAL, c"Relative pathnames are not allowed.\n".as_ptr()) };
         return 1;
@@ -4814,13 +4813,7 @@ mod game_switch {
                     arg
                 };
 
-                // ':' too: on Windows "C:foo" is a drive-relative path.
-                if name.is_empty()
-                    || name == b"."
-                    || name.windows(2).any(|w| w == b"..")
-                    || name.iter().any(|&c| c == b'/' || c == b'\\' || c == b':')
-                    || name.len() >= MAX_QPATH
-                {
+                if name.len() >= MAX_QPATH || !super::path_rules::single_component(name) {
                     return Err(DirError::Invalid);
                 }
                 if name.eq_ignore_ascii_case(b"data1")

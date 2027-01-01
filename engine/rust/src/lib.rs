@@ -58,6 +58,7 @@ pub(crate) mod hw_print_levels {
 
 // game_defs.h class numbers are shared; only HW adds the siege dwarf.
 #[allow(dead_code)]
+#[forbid(unsafe_code)]
 pub(crate) mod player_class {
     pub const CLASS_PALADIN: i32 = 1;
     pub const CLASS_CLERIC: i32 = 2;
@@ -65,6 +66,31 @@ pub(crate) mod player_class {
     pub const CLASS_THIEF: i32 = 4;
     pub const CLASS_DEMON: i32 = 5;
     pub const CLASS_DWARF: i32 = 6;
+
+    // H2 and the integrated HW client share the same one-based asset IDs.
+    // The siege dwarf is a server class, not another model or palette row.
+    #[derive(Clone, Copy)]
+    pub struct ClientClass(i32);
+
+    impl ClientClass {
+        pub const COUNT: usize = CLASS_DEMON as usize;
+        const IDS: core::ops::RangeInclusive<i32> = CLASS_PALADIN..=CLASS_DEMON;
+
+        pub fn all() -> impl Iterator<Item = Self> {
+            Self::IDS.map(Self)
+        }
+
+        pub fn from_id(id: i32) -> Option<Self> {
+            Self::IDS.contains(&id).then_some(Self(id))
+        }
+
+        pub fn or_paladin(id: i32) -> Self {
+            Self::from_id(id).unwrap_or(Self(CLASS_PALADIN))
+        }
+
+        pub fn id(self) -> i32 { self.0 }
+        pub fn index(self) -> usize { (self.0 - 1) as usize }
+    }
 }
 
 // HexenWorld has a separate dead state; H2 numbers loading and active
@@ -950,6 +976,35 @@ pub mod file_kind {
     pub const FS_ENT_NONE: c_int = 0;
     pub const FS_ENT_FILE: c_int = 1 << 0;
     pub const FS_ENT_DIRECTORY: c_int = 1 << 1;
+}
+
+/// Byte checks shared by H2 and HW. These are not OS path normalization:
+/// even an embedded `..` in a filename is rejected.
+#[allow(dead_code)]
+pub(crate) mod path_checks {
+    #![forbid(unsafe_code)]
+
+    pub fn has_double_dot(name: &[u8]) -> bool {
+        name.windows(2).any(|pair| pair == b"..")
+    }
+
+    pub fn invalid_dots(name: &[u8]) -> bool {
+        name.starts_with(b".") || has_double_dot(name)
+    }
+
+    // A drive-relative name such as C:foo is a path too. The fake HW
+    // *gamedir permits "" and "."; only real mounts reject those separately.
+    pub fn has_path_syntax(name: &[u8]) -> bool {
+        has_double_dot(name) || name.iter().any(|&b| matches!(b, b'/' | b'\\' | b':'))
+    }
+
+    // Skin names can retain directories. Download destinations additionally
+    // require a subdirectory and checks on every filesystem component.
+    pub fn valid_asset_name(name: &[u8]) -> bool {
+        !name.is_empty() && name.len() < crate::shared_consts::MAX_QPATH
+            && !invalid_dots(name)
+            && !name.iter().any(|&b| b.is_ascii_control() || b"\\:<>\"|?*".contains(&b))
+    }
 }
 
 /// C string pointer and opaque libc `FILE` aliases shared across H2 and HW.

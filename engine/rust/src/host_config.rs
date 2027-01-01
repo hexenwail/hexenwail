@@ -28,11 +28,6 @@ mod paths {
     #![forbid(unsafe_code)]
     use super::{c_char, CStr, MAX_QPATH, PATH_MAX};
 
-    pub(super) fn valid_save_name(name: &CStr) -> bool {
-        let bytes = name.to_bytes();
-        !bytes.starts_with(b".") && !bytes.windows(2).any(|s| s == b"..")
-    }
-
     pub(super) fn write_name(arg: &CStr, name: &mut [u8; MAX_QPATH]) {
         // Check for a dot only in the retained prefix. The extension can
         // itself truncate, just like appending to the bounded C buffer.
@@ -81,7 +76,7 @@ pub(crate) unsafe extern "C" fn save_config() {
     // SAFETY: token 1 exists and is terminated. End its borrow before I/O.
     let name = unsafe { Cmd_Argv(1) };
     // SAFETY: only the synchronous validation reads the command string.
-    if !paths::valid_save_name(unsafe { CStr::from_ptr(name) }) {
+    if crate::path_checks::invalid_dots(unsafe { CStr::from_ptr(name) }.to_bytes()) {
         // SAFETY: literal diagnostic without conversions.
         unsafe { CON_Printf(PRINT_NORMAL, c"Invalid config name.\n".as_ptr()) };
         return;
