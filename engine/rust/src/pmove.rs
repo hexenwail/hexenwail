@@ -605,7 +605,7 @@ mod prediction {
         }
 
         pub(super) fn run(&mut self) {
-            let dt = (self.cmd.msec as f64 * 0.001) as f32;
+            let dt = self.cmd.seconds() as f32;
             *self.numtouch = 0;
             if self.movetype == MOVETYPE_NONE {
                 *self.oldbuttons = 0;

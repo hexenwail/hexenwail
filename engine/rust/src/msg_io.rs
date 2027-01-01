@@ -156,6 +156,13 @@ fn selected(bits: c_int, flags: [c_int; 3]) -> impl Iterator<Item = usize> {
     flags.into_iter().enumerate().filter_map(move |(i, flag)| (bits & flag != 0).then_some(i))
 }
 
+impl UsercmdC {
+    // The server caps the double; PlayerMove narrows only after scaling.
+    pub(crate) fn seconds(&self) -> f64 {
+        self.msec as f64 * 0.001
+    }
+}
+
 // Both prediction and SV_RunCmd replay equal leaves. Truncate at every
 // split (101 ms becomes two 50 ms steps), not just at the end of a frame.
 // Only the first step carries the impulse; callers own their replay cursors.

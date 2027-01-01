@@ -20,6 +20,7 @@ use crate::libc_ffi::host_frametime;
 use crate::mathlib::Vec3;
 use crate::movement::{hw::movevars, model_roll, set_model_facing};
 use crate::msg_io::UsercmdC;
+use crate::physent::COLLISION_REACH;
 use crate::player_class::CLASS_DWARF;
 use crate::player_hw::{host_client, sv_player};
 use crate::pmove::{onground, pmove, realtime, waterlevel, watertype, PlayerMove, MAX_PHYSENTS};
@@ -115,9 +116,9 @@ mod replay {
     }
 
     // Never shorten the saved command or repeat the impulse on later steps.
-    pub(super) fn split(mut part: UsercmdC, mut step: impl FnMut(&UsercmdC) -> VmResult<()>) -> VmResult<()> {
-        let (msec, count) = crate::msg_io::command_steps(part.msec.into());
-        part.msec = msec as u8;
+    pub(super) fn split(
+        mut part: UsercmdC, count: c_int, mut step: impl FnMut(&UsercmdC) -> VmResult<()>,
+    ) -> VmResult<()> {
         for _ in 0..count {
             step(&part)?;
             part.impulse = 0;
@@ -211,7 +212,7 @@ unsafe fn apply_input(cmd: &UsercmdC) {
         }
     }
     // SAFETY: only the server thread advances the command clock.
-    unsafe { host_frametime = (cmd.msec as f64 * 0.001).min(f.frame_time) };
+    unsafe { host_frametime = cmd.seconds().min(f.frame_time) };
 }
 
 /// # Safety
@@ -333,8 +334,8 @@ unsafe fn move_player(cmd: *const UsercmdC) {
     }
 
     let bounds = Bounds {
-        min: origin.map(|x| x - 256.0),
-        max: origin.map(|x| x + 256.0),
+        min: origin.map(|x| x - COLLISION_REACH),
+        max: origin.map(|x| x + COLLISION_REACH),
     };
     // SAFETY: only slot zero is occupied. Traverse the live tree and hand
     // the completed pmove buffer to physics without borrowing it.
@@ -449,13 +450,15 @@ unsafe fn step(cmd: *const UsercmdC, touched: &mut TouchSet) -> VmResult<()> {
 unsafe fn run_cmd(cmd: *const UsercmdC, touched: &mut TouchSet) -> VmResult<()> {
     // SAFETY: an unsplit command can be the client's live lastcmd, so
     // keep the original address across pre-think rather than a copy.
-    if unsafe { (*cmd).msec <= 50 } {
+    let (msec, count) = crate::msg_io::command_steps(unsafe { (*cmd).msec }.into());
+    if count == 1 {
         return unsafe { step(cmd, touched) };
     }
     // SAFETY: split only a private copy. Its address stays valid until
     // each synchronous step returns and is never published to the VM.
-    let part = unsafe { cmd.read() };
-    replay::split(part, |part| unsafe { step(part, touched) })
+    let mut part = unsafe { cmd.read() };
+    part.msec = msec as u8;
+    replay::split(part, count, |part| unsafe { step(part, touched) })
 }
 
 crate::vm_export!(SV_ReplayCommands, SV_TryReplayCommands, replay_commands(client: *mut u8,

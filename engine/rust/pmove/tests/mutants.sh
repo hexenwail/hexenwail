@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Hexenwail contributors.
 set -euo pipefail
 bash "$(dirname "$0")/../../pmovetst/tests/mutate.sh" pmove "$@" <<'CONTROLS'
-command milliseconds|self.cmd.msec as f64 * 0.001|self.cmd.msec as f64 * 0.002
+command milliseconds|self.cmd.seconds() as f32|(self.cmd.seconds() * 2.0) as f32
 touch order|self.numtouch as usize] = ent;|self.numtouch as usize] = ent + 1;
 teleport deadline|self.teleport_time as f64) < self.realtime|self.teleport_time as f64) <= self.realtime
 air acceleration|Accel::Air => self.movevars.accelerate|Accel::Air => self.movevars.airaccelerate
