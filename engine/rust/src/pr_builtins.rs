@@ -313,7 +313,7 @@ mod aim {
     #![forbid(unsafe_code)]
     use super::{Aim, Vec3};
     use crate::sv_center::{center_axis, center_axis_f64};
-    use crate::vector::{dot, normalize};
+    use crate::vector::{advance, dot, normalize};
     use core::array;
 
 
@@ -329,7 +329,7 @@ mod aim {
 
     pub(super) fn straight(mut start: Vec3, forward: Vec3) -> (Vec3, Vec3) {
         start[2] += 20.0;
-        (start, array::from_fn(|i| start[i] + 2048.0 * forward[i]))
+        (start, advance(start, 2048.0, forward))
     }
 
     pub(super) fn candidate(

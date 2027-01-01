@@ -142,7 +142,7 @@ mod replay {
 
     pub(super) fn origin(mins: Vec3, standard_mins: Vec3, origin: Vec3) -> (Vec3, Vec3) {
         let offset = crate::vector::sub(mins, standard_mins);
-        (offset, core::array::from_fn(|i| origin[i] + offset[i]))
+        (offset, crate::vector::add(origin, offset))
     }
 }
 

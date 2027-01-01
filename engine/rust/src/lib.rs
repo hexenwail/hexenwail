@@ -220,8 +220,18 @@ pub(crate) mod vector {
     use crate::Vec3;
 
     #[inline]
+    pub fn add(a: Vec3, b: Vec3) -> Vec3 {
+        [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+    }
+
+    #[inline]
     pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
         [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    #[inline]
+    pub fn advance(start: Vec3, scale: f32, delta: Vec3) -> Vec3 {
+        core::array::from_fn(|i| start[i] + scale * delta[i])
     }
 
     #[inline]
@@ -914,6 +924,75 @@ pub(crate) mod entity_update {
         pub type PackedRaven = [u8; 6];
         pub const MISSILE_ICE_MACE: i32 = 1;
         pub const MISSILE_MAGIC: i32 = 2;
+
+        #[forbid(unsafe_code)]
+        pub mod projectile {
+            use super::{PackedRaven, PackedXyz};
+            use crate::Vec3;
+            #[cfg(feature = "sv_ents_hw")]
+            use crate::c_cast::cvt_c;
+
+            const AXIS_BITS: u32 = 12;
+            const BIAS: i32 = 1 << AXIS_BITS;
+            const UNIT_SHIFT: u32 = 1;
+            const NIBBLE: u32 = AXIS_BITS - 8;
+
+            // C narrows only the completed bytes. Out-of-range X can spill
+            // into Y, and Z into the missile kind or raven pitch.
+            #[cfg(feature = "sv_ents_hw")]
+            pub fn pack_xyz(origin: &Vec3, top: i32) -> PackedXyz {
+                let [x, y, z] = origin.map(|v| cvt_c(v + BIAS as f32) >> UNIT_SHIFT);
+                [
+                    x as u8,
+                    ((x >> 8) | (y << NIBBLE)) as u8,
+                    (y >> NIBBLE) as u8,
+                    z as u8,
+                    ((z >> 8) | (top << NIBBLE)) as u8,
+                ]
+            }
+
+            pub fn unpack_xyz([a, b, c, d, e]: PackedXyz) -> (Vec3, i32) {
+                let xy = i32::from_le_bytes([a, b, c, 0]);
+                let z = i32::from(u16::from_le_bytes([d, e]));
+                let origin = [xy, xy >> AXIS_BITS, z].map(|v| {
+                    (((v & (BIAS - 1)) << UNIT_SHIFT) - BIAS) as f32
+                });
+                (origin, i32::from(e >> NIBBLE))
+            }
+
+            const PITCH_STEPS: i32 = 1 << NIBBLE;
+            const FRAME_SHIFT: u32 = 5;
+
+            // Only the first raven group shares its yaw byte with a frame.
+            fn yaw_steps(framed: bool) -> i32 {
+                if framed { 1 << FRAME_SHIFT } else { 256 }
+            }
+
+            #[cfg(feature = "sv_ents_hw")]
+            pub fn pack_raven(origin: &Vec3, angles: &Vec3, frame: Option<f32>) -> PackedRaven {
+                // Multiply then divide in f32: a precomputed reciprocal
+                // changes the truncation at some step boundaries.
+                let pitch = cvt_c(PITCH_STEPS as f32 * angles[0] / 360.0) & (PITCH_STEPS - 1);
+                let steps = yaw_steps(frame.is_some());
+                let yaw = cvt_c(steps as f32 * angles[1] / 360.0) & (steps - 1);
+                let frame = frame.map_or(0, |frame| cvt_c(frame) & 7);
+                let [a, b, c, d, e] = pack_xyz(origin, pitch);
+                [a, b, c, d, e, (yaw | (frame << FRAME_SHIFT)) as u8]
+            }
+
+            pub fn unpack_raven([a, b, c, d, e, last]: PackedRaven, framed: bool) -> (Vec3, Vec3, i32) {
+                let (origin, pitch) = unpack_xyz([a, b, c, d, e]);
+                let steps = yaw_steps(framed);
+                let yaw = i32::from(last) & (steps - 1);
+                let frame = if framed { i32::from(last >> FRAME_SHIFT) } else { 0 };
+                let angles = [
+                    pitch as f32 * (360.0 / PITCH_STEPS as f32),
+                    yaw as f32 * (360.0 / steps as f32),
+                    0.0,
+                ];
+                (origin, angles, frame)
+            }
+        }
     }
 }
 

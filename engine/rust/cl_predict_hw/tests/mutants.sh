@@ -81,7 +81,7 @@ partial impulse|            cmd.impulse = 0;|            cmd.impulse = 3;
 choke hold|if p.choked == 0|if p.choked != 0
 invisible invalidation|result.valid = 0;|result.valid = 1;
 overrun fallback|self.overflowed != 0|self.overflowed == 0
-drawn offset|replay.state.origin[k] +=|replay.state.origin[k] -=
+drawn offset|add(replay.state.origin, p.offset)|sub(replay.state.origin, p.offset)
 reach margin|return (age, 256.0 + msec|return (age, 255.0 + msec
 stable ties|ranks[pos - 1].0 > distance|ranks[pos - 1].0 >= distance
 selection ceiling|const MAX_SOLIDS: usize = 256|const MAX_SOLIDS: usize = 255
