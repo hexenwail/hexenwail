@@ -207,7 +207,7 @@ pub(crate) unsafe fn disconnect() -> VmResult<()> {
             crate::msg_io::MSG_WriteByte(msg, 2); // clc_disconnect
             crate::net_dispatch_h2::NET_SendUnreliableMessage(cls.netcon.cast(), msg);
             crate::sizebuf::SZ_Clear(msg);
-            crate::net_dispatch_h2::NET_Close(cls.netcon.cast());
+            crate::net_loop_h2::NET_Close(cls.netcon.cast());
             cls.state = 1;
         }
         // SAFETY: no client state is borrowed across shutdown. A null path

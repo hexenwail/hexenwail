@@ -16,15 +16,15 @@ use crate::libc_ffi::Host_WaitForSaveThread;
 use crate::libc_ffi::CL_Disconnect;
 use core::ffi::{c_char, c_int};
 
+use crate::net_loop_h2::NET_Close;
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::{
-    NET_CanSendMessage, NET_Close, NET_GetMessage, NET_SendMessage, NET_SendToAll,
+    NET_CanSendMessage, NET_GetMessage, NET_SendMessage, NET_SendToAll,
 };
 #[cfg(not(feature = "net_dispatch_h2"))]
 use crate::net_loop_h2::QSocket;
 #[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
-    fn NET_Close(sock: *mut QSocket);
     fn NET_CanSendMessage(sock: *mut QSocket) -> c_int;
     fn NET_GetMessage(sock: *mut QSocket) -> c_int;
     fn NET_SendMessage(sock: *mut QSocket, msg: *mut SizeBufC) -> c_int;

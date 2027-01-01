@@ -13,8 +13,8 @@
 use crate::net_state_h2::*;
 use crate::server_client_h2::host_client;
 use crate::net_bsd_h2::NetDriver;
-use crate::net_loop_h2::{QSocket, MAX_DATAGRAM, NET_MAXMESSAGE};
-use crate::net_main_h2::{NET_FreeQSocket, SetNetTime};
+use crate::net_loop_h2::{QSocket, MAX_DATAGRAM, NET_FreeQSocket, NET_MAXMESSAGE};
+use crate::net_main_h2::SetNetTime;
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 use core::ptr;
