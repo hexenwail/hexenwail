@@ -17,7 +17,7 @@ use core::{ffi::{c_char, CStr}, ptr};
 pub(crate) mod diagnostics;
 
 use crate::Vec3;
-type Glow = [f32; 10];
+use crate::libc_ffi::Glow;
 
 // Match the engine pools and the standalone C replay (cl_entities.h).
 #[cfg(feature = "engine_storage")]
@@ -699,7 +699,7 @@ mod presentation {
     use crate::{cl_storage::{cl_entity_layout, cl_visedicts}, client_static::cls,
         cl_init::{cl_nolerp, r_lerpmove, r_dlight_profiles}, chase::chase_active, cl_demo::intro_playing};
     use crate::cvar::CvarC;
-    use crate::libc_ffi::r_origin;
+    use crate::libc_ffi::{gl_missile_glows, r_origin};
 
     #[repr(C)]
     struct RenderLayout { kind: usize, flags: usize, profile: usize, extra: usize, renderer: i32 }
@@ -730,7 +730,6 @@ mod presentation {
         static mut r_dynamic: CvarC;
         static mut gl_extra_dynamic_lights: CvarC;
         static mut gl_torch_dlight: CvarC;
-        static mut gl_missile_glows: CvarC;
         static mut gl_coloredlight: CvarC;
         #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
         fn HWCL_LerpPoint() -> f32;
@@ -1246,12 +1245,12 @@ unsafe fn trail_light(frame: &Frame, actor: &Actor, org: &Vec3) {
 unsafe fn relink(
     frame: &Frame, actor: &mut Actor, entities: *mut u8, count: *const i32, clients: *const i32,
 ) -> bool {
+    use crate::libc_ffi::R_GetPimpFlags;
     extern "C" {
         fn R_RemoveEfrags(ent: *mut u8);
         fn CL_Muzzle_Apply(ent: *mut u8, old: *mut Vec3) -> i32;
         fn CL_QuakeLights(index: i32, clients: i32) -> i32;
         fn R_DarkFieldParticles(ent: *mut u8);
-        fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const Glow) -> i32;
         fn R_GetEntityModelFlags(ent: *mut u8) -> i32;
         fn Host_TryRocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32) -> i32;
     }

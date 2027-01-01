@@ -1817,10 +1817,10 @@ fn mark_impact(_pos: &Vec3, _kind: i32, _variant: i32, _material: i32) {
     // precedence over the no-damage mark without suppressing smoke.
     #[cfg(not(feature = "platform_web_soft"))]
     add_decal(_pos, match (_kind, _variant, _material) {
-        (34 | 40 | 41 | 57, _, FLESH) => 1, // blood
-        (36 | 40, 0, _) | (42, 1, _) | (51 | 63 | 67, _, _) => 0, // impact
+        (34 | 40 | 41 | 57, _, FLESH) => decal::BLOOD,
+        (36 | 40, 0, _) | (42, 1, _) | (51 | 63 | 67, _, _) => decal::IMPACT,
         (36 | 40 | 42, _, _) => return,
-        _ => 2, // scorch
+        _ => decal::SCORCH,
     });
 }
 
@@ -2917,11 +2917,8 @@ mod hw_models {
     }
 }
 
-extern "C" {
-    fn Host_TrySound(ent: i32, channel: i32, sound: Sound, org: *mut f32,
-                     volume: f32, attenuation: f32) -> i32;
-}
-
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
+use crate::libc_ffi::Host_TrySound;
 use crate::libc_ffi::Host_TryPrecacheSound;
 /// # Safety
 /// The client mixer accepts a live or null sample and synchronously consumes
@@ -3181,8 +3178,10 @@ extern "C" fn step_puff(
     rocket_trail(&mut ex.previous, &mut ex.origin, 13); // rt_magicmissile
 }
 
+use crate::libc_ffi::vec3_origin;
+#[cfg(not(feature = "platform_web_soft"))]
+use crate::libc_ffi::decal;
 extern "C" {
-    static mut vec3_origin: Vec3;
     static mut r_partscript_live: i32;
     fn R_BlobExplosion(org: *mut Vec3);
     fn R_RunParticleEffect(org: *mut Vec3, dir: *mut Vec3, color: i32, count: i32);
@@ -3191,14 +3190,12 @@ extern "C" {
     #[cfg(feature = "cl_hw_serverdata")]
     fn R_ColoredParticleExplosion(pos: &Vec3, color: i32, radius: i32, count: i32);
     fn R_PartScript_Effect(name: Text, pos: *const Vec3, dir: *const Vec3, count: f32, color: i32) -> i32;
-    #[cfg(not(feature = "platform_web_soft"))]
-    fn R_AddDecal(origin: &Vec3, kind: i32);
 }
 
 #[cfg(not(feature = "platform_web_soft"))]
 fn add_decal(pos: &Vec3, kind: i32) {
     // SAFETY: the renderer reads the position synchronously on the client thread.
-    unsafe { R_AddDecal(pos, kind) }; // impact = 0, blood = 1, scorch = 2
+    unsafe { decal::R_AddDecal(pos, kind) };
 }
 
 // A script gets the number of impacts, not the fallback particle count.
@@ -3225,8 +3222,8 @@ unsafe fn emit_impact(pos: &mut Vec3, kind: i32, impacts: u8) {
     };
     #[cfg(not(feature = "platform_web_soft"))]
     if impacts != 0 {
-        // SAFETY: both readers supply a complete local position.
-        add_decal(unsafe { &*pos }, matches!(kind, BLOOD | LIGHTNING_BLOOD) as i32);
+        let blood = matches!(kind, BLOOD | LIGHTNING_BLOOD);
+        add_decal(pos, if blood { decal::BLOOD } else { decal::IMPACT });
     }
     // SAFETY: the live renderer accepts a null direction. Script failure
     // leaves the position available for the legacy particle call.
@@ -3246,12 +3243,10 @@ mod live {
         cl_storage::cl_entities,
         vm_callback::{status, VmResult},
     };
-    use crate::libc_ffi::CON_Printf;
+    use crate::libc_ffi::{CON_Printf, R_GetPimpFlags, R_ParticleExplosion};
     extern "C" {
-        fn R_ParticleExplosion(org: *const Vec3);
         fn R_LavaSplash(org: *mut Vec3);
         fn R_TeleportSplash(org: *mut Vec3);
-        fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const [f32; 10]) -> i32;
     }
     use crate::c_rand as rand;
     crate::vm_export!(CL_ParseTEnt, CL_TryParseTEnt, parse());
@@ -3278,7 +3273,7 @@ mod live {
             Impact => unsafe { emit_impact(&mut e.pos, e.kind, 1) },
             Blast => {
                 #[cfg(not(feature = "platform_web_soft"))]
-                add_decal(&e.pos, 2);
+                add_decal(&e.pos, decal::SCORCH);
                 // SAFETY: client particle and light pools are live; neither
                 // call retains the packet or a reference to the local effect.
                 unsafe {
@@ -3515,7 +3510,7 @@ fn render_impact(kind: i32, mut pos: Vec3, count: u8) -> i32 {
     // finish with the decoded local position before playback can cancel.
     unsafe {
         #[cfg(not(feature = "platform_web_soft"))]
-        if kind == TAR { R_AddDecal(&pos, 2); }
+        if kind == TAR { add_decal(&pos, decal::SCORCH); }
         emit_impact(&mut pos, kind, count);
     }
     if kind == TAR { hw_sound(0, 3, &mut pos) } else { 0 } // HWS_R_EXP3
