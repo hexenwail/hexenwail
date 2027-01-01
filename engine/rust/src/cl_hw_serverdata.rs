@@ -17,6 +17,8 @@ use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
 use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_PacketError};
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
+use crate::shared_consts::HW_MAX_CLIENTS;
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -859,9 +861,9 @@ pub struct CommandFields {
     entities: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
     entity_sequence: *mut c_int,
     incoming_sequence: *const c_int,
-    presentation: *mut [crate::cl_parse_h2::Presentation; 32],
-    levels: *mut [c_int; 32],
-    players: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    presentation: *mut [crate::cl_parse_h2::Presentation; HW_MAX_CLIENTS],
+    levels: *mut [c_int; HW_MAX_CLIENTS],
+    players: *mut crate::cl_entities_hw::Players,
     local: *const c_int,
     movement: *mut crate::cl_predict_hw::Flags,
     predictor: *mut crate::cl_predict_hw::Predictor,
