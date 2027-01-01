@@ -29,7 +29,8 @@ pub static mut devlog: c_int = 0;
 #[no_mangle]
 pub static mut isDedicated: c_int = cfg!(any(feature = "sys_unix_server", feature = "h2ded_target")) as c_int;
 
-use crate::libc_ffi::{atoi, host_parms, COM_CheckParm, CON_Printf, fflush, Host_Init, malloc};
+use crate::libc_ffi::{atoi, host_parms, COM_CheckParm, COM_ValidateByteorder, CON_Printf, fflush,
+                      Host_Init, malloc, Sys_CheckSDL, Sys_Error};
 
 use crate::Text as Str;
 use crate::print_flags::PRINT_TERMONLY as TERM;
@@ -38,6 +39,10 @@ use crate::sys_win as platform;
 #[cfg(not(feature = "sys_win"))]
 use crate::sys_unix as platform;
 use platform::{Find, Sys_PrintTerm};
+
+// A client binary still needs SDL when launched with -dedicated.
+pub(crate) const CLIENT: bool =
+    !cfg!(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target"));
 
 extern "C" {
     static HW_SysPlatform: Str;
@@ -59,6 +64,7 @@ use crate::libc_ffi::fprintf;
 extern "C" {
     static HW_SysOptions: c_int;
     static mut con_debuglog: u32;
+    fn LOG_Init(parms: *mut QuakeParmsC);
     fn LOG_Print(text: Str);
     fn Host_Shutdown();
 }
@@ -186,7 +192,7 @@ pub(crate) unsafe fn version() {
 /// # Safety
 /// Call on the startup thread with a readable argv[0] and terminal.
 #[cfg(not(any(feature = "sys_unix_hw", feature = "hwsv_target")))]
-pub(crate) unsafe fn help(argv: *mut *mut c_char, userdir: bool) {
+unsafe fn help(argv: *mut *mut c_char, userdir: bool) {
     // SAFETY: the target owns the option mask; argv[0] matches %s.
     let options = unsafe { HW_SysOptions };
     unsafe { CON_Printf(TERM, c"Usage: %s [options]\n".as_ptr(), *argv); }
@@ -197,13 +203,12 @@ pub(crate) unsafe fn help(argv: *mut *mut c_char, userdir: bool) {
 /// # Safety
 /// Call on the startup thread with the terminal initialized.
 #[cfg(any(feature = "sys_unix_hw", feature = "hwsv_target"))]
-pub(crate) unsafe fn help(_: *mut *mut c_char, _: bool) {
+unsafe fn help(_: *mut *mut c_char, _: bool) {
     // SAFETY: static message and caller-initialized terminal.
     unsafe { Sys_PrintTerm(c"See the documentation for details\n".as_ptr()); }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Action {
+enum Action {
     Run,
     Version,
     Help,
@@ -211,20 +216,52 @@ pub(crate) enum Action {
 
 // First match wins, before host_parms is published and COM_CheckParm is usable.
 /// # Safety
-/// Provide argc readable, terminated argument strings.
-pub(crate) unsafe fn action(argc: c_int, argv: *mut *mut c_char) -> Action {
+/// Supply argc readable, terminated arguments and an initialized terminal.
+pub(crate) unsafe fn early_exit(argc: c_int, argv: *mut *mut c_char, userdir: bool) -> bool {
+    // SAFETY: the platform has set up output before processing early actions.
+    unsafe { version(); }
     // SAFETY: each pointer is within the caller's argv. No host call
     // intervenes while the policy reads these strings.
     let args = (1..argc).map(|i| unsafe { CStr::from_ptr(*argv.add(i as usize)) }.to_bytes());
-    policy::action(args)
+    match policy::action(args) {
+        Action::Run => false,
+        Action::Version => true,
+        Action::Help => {
+            // SAFETY: argv[0] remains live through the usage message.
+            unsafe { help(argv, userdir); }
+            true
+        }
+    }
 }
 
-// The host owns this hunk for the process lifetime. All targets must fit
-// the same large BSP2 maps (#79), including a client's -dedicated run.
 /// # Safety
-/// p must be the writable published host parameters, with a live argv and
-/// no previously owned hunk. Call once on the startup thread.
-pub(crate) unsafe fn allocate(p: *mut QuakeParmsC) -> Result<(), &'static CStr> {
+/// Enter once on the startup thread. Supply the published, writable host
+/// parameters with live argv and directory strings and no existing hunk.
+pub(crate) unsafe fn prepare(p: *mut QuakeParmsC) {
+    // SAFETY: startup owns the log and flags. HexenWorld records the actual
+    // argument index instead of opening the Hexen II console log.
+    #[cfg(any(feature = "sys_unix_hw", feature = "hwsv_target"))]
+    unsafe { devlog = COM_CheckParm(c"-devlog".as_ptr()); }
+    #[cfg(not(any(feature = "sys_unix_hw", feature = "hwsv_target")))]
+    unsafe { LOG_Init(p); }
+
+    // WinMain already selected its console before printing the version.
+    #[cfg(all(feature = "sys_unix", not(feature = "sys_unix_server")))]
+    unsafe { isDedicated = (COM_CheckParm(c"-dedicated".as_ptr()) != 0) as c_int; }
+    if !CLIENT {
+        // SAFETY: read each terminated path separately across print callbacks.
+        unsafe {
+            CON_Printf(TERM, c"basedir is: %s\n".as_ptr(), (*p).basedir);
+            CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), (*p).userdir);
+        }
+    }
+    // SAFETY: validate platform prerequisites before allocating the host hunk.
+    unsafe { COM_ValidateByteorder(); }
+    if CLIENT {
+        unsafe { Sys_CheckSDL(); }
+    }
+
+    // All targets must fit the same large BSP2 maps (#79).
     // SAFETY: publish the default before querying the active argument list.
     unsafe { (*p).memsize = 512 * 1024 * 1024; }
     let i = unsafe { COM_CheckParm(c"-heapsize".as_ptr()) };
@@ -239,40 +276,58 @@ pub(crate) unsafe fn allocate(p: *mut QuakeParmsC) -> Result<(), &'static CStr> 
     let base = unsafe { malloc((*p).memsize as usize) };
     unsafe { (*p).membase = base; }
     if base.is_null() {
-        return Err(c"Insufficient memory.");
+        // SAFETY: both the format and diagnostic have static storage.
+        unsafe { Sys_Error(c"%s".as_ptr(), c"Insufficient memory.".as_ptr()); }
     }
-    Ok(())
 }
 
 // Dedicated hosts terminate on failure; no frame can jump back across Rust.
 // A frame can change sys_ticrate, so sample it again on each poll.
 /// # Safety
-/// Supply live host-thread callbacks and ticrate storage. The callbacks
-/// must return normally or terminate, never jump across Rust.
+/// Enter once with published parameters, hunk and live clock callbacks.
+/// Host initialization and frames must return normally or terminate.
 #[cfg(any(feature = "sys_win", all(feature = "sys_unix_server", not(feature = "sys_unix_hw"))))]
 pub(crate) unsafe fn h2ded_loop(
     now: unsafe extern "C" fn() -> f64,
     sleep: unsafe extern "C" fn(core::ffi::c_ulong),
-    frame: unsafe extern "C" fn(f32),
 ) -> ! {
     extern "C" { static mut sys_ticrate: CvarC; }
+    use crate::libc_ffi::Host_Frame;
+    // SAFETY: the dedicated host owns initialization and frame recovery.
+    unsafe { Host_Init(); }
     // SAFETY: each callback runs synchronously, with no live host references.
     // Fetch the potentially changed ticrate on every poll.
     policy::h2ded(|| unsafe { now() }, || unsafe { sys_ticrate.value },
-                  |ms| unsafe { sleep(ms) }, |dt| unsafe { frame(dt) })
+                  |ms| unsafe { sleep(ms) }, |dt| unsafe { Host_Frame(dt) })
 }
 
 /// # Safety
-/// Supply initialized clock, network and server callbacks on the host
-/// thread. They must not unwind or jump across Rust.
+/// Enter once with published parameters, hunk and a live clock. Server
+/// initialization and callbacks must not unwind or jump across Rust.
 #[cfg(any(feature = "sys_win", feature = "sys_unix_hw"))]
-pub(crate) unsafe fn hwsv_loop(
-    now: unsafe extern "C" fn() -> f64,
-    wait: unsafe extern "C" fn(core::ffi::c_long, core::ffi::c_long) -> c_int,
-    frame: unsafe extern "C" fn(f32),
-) -> ! {
+pub(crate) unsafe fn hwsv_loop(now: unsafe extern "C" fn() -> f64) -> ! {
+    #[cfg(feature = "quakefs")]
+    use crate::quakefs::{FS_GetGamedir, FS_GetUserdir};
+    #[cfg(not(feature = "quakefs"))]
+    use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
+    #[cfg(feature = "sv_main_hw")]
+    use crate::sv_main_hw::{SV_Frame, SV_Init};
+    #[cfg(not(feature = "sv_main_hw"))]
+    use crate::libc_ffi::{SV_Frame, SV_Init};
+    #[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
+    use crate::net_udp_hw::HWNET_CheckReadTimeout as NET_CheckReadTimeout;
+    #[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
+    use crate::libc_ffi::NET_CheckReadTimeout;
+
+    // SAFETY: SV_Init publishes the filesystem's terminated directory names.
+    unsafe { SV_Init(); }
+    unsafe {
+        CON_Printf(TERM, c"gamedir is: %s\n".as_ptr(), FS_GetGamedir());
+        CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), FS_GetUserdir());
+    }
     // SAFETY: callbacks run serially on the server thread and borrow no host state.
-    policy::hwsv(|| unsafe { now() }, |s, us| unsafe { wait(s, us) }, |dt| unsafe { frame(dt) })
+    policy::hwsv(|| unsafe { now() }, |s, us| unsafe { NET_CheckReadTimeout(s, us) },
+                 |dt| unsafe { SV_Frame(dt) })
 }
 
 // The client establishes its recovery points inside Host_Init/Host_Frame.

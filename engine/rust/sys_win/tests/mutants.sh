@@ -73,7 +73,7 @@ sys_win|root trimming|while end > 1|while end > 0
 sys_win|ignore cwd fallback|let rc = unsafe { GetCurrentDirectoryA(cap as u32, dst) } as usize;|let rc = 0usize;
 sys_win|report suffix|b".RPT\0"|b".TXT\0"
 sys_win|console failure|Couldn't create dedicated server console|Console creation failed
-sys_win|skip byteorder|unsafe { COM_ValidateByteorder(); }|if HWSV { unsafe { COM_ValidateByteorder(); } }
+sys_start|skip byteorder|unsafe { COM_ValidateByteorder(); }|if cfg!(feature = "hwsv_target") { unsafe { COM_ValidateByteorder(); } }
 sys_win|ACP retry|GetLastError() } == ERROR_NO_UNICODE_TRANSLATION|GetLastError() } == 0
 sys_win|mkdir exists|GetLastError() } == ERROR_ALREADY_EXISTS|GetLastError() } == 5
 sys_win|transfer action|if rename {|if !rename {
@@ -87,7 +87,7 @@ sys_win|short read diagnostic|Couldn't read console input|Short console read
 sys_win|fatal wait|Sys_DoubleTime() } - begin < 60.0|Sys_DoubleTime() } - begin <= 60.0
 sys_win|GUI dialog|if !unsafe { dedicated() } {|if unsafe { dedicated() } {
 sys_win|quit console|if CLIENT && unsafe { dedicated() }|if !CLIENT && unsafe { dedicated() }
-sys_win|world devlog index|devlog = COM_CheckParm(c"-devlog".as_ptr());|devlog = 1;
+sys_start|world devlog index|devlog = COM_CheckParm(c"-devlog".as_ptr());|devlog = 1;
 sys_win|clock wrap|u32::MAX - start + now|u32::MAX - start + now + 1
 sys_win|date month|(0, st.month)|(0, st.day)
 sys_start|help priority|b"-?" => return Action::Help|b"-!" => return Action::Help

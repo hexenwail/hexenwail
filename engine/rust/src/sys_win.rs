@@ -14,11 +14,9 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-#[cfg(feature = "hwsv_target")]
-use crate::sys_start::devlog;
 #[cfg(not(feature = "hwsv_target"))]
 use crate::sys_start::isDedicated;
-use crate::sys_start::{self, Action};
+use crate::sys_start::{self, CLIENT};
 use crate::host_args::QuakeParmsC;
 use crate::win_path::{complete, module_name, utf8, wide_utf8, ModuleName, MultiByteToWideChar, CP_ACP};
 use core::ffi::{c_char, c_int, c_long, CStr};
@@ -35,7 +33,6 @@ const ERROR_ALREADY_EXISTS: u32 = 183;
 const DIRECTORY: u32 = 0x10;
 const MOVEFILE_REPLACE_EXISTING: u32 = 1;
 const HWSV: bool = cfg!(feature = "hwsv_target");
-const CLIENT: bool = !HWSV && !cfg!(feature = "h2ded_target");
 
 // WIN32_FIND_DATAW, INPUT_RECORD (only the KEY_EVENT view is used) and
 // SYSTEMTIME. sys_win_target.c checks the SDK layouts on the target.
@@ -73,12 +70,6 @@ struct SystemTime {
     millis: u16,
 }
 
-#[cfg(feature = "sv_main_hw")]
-use crate::sv_main_hw::SV_Init;
-#[cfg(feature = "quakefs")]
-use crate::quakefs::{FS_GetGamedir, FS_GetUserdir};
-#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
-use crate::net_udp_hw::HWNET_CheckReadTimeout as NET_CheckReadTimeout;
 #[cfg(feature = "platform_web")]
 use crate::platform_web::Sys_DoubleTime;
 
@@ -121,18 +112,10 @@ extern "C" {
     fn HW_WinPattern(dst: *mut u16, path: *const u16, pattern: Str) -> c_int;
     #[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
     static HW_WinErrorTitle: Str;
-    #[cfg(not(feature = "hwsv_target"))]
-    fn LOG_Init(p: *mut QuakeParmsC);
 }
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
-use crate::libc_ffi::{COM_CheckParm, COM_ValidateByteorder, CON_Printf, Host_Frame, Host_Init, Sys_CheckSDL, Sys_Error};
+use crate::libc_ffi::{COM_CheckParm, Sys_Error};
 #[cfg(not(feature = "platform_web"))]
 use crate::libc_ffi::Sys_DoubleTime;
-#[cfg(not(feature = "sv_main_hw"))]
-use crate::libc_ffi::{SV_Frame, SV_Init};
-#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
-use crate::libc_ffi::NET_CheckReadTimeout;
 
 // A path from the ANSI environment or basedir fallback may not be UTF-8.
 // Only retry a decoding error, never a short destination (#647).
@@ -778,7 +761,6 @@ unsafe extern "C" fn win_sleep(millis: core::ffi::c_ulong) {
 /// Enter once on the main thread with CRT argc/argv for a server, or the
 /// writable WinMain line and optional loaded crash module for the client.
 unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int {
-    const TERM: u32 = 1; // printsys.h: _PRINT_TERMONLY
     let p = &raw mut PARMS;
     if !CLIENT {
         let args = (&raw mut ARGV).cast();
@@ -790,15 +772,8 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
         // before printing or handling early command-line actions.
         unsafe { ((*p).argc, (*p).argv) = (count, args); }
         unsafe { handles(); }
-        unsafe { sys_start::version(); }
-        match unsafe { sys_start::action((*p).argc, (*p).argv) } {
-            Action::Run => {}
-            Action::Version => return 0,
-            Action::Help => {
-                // SAFETY: server argv[0] is live and handles are installed.
-                unsafe { sys_start::help((*p).argv, false); }
-                return 0;
-            }
+        if unsafe { sys_start::early_exit(count, args, false) } {
+            return 0;
         }
     }
 
@@ -836,29 +811,8 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
         // SAFETY: client console mode is now final.
         unsafe { sys_start::version(); }
     }
-    // SAFETY: directories and argv are live; only startup initializes logging.
-    #[cfg(feature = "hwsv_target")]
-    unsafe { devlog = COM_CheckParm(c"-devlog".as_ptr()); }
-    #[cfg(not(feature = "hwsv_target"))]
-    unsafe { LOG_Init(p); }
-    if !CLIENT {
-        // SAFETY: both directory strings are terminated. Load them separately
-        // from PARMS so no references cross a console callback.
-        unsafe {
-            CON_Printf(TERM, c"basedir is: %s\n".as_ptr(), (*p).basedir);
-            CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), (*p).userdir);
-        }
-    }
-    // SAFETY: validate platform prerequisites before hunk allocation.
-    unsafe { COM_ValidateByteorder(); }
-    if CLIENT {
-        unsafe { Sys_CheckSDL(); }
-    }
-    // SAFETY: published PARMS is ready for its first hunk. Failures carry
-    // static C diagnostics.
-    if let Err(message) = unsafe { sys_start::allocate(p) } {
-        unsafe { Sys_Error(c"%s".as_ptr(), message.as_ptr()); }
-    }
+    // SAFETY: startup has published both directory strings and the final argv.
+    unsafe { sys_start::prepare(p); }
     if CLIENT {
         // SAFETY: the process owns parameters, arguments and hunk indefinitely.
         return unsafe { sys_start::client_loop() };
@@ -867,20 +821,12 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
     // SAFETY: the server thread installs its timer origin before any frame.
     unsafe { timeBeginPeriod(1); }
     unsafe { START = timeGetTime(); }
+    // SAFETY: clock and console handles stay live through server initialization
+    // and frame scheduling.
     if HWSV {
-        // SAFETY: SV_Init publishes live filesystem strings for these %s calls.
-        unsafe { SV_Init(); }
-        unsafe {
-            CON_Printf(TERM, c"gamedir is: %s\n".as_ptr(), FS_GetGamedir());
-            CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), FS_GetUserdir());
-        }
-        // SAFETY: server callbacks stay installed for the life of the loop.
-        unsafe { sys_start::hwsv_loop(win_time, NET_CheckReadTimeout, SV_Frame) }
+        unsafe { sys_start::hwsv_loop(win_time) }
     } else {
-        // SAFETY: host parameters are live. Dedicated host frames cannot
-        // unwind or jump back through this loop.
-        unsafe { Host_Init(); }
-        unsafe { sys_start::h2ded_loop(win_time, win_sleep, Host_Frame) }
+        unsafe { sys_start::h2ded_loop(win_time, win_sleep) }
     }
 }
 
