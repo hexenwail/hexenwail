@@ -50,8 +50,8 @@
 // LAYOUTS
 //
 // The client_t, client_frame_t, edict_t and entvars_t members, the widths of
-// name and userinfo, sizeof (client_t), HW scoreboard opcodes and other
-// header constants come from engine/rust/sv_main_hw_target.c, compiled with hwsv's
+// name and userinfo, sizeof (client_t) and target constants come from
+// engine/rust/sv_main_hw_target.c, compiled with hwsv's
 // headers; so do svs.clients, sv.time and the slots for the two loss
 // counts, read at call time.  Info_ValueForKey, Info_SetValueForKey and
 // Info_RemovePrefixedKeys are info_str.rs's, the MSG_Write* functions
@@ -831,7 +831,10 @@ use crate::msg_io::{
     MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
-use crate::svc_ops::{SVC_DISCONNECT, SVC_PRINT, SVC_TIME};
+use crate::svc_ops::{
+    HW_SVC_UPDATEDMINFO, HW_SVC_UPDATEENTERTIME, HW_SVC_UPDATEPING, HW_SVC_UPDATESIEGEINFO,
+    HW_SVC_UPDATESIEGETEAM, HW_SVC_UPDATEUSERINFO, SVC_DISCONNECT, SVC_PRINT, SVC_TIME,
+};
 use crate::vm_callback::{execute, VmResult};
 
 /// sv_main_hw_target.h's `sv_main_hw_facts_t`.
@@ -915,11 +918,6 @@ pub struct SvMainHwFacts {
     pub class_paladin: c_int,
     pub class_demon: c_int,
     pub max_player_class: c_int,
-    pub msg_updatedminfo: c_int,
-    pub msg_updatesiegeinfo: c_int,
-    pub msg_updatesiegeteam: c_int,
-    pub msg_updatesiegelosses: c_int,
-    pub msg_updateuserinfo: c_int,
     pub print_normal: c_int,
     pub fs_userdir: c_int,
     pub a2c_print: c_int,
@@ -966,7 +964,7 @@ macro_rules! accessor {
 accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
 accessor!(SvMainHwFacts_offsetof_cs_spawned, core::mem::offset_of!(SvMainHwFacts, cs_spawned));
-accessor!(SvMainHwFacts_offsetof_msg_updateuserinfo, core::mem::offset_of!(SvMainHwFacts, msg_updateuserinfo));
+accessor!(SvMainHwFacts_offsetof_max_player_class, core::mem::offset_of!(SvMainHwFacts, max_player_class));
 accessor!(SvMainHwFacts_offsetof_a2c_print, core::mem::offset_of!(SvMainHwFacts, a2c_print));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
 accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
@@ -1414,7 +1412,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     unsafe {
         let ent = edict_of(client);
 
-        MSG_WriteByte(buf, h.msg_updatedminfo);
+        MSG_WriteByte(buf, HW_SVC_UPDATEDMINFO);
         MSG_WriteByte(buf, i);
         MSG_WriteShort(buf, int_at(client, h.client_old_frags));
         MSG_WriteByte(
@@ -1429,13 +1427,13 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
         // output remain live for the synchronous message writes.
         unsafe {
             crate::hw_score::write_pair(
-                buf, h.msg_updatesiegeinfo,
+                buf, HW_SVC_UPDATESIEGEINFO,
                 || cvt_c_f64(crate::libm_math::ceil(game::timelimit.value as f64)),
                 || cvt_c_f64(crate::libm_math::ceil(game::fraglimit.value as f64)),
             );
-            crate::hw_score::write_pair(buf, h.msg_updatesiegeteam, || i, || int_at(client, h.client_siege_team));
+            crate::hw_score::write_pair(buf, HW_SVC_UPDATESIEGETEAM, || i, || int_at(client, h.client_siege_team));
 
-            crate::hw_score::write_losses(buf, h.msg_updatesiegelosses, h.def_losses, h.att_losses);
+            crate::hw_score::write_losses(buf, h.def_losses, h.att_losses);
 
             // send server time upon connection
             MSG_WriteByte(buf, SVC_TIME);
@@ -1446,11 +1444,11 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     // SAFETY: Frames and the double start time belong to this live slot; the
     // writers use the same sizebuf and retain no references.
     unsafe {
-        MSG_WriteByte(buf, crate::svc_ops::HW_SVC_UPDATEPING);
+        MSG_WriteByte(buf, HW_SVC_UPDATEPING);
         MSG_WriteByte(buf, i);
         MSG_WriteShort(buf, SV_CalcPing(client));
 
-        MSG_WriteByte(buf, crate::svc_ops::HW_SVC_UPDATEENTERTIME);
+        MSG_WriteByte(buf, HW_SVC_UPDATEENTERTIME);
         MSG_WriteByte(buf, i);
         MSG_WriteFloat(
             buf,
@@ -1478,7 +1476,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     unsafe {
         Info_RemovePrefixedKeys(info.as_mut_ptr(), b'_' as c_char);
 
-        MSG_WriteByte(buf, h.msg_updateuserinfo);
+        MSG_WriteByte(buf, HW_SVC_UPDATEUSERINFO);
         MSG_WriteByte(buf, i);
         MSG_WriteLong(buf, int_at(client, h.client_userid));
         MSG_WriteString(buf, info.as_ptr());

@@ -1273,7 +1273,7 @@ int main (int argc, char **argv)
 	 || SvMainHw_TargetFacts.name_size != 32
 	 || SvMainHw_TargetFacts.max_info_string != MAX_INFO_STRING || MAX_INFO_STRING != 196
 	 || SvMainHw_TargetFacts.userinfo_size != MAX_INFO_STRING
-	 || SvMainHw_TargetFacts.msg_updateuserinfo != svc_updateuserinfo
+	 || SvMainHw_TargetFacts.max_player_class != MAX_PLAYER_CLASS
 	 || SvMainHw_TargetFacts.update_backup != UPDATE_BACKUP
 	 || SvMainHw_TargetFacts.max_clients != MAX_CLIENTS)
 	{
