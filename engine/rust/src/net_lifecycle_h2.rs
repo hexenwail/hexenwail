@@ -31,10 +31,7 @@ extern "C" {
     fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
 }
 
-use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, q_snprintf, Sys_DoubleTime, Sys_Error};
-extern "C" {
-    static host_parms: *const crate::host_args::QuakeParmsC;
-}
+use crate::libc_ffi::{atoi, host_parms, COM_CheckParm, CON_Printf, q_snprintf, Sys_DoubleTime, Sys_Error};
 
 /// # Safety
 /// Run on the engine thread with the driver table live. Each visit must

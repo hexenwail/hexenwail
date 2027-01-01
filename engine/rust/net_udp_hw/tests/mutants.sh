@@ -12,7 +12,7 @@ cd "$work/engine/rust"
 cp -r "$rust"/src .
 cp "$rust"/{build.rs,Cargo.toml,Cargo.lock} .
 mkdir tests
-cp "$rust"/tests/hw_replay{,_build}.rs tests/
+cp "$rust"/tests/{hw_replay,hw_replay_build,shared_abi}.rs tests/
 ln -s "$rust"/net_udp_socket_target.c .
 export CARGO_TARGET_DIR=$work/target
 if [[ ${1:-} == -- ]]; then

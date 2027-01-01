@@ -15,6 +15,8 @@ ln -s "$rust"/../{hexenworld,h2shared,hexen2} "$work/engine/"
 cd "$work/engine/rust"
 cp -R "$rust/src" .
 cp "$rust"/{Cargo.toml,build.rs} .
+mkdir tests
+cp "$rust/tests/shared_abi.rs" tests/
 ln -s "$rust"/net_*_target.[ch] .
 ln -s "$rust/net_main_h2" .
 if [[ $port == net_dispatch_h2 ]]; then

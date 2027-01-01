@@ -52,7 +52,7 @@ mod imp {
 
     /// `HWNET_MAX_MSGLEN` from hexenworld/shared/net.h.
     use crate::shared_consts::HWNET_MAX_MSGLEN;
-    use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, sprintf, strncpy, Sys_Error};
+    use crate::libc_ffi::{atoi, host_parms, COM_CheckParm, CON_Printf, sprintf, strncpy, Sys_Error};
 
     /// `MAX_UDP_PACKET` -- one more than the message plus the header, and the
     /// size of both receive buffers.
@@ -89,15 +89,6 @@ mod imp {
         fn NetUDP_WaitReadable(fd: sys::Socket, sec: c_long, usec: c_long) -> c_int;
         #[cfg(windows)]
         fn NetUDP_Startup() -> c_int;
-
-        /// `Con_Printf`/`Con_SafePrintf` as their macros expand, and the
-        /// non-returning fatal path.
-
-        /// engine/h2shared/common.c, for `-ip`/`-bindip`.
-
-        /// libc helpers the C calls directly.
-
-        static host_parms: *mut crate::host_args::QuakeParmsC;
     }
 
     pub use crate::NetAdrC;

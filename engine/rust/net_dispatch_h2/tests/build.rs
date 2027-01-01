@@ -2,8 +2,11 @@
 // The dispatch and lifecycle crates each link their own scripted driver table
 // and native socket facts. The engine modules come from tests/replay.rs.
 use std::{env, fs, path::PathBuf, process::Command};
+#[path = "../../tests/shared_abi.rs"]
+mod shared_abi;
 
 fn main() {
+    shared_abi::generate();
     println!("cargo:rerun-if-env-changed=CC");
     println!("cargo:rerun-if-env-changed=CPPFLAGS");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
