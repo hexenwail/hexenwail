@@ -79,7 +79,10 @@ size_t SvSpawnHw_RustFactsSize (void);
 
 /* ---- the engine's storage ---- */
 sv_globals_t	sv_globals;
-int		pr_edict_size, host_hunklevel, host_string_count, sv_max_edicts;
+int		pr_edict_size, host_hunklevel, host_string_count;
+#ifndef ENGINE_STORAGE
+int		sv_max_edicts;
+#endif
 double		host_frametime, realtime;
 client_t	*host_client;
 sizebuf_t	net_message;
@@ -373,6 +376,11 @@ void *Hunk_AllocName (int size, const char *name)
 	size_t n = ((size_t) size + 15) & ~(size_t) 15;
 	byte *p;
 	logf_ ("Hunk_AllocName %d %s @%zu\n", size, name, arena_low);
+	if (!strcmp (name, "edicts")) {
+		/* A tighter EDICT_NUM bound neither shrinks the arena nor gets reset. */
+		CHECK (size == MAX_EDICTS * pr_edict_size);
+		CHECK (sv_max_edicts == fx.max_edicts);
+	}
 	if (size < 0 || n > ARENA - arena_low)
 		Sys_Error ("harness hunk exhausted: %d", size);
 	p = arena + arena_low;
@@ -1392,6 +1400,10 @@ int main (int argc, char **argv)
 #else
 	phase = "facts layout";
 	CHECK (SvSpawnHw_TargetFactsSize () == SvSpawnHw_RustFactsSize ());
+#ifdef ENGINE_STORAGE
+	phase = "initial shared edict ceiling";
+	CHECK (sv_max_edicts == MAX_EDICTS);
+#endif
 #endif
 	setvbuf (stdout, NULL, _IOLBF, 0);
 	memset (novis, 0xff, sizeof novis);

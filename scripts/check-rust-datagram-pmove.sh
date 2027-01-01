@@ -11,12 +11,13 @@ mkdir -p "$work"
 work=$(cd "$work" && pwd)
 
 check_port() {
-	local feature=$1 variant features target runner callbacks
+	local feature=$1 variant features target runner callbacks storage
 	shift
 	for variant in "$@"; do
 		features=$feature
+		storage=0
 		case $feature in
-			pmove|sv_user_hw) features+=,engine_storage ;;
+			pmove|sv_user_hw|sv_spawn_hw) features+=,engine_storage; storage=1 ;;
 		esac
 		case $feature in
 			net_dgrm_control) runner=$crate/net_dgrm_h2/tests/replay_control.sh ;;
@@ -36,7 +37,7 @@ check_port() {
 		cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
 			--target-dir "$target" --features "$features"
 		echo "== $feature: $variant =="
-		VM_CALLBACKS=$callbacks VARIANT=${variant%-plain} OUT="$work/$feature-$variant" RUST_LIB="$target/release/libengine_rs.a" \
+		ENGINE_STORAGE=$storage VM_CALLBACKS=$callbacks VARIANT=${variant%-plain} OUT="$work/$feature-$variant" RUST_LIB="$target/release/libengine_rs.a" \
 			bash "$runner"
 	done
 }
