@@ -220,9 +220,8 @@ fn facts() -> SvMainSpawnFacts {
     let loading = {
         extern "C" {
             static mut scr_centertime_off: c_float;
-            fn D_ShowLoadingSize();
         }
-        use crate::libc_ffi::{current_loading_size, loading_stage, total_loading_size, SCR_EndLoadingPlaque};
+        use crate::libc_ffi::{current_loading_size, loading_stage, total_loading_size, D_ShowLoadingSize, SCR_EndLoadingPlaque};
         static mut LOADING: Loading = Loading {
             center_time_off: &raw mut scr_centertime_off,
             total: &raw mut total_loading_size,
@@ -812,10 +811,8 @@ pub(crate) unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
     unsafe { CON_Printf(PRINT_DEVEL, c"Clearing memory\n".as_ptr()); }
     #[cfg(not(feature = "h2ded_target"))]
     {
-        extern "C" {
-            fn CL_ShutdownCSProgs();
-            fn D_FlushCaches();
-        }
+        use crate::libc_ffi::CL_ShutdownCSProgs;
+        extern "C" { fn D_FlushCaches(); }
         // Shutdown can run QC. Keep its statements and globals alive until
         // it returns, and never rewind the hunk after a failed callback.
         // SAFETY: the old map is still live for both shutdown callbacks.

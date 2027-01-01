@@ -417,6 +417,9 @@ pub(crate) mod libc_ffi {
         pub fn Key_SetDest(dest: c_int);
         pub fn HWCL_Active() -> c_int;
         pub fn CL_Disconnect();
+        pub fn CL_PrecacheTEntSounds();
+        pub fn CL_ShutdownCSProgs();
+        pub fn D_ShowLoadingSize();
         pub fn SCR_EndLoadingPlaque();
         pub fn Host_TryWaitingForServer() -> c_int;
         pub fn Host_TryHWCancelDownload() -> c_int;

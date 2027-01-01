@@ -658,6 +658,7 @@ use crate::libc_ffi::q_strlcpy;
 use crate::libc_ffi::{current_loading_size, loading_stage, total_loading_size};
 use crate::libc_ffi::{fs_gamedir_nopath, net_message, realtime, sv_kingofhill};
 pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
+use crate::libc_ffi::{CL_PrecacheTEntSounds, D_ShowLoadingSize, Sys_DoubleTime};
 use crate::libc_ffi::{CL_DemoKeys_Clear, Cmd_TryInvoke, COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, Host_TryPrecacheSound, SCR_BeginLoadingPlaque, SCR_LoadingTick};
 
 // As in cl_inlude, project addresses and layout constants without giving
@@ -3392,7 +3393,6 @@ extern "C" {
     fn CL_ClassModel(index: i32) -> *const c_char;
     fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
     fn R_NewMap();
-    fn CL_PrecacheTEntSounds();
     #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_ClearPrecache")]
     fn S_ClearPrecache();
     #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_BeginPrecaching")]
@@ -4106,7 +4106,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn GL_PostProcess_ResetWaterwarpPreview();
         fn Host_TryPollMessage(result: *mut i32) -> i32;
         fn Host_TrySendNop() -> i32;
-        fn Sys_DoubleTime() -> f64;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
         fn Cbuf_AddText(text: *const c_char);
         fn SbarQ_Finale(text: *const c_char);
@@ -4130,7 +4129,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn CL_ParseEffect();
         fn CL_EndEffect();
         fn Fog_ParseServerMessage();
-        fn D_ShowLoadingSize();
         fn CL_StopPlayback();
         fn CL_NextDemo();
         fn CL_ClearState();

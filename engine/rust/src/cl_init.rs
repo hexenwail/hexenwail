@@ -14,6 +14,7 @@ use crate::client_static::cls;
 use crate::cmd::Cmd_AddCommand;
 use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback, CVAR_ARCHIVE};
 use crate::host_stats::devstats;
+use crate::libc_ffi::CL_PrecacheTEntSounds;
 
 #[no_mangle]
 pub static mut cl_truelightning: CvarC = CvarC::new(c"cl_truelightning", c"1", CVAR_ARCHIVE);
@@ -81,7 +82,6 @@ pub static mut cl_muzzle_hw: CvarC = CvarC::new(c"cl_muzzle_hw", c"0", CVAR_ARCH
 /// sound startup, before the host closes command registration.
 pub(crate) unsafe fn init() {
     extern "C" {
-        fn CL_PrecacheTEntSounds();
         fn MZ_HW_Reset();
         #[cfg(feature = "cl_hw_serverdata")]
         fn HWCL_Init();

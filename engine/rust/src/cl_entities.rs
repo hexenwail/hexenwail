@@ -321,7 +321,6 @@ mod reset {
         #[cfg(not(feature = "engine_storage"))]
         static CL_ResetFields: Reset;
         static mut v_bloodscreen: crate::texteff::Blood;
-        fn CL_ShutdownCSProgs();
         fn V_ResetPunchAngle();
         fn CL_ClearTEnts();
         fn CL_ClearEffects();
@@ -329,6 +328,7 @@ mod reset {
         fn SCR_SetPlaqueMessage(message: *const c_char);
         fn SB_InvReset();
     }
+    use crate::libc_ffi::CL_ShutdownCSProgs;
     #[cfg(not(feature = "engine_storage"))]
     use crate::libc_ffi::Host_ClearMemory;
     #[cfg(not(feature = "cl_demo"))]
