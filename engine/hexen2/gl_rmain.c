@@ -38,6 +38,7 @@
 #include "gl_texteff.h"	/* R_TextEff_SetupFrame (#808) */
 #include "gl_envmap.h"	/* cubemap chrome (#31) */
 #include "envmap.h"
+#include "envmap_dyn.h"	/* dynamic cubemap reflections (#185) */
 #include "mdl_warp_math.h"
 #include "anim_cycle.h"
 #include "cl_muzzle.h"	/* CL_Muzzle_InGunSpace (#1197) */
@@ -6408,10 +6409,13 @@ static void R_SetupGL (void)
 	 * semi-transparent ones. Fence/holey textures set 0.666 where needed. */
 	GL_SetAlphaThreshold(0.01f);
 
-	R_FrameProjection (&p, vid.width, vid.height, glwidth, glheight, r_js_display.integer,
+	R_FrameProjection (&p, vid.width, vid.height, glwidth, glheight,
+			   r_js_display.integer && !R_EnvMap_Capturing (),
 			   r_viewleaf->contents == CONTENTS_WATER || r_viewleaf->contents == CONTENTS_SLIME ||
 			   r_viewleaf->contents == CONTENTS_LAVA);
-	if (r_waterpass)
+	if (R_EnvMap_Capturing ())
+		R_SetViewport (0, 0, R_EnvMap_DynamicSize (), R_EnvMap_DynamicSize ());
+	else if (r_waterpass)
 		R_WaterReflect_Viewport (glx + p.x, gly + p.y, p.width, p.height);
 	else
 		R_SetViewport (glx + p.x, gly + p.y, p.width, p.height);
@@ -6429,7 +6433,8 @@ static void R_SetupGL (void)
 		GL_Frustum(-xmax, xmax, -ymax, ymax, NEARCLIP, p.far_clip);
 	}
 
-	flip = R_ProjectionFlip (mirror, mirror && mirror_plane->normal[2], r_waterpass,
+	flip = R_EnvMap_Capturing () ? RF_FLIP_Y :
+	       R_ProjectionFlip (mirror, mirror && mirror_plane->normal[2], r_waterpass,
 				 r_waterpass && R_WaterReflect_RefractPass ());
 	if (flip != RF_NORMAL)
 	{
@@ -6507,7 +6512,8 @@ static void R_RenderScene (void)
 #define RPROF_CPU_BEGIN() (t0 = r_speeds.integer >= 2 ? Sys_DoubleTime () : 0)
 #define RPROF_CPU_END(slot) do { if (r_speeds.integer >= 2) (slot) = Sys_DoubleTime () - t0; } while (0)
 
-	while ((op = R_GLSceneNext (op, cl.maxclients, mirror, r_waterpass)) != RFSC_DONE)
+	while ((op = R_GLSceneNext (op, cl.maxclients, mirror,
+				    r_waterpass || R_EnvMap_Capturing ())) != RFSC_DONE)
 	{
 		switch (op)
 		{
@@ -6531,7 +6537,10 @@ static void R_RenderScene (void)
 		case RFSC_FRUSTUM: R_SetFrustum (); break;
 		case RFSC_SETUP_GL: R_SetupGL (); break;
 		case RFSC_GRID: R_BindLightGrid (); break;
-		case RFSC_OBLIQUE: R_WaterReflect_Oblique (); break;
+		case RFSC_OBLIQUE:
+			if (!R_EnvMap_Capturing ())
+				R_WaterReflect_Oblique ();
+			break;
 		case RFSC_SHADOW_PREPARE:
 			RPROF_CPU_BEGIN ();
 			R_Shadow_Prepare ();
@@ -8114,6 +8123,173 @@ static void R_FinishView (void)
 		glFinish_fp ();
 }
 
+/*
+=============
+R_EnvMap_UpdateDynamic
+
+Real-time dynamic cubemap capture (#185): when r_envmap_dynamic and
+r_skychrome are active, renders 1..6 cube faces from the nearest visible
+reflective alias entity (or the camera if only the viewmodel reflects) into
+gl_envmap.c's cubemap FBO before the main view draws.  Off by default, leaving
+the static skybox/fallback path completely untouched.
+=============
+*/
+static void R_EnvMap_ClearWorldChains (void)
+{
+	qmodel_t	*m = cl.worldmodel;
+	int		i;
+
+	if (!m)
+		return;
+	for (i = 0; i < m->numtextures; i++)
+		if (m->textures[i])
+			m->textures[i]->texturechain = NULL;
+}
+
+static void R_EnvMap_UpdateDynamic (void)
+{
+	static int		envmap_framecount = -1000000;
+	reflected_view_t	saved;
+	vec3_t			probe_org;
+	entity_t		*probe_ent = NULL, *saved_last = NULL;
+	int			probe_idx = -1;
+	float			best_d2 = 0.0f;
+	int			faces[6], nfaces = 0, size = 0;
+	int			i, k, saved_numvisedicts, base_numvisedicts, saved_framecount;
+	float			saved_fovx, saved_fovy, saved_depthmin, saved_depthmax;
+
+	if (!r_envmap_dynamic.integer)
+	{
+		R_EnvMap_DisableDynamic ();
+		return;
+	}
+	if (r_skychrome.value <= 0.0f || r_envmap || mirror || r_waterpass || !cl.worldmodel)
+		return;
+
+	for (i = 0; i < cl_numvisedicts; i++)
+	{
+		entity_t	*e = cl_visedicts[i];
+		vec3_t		center, diff;
+		float		d2;
+
+		if (!e || !e->model || (e->effects & EF_NODRAW) || e == &cl.viewent)
+			continue;
+		if (!R_EnvMap_Wanted (e->model, R_GetPimpFlags (e, NULL)))
+			continue;
+		EnvMap_DynProbeCenter (e->origin, e->model->mins, e->model->maxs, center);
+		VectorSubtract (center, r_refdef.vieworg, diff);
+		d2 = DotProduct (diff, diff);
+		if (probe_idx < 0 || d2 < best_d2)
+		{
+			probe_idx = i;
+			probe_ent = e;
+			VectorCopy (center, probe_org);
+			best_d2 = d2;
+		}
+	}
+	if (probe_idx < 0)
+	{
+		if (cl.viewent.model &&
+		    R_EnvMap_Wanted (cl.viewent.model, R_GetPimpFlags (&cl.viewent, NULL)))
+			VectorCopy (r_refdef.vieworg, probe_org);
+		else
+			return;
+	}
+
+	if (!R_EnvMap_BeginDynamic (probe_org, faces, &nfaces, &size))
+		return;
+
+	R_SaveView (&saved);
+	R_GetViewport (saved.viewport);
+	GL_GetProjection (saved.proj);
+	saved_fovx = r_refdef.fov_x;
+	saved_fovy = r_refdef.fov_y;
+	saved_numvisedicts = cl_numvisedicts;
+	saved_framecount = r_framecount;
+	saved_depthmin = gldepthmin;
+	saved_depthmax = gldepthmax;
+
+	/* Exclude the probe entity from its own cubemap capture so its interior
+	 * faces never occlude the surrounding scene. */
+	if (probe_idx >= 0)
+	{
+		saved_last = cl_visedicts[cl_numvisedicts - 1];
+		cl_visedicts[probe_idx] = saved_last;
+		cl_numvisedicts--;
+	}
+	if (probe_ent && probe_ent != &cl_entities[cl.viewentity])
+		R_AddReflectedViewer ();
+	base_numvisedicts = cl_numvisedicts;
+
+	r_envmap = true;
+	gldepthmin = 0.0f;
+	gldepthmax = 1.0f;
+	R_SetDepthRange (gldepthmin, gldepthmax);
+	R_SetDepthFunc (gl_clipcontrol_able ? GL_GEQUAL : GL_LEQUAL);
+	r_refdef.fov_x = 90.0f;
+	r_refdef.fov_y = 90.0f;
+	VectorCopy (probe_org, r_refdef.vieworg);
+	r_oldviewleaf = NULL;
+	r_viewleaf = Mod_PointInLeaf (probe_org, cl.worldmodel);
+
+	for (k = 0; k < nfaces; k++)
+	{
+		cl_numvisedicts = base_numvisedicts;
+		cl_numtransvisedicts = 0;
+		cl_numtranswateredicts = 0;
+		R_EnvMap_ClearWorldChains ();
+		R_EnvMap_BindFace (faces[k]);
+		EnvMap_DynFaceAngles (faces[k], r_refdef.viewangles);
+		if (--envmap_framecount < -2000000000)
+			envmap_framecount = -1000000;
+		r_framecount = envmap_framecount - 1;
+		R_RenderScene ();
+		/* All 6 faces share probe_org's leaf, so PVS marked on face 0
+		 * remains valid for faces 1..5. */
+		if (k == 0)
+			r_oldviewleaf = r_viewleaf;
+		R_SetDepthMask (false);
+		R_DrawTransEntitiesOnList (true);
+		R_DrawWaterSurfaces (WATER_PHASE_ALL);
+		R_DrawTransEntitiesOnList (false);
+		R_SetDepthMask (true);
+	}
+
+	R_EnvMap_ClearWorldChains ();
+	R_EnvMap_EndDynamic (probe_org);
+	r_envmap = false;
+
+	R_RestoreView (&saved);
+	R_RestoreTint (&saved);
+	r_refdef.fov_x = saved_fovx;
+	r_refdef.fov_y = saved_fovy;
+	cl_numvisedicts = saved_numvisedicts;
+	if (probe_idx >= 0)
+	{
+		cl_visedicts[saved_numvisedicts - 1] = saved_last;
+		cl_visedicts[probe_idx] = probe_ent;
+	}
+	cl_numtransvisedicts = 0;
+	cl_numtranswateredicts = 0;
+	r_framecount = saved_framecount;
+	/* Force the upcoming main R_RenderScene's RFSC_LEAF + R_MarkLeaves to
+	 * re-stamp the main camera's PVS even when the camera is stationary. */
+	r_oldviewleaf = NULL;
+	r_viewleaf = NULL;
+	gldepthmin = saved_depthmin;
+	gldepthmax = saved_depthmax;
+	R_SetDepthRange (gldepthmin, gldepthmax);
+	R_SetDepthFunc (gl_clipcontrol_able ? GL_GEQUAL : GL_LEQUAL);
+	R_SetViewport (saved.viewport[0], saved.viewport[1], saved.viewport[2], saved.viewport[3]);
+	GL_MatrixMode (GL_MAT_PROJECTION);
+	GL_LoadMatrixf (saved.proj);
+	GL_MatrixMode (GL_MAT_MODELVIEW);
+	GL_LoadMatrixf (saved.world);
+	memcpy (r_world_matrix, saved.world, sizeof(saved.world));
+	R_SetCullFace (GL_FRONT);
+	R_SetDepthMask (true);
+}
+
 void R_RenderView (void)
 {
 	static sortedent_t trans[MAX_VISEDICTS], transwater[MAX_VISEDICTS];
@@ -8180,7 +8356,10 @@ void R_RenderView (void)
 			R_ProfileTimestamp (RPROF_WORLD);
 			cpu_start = Sys_DoubleTime ();
 			break;
-		case RF_SCENE: R_RenderScene (); break;
+		case RF_SCENE:
+			R_EnvMap_UpdateDynamic ();
+			R_RenderScene ();
+			break;
 		case RF_PROFILE_WORLD_END: rprof_cpu_world = Sys_DoubleTime () - cpu_start; break;
 		case RF_WATER_FRAME:
 			R_WaterReflect_BeginFrame ();

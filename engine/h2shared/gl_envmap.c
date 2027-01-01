@@ -12,6 +12,9 @@
 
 #include "quakedef.h"
 #include "gl_shader.h"
+#include "gl_pipeline.h"
+#include "gl_postprocess.h"
+#include "gl_fbo.h"
 #include "gl_texbind.h"
 #include "gl_texcreate.h"
 #include "gl_uniforms.h"
@@ -19,12 +22,30 @@
 #include "gl_texteff.h"
 #include "gl_envmap.h"
 #include "envmap.h"
+#include "envmap_dyn.h"
 
 /* Off by default, so the vanilla look is unchanged; 1 is a mask's authored
  * strength.  Archived like every other effect toggle. */
 cvar_t	r_skychrome = {"r_skychrome", "0", CVAR_ARCHIVE};
+/* Real-time dynamic cubemap reflections (#185), off by default so the static
+ * skybox/fallback path stays pixel-identical unless opted into. */
+cvar_t	r_envmap_dynamic = {"r_envmap_dynamic", "0", CVAR_ARCHIVE};
+cvar_t	r_envmap_size = {"r_envmap_size", "128", CVAR_ARCHIVE};
+cvar_t	r_envmap_faces = {"r_envmap_faces", "1", CVAR_ARCHIVE};
 
 static GLuint	envmap_fallback;
+
+/* Dynamic cubemap render target state (#185). */
+static GLuint	envmap_dyn_fbo, envmap_dyn_cube, envmap_dyn_depth;
+static int	envmap_dyn_size;
+static GLenum	envmap_dyn_fmt;
+static qboolean	envmap_dyn_failed;
+static qboolean	envmap_dyn_valid;
+static qboolean	envmap_dyn_ready;
+static qboolean	envmap_capturing;
+static int	envmap_dyn_nextface;
+static vec3_t	envmap_dyn_lastorg;
+static GLuint	envmap_prev_draw, envmap_prev_read;
 
 static struct
 {
@@ -38,6 +59,181 @@ static qboolean	alias_env_live;
 void R_EnvMap_Init (void)
 {
 	Cvar_RegisterVariable (&r_skychrome);
+	Cvar_RegisterVariable (&r_envmap_dynamic);
+	Cvar_RegisterVariable (&r_envmap_size);
+	Cvar_RegisterVariable (&r_envmap_faces);
+}
+
+static void EnvMap_DeleteDynamic (void)
+{
+	if (envmap_dyn_fbo)
+	{
+		R_DeleteFramebuffers (1, &envmap_dyn_fbo);
+		envmap_dyn_fbo = 0;
+	}
+	if (envmap_dyn_cube)
+	{
+		R_DeleteTextures (1, &envmap_dyn_cube);
+		envmap_dyn_cube = 0;
+	}
+	if (envmap_dyn_depth)
+	{
+		R_DeleteTextures (1, &envmap_dyn_depth);
+		envmap_dyn_depth = 0;
+	}
+	envmap_dyn_size = 0;
+	envmap_dyn_fmt = 0;
+	envmap_dyn_valid = false;
+	envmap_dyn_ready = false;
+	envmap_dyn_nextface = 0;
+}
+
+void R_EnvMap_Shutdown (void)
+{
+	EnvMap_DeleteDynamic ();
+	envmap_dyn_failed = false;	/* a vid_restart may bring another device */
+	envmap_capturing = false;
+}
+
+void R_EnvMap_NewMap (void)
+{
+	envmap_dyn_valid = false;
+	envmap_dyn_ready = false;
+	envmap_dyn_nextface = 0;
+}
+
+qboolean R_EnvMap_Capturing (void)
+{
+	return envmap_capturing;
+}
+
+qboolean R_EnvMap_DynamicActive (void)
+{
+	return envmap_dyn_ready && !envmap_capturing && r_envmap_dynamic.integer != 0;
+}
+
+int R_EnvMap_DynamicSize (void)
+{
+	return envmap_dyn_size;
+}
+
+void R_EnvMap_DisableDynamic (void)
+{
+	envmap_dyn_ready = false;
+	envmap_dyn_valid = false;
+	envmap_dyn_nextface = 0;
+}
+
+static qboolean EnvMap_EnsureDynamic (int size, GLenum fmt)
+{
+	GLuint	prev_draw, prev_read;
+	GLenum	status;
+
+	if (envmap_dyn_fbo && size == envmap_dyn_size && fmt == envmap_dyn_fmt)
+		return true;
+	EnvMap_DeleteDynamic ();
+
+	R_GenTextures (1, &envmap_dyn_cube);
+	R_BindTextureForEdit (GL_TEXTURE_CUBE_MAP, envmap_dyn_cube);
+#ifdef USE_GLES
+	{
+		int	f;
+
+		for (f = 0; f < 6; f++)
+			R_TexImage2D (GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, envmap_dyn_cube, 0, fmt,
+				      size, size, GL_RGBA,
+				      fmt == GL_RGBA16F ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, NULL);
+	}
+#else
+	R_TexStorage2D (GL_TEXTURE_CUBE_MAP, envmap_dyn_cube, 1, fmt, size, size);
+#endif
+	R_TexSetFilter (GL_TEXTURE_CUBE_MAP, envmap_dyn_cube, GL_LINEAR, GL_LINEAR);
+	R_TexSetWrap (GL_TEXTURE_CUBE_MAP, envmap_dyn_cube, GL_CLAMP_TO_EDGE);
+	R_BindTextureForEdit (GL_TEXTURE_CUBE_MAP, 0);
+
+	/* Depth and stencil: the classic sky stencils its faces (gl_sky.c). */
+	R_GenTextures (1, &envmap_dyn_depth);
+	R_BindTextureForEdit (GL_TEXTURE_2D, envmap_dyn_depth);
+#ifdef USE_GLES
+	R_TexImage2D (GL_TEXTURE_2D, envmap_dyn_depth, 0, GL_DEPTH24_STENCIL8,
+		      size, size, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+#else
+	R_TexStorage2D (GL_TEXTURE_2D, envmap_dyn_depth, 1, GL_DEPTH24_STENCIL8, size, size);
+#endif
+	R_TexSetFilter (GL_TEXTURE_2D, envmap_dyn_depth, GL_NEAREST, GL_NEAREST);
+	R_TexSetWrap (GL_TEXTURE_2D, envmap_dyn_depth, GL_CLAMP_TO_EDGE);
+	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
+
+	prev_draw = R_FramebufferBinding (GL_DRAW_FRAMEBUFFER_BINDING);
+	prev_read = R_FramebufferBinding (GL_READ_FRAMEBUFFER_BINDING);
+	R_GenFramebuffers (1, &envmap_dyn_fbo);
+	R_BindFramebuffer (GL_FRAMEBUFFER, envmap_dyn_fbo);
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+				GL_TEXTURE_CUBE_MAP_POSITIVE_X, envmap_dyn_cube, 0);
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+				GL_TEXTURE_2D, envmap_dyn_depth, 0);
+	status = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+	R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, prev_draw);
+	R_BindFramebuffer (GL_READ_FRAMEBUFFER, prev_read);
+	if (status != GL_FRAMEBUFFER_COMPLETE)
+	{
+		Con_Printf ("r_envmap_dynamic: %dx%d cubemap target incomplete (0x%x), off until vid_restart\n",
+			    size, size, status);
+		EnvMap_DeleteDynamic ();
+		envmap_dyn_failed = true;
+		return false;
+	}
+	envmap_dyn_size = size;
+	envmap_dyn_fmt = fmt;
+	return true;
+}
+
+qboolean R_EnvMap_BeginDynamic (const float probe_org[3], int faces_out[6],
+				int *num_faces, int *size_out)
+{
+	int	size, n, next;
+	GLenum	fmt;
+
+	if (!r_envmap_dynamic.integer || envmap_dyn_failed)
+	{
+		R_EnvMap_DisableDynamic ();
+		return false;
+	}
+	size = EnvMap_DynClampSize (r_envmap_size.integer, gl_hardware_max_size);
+	fmt = (r_hdr.integer && gl_renderer_caps.float_color_buffer) ? GL_RGBA16F : GL_RGBA8;
+	if (!EnvMap_EnsureDynamic (size, fmt))
+		return false;
+
+	n = EnvMap_DynSchedule (envmap_dyn_valid, envmap_dyn_lastorg, probe_org,
+				envmap_dyn_nextface, r_envmap_faces.integer, faces_out, &next);
+	envmap_prev_draw = R_FramebufferBinding (GL_DRAW_FRAMEBUFFER_BINDING);
+	envmap_prev_read = R_FramebufferBinding (GL_READ_FRAMEBUFFER_BINDING);
+	R_BindFramebuffer (GL_FRAMEBUFFER, envmap_dyn_fbo);
+	envmap_capturing = true;
+	envmap_dyn_nextface = next;
+	*num_faces = n;
+	*size_out = envmap_dyn_size;
+	return true;
+}
+
+void R_EnvMap_BindFace (int face)
+{
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+				GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, envmap_dyn_cube, 0);
+	R_SetViewport (0, 0, envmap_dyn_size, envmap_dyn_size);
+	R_SetDepthMask (true);
+	R_ClearBuffers (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT |
+			(have_stencil ? GL_STENCIL_BUFFER_BIT : 0));
+}
+
+void R_EnvMap_EndDynamic (const float probe_org[3])
+{
+	envmap_capturing = false;
+	envmap_dyn_valid = true;
+	envmap_dyn_ready = true;
+	VectorCopy (probe_org, envmap_dyn_lastorg);
+	R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, envmap_prev_draw);
+	R_BindFramebuffer (GL_READ_FRAMEBUFFER, envmap_prev_read);
 }
 
 void R_EnvMap_InitProgram (GLuint program)
@@ -109,8 +305,11 @@ void R_EnvMap_DeleteFallback (void)
 
 GLuint R_EnvMap_Cube (void)
 {
-	GLuint	sky = Sky_EnvCubemap ();
+	GLuint	sky;
 
+	if (R_EnvMap_DynamicActive () && envmap_dyn_cube)
+		return envmap_dyn_cube;
+	sky = Sky_EnvCubemap ();
 	return sky ? sky : envmap_fallback;
 }
 
@@ -171,8 +370,10 @@ void R_EnvMap_BindAlias (void)
 	if (on)
 	{
 		R_BindTextureSlot (TEXEFF_SHINY_TMU, alias_env.mask);
-		/* Per draw, not per frame: the mirror pass changes the view. */
-		EnvMap_Basis (r_world_matrix, sky_box_rot, basis);
+		/* Per draw, not per frame: the mirror pass changes the view.
+		 * Dynamic scene captures stay locked to world axes (yaw 0), not
+		 * the skybox's wind rotation. */
+		EnvMap_Basis (r_world_matrix, R_EnvMap_DynamicActive () ? 0.0f : sky_box_rot, basis);
 		R_SetAliasEnvmapU (alias_env.strength, basis);
 	}
 	else

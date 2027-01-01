@@ -243,3 +243,6 @@ jobs:
 
       - name: Shadow-map blocks match their mirrors
         run: python3 tools/test_dlshadow_block.py
+
+      - name: Dynamic cubemap reflections math and wiring (#185)
+        run: python3 tools/test_envmap_dynamic.py
