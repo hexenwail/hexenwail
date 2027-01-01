@@ -132,7 +132,7 @@ mod cl_init {
     #[repr(C)] pub struct Cvar { pub integer: i32 }
     extern "C" { pub static cl_shownet: Cvar; pub static cl_muzzle_hw: Cvar; }
 }
-mod host_frame { pub(super) use super::realtime; }
+mod host_state { pub(super) use super::realtime; }
 mod cl_muzzle { extern "C" { pub fn acknowledge(ack: i32, enabled: bool, now: f64); } }
 mod host_stats { extern "C" { pub fn sample(); } }
 mod cl_entities { extern "C" { pub fn relink_frame() -> i32; } }
