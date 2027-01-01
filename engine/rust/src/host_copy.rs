@@ -7,9 +7,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::quakestore::{join, PATH_MAX};
+use crate::quakestore::{any_file, join, PATH_MAX};
 use core::ffi::{c_char, c_int, CStr};
-use core::mem::MaybeUninit;
 
 #[cfg(feature = "sys_unix")]
 use crate::sys_unix as platform;
@@ -18,32 +17,9 @@ use crate::sys_win as platform;
 #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
 mod platform {
     use super::c_char;
-    #[cfg(feature = "quakefs")]
-    pub use crate::quakefs::FSFindC as Find;
-    #[cfg(not(feature = "quakefs"))]
-    pub(crate) use crate::quakestore::FindC as Find;
     extern "C" {
-        pub fn Sys_FindFirstFile(
-            ctx: *mut Find,
-            path: *const c_char,
-            pattern: *const c_char,
-        ) -> *const c_char;
-        pub fn Sys_FindNextFile(ctx: *mut Find) -> *const c_char;
-        pub fn Sys_FindClose(ctx: *mut Find);
         pub fn Sys_unlink(path: *const c_char) -> i32;
         pub fn Sys_rmdir(path: *const c_char) -> i32;
-    }
-}
-
-// Sys_FindFirstFile initializes the handle even on failure. Never move the
-// context while a name from its scratch buffer is being used.
-struct Search(MaybeUninit<platform::Find>);
-
-impl Drop for Search {
-    fn drop(&mut self) {
-        // SAFETY: visit initialized this private context exactly once, and
-        // the last borrowed filename expired before dropping the search.
-        unsafe { platform::Sys_FindClose(self.0.as_mut_ptr()) };
     }
 }
 
@@ -51,21 +27,12 @@ fn visit(
     dir: &CStr,
     mut apply: impl FnMut(&[u8]) -> c_int,
 ) -> c_int {
-    let mut search = Search(MaybeUninit::uninit());
-    let ctx = search.0.as_mut_ptr();
-    // SAFETY: the platform sets a closeable handle, even on an empty search.
-    // Keep the context in place: the returned name points into it.
-    let mut file = unsafe { platform::Sys_FindFirstFile(ctx, dir.as_ptr(), c"*.gip".as_ptr()) };
-    while !file.is_null() {
-        // SAFETY: the current entry is terminated until NextFile or Close.
-        let result = apply(unsafe { CStr::from_ptr(file) }.to_bytes());
-        if result != 0 {
-            return result;
-        }
-        // SAFETY: the callback can't retain the name or access our context.
-        file = unsafe { platform::Sys_FindNextFile(ctx) };
-    }
-    0
+    let mut result = 0;
+    any_file(dir, c"*.gip", |name| {
+        result = apply(name.to_bytes());
+        result != 0
+    });
+    result
 }
 
 #[cfg(feature = "quakefs")]

@@ -215,6 +215,7 @@ pub(crate) mod shared_consts {
     pub const PTR_SIZE: usize = core::mem::size_of::<*mut core::ffi::c_void>();
     pub const PTR_ALIGN: usize = core::mem::align_of::<*mut core::ffi::c_void>();
     pub const MAX_QPATH: usize = 64;
+    pub const WIN_MAX_PATH: usize = 260;
     pub const HWNET_MAX_MSGLEN: usize = 7500;
     pub const NET_MAXMESSAGE: usize = 32768;
     pub const PITCH: usize = 0;
@@ -255,6 +256,14 @@ pub type Text = *const core::ffi::c_char;
 pub type Buf = *mut core::ffi::c_char;
 pub type CFile = core::ffi::c_void;
 pub type Handle = *mut core::ffi::c_void;
+
+/// sys.h's caller-owned fsfind_t. The Win32 replay uses the Windows
+/// capacity even when compiled on a Unix host.
+#[repr(C)]
+pub struct FileSearch<const N: usize> {
+    pub priv_: Handle,
+    pub name: [core::ffi::c_char; N],
+}
 
 /// Single-threaded engine-thread libc `rand()` shared across H2 and HW.
 ///

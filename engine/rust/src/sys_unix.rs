@@ -204,11 +204,7 @@ pub unsafe extern "C" fn Sys_CopyFile(from: Str, to: Str) -> c_int {
 
 // fsfind_t lives in the caller. The save worker must not touch zone storage
 // or va's shared ring, even when the foreground is scanning the same folder.
-#[repr(C)]
-pub struct Find {
-    state: *mut Search,
-    name: Path,
-}
+use crate::quakestore::FSFindC as Find;
 
 struct Search {
     dir: Handle,
@@ -223,7 +219,7 @@ struct Search {
 pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: Str) -> Str {
     // SAFETY: initialize a closable caller record without reading any of it.
     unsafe {
-        (*ctx).state = null_mut();
+        (*ctx).priv_ = null_mut();
         (*ctx).name[0] = 0;
     }
     // SAFETY: malloc supplies suitably aligned private search storage.
@@ -244,7 +240,7 @@ pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: S
         (*state).dir = dir;
         q_strlcpy((&raw mut (*state).path).cast(), path, PATH_MAX);
         q_strlcpy((&raw mut (*state).pattern).cast(), pattern, PATH_MAX);
-        (*ctx).state = state;
+        (*ctx).priv_ = state.cast();
     }
     // SAFETY: ctx now owns a live search.
     unsafe { Sys_FindNextFile(ctx) }
@@ -256,7 +252,7 @@ pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: S
 #[no_mangle]
 pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
     // SAFETY: FindFirst initialized state on every path.
-    let state = unsafe { (*ctx).state };
+    let state = unsafe { (*ctx).priv_.cast::<Search>() };
     if state.is_null() {
         return null();
     }
@@ -292,13 +288,13 @@ pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
 #[no_mangle]
 pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
     // SAFETY: the context owns the search or has a null state.
-    let state = unsafe { (*ctx).state };
+    let state = unsafe { (*ctx).priv_.cast::<Search>() };
     if !state.is_null() {
         // SAFETY: release the directory and allocation once, then disarm ctx.
         unsafe {
             HW_UnixCloseDir((*state).dir);
             free(state.cast());
-            (*ctx).state = null_mut();
+            (*ctx).priv_ = null_mut();
         }
     }
 }

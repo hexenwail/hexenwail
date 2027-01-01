@@ -101,8 +101,7 @@ pub extern "C" fn Sys_FileType(p: *const c_char) -> c_int {
     }
 }
 
-#[repr(C)]
-pub struct Find { priv_: *mut c_void, name: [c_char; 4096] }
+use quakestore::FSFindC as Find;
 struct Walk { names: Vec<String>, next: usize }
 
 unsafe fn find_next(ctx: *mut Find) -> *const c_char {
