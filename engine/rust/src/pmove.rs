@@ -223,6 +223,7 @@ mod prediction {
     use super::{c_int, Command, PmTrace, Vec3};
     #[cfg(feature = "cl_hw_serverdata")]
     use super::MoveVars;
+    use crate::button_bits::BUTTON_JUMP;
     use crate::c_cast::cvt_c;
     use crate::movement::{
         self, advance, basis, wish_velocity, Slide, GROUND_NORMAL_Z, STEP_SIZE,
@@ -233,7 +234,6 @@ mod prediction {
 
     use crate::movetypes::{MOVETYPE_FLY, MOVETYPE_NONE};
     use crate::world_consts::CONTENTS_SLIME;
-    const BUTTON_JUMP: c_int = 2;
 
     #[cfg(feature = "cl_hw_serverdata")]
     pub(super) fn serverdata(present: bool, mut read: impl FnMut() -> f32) -> MoveVars {

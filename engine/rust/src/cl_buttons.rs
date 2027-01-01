@@ -44,6 +44,7 @@ mod policy {
     #![forbid(unsafe_code)]
 
     use super::{Button, DOWN, PRESS, RELEASE};
+    use crate::button_bits::{BUTTON_ATTACK, BUTTON_CROUCH, BUTTON_JUMP};
 
     impl Button {
         pub(super) const EMPTY: Self = Self { keys: [0; 2], state: 0 };
@@ -88,14 +89,14 @@ mod policy {
     pub(super) fn active(state: i32) -> bool { state & (DOWN | PRESS) != 0 }
 
     pub(super) fn sample(attacking: bool, attack: &mut Button, jump: &mut Button, crouch: i32) -> (i32, i32) {
-        let mut bits = i32::from(attacking);
+        let mut bits = if attacking { BUTTON_ATTACK } else { 0 };
         let mut pressed = 0;
-        if attack.state & PRESS != 0 { pressed |= 1; }
+        if attack.state & PRESS != 0 { pressed |= BUTTON_ATTACK; }
         attack.state &= !PRESS;
-        if active(jump.state) { bits |= 2; }
-        if jump.state & PRESS != 0 { pressed |= 2; }
+        if active(jump.state) { bits |= BUTTON_JUMP; }
+        if jump.state & PRESS != 0 { pressed |= BUTTON_JUMP; }
         jump.state &= !PRESS;
-        if crouch & DOWN != 0 { bits |= 4; }
+        if crouch & DOWN != 0 { bits |= BUTTON_CROUCH; }
         (bits, pressed)
     }
 }

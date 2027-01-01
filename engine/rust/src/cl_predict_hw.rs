@@ -10,6 +10,7 @@ use core::ffi::{c_int, c_void};
 use core::mem::MaybeUninit;
 
 use crate::Vec3;
+use crate::button_bits::BUTTON_JUMP;
 const RING: usize = 128;
 const MAX_SOLIDS: usize = 256;
 use crate::movetypes::MOVETYPE_WALK;
@@ -165,7 +166,7 @@ impl Predictor {
         let index = self.index(age);
         let last = &mut self.ring[index];
         if last.predicted == 0 {
-            self.ack_state.oldbuttons = last.cmd.buttons & 2;
+            self.ack_state.oldbuttons = last.cmd.buttons & BUTTON_JUMP;
             return;
         }
 

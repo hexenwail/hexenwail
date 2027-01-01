@@ -68,6 +68,7 @@ ack inclusive|.sequence <= ack)|.sequence < ack)
 reuse stale prediction|slot.predicted = 0;|slot.predicted = 1;
 record clears choke|self.choked = 0;|self.choked = 1;
 missing ack seed|self.ack_state.oldbuttons = oldbuttons;|self.ack_state.oldbuttons = 0;
+ack latches every button|last.cmd.buttons & BUTTON_JUMP|last.cmd.buttons
 settle newer|entry.after.origin[k] -=|entry.after.origin[k] +=
 settle last|last.after.velocity = velocity;|last.after.velocity = origin;
 error streak|self.bad_streak >= 3|self.bad_streak >= 2

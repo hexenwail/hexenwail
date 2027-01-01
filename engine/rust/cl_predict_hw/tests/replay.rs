@@ -307,14 +307,17 @@ fn replay_window_after_wrap() {
     HWCL_PredAck(&mut p, 0, &ZERO, &ZERO, &WALK, 0, 0., 64.);
     let end = RING as i32 + 1;
     for sequence in 1..=end {
-        p.record(sequence, Command { msec: 10, ..Command::default() });
+        // Hold attack and crouch throughout; release jump on the last move.
+        let buttons = if sequence == end { 5 } else { 7 };
+        p.record(sequence, Command { msec: 10, buttons, ..Command::default() });
     }
     let lost = start_frame(&mut p, true, true, &mut result);
     assert_eq!((lost.replay.remaining, lost.reach), (-1, 256. + RING as f32 * 10.));
-    for (ack, remaining) in [(end - 2, 2), (end, 0)] {
+    for (ack, remaining, jump) in [(end - 2, 2, 2), (end, 0, 0)] {
         HWCL_PredAck(&mut p, ack, &ZERO, &ZERO, &WALK, 0, 1., 64.);
         let plan = start_frame(&mut p, true, true, &mut result);
         assert_eq!(plan.replay.remaining, remaining);
+        assert_eq!(plan.replay.state.oldbuttons, jump);
         assert_eq!(plan.reach, 256. + remaining as f32 * 10.);
     }
 }
