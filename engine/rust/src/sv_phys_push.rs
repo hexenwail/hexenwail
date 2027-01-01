@@ -63,7 +63,7 @@ use crate::movement::rotation;
 use crate::sv_phys::{copy3, free, pf, push_entity, slot::Slot, vi, PhysTargetFacts};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::Phys_MaxClients;
-use crate::world_hull::{edict_to_prog, facts, prog_to_edict, v, WorldTargetFacts, World_SvEdicts};
+use crate::world_hull::{edict_to_prog, facts, prog_to_edict, v, WorldTargetFacts, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_TestEntityPosition;
 
@@ -84,7 +84,7 @@ extern "C" {
 }
 use crate::libc_ffi::{abort, CON_Printf, NUM_FOR_EDICT, PR_GetString};
 
-use crate::libc_ffi::{Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
     fn Phys_MapChecks() -> c_int;
@@ -344,7 +344,7 @@ mod engine {
                 *v(self.0, p.v_nextthink) = 0.0;
                 *World_GlobalTime() = World_SvTime() as f32;
                 *World_GlobalSelf() = edict_to_prog(self.0);
-                *World_GlobalOther() = edict_to_prog(World_SvEdicts());
+                *World_GlobalOther() = PROG_WORLD;
                 *vi(self.0, p.v_think)
             };
             // SAFETY: the label is terminated and no slot is borrowed.

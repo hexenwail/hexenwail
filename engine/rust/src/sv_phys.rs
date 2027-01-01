@@ -53,7 +53,7 @@ use core::ffi::{c_char, c_int, c_uint};
 
 use crate::mathlib::Vec3;
 use crate::movement::clip_component;
-use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts};
+use crate::world_hull::{edict_to_prog, facts, flags, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_Move;
 use crate::world_trace::Trace;
@@ -580,7 +580,7 @@ pub(crate) unsafe fn run_think(ent: *mut u8) -> VmResult<c_int> {
         *nextthink = 0.0;
         *World_GlobalTime() = thinktime;
         *World_GlobalSelf() = edict_to_prog(ent);
-        *World_GlobalOther() = edict_to_prog(World_SvEdicts());
+        *World_GlobalOther() = PROG_WORLD;
         *vi(ent, p.v_think)
     };
     // SAFETY: the function number and diagnostic name are for this VM.

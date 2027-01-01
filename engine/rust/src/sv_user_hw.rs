@@ -23,7 +23,7 @@ use crate::pmovetst::player_mins;
 use crate::sv_buttons::Buttons;
 use crate::vm_callback::{execute, VmResult};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, tree::Bounds, AreaNode};
-use crate::world_hull::{facts, v};
+use crate::world_hull::{brush_model, edict_to_prog, facts, v};
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
 type TouchSet = [u8; 768 / 8];
@@ -84,7 +84,7 @@ extern "C" {
     static mut host_client: *mut u8;
     static mut SpectatorThink: c_int;
 }
-use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT, Phys_FrameTimeGlobal, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvModels, World_SvTime, World_SvWorldModel};
+use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT, Phys_FrameTimeGlobal, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime, World_SvWorldModel};
 use crate::libc_ffi::{host_frametime, sv_player};
 
 #[forbid(unsafe_code)]
@@ -160,16 +160,6 @@ fn target() -> &'static TargetFacts {
 }
 
 /// # Safety
-/// The server thread has the current edict base installed; `ent` is one
-/// of this level's edicts. QuakeC offsets are bytes, not edict numbers.
-#[inline]
-unsafe fn prog(ent: *mut u8) -> c_int {
-    // SAFETY: the accessor reads the current server's edict base.
-    let base = unsafe { World_SvEdicts() };
-    crate::edict_offset(base, ent)
-}
-
-/// # Safety
 /// The server thread has a live current host_client.
 #[inline]
 unsafe fn spectator() -> c_int {
@@ -238,7 +228,7 @@ unsafe fn think(function: c_int, name: *const c_char) -> VmResult<()> {
     // SAFETY: the VM exposes writable time/self slots for this invocation.
     unsafe {
         *World_GlobalTime() = World_SvTime() as f32;
-        *World_GlobalSelf() = prog(sv_player);
+        *World_GlobalSelf() = edict_to_prog(sv_player);
     }
     // SAFETY: transfer control without retaining any VM or edict borrows.
     unsafe { execute(function, name) }
@@ -291,8 +281,7 @@ unsafe fn add_links_to_pmove(node: *mut AreaNode, bounds: &Bounds, player: c_int
             }
             if bsp {
                 // SAFETY: a linked BSP edict names a live model table entry.
-                let index = unsafe { cvt_c(*v(ent, f.v_modelindex)) };
-                unsafe { (*pe).model = *World_SvModels().wrapping_offset(index as isize) };
+                unsafe { (*pe).model = brush_model(ent) };
             } else {
                 // SAFETY: copy the box vectors into the reserved pmove slot.
                 unsafe {
@@ -358,7 +347,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
     };
     // SAFETY: only slot zero is occupied. Traverse the live tree and hand
     // the completed pmove buffer to physics without borrowing it.
-    unsafe { add_links_to_pmove(areanodes(), &bounds, prog(sv_player)) };
+    unsafe { add_links_to_pmove(areanodes(), &bounds, edict_to_prog(sv_player)) };
     unsafe { PlayerMove() };
 
     // SAFETY: reacquire live client/player fields after movement. Copy
@@ -376,7 +365,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
         unsafe {
             *scalar(f.flags) = (flags | f.fl_onground) as f32;
             let ent = EDICT_NUM(pmove.physents[ground as usize].info);
-            *sv_player.add(f.groundentity).cast::<c_int>() = prog(ent);
+            *sv_player.add(f.groundentity).cast::<c_int>() = edict_to_prog(ent);
         }
     } else {
         // SAFETY: the player owns this flag word; leave groundentity alone.
@@ -396,8 +385,8 @@ unsafe fn move_player(cmd: *const UsercmdC) {
 unsafe fn touch(function: c_int, this: *mut u8, other: *mut u8) -> VmResult<()> {
     // SAFETY: the active VM owns writable self/other slots.
     unsafe {
-        *World_GlobalSelf() = prog(this);
-        *World_GlobalOther() = prog(other);
+        *World_GlobalSelf() = edict_to_prog(this);
+        *World_GlobalOther() = edict_to_prog(other);
     }
     // SAFETY: the VM may reenter the engine; propagate cancellation directly.
     unsafe { execute(function, c"touch".as_ptr()) }

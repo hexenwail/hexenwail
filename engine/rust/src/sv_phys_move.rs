@@ -57,7 +57,7 @@ use crate::sv_phys::Phys_MaxClients;
 use crate::sv_phys_push::{next_edict, physics_pusher};
 use crate::c_cast::cvt_c;
 use crate::sv_phys::PhysTargetFacts;
-use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
+use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_PointContents;
 
@@ -242,7 +242,7 @@ extern "C" {
     fn SV_StartSound(entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32);
 }
 
-use crate::libc_ffi::{host_frametime, Phys_Gravity, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{host_frametime, Phys_Gravity, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime};
 #[cfg(feature = "world_trace_hw")]
 use crate::libc_ffi::{realtime, Phys_FrameTimeGlobal};
 #[cfg(not(feature = "world_trace_hw"))]
@@ -490,7 +490,7 @@ unsafe fn run_movechain(ent: *mut u8, first: *mut u8, old: movement::Pose) -> Vm
         // SAFETY: follow the post-callback offset; zero denotes the world.
         let offset = unsafe { *vi(child, p.v_movechain) };
         // SAFETY: a nonzero link is an offset into this same array.
-        Ok((offset != 0).then(|| unsafe { prog_to_edict(offset) }))
+        Ok((offset != PROG_WORLD).then(|| unsafe { prog_to_edict(offset) }))
     })
 }
 
@@ -499,9 +499,8 @@ unsafe fn run_movechain(ent: *mut u8, first: *mut u8, old: movement::Pose) -> Vm
 unsafe fn start_frame() -> VmResult<()> {
     // SAFETY: initialize VM globals with the running world's entity and time.
     let start = unsafe {
-        let world = edict_to_prog(World_SvEdicts());
-        *World_GlobalSelf() = world;
-        *World_GlobalOther() = world;
+        *World_GlobalSelf() = PROG_WORLD;
+        *World_GlobalOther() = PROG_WORLD;
         *World_GlobalTime() = World_SvTime() as f32;
         Phys_StartFrame()
     };
@@ -563,7 +562,7 @@ unsafe fn dispatch_movetype(ent: *mut u8) -> VmResult<()> {
 unsafe fn with_movechain(ent: *mut u8, run: impl FnOnce() -> VmResult<()>) -> VmResult<()> {
     // SAFETY: zero is the world sentinel; every other offset names a slot.
     let offset = unsafe { *vi(ent, pf().v_movechain) };
-    if offset == 0 {
+    if offset == PROG_WORLD {
         return run();
     }
     // SAFETY: snapshot only values and the first slot address across `run`.
@@ -686,7 +685,7 @@ pub(crate) unsafe fn run_newmis() -> VmResult<()> {
         let newmis = Phys_Newmis();
         (newmis, *newmis)
     };
-    if offset == 0 {
+    if offset == PROG_WORLD {
         return Ok(());
     }
     // SAFETY: the VM owns this missile slot. Consume newmis before dispatch
@@ -694,7 +693,7 @@ pub(crate) unsafe fn run_newmis() -> VmResult<()> {
     let ent = unsafe {
         let ent = prog_to_edict(offset);
         host_frametime = 0.05;
-        *newmis = 0;
+        *newmis = PROG_WORLD;
         ent
     };
     // SAFETY: the current missile is a resident entity of this server.
