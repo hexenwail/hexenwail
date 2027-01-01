@@ -15,6 +15,35 @@
 use core::ffi::{c_char, c_int, c_ulong};
 use core::mem::size_of;
 
+#[cfg(any(feature = "net_win_h2", feature = "net_udp_h2", feature = "net_udp_hw"))]
+pub(crate) mod options {
+    use super::{c_char, c_int};
+    use crate::libc_ffi::{host_parms, COM_CheckParm};
+
+    /// # Safety
+    /// The host keeps its startup arguments live until the driver consumes them.
+    pub(crate) unsafe fn value(i: c_int) -> *const c_char {
+        // SAFETY: the host publishes a null or initialized startup prefix.
+        let parms = unsafe { host_parms };
+        if i <= 0 || parms.is_null() || i >= unsafe { (*parms).argc } - 1 {
+            return core::ptr::null();
+        }
+        // SAFETY: the option has a following entry inside argc.
+        unsafe { *(*parms).argv.add((i + 1) as usize) }
+    }
+
+    /// # Safety
+    /// Call during network startup with stable host arguments.
+    pub(crate) unsafe fn bind_ip() -> *const c_char {
+        // SAFETY: both switches are terminated. Even a trailing -ip takes
+        // precedence over -bindip, so select the switch before its value.
+        unsafe {
+            let i = COM_CheckParm(c"-ip".as_ptr());
+            value(if i == 0 { COM_CheckParm(c"-bindip".as_ptr()) } else { i })
+        }
+    }
+}
+
 #[cfg(not(any(windows, feature = "net_win_h2")))]
 #[forbid(unsafe_code)]
 mod abi {
