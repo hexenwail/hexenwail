@@ -82,8 +82,7 @@ use crate::server_client_h2::write_angle;
 use crate::c_cast::cvt_c;
 use crate::sv_artifacts as inventory;
 
-const SVC_DAMAGE: c_int = 19;
-use crate::svc_ops::{SVC_NOP, SVC_SETANGLE, SVC_TIME, SVC_UPDATEFRAGS};
+use crate::svc_ops::{SVC_NOP, SVC_TIME, SVC_UPDATEFRAGS};
 const SVC_CLIENTDATA: c_int = 15;
 const SVC_UPDATE_INV: c_int = 49;
 
@@ -317,7 +316,6 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     unsafe {
         sv_clientdata::write_damage(
             msg,
-            SVC_DAMAGE,
             &raw mut (*v).dmg_save,
             &raw mut (*v).dmg_take,
             || {
@@ -329,20 +327,13 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 
     // SAFETY: the current server player and world are installed.
     unsafe { SV_SetIdealPitch() };
-    // SAFETY: re-read the live player's request after the pitch callback.
-    if unsafe { (*v).fixangle != 0.0 } {
-        // SAFETY: select the active codec once. The request fields and
-        // destination stay live through all three angle writes.
-        unsafe {
+    // SAFETY: the request and angles are live after pitch calculation. Select
+    // the protocol only for a pending request and keep it for all three axes.
+    unsafe {
+        sv_clientdata::write_setangle(msg, &raw mut (*v).fixangle, &raw const (*v).angles, || {
             let js = js_protocol19();
-            sv_clientdata::write_setangle(
-                msg,
-                SVC_SETANGLE,
-                &raw mut (*v).fixangle,
-                &raw const (*v).angles,
-                |angle| write_angle(msg, angle, js),
-            );
-        }
+            move |angle| write_angle(msg, angle, js)
+        });
     }
 
     // SAFETY: the player and cache are initialized. These shared reads end
