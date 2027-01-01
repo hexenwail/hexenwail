@@ -12,6 +12,9 @@ _Static_assert (sizeof (qboolean) == sizeof (int) && sizeof (string_t) == sizeof
 		sizeof (func_t) == sizeof (int), "qboolean, string_t and func_t are ints");
 _Static_assert (sizeof (((entity_state_t *) 0)->frame) == sizeof (int) &&
 		sizeof (((entity_state_t *) 0)->scale) == sizeof (int), "baseline fields are ints");
+_Static_assert (MAX_CLIENTS == 32 && MAX_EDICTS == 768, "Rust HW client and edict limits");
+_Static_assert (MAX_QPATH == 64 && sizeof (sv.modelname) == MAX_QPATH, "Rust HW model path capacity");
+_Static_assert (_PRINT_NORMAL == 0 && _PRINT_DEVEL == 2, "Rust console print flags");
 _Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
 _Static_assert (svc_spawnbaseline == 22, "shared baseline opcode");
 
@@ -42,7 +45,7 @@ typedef struct {
 	byte		**pvs, **phs;
 	char		*dummy;
 	char		*name, *startspot, *modelname, *info;
-	size_t		name_size, startspot_size, modelname_size, info_size;
+	size_t		name_size, startspot_size, info_size;
 	spawn_buffer_t	datagram, reliable, multicast, master, signon;
 	int		*num_signon, *signon_sizes;
 	byte		*signon_buffers;
@@ -61,9 +64,8 @@ typedef struct {
 	void		*g_spartan_print, *g_melee_scale, *g_mana_scale, *g_tome_mode, *g_tome_respawn;
 	void		*g_w2_respawn, *g_alt_respawn, *g_fixed_level, *g_auto_items, *g_dm_mode;
 	void		*g_easy_fourth, *g_pattern_runner, *g_max_players;
-	int		max_signon, max_clients, spawn_parms, max_leafs;
+	int		max_signon, spawn_parms, max_leafs;
 	int		connected, spawned, dead, loading, active;
-	int		normal, developer;
 	double		frame_time;
 } sv_spawn_hw_facts_t;
 
@@ -72,7 +74,7 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	&sv.worldmodel, sv.models, sv.model_precache, sv.sound_precache, &sv.pvs, &sv.phs,
 	SvSpawnHw_Dummy,
 	sv.name, sv.startspot, sv.modelname, svs.info,
-	sizeof (sv.name), sizeof (sv.startspot), sizeof (sv.modelname), MAX_SERVERINFO_STRING,
+	sizeof (sv.name), sizeof (sv.startspot), MAX_SERVERINFO_STRING,
 	BUFFER(datagram), BUFFER(reliable_datagram), BUFFER(multicast), BUFFER(master),
 	{ &sv.signon, sv.signon_buffers[0], sizeof (sv.signon_buffers[0]) },
 	&sv.num_signon_buffers, sv.signon_buffer_size,
@@ -93,8 +95,7 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	GLOBAL(tomeRespawn), GLOBAL(w2Respawn), GLOBAL(altRespawn), GLOBAL(fixedLevel),
 	GLOBAL(autoItems), GLOBAL(dmMode), GLOBAL(easyFourth), GLOBAL(patternRunner),
 	GLOBAL(max_players),
-	MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS,
+	MAX_SIGNON_BUFFERS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS,
 	cs_connected, cs_spawned, ss_dead, ss_loading, ss_active,
-	_PRINT_NORMAL, _PRINT_DEVEL,
 	HX_FRAME_TIME
 };

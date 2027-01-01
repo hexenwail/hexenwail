@@ -59,7 +59,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
+use core::ffi::{c_char, c_double, c_float, c_int};
 use core::ptr;
 
 use crate::c_cast::cvt_c;
@@ -68,6 +68,8 @@ use crate::libc_ffi::{host_frametime, host_string_count, pr_edict_size, realtime
 use crate::HOST_HUNKLEVEL;
 use crate::msg_io::MSG_WriteAngle;
 use crate::player_hw::host_client;
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
+use crate::shared_consts::{HW_MAX_CLIENTS, MAX_QPATH};
 use crate::sizebuf::SizeBufC;
 use crate::sv_localmodels::hw::{LOCALMODELS, MAX_MODELS};
 use crate::vm_callback::{spawn_error, VmResult};
@@ -123,7 +125,6 @@ struct TargetFacts {
     info: *mut c_char,
     name_size: usize,
     startspot_size: usize,
-    modelname_size: usize,
     info_size: usize,
     datagram: SpawnBuffer,
     reliable: SpawnBuffer,
@@ -189,7 +190,6 @@ struct TargetFacts {
     g_pattern_runner: *const *mut c_float,
     g_max_players: *const *mut c_float,
     max_signon: c_int,
-    max_clients: c_int,
     spawn_parms: c_int,
     max_leafs: c_int,
     connected: c_int,
@@ -197,8 +197,6 @@ struct TargetFacts {
     dead: c_int,
     loading: c_int,
     active: c_int,
-    normal: c_int,
-    developer: c_int,
     frame_time: c_double,
 }
 
@@ -258,7 +256,7 @@ extern "C" {
 }
 use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_GetString, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_LoadProgs, PR_SetEngineString, q_snprintf};
 server_facts!(SvSpawnHw_TargetFacts, SvSpawnHw_RustLayout,
-    datagram, g_self, max_signon, frame_time);
+    datagram, g_self, spawn_parms, frame_time);
 
 use crate::ptr_at as at;
 
@@ -330,7 +328,7 @@ unsafe fn create_baseline() -> VmResult<()> {
             continue;
         }
         // SAFETY: the VM model index belongs to this non-free edict.
-        let Some(color) = baseline::colormap(number, f.max_clients, || unsafe { *at(e, f.v_modelindex) }) else {
+        let Some(color) = baseline::colormap(number, HW_MAX_CLIENTS as c_int, || unsafe { *at(e, f.v_modelindex) }) else {
             continue;
         };
         let b = at::<EntityStateHw>(e, f.baseline);
@@ -409,8 +407,7 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
         *f.serverflags = cvt_c(**f.g_serverflags);
         host_client = f.clients;
     }
-    let mut i = 0;
-    while i < f.max_clients {
+    for _ in 0..HW_MAX_CLIENTS {
         // SAFETY: the cursor starts in the client array and the previous
         // callback left it valid for this iteration.
         let client = unsafe { host_client };
@@ -434,7 +431,6 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
                 }
             }
         }
-        i += 1;
         // SAFETY: advance the live cursor, leaving it one past the last slot.
         unsafe { host_client = host_client.wrapping_add(f.client_size); }
     }
@@ -505,7 +501,7 @@ mod visibility {
 unsafe fn calc_phs() -> VmResult<()> {
     let f = facts();
     // SAFETY: static format without arguments; read the world after printing.
-    unsafe { CON_Printf(f.normal as c_uint, c"Building PHS...\n".as_ptr()); }
+    unsafe { CON_Printf(PRINT_NORMAL, c"Building PHS...\n".as_ptr()); }
 
     // SAFETY: the loaded model has the target's integer leaf count.
     let num = unsafe { *at::<c_int>(*f.world, f.model_numleafs) };
@@ -556,7 +552,7 @@ unsafe fn calc_phs() -> VmResult<()> {
     // SAFETY: the format takes two unsigned averages and a signed count.
     unsafe {
         CON_Printf(
-            f.normal as c_uint,
+            PRINT_NORMAL,
             c"Average leafs visible / hearable / total: %u / %u / %i\n".as_ptr(),
             vcount / num as u32,
             count / num as u32,
@@ -592,7 +588,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     let f = facts();
     let this = c"SV_SpawnServer".as_ptr();
     // SAFETY: both strings match the diagnostic format.
-    unsafe { CON_Printf(f.developer as c_uint, c"%s: %s\n".as_ptr(), this, server); }
+    unsafe { CON_Printf(PRINT_DEVEL, c"%s: %s\n".as_ptr(), this, server); }
 
     // SAFETY: save the active VM's client data before discarding the old map.
     unsafe { save_spawnparms()?; }
@@ -648,13 +644,13 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         *f.edicts = edicts::allocate(MAX_EDICTS);
     }
 
-    // SAFETY: the reserved client slots are within that array. Client offsets
-    // and stride come from the same target as the fixed slot count.
+    // SAFETY: the adapter checks the fixed HW slot count against MAX_CLIENTS
+    // and supplies the matching client offsets and stride.
     unsafe {
         edicts::reserve_clients(
             f.num_edicts,
             game::max_temp_edicts.integer,
-            || f.max_clients,
+            || HW_MAX_CLIENTS as c_int,
             |i, ent| {
                 let cl = crate::hw_client_at(f.clients, f.client_size, i as usize);
                 *at::<*mut u8>(cl, f.client_edict) = ent;
@@ -663,10 +659,10 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         );
     }
 
-    // SAFETY: the map fields are writable; server is still a C string
-    // and both destinations use their target capacities.
+    // SAFETY: server remains terminated. The map name has its own capacity;
+    // the adapter checks that the writable BSP path holds MAX_QPATH bytes.
     unsafe {
-        name.before_world(f.time, f.modelname, f.modelname_size);
+        name.before_world(f.time, f.modelname, MAX_QPATH);
     }
     // SAFETY: q_snprintf terminated the map path; null reports cancellation.
     #[cfg(feature = "vm_callbacks")]
@@ -792,7 +788,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // diagnostic are terminated. Reset the flag only after both calls return.
     unsafe {
         Info_SetValueForKey(f.info, c"map".as_ptr(), f.name, f.info_size);
-        CON_Printf(f.developer as c_uint, c"Server spawned.\n".as_ptr());
+        CON_Printf(PRINT_DEVEL, c"Server spawned.\n".as_ptr());
         *f.changelevel_issued = 0;
     }
 

@@ -45,10 +45,15 @@ mutants=(
 	'LEVEL|last level title unreachable|s/idx <= count/idx < count/'
 	'KILL|datagram may not overflow|s/\(\*f\.datagram\.buf\)\.allowoverflow = 1;/(*f.datagram.buf).allowoverflow = 0;/'
 	'KILL|spartanPrint without its check|s/    if !\(\*f\.g_spartan_print\)\.is_null\(\) \{/    if true {/'
-	'KILL|last client slot not reserved|s/\Q|| f.max_clients,\E/|| f.max_clients - 1,/'
+	'KILL|last client slot not reserved|s/\Q|| HW_MAX_CLIENTS as c_int,\E/|| HW_MAX_CLIENTS as c_int - 1,/'
 	'KILL|old frags not reset|s/\Q*at::<c_int>(cl, f.client_old_frags) = 0\E/*at::<c_int>(cl, f.client_old_frags) = 1/'
 	'KILL|world name uses server storage|s/\Q(*f.world).add(f.model_name).cast()\E/f.modelname/'
 	'KILL|world cleared as in Hexen II|s/\Q    edicts::init_world\E/    memset(ent.cast(), 0, pr_edict_size as usize);\n    edicts::init_world/'
+	'KILL|last client excluded from changelevel|s/\Q0..HW_MAX_CLIENTS {\E/0..HW_MAX_CLIENTS - 1 {/'
+	'KILL|last player treated as a non-player|s/\Qcolormap(number, HW_MAX_CLIENTS as c_int,\E/colormap(number, HW_MAX_CLIENTS as c_int - 1,/'
+	'KILL|PHS diagnostics hidden from normal console|s/\QCON_Printf(PRINT_NORMAL,\E/CON_Printf(PRINT_DEVEL,/'
+	'KILL|developer spawn diagnostics on normal console|s/\QCON_Printf(PRINT_DEVEL,\E/CON_Printf(PRINT_NORMAL,/g'
+	'KILL|BSP path truncated a byte early|s/\Qf.modelname, MAX_QPATH);\E/f.modelname, MAX_QPATH - 1);/'
 )
 
 export OUT="$work/out"
