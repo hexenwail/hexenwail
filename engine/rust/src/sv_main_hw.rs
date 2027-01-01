@@ -834,7 +834,10 @@ use crate::msg_io::{
     MSG_WriteShort, MSG_WriteString,
 };
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
-use crate::hw_protocol::A2C_PRINT;
+use crate::hw_protocol::{
+    self, A2A_ACK, A2A_NACK, A2C_PRINT, PORT_SERVER, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
+    PROTOCOL_VERSION_HEXENWAIL_1, S2C_CONNECTION, S2M_HEARTBEAT, S2M_SHUTDOWN,
+};
 use crate::hw_redirect::RD_PACKET;
 use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, SRC_COMMAND};
 use crate::shared_consts::{HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_SERVERINFO_STRING};
@@ -918,21 +921,10 @@ pub struct SvMainHwFacts {
     pub svs_last_heartbeat: usize,
     pub svs_heartbeat_sequence: usize,
     pub fs_userdir: c_int,
-    pub a2a_ping: c_int,
-    pub a2a_ack: c_int,
-    pub a2a_nack: c_int,
-    pub a2s_echo: c_int,
     pub cvar_changed: c_int,
-    pub s2c_connection: c_int,
-    pub protocol_version: c_int,
-    pub protocol_version_ext: c_int,
-    pub protocol_version_hexenwail_1: c_int,
     pub num_spawn_parms: c_int,
     pub whensaid_count: c_int,
     pub statframes: c_int,
-    pub s2m_heartbeat: c_int,
-    pub s2m_shutdown: c_int,
-    pub port_server: c_int,
     pub def_losses: *const *mut f32,
     pub att_losses: *const *mut f32,
     pub engine_version: f64,
@@ -961,7 +953,7 @@ accessor!(SvMainHwFacts_offsetof_whensaid_count, core::mem::offset_of!(SvMainHwF
 accessor!(SvMainHwFacts_offsetof_stats_latched_packets, core::mem::offset_of!(SvMainHwFacts, stats_latched_packets));
 accessor!(SvMainHwFacts_offsetof_statframes, core::mem::offset_of!(SvMainHwFacts, statframes));
 accessor!(SvMainHwFacts_offsetof_svs_heartbeat_sequence, core::mem::offset_of!(SvMainHwFacts, svs_heartbeat_sequence));
-accessor!(SvMainHwFacts_offsetof_port_server, core::mem::offset_of!(SvMainHwFacts, port_server));
+accessor!(SvMainHwFacts_offsetof_svs_last_heartbeat, core::mem::offset_of!(SvMainHwFacts, svs_last_heartbeat));
 
 accessor!(SvMainHwFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwFacts, engine_version));
 accessor!(SvMainHwFacts_offsetof_sv_state, core::mem::offset_of!(SvMainHwFacts, sv_state));
@@ -1101,8 +1093,11 @@ mod rules {
     #![forbid(unsafe_code)]
 
     use super::{
-        c_char, c_int, c_uint, CStr, IpFilter, SvMainHwFacts, FREE, HEARTBEAT_SECONDS,
+        c_char, c_int, c_uint, CStr, IpFilter, FREE, HEARTBEAT_SECONDS,
         LOG_FLUSH, LOG_HIGHWATER, MAX_CLIENTS, NEWNAME,
+    };
+    use crate::hw_protocol::{
+        A2A_ACK, A2A_PING, A2S_ECHO, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT, PROTOCOL_VERSION_HEXENWAIL_1,
     };
     use crate::player_class::{CLASS_DEMON, CLASS_PALADIN};
     use crate::shared_consts::HW_MAX_PLAYER_CLASS;
@@ -1233,12 +1228,12 @@ mod rules {
         first as c_char as c_int == ch && matches!(c.get(1), None | Some(b'\n'))
     }
 
-    pub(super) fn packet(h: &SvMainHwFacts, c: &[u8]) -> Packet {
-        if c == b"ping" || one_char_token(c, h.a2a_ping) {
+    pub(super) fn packet(c: &[u8]) -> Packet {
+        if c == b"ping" || one_char_token(c, A2A_PING) {
             Packet::Ping
-        } else if one_char_token(c, h.a2a_ack) {
+        } else if one_char_token(c, A2A_ACK) {
             Packet::Ack
-        } else if c.first().is_some_and(|&b| b as c_char as c_int == h.a2s_echo) {
+        } else if c.first().is_some_and(|&b| b as c_char as c_int == A2S_ECHO) {
             Packet::Echo
         } else if c == b"status" {
             Packet::Status
@@ -1294,18 +1289,14 @@ mod rules {
         (spectator != 0 && spectators >= viewers) || (spectator == 0 && nclients >= players)
     }
 
-    pub(super) fn protocol(h: &SvMainHwFacts, s: &[u8]) -> c_int {
+    pub(super) fn protocol(s: &[u8]) -> c_int {
         if s.contains(&b'A') {
-            h.protocol_version_hexenwail_1
+            PROTOCOL_VERSION_HEXENWAIL_1
         } else if s.contains(&b'c') {
-            h.protocol_version_ext
+            PROTOCOL_VERSION_EXT
         } else {
-            h.protocol_version
+            PROTOCOL_VERSION
         }
-    }
-
-    pub(super) fn supported(h: &SvMainHwFacts, p: c_int) -> bool {
-        p == h.protocol_version_hexenwail_1 || p == h.protocol_version_ext || p == h.protocol_version
     }
 
     // Do not replace with >=: the server sends when the difference is NaN.
@@ -1970,7 +1961,7 @@ unsafe fn svc_log() {
     if unsafe { seq == (*logsequence()).wrapping_sub(1) || sv_fraglogfile.is_null() } {
         // they already have this data, or we aren't logging frags
         // SAFETY: reply synchronously to this packet's sender.
-        unsafe { reply_byte(f().a2a_nack) };
+        unsafe { reply_byte(A2A_NACK) };
         return;
     }
 
@@ -2103,8 +2094,6 @@ crate::vm_export!(SV_ConnectionlessPacket, SV_TryConnectionlessPacket, connectio
 /// net_message storage. Its sender, command system and VM must be live;
 /// packet processing must not reenter the reader.
 unsafe fn connectionless_packet() -> VmResult<()> {
-    let h = f();
-
     // SAFETY: the MSG reader bounds accesses by cursize. Tokenization
     // consumes its terminated line before the next message read.
     let (s, c) = unsafe {
@@ -2116,12 +2105,12 @@ unsafe fn connectionless_packet() -> VmResult<()> {
     };
     // SAFETY: the token is terminated; drop its borrow before dispatch,
     // since a handler (notably status) may replace all tokens.
-    let packet = rules::packet(h, unsafe { CStr::from_ptr(c) }.to_bytes());
+    let packet = rules::packet(unsafe { CStr::from_ptr(c) }.to_bytes());
     use rules::Packet;
     match packet {
         // SAFETY: each handler has the current packet and sender. Commands
         // may enter the VM but cannot recursively read network packets.
-        Packet::Ping => unsafe { reply_byte(f().a2a_ack) },
+        Packet::Ping => unsafe { reply_byte(A2A_ACK) },
         // SAFETY: use the address string before it can be overwritten.
         Packet::Ack => unsafe {
             CON_Printf(PRINT_NORMAL, c"A2A_ACK from %s\n".as_ptr(), NET_AdrToString(net_from()));
@@ -2655,13 +2644,13 @@ unsafe fn direct_connect() -> VmResult<()> {
         // slot copy. The rotation slot is read before another lookup.
         let s = unsafe { Info_ValueForKey(ui, c"*cap".as_ptr()) };
         // SAFETY: s is the latest value; no callbacks occur during parsing.
-        let selected = rules::protocol(h, unsafe { CStr::from_ptr(s) }.to_bytes());
+        let selected = rules::protocol(unsafe { CStr::from_ptr(s) }.to_bytes());
         // SAFETY: the selected slot owns this protocol int.
         unsafe { *newproto = selected };
     }
 
     // SAFETY: The transport copies the one-byte reply to the saved source.
-    unsafe { connect_reply(&adr, h.s2c_connection, [0]) };
+    unsafe { connect_reply(&adr, S2C_CONNECTION, [0]) };
 
     let edictnum = slot as c_int + 1;
 
@@ -2960,7 +2949,7 @@ pub unsafe extern "C" fn Master_Heartbeat() {
             text.as_mut_ptr(),
             text.len(),
             c"%c\n%i\n%i\n".as_ptr(),
-            h.s2m_heartbeat,
+            S2M_HEARTBEAT,
             *sequence,
             active,
         );
@@ -2977,9 +2966,8 @@ pub unsafe extern "C" fn Master_Heartbeat() {
 /// # Safety
 /// Run on the server thread before closing the socket, with master_adr live.
 unsafe fn master_shutdown() {
-    let h = f();
     // Shutdown includes the trailing NUL, unlike a heartbeat.
-    let mut text = [h.s2m_shutdown as c_char, b'\n' as c_char, 0];
+    let mut text = [S2M_SHUTDOWN as c_char, b'\n' as c_char, 0];
     // SAFETY: the caller keeps the transport and master table live.
     unsafe { send_masters(&mut text) };
 }
@@ -3072,9 +3060,7 @@ pub unsafe extern "C" fn SV_Shutdown() {
 /// initialized, before opening any channels or issuing a heartbeat.
 #[no_mangle]
 pub unsafe extern "C" fn SV_InitNet() {
-    let h = f();
-
-    let mut port = h.port_server;
+    let mut port = PORT_SERVER;
     // SAFETY: The command line is installed and the option is terminated.
     let p = unsafe { COM_CheckParm(c"-port".as_ptr()) };
     // SAFETY: Read the current argument count after the option lookup.
@@ -3334,7 +3320,7 @@ unsafe fn init() -> VmResult<()> {
     if let Some(p) = unsafe { option_value(i) } {
         // SAFETY: Publish even unsupported requests before reporting failure.
         unsafe { PROTOCOL_OVERRIDE = p };
-        if rules::supported(h, p) {
+        if hw_protocol::supported(p) {
             // SAFETY: The terminal format takes one promoted protocol int.
             unsafe { CON_Printf(PRINT_TERMONLY, c"Server using protocol %i\n".as_ptr(), p) };
         } else {
@@ -3348,9 +3334,9 @@ unsafe fn init() -> VmResult<()> {
                 protocol_error(
                     c"Bad protocol version request %i. Accepted values: %i, %i, %i.".as_ptr(),
                     p,
-                    h.protocol_version,
-                    h.protocol_version_ext,
-                    h.protocol_version_hexenwail_1,
+                    PROTOCOL_VERSION,
+                    PROTOCOL_VERSION_EXT,
+                    PROTOCOL_VERSION_HEXENWAIL_1,
                 );
             }
             #[cfg(feature = "vm_callbacks")]

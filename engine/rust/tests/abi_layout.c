@@ -435,7 +435,7 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_stats_latched_packets)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_statframes)
 /* slice I1: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_heartbeat_sequence)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_port_server)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_last_heartbeat)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_engine_version)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_sv_state)
 STRUCT_ACCESSORS(WorldAreaNode)
@@ -823,9 +823,9 @@ int main (void)
 	/* slice H4c */
 	OFF(sv_main_hw_facts_t, stats_latched_packets, SvMainHwFacts, stats_latched_packets);
 	OFF(sv_main_hw_facts_t, statframes, SvMainHwFacts, statframes);
-	/* slice I1: the last size_t and the last int */
+	/* slice I1: master heartbeat tracking */
 	OFF(sv_main_hw_facts_t, svs_heartbeat_sequence, SvMainHwFacts, svs_heartbeat_sequence);
-	OFF(sv_main_hw_facts_t, port_server, SvMainHwFacts, port_server);
+	OFF(sv_main_hw_facts_t, svs_last_heartbeat, SvMainHwFacts, svs_last_heartbeat);
 	OFF(sv_main_hw_facts_t, engine_version, SvMainHwFacts, engine_version);
 	OFF(sv_main_hw_facts_t, sv_state, SvMainHwFacts, sv_state);
 

@@ -99,12 +99,12 @@ mutants=(
 	'KILL|the miscount not printed|s/\Q        unsafe { CON_Printf(PRINT_NORMAL, c"WARNING: miscounted available clients\E[^\n]*\n//'
 	'KILL|the copy a word short|s/\Qcopy_nonoverlapping(temp.cast_const(), newcl, h.client_size);\E/copy_nonoverlapping(temp.cast_const(), newcl, h.client_size - 8);/'
 	# the protocol
-	'KILL|"c" tested before "A"|s/\Qs.contains(&b'"'"'A'"'"') {\E\n\Q            h.protocol_version_hexenwail_1\E\n\Q        } else if s.contains(&b'"'"'c'"'"') {\E\n\Q            h.protocol_version_ext\E/s.contains(&b'"'"'c'"'"') {\n            h.protocol_version_ext\n        } else if s.contains(&b'"'"'A'"'"') {\n            h.protocol_version_hexenwail_1/'
+	'KILL|"c" tested before "A"|s/\Qs.contains(&b'"'"'A'"'"') {\E\n\Q            PROTOCOL_VERSION_HEXENWAIL_1\E\n\Q        } else if s.contains(&b'"'"'c'"'"') {\E\n\Q            PROTOCOL_VERSION_EXT\E/s.contains(&b'"'"'c'"'"') {\n            PROTOCOL_VERSION_EXT\n        } else if s.contains(&b'"'"'A'"'"') {\n            PROTOCOL_VERSION_HEXENWAIL_1/'
 	'KILL|"a" for "A"|s/\Qs.contains(&b'"'"'A'"'"')\E/s.contains(&b'"'"'a'"'"')/'
 	'KILL|sv_protocol ignored|s/\Qif protocol != 0 {\E/if false {/'
 	'KILL|*cap from the stored userinfo|s/\QInfo_ValueForKey(ui, c"*cap".as_ptr())\E/Info_ValueForKey(newcl.add(h.client_userinfo).cast::<c_char>(), c"*cap".as_ptr())/'
 	# the new connection
-	'KILL|the connection sent to net_from|s/\Qconnect_reply(&adr, h.s2c_connection\E/connect_reply(net_from(), h.s2c_connection/'
+	'KILL|the connection sent to net_from|s/\Qconnect_reply(&adr, S2C_CONNECTION\E/connect_reply(net_from(), S2C_CONNECTION/'
 	'KILL|the edict one off|s/\Qlet edictnum = slot as c_int + 1;\E/let edictnum = slot as c_int;/'
 	'KILL|the channel from net_from|s/\QNetchan_Setup(newcl.add(h.client_netchan).cast(), &adr);\E/Netchan_Setup(newcl.add(h.client_netchan).cast(), net_from());/'
 	'KILL|the client spawned|s/\Q*newcl.add(h.client_state).cast::<c_int>() = CS_CONNECTED;\E/*newcl.add(h.client_state).cast::<c_int>() = CS_SPAWNED;/'

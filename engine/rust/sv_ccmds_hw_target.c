@@ -28,7 +28,6 @@ _Static_assert (sizeof (((client_t *) 0)->name) == 32, "sv_ccmds_hw.rs: client n
 _Static_assert (sizeof (svs.info) == MAX_SERVERINFO_STRING, "HW server info capacity");
 _Static_assert (MAX_QPATH == 64 && MAX_OSPATH <= 4096, "sv_ccmds_hw.rs: path buffers");
 _Static_assert (STATFRAMES == 100, "sv_ccmds_hw.rs: STATFRAMES");
-_Static_assert (A2A_PING >= 0 && A2A_PING < 256 && PORT_MASTER < 65536, "ping byte, master port");
 
 #define CL(field)	offsetof (client_t, field)
 #define V(field)	offsetof (edict_t, v.field)
@@ -52,7 +51,7 @@ typedef struct {
 	size_t		siege_team, userinfo, remote_address, frame_rate, drop_count;
 	size_t		incoming_sequence, old_health, old_flags2;
 	size_t		v_flags, v_movetype, v_items, v_health, v_frags, cvar_string;
-	int		master_port, a2a_ping, max_ospath, fs_userdir;
+	int		max_ospath, fs_userdir;
 	int		it_shotgun;
 	int		st_defender, st_attacker;
 } sv_ccmds_hw_facts_t;
@@ -69,7 +68,7 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	CL(netchan.drop_count), CL(netchan.incoming_sequence), CL(old_v.health), CL(old_v.flags2),
 	V(flags), V(movetype), V(items), V(health), V(frags),
 	offsetof (cvar_t, string),
-	PORT_MASTER, A2A_PING, MAX_OSPATH, FS_USERDIR,
+	MAX_OSPATH, FS_USERDIR,
 	IT_SHOTGUN,
 	ST_DEFENDER, ST_ATTACKER
 };
