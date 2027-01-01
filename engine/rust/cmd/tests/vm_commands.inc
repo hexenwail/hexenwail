@@ -249,12 +249,21 @@ void run_js_signon(void)
 		svc_lightstyle, 62, 0, svc_lightstyle, 63, 'a', 'z', 0,
 		svc_updatestat, STAT_TOTALSECRETS, 3, 0, 0, 0
 	};
+	static const byte view[] = {
+		svc_setangle, 0, 0, 180, 66, 0, 0, 52, 194, 0, 0, 0, 0,
+		svc_signonnum, 3
+	};
 	vm_setup();
 	svs.js_protocol19 = true;
+	sv.loadgame = true;
+	VectorSet(sv_player->v.angles, 90, -45, 180);
 	sv.lightstyles[63] = "az";
 	sv.lightstyles[64] = "native";
 	*sv_globals.total_secrets = 3.5f;
 	check(!Cmd_TryExecuteString("spawn", src_client), "JS spawn cancelled");
+	check(peers->message.cursize >= (int)sizeof(view) &&
+	      !memcmp(wire + peers->message.cursize - sizeof(view), view, sizeof(view)),
+	      "JS restore must send float pitch and yaw with zero roll before signon 3");
 	for (int i = 0; i <= peers->message.cursize - (int)sizeof(boundary); ++i)
 		if (!memcmp(wire + i, boundary, sizeof(boundary)))
 			return;

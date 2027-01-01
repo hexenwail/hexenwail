@@ -208,6 +208,8 @@ static void capture(int status)
 /* ------------------------------------------------------------------------ */
 /* The engine around the two senders.                                       */
 
+static edict_t *turn_on_overflow;
+
 void CON_Printf(unsigned flags, const char *fmt, ...)
 {
 	char text[1024];
@@ -215,6 +217,10 @@ void CON_Printf(unsigned flags, const char *fmt, ...)
 	va_start(args, fmt);
 	vsnprintf(text, sizeof text, fmt, args);
 	va_end(args);
+	if (turn_on_overflow) {
+		CHECK(turn_on_overflow->v.fixangle == -1);
+		turn_on_overflow->v.angles[2] = 90;
+	}
 	if (!strncmp(text, "WARNING: datagram", 17)) COVER(C_DATAGRAM_WARN);
 	if (!strncmp(text, "WARNING: msg", 12)) COVER(C_MSG_WARN);
 	logi(L_PRINT); logi(flags); logs(text);
@@ -850,18 +856,20 @@ static void directed(int rust, struct observation *pair)
 	phase = "directed setangle";
 	cl->edict->v.angles[0] = 90;
 	cl->edict->v.angles[1] = -45;
-	cl->edict->v.angles[2] = 180;
-	for (int capacity = 3; capacity <= 4; ++capacity) {
-		const byte expected[] = {svc_setangle, 64, 224, 128};
+	for (int capacity = 2; capacity <= 4; ++capacity) {
+		/* A restart while writing yaw must affect the subsequent roll. */
+		const byte expected[] = {svc_setangle, 64, 224, capacity == 2 ? 64 : 128};
 		byte data[4];
 		sizebuf_t msg;
 		init_buffer(&msg, data, capacity, 0, "setangle");
+		cl->edict->v.angles[2] = 180;
+		turn_on_overflow = capacity == 2 ? cl->edict : NULL;
 		cl->edict->v.fixangle = -1;
 		CALL(SV_WriteClientdataToMessage, cl, &msg);
 		CHECK(!cl->edict->v.fixangle);
-		CHECK(msg.overflowed == (capacity == 3));
-		CHECK(msg.cursize == (capacity == 3 ? 1 : 4));
-		CHECK(!memcmp(data, expected + (capacity == 3 ? 3 : 0), msg.cursize));
+		CHECK(msg.overflowed == (capacity < 4));
+		CHECK(msg.cursize == (capacity == 4 ? 4 : 4 - capacity));
+		CHECK(!memcmp(data, expected + 4 - msg.cursize, msg.cursize));
 		SZ_Clear(&msg);
 		CALL(SV_WriteClientdataToMessage, cl, &msg);
 		CHECK(!msg.cursize);

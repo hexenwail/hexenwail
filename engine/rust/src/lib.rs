@@ -2673,6 +2673,7 @@ pub mod cdaudio;
 #[cfg(any(
     feature = "sv_main_connect",
     feature = "sv_main_datagram",
+    feature = "sv_send_hw",
     feature = "sv_main_hw",
     feature = "sv_ucmd_hw",
     feature = "host_spawn_replay",

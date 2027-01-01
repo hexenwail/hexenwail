@@ -9,7 +9,7 @@
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteString};
 use crate::sizebuf::SizeBufC;
-use crate::svc_ops::{SVC_LIGHTSTYLE, SVC_SIGNONNUM, SVC_TIME};
+use crate::svc_ops::{SVC_LIGHTSTYLE, SVC_SETANGLE, SVC_SIGNONNUM, SVC_TIME};
 use core::ffi::c_char;
 
 /// # Safety
@@ -20,6 +20,28 @@ pub(crate) unsafe fn write_time(msg: *mut SizeBufC, clock: impl FnOnce() -> f64)
     unsafe {
         MSG_WriteByte(msg, SVC_TIME);
         MSG_WriteFloat(msg, clock() as f32);
+    }
+}
+
+/// Write an absolute view using the host's selected codec. Signon overrides
+/// the roll; live corrections read it from the player just like pitch and yaw.
+///
+/// # Safety
+/// The message must stay writable and the player's angles readable through
+/// the separate writes, including any overflow callbacks.
+pub(crate) unsafe fn write_setangle(
+    msg: *mut SizeBufC,
+    angles: *const [f32; 3],
+    roll_override: Option<f32>,
+    write_angle: impl Fn(f32),
+) {
+    // SAFETY: each write can reenter the host. Read only the next component
+    // from the live edict and retain no reference across a write.
+    unsafe {
+        MSG_WriteByte(msg, SVC_SETANGLE);
+        write_angle((*angles)[0]);
+        write_angle((*angles)[1]);
+        write_angle(roll_override.unwrap_or_else(|| (*angles)[2]));
     }
 }
 
