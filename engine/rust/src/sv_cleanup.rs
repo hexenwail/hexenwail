@@ -7,29 +7,34 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::cvt_c;
+use crate::libc_ffi::pr_edict_size;
+use crate::ptr_at;
+
+const EF_MUZZLEFLASH: i32 = 2;
 
 /// Skip the world, but visit every other slot, including free edicts.
 /// The VM controls the byte stride. Only HW has a one-frame weapon sound.
 ///
 /// # Safety
-/// `edicts` covers `count` slots of `stride` bytes at the active VM layout.
-/// `fields` must return aligned, exclusively writable pointers to initialized
-/// effects and (if present) sound in that slot, without relocating the arena.
-pub(crate) unsafe fn clear_transients<T>(
-    edicts: *mut T,
+/// The server thread owns `count` edicts at the live `pr_edict_size` stride.
+/// The byte offsets name aligned, writable float fields in every slot;
+/// effects must be initialized, including in free slots.
+pub(crate) unsafe fn clear_transients(
+    edicts: *mut u8,
     count: i32,
-    stride: usize,
-    muzzleflash: i32,
-    fields: impl Fn(*mut T) -> (*mut f32, Option<*mut f32>),
+    effects_offset: usize,
+    wpn_sound_offset: Option<usize>,
 ) {
+    // SAFETY: The live VM fixes the stride for this entire pass.
+    let stride = unsafe { pr_edict_size as usize };
     for i in 1..count {
-        // SAFETY: The loop visits only allocated, non-world slots.
-        let (effects, sound) = fields(unsafe { edicts.byte_add(i as usize * stride) });
-        // SAFETY: The projection selects this slot's live float fields.
-        unsafe { *effects = (cvt_c(*effects) & !muzzleflash) as f32 };
-        if let Some(sound) = sound {
-            // SAFETY: A present sound pointer has the same write guarantee.
-            unsafe { *sound = 0.0 };
+        let ent = edicts.wrapping_add(i as usize * stride);
+        let effects = ptr_at::<f32>(ent, effects_offset);
+        // SAFETY: The slot is in the arena and its effects field is initialized.
+        unsafe { *effects = (cvt_c(*effects) & !EF_MUZZLEFLASH) as f32 };
+        if let Some(offset) = wpn_sound_offset {
+            // SAFETY: Only HW supplies this writable field in the same slot.
+            unsafe { *ptr_at::<f32>(ent, offset) = 0.0 };
         }
     }
 }
