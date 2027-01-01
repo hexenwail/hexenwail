@@ -3,9 +3,8 @@
 // HexenWorld packed projectile readers from cl_hw_projectiles.inc.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::entity_update::hw::{MAX_PACKED_PROJECTILES as CAPACITY, MISSILE_ICE_MACE};
 use crate::shared_consts::{H2_MAX_MODELS, MAX_QPATH};
-
-pub(crate) const CAPACITY: usize = 32;
 
 // MAX_MODELS x MAX_QPATH. Slot zero is reserved; duplicate paths use
 // the first precache entry even if its model has not loaded yet.
@@ -62,8 +61,8 @@ use crate::ModelPtr as Model;
 
 impl Missile {
     pub(crate) fn is_star(&self) -> bool {
-        // Only type 1 is the ice-mace ball.
-        self.kind != 1
+        // Unknown kinds draw as stars too.
+        self.kind != MISSILE_ICE_MACE
     }
 }
 
@@ -135,18 +134,19 @@ extern "C" fn prepare_frame(
 mod wire {
     #![forbid(unsafe_code)]
     use super::{Missile, Raven, CAPACITY};
+    use crate::entity_update::hw::{PackedRaven, PackedXyz};
 
-    fn origin([a, b, c, d, e]: [u8; 5]) -> [f32; 3] {
+    fn origin([a, b, c, d, e]: PackedXyz) -> [f32; 3] {
         let xy = u32::from_le_bytes([a, b, c, 0]);
         let z = u16::from_le_bytes([d, e]) as u32;
         [xy, xy >> 12, z].map(|v| ((v & 4095) as i32 * 2 - 4096) as f32)
     }
 
-    pub(super) fn missile(bits: [u8; 5], _: i32) -> Missile {
+    pub(super) fn missile(bits: PackedXyz, _: i32) -> Missile {
         Missile { origin: origin(bits), kind: (bits[4] >> 4).into() }
     }
 
-    pub(super) fn raven([a, b, c, d, e, f]: [u8; 6], model: i32) -> Raven {
+    pub(super) fn raven([a, b, c, d, e, f]: PackedRaven, model: i32) -> Raven {
         let (yaw, frame) = if model == 0 {
             (f32::from(f & 31) * (360.0 / 32.0), i32::from(f >> 5))
         } else {

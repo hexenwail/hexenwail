@@ -672,6 +672,17 @@ pub(crate) mod entity_update {
         pub const PF_SCALE: i32 = 1 << 13;
         pub const PF_ABSLIGHT: i32 = 1 << 14;
         pub const PF_SOUND: i32 = 1 << 15;
+
+        // sv_ents.c MAX_MISSILES is per server list (missile, raven, raven2).
+        // The client has one missile pool and one pool for both raven groups.
+        pub const MAX_PACKED_PROJECTILES: usize = 32;
+
+        // svc_packmissile: three 12-bit axes and a kind nibble. svc_nails
+        // replaces the kind with pitch and appends the yaw/frame byte.
+        pub type PackedXyz = [u8; 5];
+        pub type PackedRaven = [u8; 6];
+        pub const MISSILE_ICE_MACE: i32 = 1;
+        pub const MISSILE_MAGIC: i32 = 2;
     }
 }
 
