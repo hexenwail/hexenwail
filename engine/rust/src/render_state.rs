@@ -664,12 +664,6 @@ pub struct Entry<D = core::mem::MaybeUninit<f32>> {
     distance: D,
 }
 
-#[forbid(unsafe_code)]
-fn distance_sq(pos: &[f32; 3], eye: &[f32; 3]) -> f32 {
-    let [x, y, z] = [pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2]];
-    x * x + y * y + z * z
-}
-
 /// # Safety
 /// For two or more entries, supply exclusive, disjoint arrays of `count`
 /// slots. Scratch is initialized static storage. Each input entity points
@@ -687,7 +681,7 @@ pub unsafe extern "C" fn h2_rs_sort(entries: *mut Entry, scratch: *mut Entry, co
     for entry in list.iter_mut() {
         // SAFETY: offset is the native offsetof(entity_t, origin).
         let pos = unsafe { &*entry.entity.add(offset).cast::<[f32; 3]>() };
-        let d = distance_sq(pos, eye);
+        let d = crate::vector::squared(crate::vector::sub(*pos, *eye));
         entry.distance.write(d);
         let key = !d.to_bits();
         sorted &= key >= last;

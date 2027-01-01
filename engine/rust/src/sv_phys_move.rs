@@ -193,8 +193,8 @@ mod movement {
             return Ok(());
         }
         let delta = Pose {
-            origin: core::array::from_fn(|i| new.origin[i] - old.origin[i]),
-            angles: core::array::from_fn(|i| new.angles[i] - old.angles[i]),
+            origin: crate::vector::sub(new.origin, old.origin),
+            angles: crate::vector::sub(new.angles, old.angles),
         };
         for _ in 0..10 {
             let Some(next) = move_child(child, &delta, moved)? else { break };

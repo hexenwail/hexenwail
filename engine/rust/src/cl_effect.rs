@@ -197,7 +197,7 @@ mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, RenderEntity};
     use crate::cl_debris::{material, ChunkTrails};
-    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    use crate::msg_io::{read_coords, MSG_ReadAngle as angle, MSG_ReadByte as byte};
     use crate::shared_consts::{DRF_TRANSLUCENT, MAX_VISEDICTS, MLS_ABSLIGHT, SCALE_TYPE_XYONLY};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
@@ -234,7 +234,7 @@ mod live {
     /// Own the active MSG cursor at a volley origin or turned bolt.
     unsafe fn bolt_pose() -> (Vec3, Vec3) {
         // SAFETY: MSG bounds each of the three coordinates and two angles.
-        unsafe { ([coord(), coord(), coord()], [angle(), angle(), 0.0]) }
+        unsafe { (read_coords(), [angle(), angle(), 0.0]) }
     }
 
     /// # Safety
@@ -502,7 +502,7 @@ mod live {
         let byte = || unsafe { byte() };
         let short = || unsafe { short() };
         let float = || unsafe { float() };
-        let point = || unsafe { [coord(), coord(), coord()] };
+        let point = || unsafe { read_coords() };
         let vector = || [float(), float(), float()];
         // SAFETY: the negotiated protocol describes the current packet.
         let (protocol, js19) = unsafe { crate::cl_parse_h2::wire_protocol() };

@@ -22,7 +22,7 @@ use crate::lerp_flags::{FINISH, MOVESTEP, RESETANIM, RESETMOVE};
 use core::ffi::{c_char, CStr};
 use core::ptr;
 use crate::msg_io::{read_precache_path, PrecacheEntry};
-use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, read_h2_angle,
+use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, read_coords, read_h2_angle,
     MSG_ReadByte as byte, MSG_ReadChar as signed, MSG_ReadShort as short,
     MSG_ReadLong as long, MSG_ReadFloat as float, MSG_ReadCoord as coord,
     MSG_ReadString as string};
@@ -869,7 +869,7 @@ mod reader {
         pub(super) fn long(&self) -> i32 { unsafe { long() } }
         pub(super) fn float(&self) -> f32 { unsafe { float() } }
         pub(super) fn coord(&self) -> f32 { unsafe { coord() } }
-        pub(super) fn coords(&self) -> Vec3 { [self.coord(), self.coord(), self.coord()] }
+        pub(super) fn coords(&self) -> Vec3 { unsafe { read_coords() } }
         pub(super) fn angle(&self, js19: bool) -> f32 { unsafe { read_h2_angle(js19) } }
         pub(super) fn string(&self) -> *const c_char {
             // SAFETY: The reader owns the disjoint MSG string scratch; the
@@ -1274,16 +1274,13 @@ pub unsafe extern "C" fn CL_EndHWEffect() -> i32 {
 #[cfg(feature = "cl_entities_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
-    use crate::msg_io::{MSG_ReadByte as byte, MSG_ReadCoord as coord};
-    // SAFETY: consume every field before publishing a move, even on a short read.
-    let (_idx, _origin, _velocity) = unsafe {
-        let idx = byte();
-        crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
-        let origin = [coord(), coord(), coord()];
-        let velocity = [coord(), coord(), coord()];
-        if crate::msg_io::msg_badread != 0 { return 0; }
-        (idx, origin, velocity)
-    };
+    // SAFETY: the client owns this packet until the complete move is decoded.
+    let msg = unsafe { reader::Wire::current() };
+    let _idx = msg.byte();
+    msg.float(); // obsolete interpolation timestamp
+    let _origin = msg.coords();
+    let _velocity = msg.coords();
+    if msg.failed() { return 0; }
     #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
     // SAFETY: only a complete record can move the selected child.
     unsafe { crate::cl_effect::turn_effect(_idx, _origin, _velocity); }
@@ -3568,11 +3565,10 @@ unsafe fn unknown_hw_service(command: i32) -> i32 {
 #[cfg(feature = "cl_entities_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
-    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
-    // SAFETY: MSG bounds both header bytes on the active packet.
-    let read_byte = || unsafe { byte() };
-    let idx = read_byte();
-    let wire = read_byte();
+    // SAFETY: no callbacks or other readers intervene during this update.
+    let msg = unsafe { reader::Wire::current() };
+    let idx = msg.byte();
+    let wire = msg.byte();
     // The wire type determines the tail even for a stale slot or an
     // unavailable renderer. Do not borrow the pool until it is complete.
     let mut command = 0;
@@ -3580,25 +3576,19 @@ pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
     let mut value = 0.0;
     let mut angles = [0.0; 3];
     let mut origin = [0.0; 3];
-    // SAFETY: the selected MSG readers bound each scalar and set the
-    // sticky error on truncation. No other reader runs during decoding.
-    let read_coord = || unsafe { coord() };
-    let read_origin = || [read_coord(), read_coord(), read_coord()];
     match wire {
-        // SAFETY: the scarab payload is a single MSG short.
-        49 => extra = unsafe { crate::msg_io::MSG_ReadShort() },
+        49 => extra = msg.short(),
         44 | 52 | 54 => {
-            command = read_byte();
+            command = msg.byte();
             if wire == 54 && command == 0 {
-                origin = read_origin();
-                extra = read_byte();
+                origin = msg.coords();
+                extra = msg.byte();
             } else if wire != 54 && command & 1 != 0 {
-                value = read_coord();
+                value = msg.coord();
             } else {
-                // SAFETY: pitch and yaw use the same bounded cursor.
-                angles = unsafe { [-angle(), angle(), 0.0] };
+                angles = [-msg.angle(false), msg.angle(false), 0.0];
                 if wire == 54 || command & 128 != 0 {
-                    origin = read_origin();
+                    origin = msg.coords();
                 }
             }
         }
@@ -3606,8 +3596,7 @@ pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
         // Return the ID for the client's once-per-type diagnostic.
         _ => return wire,
     }
-    // SAFETY: no intervening packet or callback can reset the error.
-    if unsafe { crate::msg_io::msg_badread } != 0 {
+    if msg.failed() {
         return -1;
     }
     #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
@@ -3625,21 +3614,17 @@ pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
 #[cfg(feature = "cl_entities_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn CL_TryMultiHWEffect(unknown: *mut i32) -> i32 {
-    use crate::msg_io::{MSG_ReadByte as byte, MSG_ReadCoord as coord};
-    // SAFETY: SV_ParseMultiEffect writes only raven power. Any other type
-    // has unknown width, so leave its payload untouched.
-    let wire = unsafe { byte() };
+    // SAFETY: read from the client-owned packet before touching the effect pool.
+    let msg = unsafe { reader::Wire::current() };
+    // SV_ParseMultiEffect writes only raven power. Leave unknown payloads untouched.
+    let wire = msg.byte();
     if wire == 53 {
-        // SAFETY: finish all nine checked reads before replacing any slot.
-        let (_origin, _velocity, _slots, bad) = unsafe {
-            let origin = [coord(), coord(), coord()];
-            let velocity = [coord(), coord(), coord()];
-            let slots = [byte(), byte(), byte()];
-            (origin, velocity, slots, crate::msg_io::msg_badread)
-        };
+        let _origin = msg.coords();
+        let _velocity = msg.coords();
+        let _slots = [msg.byte(), msg.byte(), msg.byte()];
         #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
         // SAFETY: only complete slot bytes reach the exclusive live pool.
-        if bad == 0 && unsafe { crate::cl_effect::raven_volley(_origin, _velocity, _slots) }.is_err() {
+        if !msg.failed() && unsafe { crate::cl_effect::raven_volley(_origin, _velocity, _slots) }.is_err() {
             return 1;
         }
     }

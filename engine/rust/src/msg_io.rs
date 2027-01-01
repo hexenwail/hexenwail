@@ -558,10 +558,6 @@ mod scalar {
         bytes.map_or(0.0, f32::from_le_bytes)
     }
 
-    pub(super) fn coord(value: c_int) -> c_float {
-        value as c_float * (1.0 / 8.0)
-    }
-
     pub(super) fn angle(value: c_int) -> c_float {
         value as c_float * (360.0 / 256.0)
     }
@@ -612,6 +608,10 @@ mod scalar {
             } else {
                 angle
             }
+        }
+
+        pub fn coord(&mut self) -> c_float {
+            short(self.next()) as c_float * (1.0 / 8.0)
         }
 
         fn angle16(&mut self) -> c_float {
@@ -809,7 +809,17 @@ pub unsafe extern "C" fn MSG_ReadStringLine() -> *const c_char {
 #[no_mangle]
 pub unsafe extern "C" fn MSG_ReadCoord() -> c_float {
     // SAFETY: only a checked short read uses the selected message.
-    scalar::coord(unsafe { MSG_ReadShort() })
+    unsafe { read(|r| r.coord()) }
+}
+
+/// Read contiguous XYZ as three independent shorts. A partial final short
+/// remains available to a following byte read, even with sticky badread.
+///
+/// # Safety
+/// Uphold `MSG_ReadChar`'s message and reader-state contract for all three fields.
+pub unsafe fn read_coords() -> [f32; 3] {
+    // SAFETY: no callback or other reader can intervene between components.
+    unsafe { read(|r| core::array::from_fn(|_| r.coord())) }
 }
 
 /// # Safety

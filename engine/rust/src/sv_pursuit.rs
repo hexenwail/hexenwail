@@ -10,7 +10,7 @@
 
 use super::{edict_to_prog, server::trig, steps, Actor, Point, Trace, VmResult};
 use crate::movement::STEP_SIZE;
-use crate::vector::length_f32;
+use crate::vector::{distance_f32, length_f32, sub};
 use core::ffi::c_int;
 
 use crate::libc_ffi::World_SvTime;
@@ -55,10 +55,6 @@ mod search {
         (actor as u32).wrapping_mul(0x9e37_79b9) as usize >> (32 - SLOTS.ilog2())
     }
 
-    fn delta(to: Point, from: Point) -> Point {
-        [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
-    }
-
     fn along(p: Point, d: Point, scale: f32) -> Point {
         [p[0] + d[0] * scale, p[1] + d[1] * scale, p[2] + d[2] * scale]
     }
@@ -99,7 +95,7 @@ mod search {
     }
 
     fn remaining(p: Point, target: Point) -> f32 {
-        let [x, y, z] = delta(p, target).map(f32::abs);
+        let [x, y, z] = sub(p, target).map(f32::abs);
         // Eight neighbours. Prefer a real descent to pacing above the target.
         x.max(y) + 0.414 * x.min(y) + 2.0 * z
     }
@@ -187,7 +183,7 @@ mod search {
         let slot = actor.slot();
         let pos = slot.origin();
         let target = if route.count == 0 { route.goal } else { route.points[route.count - 1] };
-        let [x, y, _] = delta(target, pos);
+        let [x, y, _] = sub(target, pos);
         let distance = length_f32([x, y, 0.0]);
         let publish = slot.flags() & actor.layout().fl_set_trace != 0;
         if distance > 0.01 {
@@ -251,7 +247,7 @@ mod search {
     fn fly(actor: Actor, route: &mut Route, dist: f32) -> bool {
         let slot = actor.slot();
         let pos = slot.origin();
-        let d = delta(route.goal, pos);
+        let d = sub(route.goal, pos);
         let remaining = length_f32(d);
         if remaining < 0.01 {
             route.count = 0;
@@ -271,7 +267,7 @@ mod search {
             route.count = 1;
         }
         let target = if route.count == 0 { route.goal } else { route.points[0] };
-        let d = delta(target, pos);
+        let d = sub(target, pos);
         let len = length_f32(d);
         let end = if len <= dist { target } else { along(pos, d, dist / len) };
         let t = actor.sweep(pos, end);
@@ -313,7 +309,7 @@ mod search {
             let mut goal = enemy.slot().origin();
             // Compare feet, not two different monsters' origin conventions.
             goal[2] += enemy.foot_offset() - actor.foot_offset();
-            if length_f32(delta(goal, r.goal)) > 96.0 {
+            if distance_f32(goal, r.goal) > 96.0 {
                 r.count = 0;
             }
             r.goal = goal;

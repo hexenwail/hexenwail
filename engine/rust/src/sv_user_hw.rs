@@ -141,7 +141,7 @@ mod replay {
     }
 
     pub(super) fn origin(mins: Vec3, standard_mins: Vec3, origin: Vec3) -> (Vec3, Vec3) {
-        let offset: Vec3 = core::array::from_fn(|i| mins[i] - standard_mins[i]);
+        let offset = crate::vector::sub(mins, standard_mins);
         (offset, core::array::from_fn(|i| origin[i] + offset[i]))
     }
 }
@@ -364,7 +364,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
     }
     // SAFETY: copy the movement results into the player's distinct vectors.
     unsafe {
-        *vector(f.origin) = core::array::from_fn(|i| pmove.origin[i] - offset[i]);
+        *vector(f.origin) = crate::vector::sub(pmove.origin, offset);
         *vector(f.velocity) = pmove.velocity;
         *vector(f.v_angle) = pmove.angles;
     }
