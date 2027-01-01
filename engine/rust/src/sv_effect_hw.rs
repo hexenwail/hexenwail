@@ -192,7 +192,8 @@ extern "C" {
 extern "C" {
     static SvEffectHw_TargetFacts: TargetFacts;
 }
-use crate::libc_ffi::{clients_multicast, CON_Printf, EDICT_NUM, NUM_FOR_EDICT};
+use crate::HW_RECIPIENTS;
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, NUM_FOR_EDICT};
 
 /// printsys.h's _PRINT_DEVEL: Con_DPrintf.
 use crate::print_flags::PRINT_DEVEL;
@@ -503,7 +504,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         // its resulting mask only after the call returns, without a borrow.
         unsafe { SV_Multicast(test.as_ptr(), to) };
         // SAFETY: the server thread alone updates this mask.
-        e.set(f.client_list, unsafe { clients_multicast });
+        e.set(f.client_list, unsafe { HW_RECIPIENTS });
     }
     EffectStatus::Ok
 }

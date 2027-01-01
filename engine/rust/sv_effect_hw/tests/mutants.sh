@@ -35,7 +35,7 @@ mutants=(
 	'KILL|scarab chain without its material|s/msg\.short\(owner\.wrapping_add\(e\.get\(f\.chain_material\)\)\);/msg.short(owner);/'
 	'KILL|crossbow volley without its seed|s/msg\.byte\(e\.get\(f\.xbow_randseed\)\);//'
 	'KILL|four bolts can turn|s/for i in 0\.\.5 \{/for i in 0..4 {/'
-	'KILL|client_list not kept|s/e\.set\(f\.client_list, unsafe \{ clients_multicast \}\);//'
+	'KILL|client_list not kept|s/e\.set\(f\.client_list, unsafe \{ HW_RECIPIENTS \}\);//'
 	'KILL|PVS and all swapped|s/if do_test \{ f\.pvs_r \} else \{ f\.all_r \}/if do_test { f.all_r } else { f.pvs_r }/'
 	'KILL|staging left full after a buffer write|s/SZ_Clear\(msg\);//'
 	'INIT|a slot expiring now is still taken|s/expire as c_double <= now\(\)/(expire as c_double) < now()/'

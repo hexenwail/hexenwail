@@ -679,7 +679,6 @@ pub(crate) mod libc_ffi {
         pub static mut sv_kingofhill: c_int;
         pub static mut pr_globals: *mut f32;
         pub static mut pr_edict_size: c_int;
-        pub static mut clients_multicast: core::ffi::c_uint;
         #[cfg(not(feature = "mathlib"))]
         pub static mut vec3_origin: crate::Vec3;
         pub static mut com_token: [c_char; 1024];
@@ -1462,6 +1461,17 @@ mod host_reentry;
 mod host_dedicated;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
 mod host_fatal;
+// The server publishes each recipient before writing its message. Detached
+// replay hosts observe the same slot during overflow callbacks.
+#[cfg(all(feature = "sv_multicast_hw", feature = "engine_storage"))]
+static mut HW_RECIPIENTS: core::ffi::c_uint = 0;
+#[cfg(all(any(feature = "sv_multicast_hw", feature = "sv_effect_hw"),
+          not(all(feature = "sv_multicast_hw", feature = "engine_storage"))))]
+extern "C" {
+    #[link_name = "clients_multicast"]
+    static mut HW_RECIPIENTS: core::ffi::c_uint;
+}
+
 #[cfg(feature = "sv_multicast_hw")]
 pub mod sv_multicast_hw;
 #[cfg(feature = "sv_send_hw")]
