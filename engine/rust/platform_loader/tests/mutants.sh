@@ -14,7 +14,9 @@ if [[ ${1:-} == -- ]]; then
     shift
     run=("$@")
 else
-    mkdir platform_loader
+    mkdir platform_loader tests
+    cp "$rust/tests/shared_abi.rs" tests/
+    cp "$rust/src/lib.rs" src/
     cp -R "$here/.."/{Cargo.toml,build.rs,tests} platform_loader/
     LOADER_ROOT=$(cd "$rust/../.." && pwd)
     export LOADER_ROOT
@@ -48,7 +50,7 @@ mutant() {
 mutant explicit-path 's/!bare_name(unsafe/false \&\& !bare_name(unsafe/'
 mutant retry-directory 's/FS_ENT_FILE == 0/FS_ENT_FILE != 0/'
 mutant retry-name 's/SDL_GL_LoadLibrary(local)/SDL_GL_LoadLibrary(name)/'
-mutant warning 's/PRINT_SAFE: u32 = 4/PRINT_SAFE: u32 = 0/'
+mutant warning 's/CON_Printf(PRINT_SAFE,/CON_Printf(0,/'
 mutant version-boundary 's/>= (4, 3)/> (4, 3)/'
 mutant gpu-unknown 's/of unknown version/unknown GL/'
 mutant gpu-context 's/no OpenGL 4.3 context/no OpenGL context/'
