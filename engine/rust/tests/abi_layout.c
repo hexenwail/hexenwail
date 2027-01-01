@@ -95,18 +95,13 @@ struct edict_s *sv_player;
 int Phys_EdictSize (void) { return 0; }
 int Phys_NumEdicts (void) { return 0; }
 int Phys_MaxClients (void) { return 0; }
-int Phys_MapChecks (void) { return 0; }
-float Phys_Elevators (void) { return 0; }
 int NUM_FOR_EDICT (void *e) { (void) e; return 0; }
-int Phys_NoStep (void) { return 0; }
 int Phys_ClientActive (int num) { (void) num; return 0; }
 int Phys_PlayerPreThink (void) { return 0; }
 int Phys_PlayerPostThink (void) { return 0; }
 float *Phys_ForceRetouch (void) { return NULL; }
 int Phys_StartFrame (void) { return 0; }
-int *Phys_PhysicsWalk (void) { return NULL; }
 double *Phys_SvTimePtr (void) { return NULL; }
-int Phys_FreezeNonClients (void) { return 0; }
 float *Phys_FrameTimeGlobal (void) { return NULL; }
 int *Phys_Newmis (void) { return NULL; }
 cvar_t sv_mintic, sv_maxtic;

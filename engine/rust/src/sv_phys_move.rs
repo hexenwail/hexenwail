@@ -246,9 +246,9 @@ use crate::libc_ffi::{host_frametime, Phys_NumEdicts, World_GlobalOther, World_G
 #[cfg(feature = "world_trace_hw")]
 use crate::libc_ffi::{realtime, Phys_FrameTimeGlobal};
 #[cfg(not(feature = "world_trace_hw"))]
+use crate::{cvar::movement::h2::sv_freezenonclients, sv_physics_walk};
+#[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
-    fn Phys_FreezeNonClients() -> c_int;
-    fn Phys_PhysicsWalk() -> *mut c_int;
     fn Phys_SvTimePtr() -> *mut f64;
 }
 use crate::libc_ffi::Sys_Error;
@@ -588,19 +588,19 @@ pub(crate) unsafe fn physics_frame() -> VmResult<()> {
     // the entire array through the walk, even as its occupants change.
     let (p, first, cap) = unsafe {
         (pf(), World_SvEdicts(),
-         movement::cap(Phys_FreezeNonClients() != 0, Phys_MaxClients(), Phys_NumEdicts()))
+         movement::cap(sv_freezenonclients.integer != 0, Phys_MaxClients(), Phys_NumEdicts()))
     };
     // SAFETY: only the server thread advances this counter. Zero is reserved
     // for allocations outside a walk (#138).
     unsafe {
         WALKS = movement::next_walk(WALKS);
-        *Phys_PhysicsWalk() = WALKS as c_int;
+        sv_physics_walk = WALKS as c_int;
     }
     let result = movement::walk(first, || cap, |ent, i| {
         // SAFETY: the bounded walk reaches only allocated edict headers.
         let skip = unsafe {
             free(ent) || movement::spawned(i, *ent.add(p.edict_spawnwalk).cast::<c_int>(),
-                                          *Phys_PhysicsWalk(), Phys_MaxClients())
+                                          sv_physics_walk, Phys_MaxClients())
         };
         if !skip {
             let run = || {
@@ -627,12 +627,12 @@ pub(crate) unsafe fn physics_frame() -> VmResult<()> {
     });
     // SAFETY: the frame owns the allocation stamp even on VM cancellation.
     // Leave the diagnostic globals and world changes alone on failure.
-    unsafe { *Phys_PhysicsWalk() = 0 };
+    unsafe { sv_physics_walk = 0 };
     result?;
     // SAFETY: still on the owning server thread, with globals live.
     unsafe { finish_retouch() };
     // SAFETY: recheck after callbacks; frozen entities must not age.
-    if unsafe { Phys_FreezeNonClients() } == 0 {
+    if unsafe { sv_freezenonclients.integer } == 0 {
         // SAFETY: the server owns both clocks.
         unsafe { *Phys_SvTimePtr() += host_frametime };
     }

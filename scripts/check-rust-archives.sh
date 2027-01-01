@@ -113,7 +113,7 @@ for target in hexenwail h2ded hwsv; do
                    CL_ClearStrings CL_LoadGameStrings CL_LoadPuzzleStrings CL_FindPuzzleString CL_LoadInfoStrings CL_GetInfoString; do
             check_count "$file" "$sym" "$wad"
         done
-        for sym in sv_areanodes sv_debugmovestep sv_maxvelocity sv_stopspeed sv_flypitch sv_walkpitch sv_gravity sv_friction \
+        for sym in sv_areanodes sv_physics_walk sv_debugmovestep sv_maxvelocity sv_stopspeed sv_flypitch sv_walkpitch sv_gravity sv_friction \
                    host_byteorder host_bigendian ByteOrder_Init DetectByteorder; do
             check_count "$file" "$sym" 1
         done
