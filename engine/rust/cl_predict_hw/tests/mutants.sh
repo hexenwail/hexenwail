@@ -60,7 +60,7 @@ while IFS='|' read -r name before after; do
     count=$((count+1))
 done <<'MUTANTS'
 frame ceiling|clamp(1, 255)|clamp(1, 254)
-move low bound|clamp(-512, 508)|clamp(-508, 508)
+move low bound|move_distance(i8::MIN.into())|move_distance(-127)
 negative half angle|else { -0.5 }|else { 0.5 }
 angle sign extension|angle16(angle) as i16|angle16(angle) as u16
 impulse mask|self.impulse & 255|self.impulse & 127

@@ -78,7 +78,7 @@ mutants=(
 	'angle: unsigned read|s/scalar::angle\(unsafe \{ MSG_ReadChar/scalar::angle(unsafe { MSG_ReadByte/'
 	'angle16: wrong read scale|s/360.0 \/ 65536.0/360.0 \/ 65535.0/'
 	'command: incomplete clear|s/(memset\(move_.cast\(\), 0, )core::mem::size_of::<UsercmdC>\(\)/${1}16/'
-	'command: unsigned side movement|s/sidemove = \(signed_byte/sidemove = (byte/'
+	'command: unsigned side movement|s/sidemove = move_distance\(signed_byte/sidemove = move_distance(byte/'
 	'command: always read light|s/if long_msg != 0 \{/if true {/'
 )
 survived=0

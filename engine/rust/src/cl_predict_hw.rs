@@ -329,7 +329,7 @@ pub extern "C" fn HWCL_FrameMsec(seconds: f64) -> c_int {
 #[forbid(unsafe_code)]
 impl Command {
     fn movement(&self) -> [c_int; 3] {
-        [self.forward, self.side, self.up].map(|v| v.clamp(-512, 508))
+        [self.forward, self.side, self.up].map(crate::msg_io::wire::client_move)
     }
 
     // Keep the *decoded* command in the ring. MSG_ReadAngle16 sign extends
