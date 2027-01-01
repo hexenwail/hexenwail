@@ -752,6 +752,18 @@ pub(crate) mod shared_consts {
     pub const PTR_ALIGN: usize = core::mem::align_of::<*mut core::ffi::c_void>();
     pub const MAX_QPATH: usize = 64;
     pub const WIN_MAX_PATH: usize = 260;
+
+    /// `MAX_OSPATH` from common/q_stdinc.h, which is the C library's PATH_MAX:
+    /// 4096 on glibc and emscripten's musl, 260 on mingw-w64, 1024 on Apple
+    /// and the BSDs. The Win32 replay also targets the Windows ABI.
+    #[cfg(any(windows, feature = "sys_win"))]
+    pub const PATH_MAX: usize = WIN_MAX_PATH;
+    #[cfg(all(not(feature = "sys_win"), any(target_vendor = "apple", target_os = "freebsd",
+              target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
+    pub const PATH_MAX: usize = 1024;
+    #[cfg(not(any(windows, feature = "sys_win", target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
+                  target_os = "openbsd", target_os = "dragonfly")))]
+    pub const PATH_MAX: usize = 4096;
     pub const HWNET_MAX_MSGLEN: usize = 7500;
     pub const NET_MAXMESSAGE: usize = 32768;
     pub const PITCH: usize = 0;

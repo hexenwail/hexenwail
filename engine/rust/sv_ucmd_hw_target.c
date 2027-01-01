@@ -30,7 +30,6 @@ _Static_assert (sizeof (sv.model_precache) == MAX_MODELS * sizeof (sv.model_prec
 _Static_assert (MAX_LIGHTSTYLES == 64 &&
 		sizeof (sv.lightstyles) == MAX_LIGHTSTYLES * sizeof (sv.lightstyles[0]),
 		"HW signon lightstyle capacity");
-_Static_assert (MAX_OSPATH <= 4096, "sv_ucmd_hw.rs: download name buffer");
 _Static_assert (PRINT_HIGH == 2 && PRINT_CHAT == 3 && PRINT_SOUND == 4, "Rust HW print levels");
 _Static_assert (DEAD_NO == 0, "player_commands.rs: live player deadflag");
 _Static_assert (svc_serverdata == 11 && svc_cdtrack == 32 && svc_midi_name == 65 &&
@@ -76,7 +75,6 @@ typedef struct {
 	size_t		v_entvars, v_colormap, v_team, v_siege_team, v_netname, v_next_playerclass;
 	size_t		v_has_portals, v_origin, v_view_ofs, v_classname, v_health, v_deadflag;
 	size_t		v_skin, v_inventory;
-	int		max_ospath;
 } sv_ucmd_hw_facts_t;
 
 const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
@@ -105,6 +103,5 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	CL(netchan.outgoing_sequence), CL(send_all_v),
 	offsetof (edict_t, v), V(colormap), V(team), V(siege_team), V(netname), V(next_playerclass),
 	V(has_portals), V(origin), V(view_ofs), V(classname), V(health), V(deadflag),
-	V(skin), V(inventory),
-	MAX_OSPATH
+	V(skin), V(inventory)
 };
