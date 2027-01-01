@@ -1041,8 +1041,8 @@ int main (int argc, char **argv)
 	 || h->print_high != PRINT_HIGH || h->cvar_changed != (int) CVAR_CHANGED
 	 || h->max_serverinfo_string != MAX_SERVERINFO_STRING
 	 || h->userinfo_size != sizeof (svs.clients[0].userinfo)
-	 || SvMainHw_ReliableDatagram () != &sv.reliable_datagram || SvMainHw_GlobalSelf () != sv_globals.self
-	 || SvMainHw_Svs () != (unsigned char *) &svs)
+	 || h->reliable_datagram != &sv.reliable_datagram || *h->global_self != sv_globals.self
+	 || h->svs != (unsigned char *) &svs)
 	{
 		fprintf (stderr, "sv_main_hw driver (h4a): FAIL, the facts table does not match the headers\n");
 		return 1;

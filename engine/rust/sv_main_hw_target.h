@@ -22,6 +22,14 @@
 
 typedef struct sv_main_hw_facts_s
 {
+	/* Slot addresses stay valid even when a map replaces their contents. */
+	unsigned char *clients, *svs;
+	double *sv_time;
+	const void *sv_state, *edicts;
+	sizebuf_t *reliable_datagram;
+	int **global_self, **client_disconnect, *spectator_disconnect, **set_new_parms;
+	float **parms;
+	const char *exe_stamp;
 	/* H1: client_t members, the width of name and userinfo, and sizeof
 	 * (client_t), the stride of svs.clients */
 	size_t	client_state, client_portals, client_userid, client_userinfo;
@@ -103,37 +111,5 @@ typedef struct sv_main_hw_facts_s
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
-
-/* H1: what SV_FullClientUpdate and SV_ExtractFromUserinfo read from the
- * server's own globals, at call time: svs.clients and sv.time. */
-unsigned char	*SvMainHw_Clients (void);
-double		SvMainHw_SvTime (void);
-
-/* H3: &svs, read through the facts table offsets. */
-unsigned char	*SvMainHw_Svs (void);
-
-/* H4a: sv.edicts, which EDICT_TO_PROG subtracts; &sv.reliable_datagram,
- * where SV_DropClient's scoreboard update goes; sv_globals.self, the int
- * the progs read as self; and the two functions SV_DropClient runs, read at
- * call time: *sv_globals.ClientDisconnect and pr_edict.c's
- * SpectatorDisconnect (0 when the progs have none). */
-unsigned char	*SvMainHw_SvEdicts (void);
-sizebuf_t	*SvMainHw_ReliableDatagram (void);
-int		*SvMainHw_GlobalSelf (void);
-int		SvMainHw_ClientDisconnect (void);
-int		SvMainHw_SpectatorDisconnect (void);
-
-/* H4b: read the live VM spawn function and parameter slots at connection time. */
-int		SvMainHw_SetNewParms (void);
-float		*SvMainHw_Parms (void);
-
-/* H4c: &sv.time, which SV_Frame advances. */
-double		*SvMainHw_SvTimeAddr (void);
-
-/* I2: sv.state and "Exe: " __TIME__ " " __DATE__ "\n", the
- * line SV_Init prints as its own format, compiled here: it is this file's
- * build stamp, where the C's was sv_main.c's. */
-int		SvMainHw_SvState (void);
-const char	*SvMainHw_ExeStamp (void);
 
 #endif	/* SV_MAIN_HW_TARGET_H */

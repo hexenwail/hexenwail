@@ -62,8 +62,8 @@ mutants=(
 	'KILL|ping answered with A2A_NACK|s/\Qlet mut data = f().a2a_ack as c_char;\E/let mut data = f().a2a_nack as c_char;/'
 	# SVC_Status
 	'KILL|status not retokenized|s/\Q    Cmd_TokenizeString(c"status".as_ptr());\E\n//'
-	'KILL|status redirected to a client|s/\Q        SV_BeginRedirect(h.rd_packet);\E\n\Q        CON_Printf(print_normal(), c"%s\n".as_ptr(), SvMainHw_Svs().add(h.svs_info));\E\n\Q\E/        SV_BeginRedirect(h.rd_packet - 1);\n        CON_Printf(print_normal(), c"%s\\n".as_ptr(), SvMainHw_Svs().add(h.svs_info));\n/'
-	'KILL|serverinfo without its newline|s/\QCON_Printf(print_normal(), c"%s\E\\n\Q".as_ptr(), SvMainHw_Svs()\E/CON_Printf(print_normal(), c"%s".as_ptr(), SvMainHw_Svs()/'
+	'KILL|status redirected to a client|s/\Q        SV_BeginRedirect(h.rd_packet);\E\n\Q        CON_Printf(print_normal(), c"%s\n".as_ptr(), h.svs.add(h.svs_info));\E\n\Q\E/        SV_BeginRedirect(h.rd_packet - 1);\n        CON_Printf(print_normal(), c"%s\\n".as_ptr(), h.svs.add(h.svs_info));\n/'
+	'KILL|serverinfo without its newline|s/\QCON_Printf(print_normal(), c"%s\E\\n\Q".as_ptr(), h.svs\E/CON_Printf(print_normal(), c"%s".as_ptr(), h.svs/'
 	'KILL|spectators listed|s/\Q && int_at(cl, h.client_spectator) == 0\E//'
 	'KILL|spectator test as 1|s/\Qint_at(cl, h.client_spectator) == 0\E/int_at(cl, h.client_spectator) != 1/'
 	'KILL|connecting clients skipped|s/\Q(state == h.cs_connected || state == h.cs_spawned)\E/state == h.cs_spawned/'

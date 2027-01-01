@@ -1150,8 +1150,8 @@ int main (int argc, char **argv)
 	 || h->src_command != src_command || h->print_normal != _PRINT_NORMAL
 	 || h->protocol_version != PROTOCOL_VERSION || h->protocol_version_ext != PROTOCOL_VERSION_EXT
 	 || h->protocol_version_hexenwail_1 != PROTOCOL_VERSION_HEXENWAIL_1
-	 || (sv.state = ss_loading, SvMainHw_SvState () != ss_loading)
-	 || strcmp (SvMainHw_ExeStamp (), stamp) || SvMainHw_Svs () != (unsigned char *) &svs)
+	 || (sv.state = ss_loading, *(const server_state_t *) h->sv_state != ss_loading)
+	 || strcmp (h->exe_stamp, stamp) || h->svs != (unsigned char *) &svs)
 	{
 		fprintf (stderr, "FAIL: I2 facts table does not match the headers\n");
 		return 1;

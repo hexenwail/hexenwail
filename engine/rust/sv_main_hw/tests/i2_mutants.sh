@@ -73,11 +73,11 @@ mutants=(
 	'KILL|*version without its star|s/\Qc"*version".as_ptr()\E/c"version".as_ptr()/'
 	'KILL|*version to one decimal|s/\Qva(c"%4.2f".as_ptr(), h.engine_version)\E/va(c"%4.1f".as_ptr(), h.engine_version)/'
 	'KILL|*version with one byte less|s/\Q            va(c"%4.2f".as_ptr(), h.engine_version),\E\n\Q            h.max_serverinfo_string as usize,\E\n\Q\E/            va(c"%4.2f".as_ptr(), h.engine_version),\n            h.max_serverinfo_string as usize - 1,\n/'
-	'KILL|*version written before the commands|s/\Q        Info_SetValueForStarKey(\E\n\Q            SvMainHw_Svs().add(h.svs_info).cast::<c_char>(),\E\n\Q            c"*version".as_ptr(),\E\n\Q            va(c"%4.2f".as_ptr(), h.engine_version),\E\n\Q            h.max_serverinfo_string as usize,\E\n\Q        );\E\n\Q\E//; s/\Q        Cmd_AddCommand(c"addip".as_ptr(), Some(SV_AddIP_f));\E\n\Q\E/        Info_SetValueForStarKey(\n            SvMainHw_Svs().add(h.svs_info).cast::<c_char>(),\n            c"*version".as_ptr(),\n            va(c"%4.2f".as_ptr(), h.engine_version),\n            h.max_serverinfo_string as usize,\n        );\n        Cmd_AddCommand(c"addip".as_ptr(), Some(SV_AddIP_f));\n/'
+	'KILL|*version written before the commands|s/\Q        Info_SetValueForStarKey(\E\n\Q            h.svs.add(h.svs_info).cast::<c_char>(),\E\n\Q            c"*version".as_ptr(),\E\n\Q            va(c"%4.2f".as_ptr(), h.engine_version),\E\n\Q            h.max_serverinfo_string as usize,\E\n\Q        );\E\n\Q\E//; s/\Q        Cmd_AddCommand(c"addip".as_ptr(), Some(SV_AddIP_f));\E\n\Q\E/        Info_SetValueForStarKey(\n            h.svs.add(h.svs_info).cast::<c_char>(),\n            c"*version".as_ptr(),\n            va(c"%4.2f".as_ptr(), h.engine_version),\n            h.max_serverinfo_string as usize,\n        );\n        Cmd_AddCommand(c"addip".as_ptr(), Some(SV_AddIP_f));\n/'
 	'KILL|logsequence 0|s/\Q    *logsequence() = 1;\E/    *logsequence() = 0;/'
 	'KILL|logtime not set|s/\Q        *logsequence() = 1;\E\n\Q        *logtime() = realtime;\E/        *logsequence() = 1;/'
 	'KILL|realtime read before the registrations|s/\Q        *logsequence() = 1;\E\n\Q        *logtime() = realtime;\E\n\Q\E/        *logsequence() = 1;\n        *logtime() = rt0;\n/; s/\Q    \/\/ SAFETY: Command registries are initialized and callbacks have static lifetime.\E\n\Q    unsafe {\E\n\Q\E/    let rt0 = unsafe { realtime };\n    \/\/ SAFETY: Command registries are initialized and callbacks have static lifetime.\n    unsafe {\n/'
-	'KILL|logtime from sv.time|s/\Q        *logsequence() = 1;\E\n\Q        *logtime() = realtime;\E\n\Q\E/        *logsequence() = 1;\n        *logtime() = SvMainHw_SvTime();\n/'
+	'KILL|logtime from sv.time|s/\Q        *logsequence() = 1;\E\n\Q        *logtime() = realtime;\E\n\Q\E/        *logsequence() = 1;\n        *logtime() = *h.sv_time;\n/'
 	'KILL|log 1 may not overflow|s/\Q    (*log_sizebuf(1)).allowoverflow = 1;\E\n//'
 	'KILL|allowoverflow set before SZ_Init|s/\Q        (*log_sizebuf(0)).allowoverflow = 1;\E\n\Q        (*log_sizebuf(1)).allowoverflow = 1;\E\n\Q\E//; s/\Q        SZ_Init(log_sizebuf(0), log_buf(0) as *mut u8, h.log_buf_size as c_int);\E\n\Q\E/        (*log_sizebuf(0)).allowoverflow = 1;\n        (*log_sizebuf(1)).allowoverflow = 1;\n        SZ_Init(log_sizebuf(0), log_buf(0) as *mut u8, h.log_buf_size as c_int);\n/'
 	'KILL|log 1 on log 0s buffer|s/\QSZ_Init(log_sizebuf(1), log_buf(1) as *mut u8\E/SZ_Init(log_sizebuf(1), log_buf(0) as *mut u8/'
@@ -105,7 +105,7 @@ mutants=(
 	'KILL|host_initialized not set|s/\Q    host_initialized = 1;\E\n//'
 	'KILL|host_initialized set before the hunk mark|s/\Q        host_initialized = 1;\E\n\Q\E//; s/\Q        Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());\E\n\Q\E/        host_initialized = 1;\n        Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());\n/'
 	# SV_Init: the banner and what follows
-	'KILL|the Exe line to the terminal only|s/\QCON_Printf(print_normal(), SvMainHw_ExeStamp());\E/CON_Printf(termonly, SvMainHw_ExeStamp());/'
+	'KILL|the Exe line to the terminal only|s/\QCON_Printf(print_normal(), h.exe_stamp);\E/CON_Printf(termonly, h.exe_stamp);/'
 	'KILL|memsize read at the start|s/\Q            (*host_parms).memsize as f64 \/ (1024.0 * 1024.0),\E\n\Q\E/            ms0 as f64 \/ (1024.0 * 1024.0),\n/; s/\Q    unsafe { CON_Printf(termonly, c"Host_Init\n".as_ptr()) };\E\n\Q\E/    let ms0 = unsafe { (*host_parms).memsize };\n    unsafe { CON_Printf(termonly, c"Host_Init\\n".as_ptr()) };\n/'
 	'KILL|the heap in millions|s/\Q(*host_parms).memsize as f64 \/ (1024.0 * 1024.0)\E/(*host_parms).memsize as f64 \/ (1000.0 * 1000.0)/'
 	'KILL|no Initialized banner|s/\Q    CON_Printf(print_normal(), c"======== HexenWorld Initialized\E[^\n]*\n//'
@@ -114,11 +114,11 @@ mutants=(
 	'KILL|server.cfg without its newline|s/\QCbuf_InsertText(c"exec server.cfg\n".as_ptr());\E/Cbuf_InsertText(c"exec server.cfg".as_ptr());/'
 	'KILL|server.cfg not run before the command line|s/\Q        Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n\Q        execute_buffer()?;\E\n\Q\E/        Cbuf_InsertText(c"exec server.cfg\\n".as_ptr());\n/'
 	'KILL|the command line before server.cfg|s/\Q        Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n\Q\E/        Cmd_StuffCmds_f();\n        Cbuf_InsertText(c"exec server.cfg\\n".as_ptr());\n/; s/\Q        Cmd_StuffCmds_f(); \/\/ process command line arguments\E\n\Q\E//'
-	'KILL|the fallback on a live map|s/\Q    if unsafe { SvMainHw_SvState() } == h.ss_dead {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n\Q\E/    if unsafe { SvMainHw_SvState() } != h.ss_dead {\n        \/\/ no map specified on the command line: spawn demo1.map\n/'
-	'KILL|the map state read once|s/\Q    if unsafe { SvMainHw_SvState() } == h.ss_dead {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n/    let st0 = unsafe { SvMainHw_SvState() };\n    if st0 == h.ss_dead {\n        \/\/ no map specified on the command line: spawn demo1.map\n/; s/\Q    if unsafe { SvMainHw_SvState() } == h.ss_dead {\E\n(?=        crate::vm_callback::spawn_error!)/    if st0 == h.ss_dead {\n/'
+	'KILL|the fallback on a live map|s/\Q    if unsafe { *h.sv_state } == h.ss_dead {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n\Q\E/    if unsafe { *h.sv_state } != h.ss_dead {\n        \/\/ no map specified on the command line: spawn demo1.map\n/'
+	'KILL|the map state read once|s/\Q    if unsafe { *h.sv_state } == h.ss_dead {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n/    let st0 = unsafe { *h.sv_state };\n    if st0 == h.ss_dead {\n        \/\/ no map specified on the command line: spawn demo1.map\n/; s/\Q    if unsafe { *h.sv_state } == h.ss_dead {\E\n(?=        crate::vm_callback::spawn_error!)/    if st0 == h.ss_dead {\n/'
 	'KILL|the fallback from a client|s/\Qexecute_string(c"map demo1".as_ptr(), h.src_command)\E/execute_string(c"map demo1".as_ptr(), 0)/'
 	'KILL|the fallback map demo2|s/\Qc"map demo1".as_ptr()\E/c"map demo2".as_ptr()/'
-	'KILL|no SV_Error without a map|s/\Q    if unsafe { SvMainHw_SvState() } == h.ss_dead {\E\n        crate::vm_callback::spawn_error!.*\n    }\n//'
+	'KILL|no SV_Error without a map|s/\Q    if unsafe { *h.sv_state } == h.ss_dead {\E\n        crate::vm_callback::spawn_error!.*\n    }\n//'
 )
 
 # shellcheck source=engine/rust/sv_main_hw/master/tests/mutants.sh

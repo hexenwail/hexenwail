@@ -179,55 +179,41 @@ int sv_playermodel[6];
 unsigned char *SvEntsHw_Clients (void) { return NULL; }
 int SvEntsHw_NumEdicts (void) { return 0; }
 cvar_t dmMode;
-/* Slice H1: sv_main_hw.rs's facts and the server globals
- * sv_main_hw_target.c reads; none is ever used. */
+/* The isolated ABI build only inspects the server table layout. */
 const sv_main_hw_facts_t SvMainHw_TargetFacts;
-unsigned char *SvMainHw_Clients (void) { return NULL; }
-double SvMainHw_SvTime (void) { return 0; }
 /* Slice H2: packet send for the isolated server build. */
 void NET_SendPacket (int length, void *data, const netadr_t *to) { (void) length; (void) data; (void) to; abort (); }
-/* Slice H3: &net_message, &svs and sv_fraglogfile, and what the
+/* Slice H3: &net_message and sv_fraglogfile, and what the
  * connectionless handlers call outside the crate: hwsv's sv_send.c redirect
  * (its redirect_t passed as the int it is) and the transport's
  * NET_AdrToString; none is ever used.  (SVC_DirectConnect, which they call,
  * is the crate's since slice H4b.) */
-unsigned char *SvMainHw_Svs (void) { return NULL; }
 FILE *sv_fraglogfile;
 void SV_BeginRedirect (int rd) { (void) rd; abort (); }
 void SV_EndRedirect (void) { abort (); }
 const char *NET_AdrToString (const netadr_t *a) { (void) a; abort (); }
-/* Slice H4a: sv.edicts, &sv.reliable_datagram, sv_globals.self and the two
- * disconnect functions, and what the drop and frame helpers call outside
+/* Slice H4a: what the drop and frame helpers call outside
  * the crate: hwsv's sv_send.c SV_BroadcastPrintf and sys_unix.c
  * Sys_ConsoleInput (PR_ExecuteProgram, PR_GetString and va are stubbed
  * below and above for earlier slices); none is ever used. */
-unsigned char *SvMainHw_SvEdicts (void) { return NULL; }
-sizebuf_t *SvMainHw_ReliableDatagram (void) { return NULL; }
-int *SvMainHw_GlobalSelf (void) { return NULL; }
-int SvMainHw_ClientDisconnect (void) { return 0; }
-int SvMainHw_SpectatorDisconnect (void) { return 0; }
 void SV_BroadcastPrintf (int level, const char *fmt, ...) { (void) level; (void) fmt; abort (); }
 const char *Sys_ConsoleInput (void) { abort (); }
-/* Slice H4b: sv_protocol, sv_highchars, maxclients, maxspectators and the
- * SetNewParms function and parms, and what SVC_DirectConnect calls outside
+/* Slice H4b: sv_highchars, maxclients, maxspectators and what SVC_DirectConnect calls outside
  * the crate: hwsv's NET_CompareAdr and
  * Netchan_Setup and Netchan_OutOfBand
  * (EDICT_NUM, ED_ClearEdict and PR_ExecuteProgram are stubbed below, and
  * Cvar_SetValueQuick is the crate's); none is ever used. */
 cvar_t sv_highchars, maxclients, maxspectators;
-int SvMainHw_SetNewParms (void) { return 0; }
-float *SvMainHw_Parms (void) { return NULL; }
 qboolean NET_CompareAdr (const netadr_t *a, const netadr_t *b) { (void) a; (void) b; abort (); }
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { (void) chan; (void) adr; abort (); }
 void Netchan_OutOfBand (const netadr_t *adr, int n, byte *data) { (void) adr; (void) n; (void) data; abort (); }
-/* Slice H4c: &sv.time, and what the packet reader and the
+/* Slice H4c: what the packet reader and the
  * frame call outside the crate: hwsv's NET_GetPacket,
  * Netchan_Process and sv_user.c SV_ExecuteClientMessage
  * (Sys_DoubleTime is stubbed below; SV_Physics, Cbuf_Execute and
  * SV_SendClientMessages are the crate's in this union of features, rand the
  * C library's, and Master_Heartbeat the crate's since slice I1); none is
  * ever used. */
-double *SvMainHw_SvTimeAddr (void) { return NULL; }
 int NET_GetPacket (void) { abort (); }
 qboolean Netchan_Process (netchan_t *chan) { (void) chan; abort (); }
 void SV_ExecuteClientMessage (void *cl) { (void) cl; abort (); }
@@ -249,8 +235,6 @@ qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data) { (void) cha
 cvar_t sys_nostdout;
 cvar_t sv_spectatormaxspeed, sv_airaccelerate, sv_wateraccelerate, sv_waterfriction;
 int host_hunklevel;
-int SvMainHw_SvState (void) { return 0; }
-const char *SvMainHw_ExeStamp (void) { return NULL; }
 void SV_BroadcastCommand (const char *fmt, ...) { (void) fmt; abort (); }
 void SV_InitOperatorCommands (void) { abort (); }
 void COM_Init (void) { abort (); }

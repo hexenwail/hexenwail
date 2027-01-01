@@ -801,8 +801,8 @@ int main (int argc, char **argv)
 	 || h->msg_print != svc_print || h->print_high != PRINT_HIGH || h->msg_disconnect != svc_disconnect
 	 || h->s2m_heartbeat != S2M_HEARTBEAT || h->s2m_shutdown != S2M_SHUTDOWN
 	 || h->port_server != PORT_SERVER || h->print_normal != _PRINT_NORMAL
-	 || SvMainHw_Svs () != (unsigned char *) &svs
-	 || SvMainHw_Clients () != (unsigned char *) svs.clients)
+	 || h->svs != (unsigned char *) &svs
+	 || h->clients != (unsigned char *) svs.clients)
 	{
 		fprintf (stderr, "FAIL: I1 facts table does not match the headers\n");
 		return 1;
