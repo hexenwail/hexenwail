@@ -1033,11 +1033,22 @@ pub(crate) mod lerp_flags {
     pub const FLASH_HELD: i32 = 1 << 6;
 }
 
-// Server PVS and PHS rows use the low bit first. Linked edicts already
+// PVS and PHS rows use the low bit first. Linked edicts already
 // store bit indices; BSP queries still count the solid leaf at zero.
 #[allow(dead_code)]
 #[forbid(unsafe_code)]
 pub(crate) mod pvs {
+    // Packed BSP rows include the final partial byte, but no solid-leaf bit.
+    pub const fn row_bytes(leaves: usize) -> usize {
+        leaves.div_ceil(8)
+    }
+
+    // Only HW's precomputed PVS/PHS tables pad each row to a 32-bit word.
+    // The fat PVS uses a different padding rule.
+    pub const fn hw_row_stride(leaves: usize) -> usize {
+        super::align_up(row_bytes(leaves), 4)
+    }
+
     #[inline]
     pub fn test(bit: isize, read: impl FnOnce(isize) -> u8) -> bool {
         read(bit >> 3) & (1 << (bit & 7)) != 0

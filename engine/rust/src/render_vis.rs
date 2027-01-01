@@ -89,7 +89,7 @@ fn pvs_word(row: &[u8], base: usize, left: usize) -> u32 {
         return u32::from_le_bytes(bytes[..4].try_into().unwrap());
     }
     let mut tail = 0;
-    for j in 0..(available + 7) / 8 {
+    for j in 0..crate::pvs::row_bytes(available) {
         tail |= (bytes[j] as u32) << (j * 8);
     }
     if available < left { tail |= u32::MAX << available; }
@@ -122,7 +122,7 @@ pub unsafe extern "C" fn RenderVis_MarkLeaves(
         &[][..]
     } else {
         // SAFETY: only borrow the logical row, never cache padding.
-        unsafe { core::slice::from_raw_parts(vis, count.min(MAX_MAP_LEAFS).div_ceil(8)) }
+        unsafe { core::slice::from_raw_parts(vis, crate::pvs::row_bytes(count.min(MAX_MAP_LEAFS))) }
     };
     for base in (0..count).step_by(32) {
         let left = count - base;

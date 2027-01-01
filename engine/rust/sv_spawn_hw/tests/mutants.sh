@@ -34,8 +34,8 @@ mutants=(
 	'BASELINE|baseline for the first non-player too|s/if number > max_clients && /if number > max_clients + 1 \&\& /'
 	'BASELINE|player colormap 0|s/if number <= max_clients \{ number \}/if number <= max_clients { 0 }/'
 	'KILL|baselines never flush the signon|s/\Qunsafe { flush_signon()?; }\E//'
-	# A padding bit cannot index past a slice. Give it the all-visible solid row.
-	'KILL|PHS expands by the bit past leaf num|s/\Qrows.clone().nth(idx)\E/rows.clone().nth(if idx == n + 1 { 0 } else { idx })/'
+	# The last packed byte is masked; dirty word padding starts at the next byte.
+	'KILL|PHS expands padding bits using the solid row|s/\Qrows.clone().nth(idx)\E/rows.clone().nth(if idx > n { 0 } else { idx })/'
 	'KILL|PVS padding bit kept|s/\(1u8 << \(n & 7\)\) - 1;/(1u8 << (n \& 7)) | ((1u8 << (n \& 7)) - 1);/'
 	'KILL|visible count includes row 0|s/if i != 0 \{\n            \*vcount/if i < usize::MAX {\n            *vcount/'
 	'KILL|spawn parms go to the old host_client|s/\Qat(host_client, f.client_spawn_parms)\E/at(client, f.client_spawn_parms)/'
@@ -55,6 +55,7 @@ mutants=(
 	'KILL|developer spawn diagnostics on normal console|s/\QCON_Printf(PRINT_DEVEL,\E/CON_Printf(PRINT_NORMAL,/g'
 	'KILL|BSP path truncated a byte early|s/\Qf.modelname, MAX_QPATH);\E/f.modelname, MAX_QPATH - 1);/'
 	'KILL|PHS accepts one leaf past the BSP limit|s/\Qnum > MAX_MAP_LEAFS as c_int\E/num > MAX_MAP_LEAFS as c_int + 1/'
+	'KILL|PVS copy drops the partial byte|s~\Qcrate::pvs::row_bytes(n)\E~n / 8~'
 )
 
 export OUT="$work/out"
