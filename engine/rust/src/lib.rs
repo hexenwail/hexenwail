@@ -1761,22 +1761,41 @@ mod net_ipv4;
 pub mod net_udp_hw;
 
 #[cfg(any(feature = "sv_main_hw", feature = "sv_ents_hw", feature = "sv_send_hw",
-          feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"))]
+          feature = "sv_ucmd_hw", feature = "sv_ccmds_hw", feature = "pr_exec_live"))]
 mod hw_score {
-    use crate::cvar::hw_game::dmMode;
-    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw"))]
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
     use crate::{c_cast::cvt_c, msg_io::MSG_WriteByte, sizebuf::SizeBufC};
 
     /// # Safety
     /// The server thread owns the mode and the live defLosses binding slot.
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_ents_hw", feature = "sv_send_hw",
+              feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"))]
     pub(super) unsafe fn siege(mode: i32, def_losses: *const *mut f32) -> bool {
         // SAFETY: older progs leave the slot null. Never follow its value here.
-        unsafe { dmMode.integer == mode && !(*def_losses).is_null() }
+        unsafe { crate::cvar::hw_game::dmMode.integer == mode && !(*def_losses).is_null() }
     }
 
-    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw"))]
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
     pub(super) fn class_level(class: i32, level: f32) -> i32 {
         class.wrapping_shl(5) | (cvt_c(level) & 31)
+    }
+
+    /// Append a scoreboard opcode and two byte fields. A write can roll the
+    /// buffer over and run host code, so sample each field only on its turn.
+    ///
+    /// # Safety
+    /// The server thread must keep `msg` live and writable across all three
+    /// writes. The field readers must not retain borrows of host state.
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
+    pub(super) unsafe fn write_pair(
+        msg: *mut SizeBufC, opcode: i32, first: impl FnOnce() -> i32, second: impl FnOnce() -> i32,
+    ) {
+        // SAFETY: each write uses the same live sizebuf, not a cached data pointer.
+        unsafe {
+            MSG_WriteByte(msg, opcode);
+            MSG_WriteByte(msg, first());
+            MSG_WriteByte(msg, second());
+        }
     }
 
     /// # Safety
@@ -1786,11 +1805,7 @@ mod hw_score {
         msg: *mut SizeBufC, opcode: i32, def_losses: *const *mut f32, att_losses: *const *mut f32,
     ) {
         // SAFETY: resolve each live counter after the preceding message write.
-        unsafe {
-            MSG_WriteByte(msg, opcode);
-            MSG_WriteByte(msg, cvt_c(**def_losses));
-            MSG_WriteByte(msg, cvt_c(**att_losses));
-        }
+        unsafe { write_pair(msg, opcode, || cvt_c(**def_losses), || cvt_c(**att_losses)) }
     }
 }
 
