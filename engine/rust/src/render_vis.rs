@@ -14,7 +14,7 @@
 
 use crate::brush_types::{Leaf, Node, Plane};
 use crate::shared_consts::MAX_MAP_LEAFS;
-use crate::vector::{dot, normalize, squared};
+use crate::vector::{dot, normalize, plane_distance, squared};
 use core::{array, ffi::c_void, ptr};
 
 use crate::Vec3;
@@ -539,11 +539,10 @@ impl World {
     unsafe fn distance(&self, node: *const Node) -> f32 {
         // SAFETY: the loaded splitter owns a plane, not a leaf payload.
         let (p, origin) = unsafe { (&*(*node).plane, &*self.modelorg) };
-        let projection = match p.kind {
-            0..=2 => origin[p.kind as usize],
-            _ => dot(*origin, p.normal),
-        };
-        projection - p.dist
+        match p.kind {
+            0..=2 => origin[p.kind as usize] - p.dist,
+            _ => plane_distance(*origin, p.normal, p.dist),
+        }
     }
 }
 

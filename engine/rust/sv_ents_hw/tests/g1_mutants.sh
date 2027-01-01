@@ -41,9 +41,9 @@ mutants=(
 	'WALK|front goes back|s~\Qnode = unsafe { *children };\E~node = unsafe { *children.add(1) };~'
 	'WALK|back goes front|s~\Qnode = unsafe { *children.add(1) };\E~node = unsafe { *children };~'
 	'WALK|straddling goes back only|s~\Qfilled = unsafe { walk(org, world, *children, fat, filled) };\E~~'
-	'WALK|plane z ignored|s~\Q + org[2] * plane[2]\E~~'
-	'WALK|distance added|s~\Q- plane[3]\E~+ plane[3]~'
-	'WALK|dot product grouped right|s~\Qorg[0] * plane[0] + org[1] * plane[1] + org[2] * plane[2]\E~org[0] * plane[0] + (org[1] * plane[1] + org[2] * plane[2])~'
+	'WALK|plane z ignored|s~\Q[x, y, z], dist\E~[x, y, 0.0], dist~'
+	'VECTOR|distance added|s~\Qdot(point, normal) - dist\E~dot(point, normal) + dist~'
+	'VECTOR|dot product grouped right|s~\Qa[0] * b[0] + a[1] * b[1] + a[2] * b[2]\E~a[0] * b[0] + (a[1] * b[1] + a[2] * b[2])~'
 	# SV_FatPVS
 	'WALK|fatbytes rounds to 8 leafs|s/wrapping_add\(31\) >> 3/wrapping_add(7) >> 3/'
 	'WALK|fatbytes in 16-bit units|s/wrapping_add\(31\) >> 3/wrapping_add(31) >> 4/'
