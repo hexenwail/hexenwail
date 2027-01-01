@@ -21,7 +21,7 @@ use crate::player_h2::{cl_rollangle, cl_rollspeed, sv_player};
 use crate::pr_records::progs;
 use crate::server_client_h2::sv;
 use crate::server_client_h2::host_client;
-use crate::world_trace::Trace;
+use crate::world_trace::{trace_point, Trace};
 
 #[no_mangle]
 pub static mut sv_edgefriction: CvarC = CvarC::new(c"edgefriction", c"2", 0);
@@ -46,33 +46,12 @@ const CLASS_PALADIN: f32 = 1.0;
 const CLASS_DEMON: f32 = 5.0;
 const PROGS_V112_CRC: i32 = 26905;
 
-#[cfg(feature = "world_move")]
-use crate::world_move::SV_Move;
 extern "C" {
     static sv_aot_friction: c_int;
-    #[cfg(not(feature = "world_move"))]
-    fn SV_Move(
-        start: *mut f32,
-        mins: *mut f32,
-        maxs: *mut f32,
-        end: *mut f32,
-        kind: i32,
-        pass: *mut u8,
-    ) -> Trace;
     #[cfg(not(feature = "h2ded_target"))]
     fn V_ResetPitchDrift();
 }
 use crate::libc_ffi::host_frametime;
-
-/// # Safety
-/// The current player and collision world are live, with the server thread
-/// owning the trace state. The endpoints must not alias engine storage.
-unsafe fn trace(start: &mut Vec3, end: &mut Vec3) -> Trace {
-    let zero = (&raw mut crate::vec3_origin).cast();
-    // SAFETY: SV_Move reads these bounds synchronously and does not retain
-    // either stack endpoint. The shared zero bounds are read-only.
-    unsafe { SV_Move(start.as_mut_ptr(), zero, zero, end.as_mut_ptr(), 1, sv_player.cast()) }
-}
 
 /// # Safety
 /// Run on the server thread with a live current player and collision world.
@@ -91,13 +70,13 @@ pub unsafe extern "C" fn SV_SetIdealPitch() {
     for (i, height) in heights.iter_mut().enumerate() {
         // SAFETY: reload the view position after each world query.
         let (origin, eye) = unsafe { ((*p).origin, (*p).view_ofs[2]) };
-        let (mut top, mut bottom) = motion::pitch_probe(origin, eye, s, c, i);
-        // SAFETY: stack endpoints and the live world satisfy trace's contract.
+        let (top, bottom) = motion::pitch_probe(origin, eye, s, c, i);
+        // SAFETY: the live player has the point hull selected for this probe.
         let Trace {
             allsolid: solid,
             fraction,
             ..
-        } = unsafe { trace(&mut top, &mut bottom) };
+        } = unsafe { trace_point(&top, &bottom, 1, sv_player.cast()) };
         if solid != 0 || fraction == 1.0 {
             // SAFETY: restore the same player's hull on early exit, too.
             unsafe { (*p).hull = hull };
@@ -348,9 +327,9 @@ unsafe fn ground_friction(p: *mut EntVars) {
     }
     // SAFETY: no reference to p spans the world query. Restore the exact
     // hull on return, before reading any post-trace friction settings.
-    let (mut start, mut stop) = motion::edge_probe(unsafe { &*p }, v, speed);
+    let (start, stop) = motion::edge_probe(unsafe { &*p }, v, speed);
     let hull = unsafe { core::mem::replace(&mut (*p).hull, 0.0) };
-    let fraction = unsafe { trace(&mut start, &mut stop) }.fraction;
+    let fraction = unsafe { trace_point(&start, &stop, 1, sv_player.cast()) }.fraction;
     unsafe { (*p).hull = hull };
     // SAFETY: progs and cvars belong to this server frame. The calculation
     // only borrows the player's fields until it returns, without callbacks.

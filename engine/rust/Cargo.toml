@@ -62,7 +62,7 @@ net_lifecycle_h2 = ["net_dispatch_h2"]
 sv_user_h2 = ["mathlib", "world_trace", "pr_exec"]
 sv_input_h2 = ["msg_io", "sizebuf"]
 sv_multicast_hw = ["msg_io", "sizebuf"]
-sv_send_hw = ["msg_io", "sizebuf"]
+sv_send_hw = ["msg_io", "sizebuf", "world_trace"]
 # #1136: HexenWorld's sv_init.c, SV_ModelIndex, SV_FlushSignon,
 # SV_CreateBaseline, SV_GetLevelname, SV_SaveSpawnparms, SV_CalcPHS and
 # SV_SpawnServer.  hwsv only; reads engine/rust/sv_spawn_hw_target.c.
