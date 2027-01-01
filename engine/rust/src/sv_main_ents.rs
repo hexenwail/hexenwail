@@ -114,10 +114,9 @@ const ZERO_STATE2: EntityState2 = EntityState2 {
 };
 
 // Hexen II protocol.h, server.h and model.h.
-const EF_NODRAW: c_int = 0x80;
 const FL_CLIENT: c_int = 8;
 use crate::movetypes::{MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLYMISSILE, MOVETYPE_STEP};
-use crate::world_consts::FL_MONSTER;
+use crate::world_consts::{EF_NODRAW, FL_MONSTER};
 use crate::shared_consts::MAX_QPATH;
 const CLEAR_LIMIT: c_int = 2;
 const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;

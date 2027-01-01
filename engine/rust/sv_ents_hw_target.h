@@ -63,8 +63,7 @@ typedef struct sv_ents_hw_facts_s
 	size_t	v_velocity, v_skin, v_effects, v_drawflags, v_abslight;
 	size_t	v_weaponframe, v_playerclass, v_colormap, v_wpn_sound;
 	int	protocol_hexenwail_1;
-	/* G4: EF_NODRAW, DM_SIEGE, ENTALPHA_DEFAULT */
-	int	ef_nodraw, dm_siege;
+	/* G4: ENTALPHA_DEFAULT */
 	int	entalpha_default;
 	float **def_losses;
 } sv_ents_hw_facts_t;

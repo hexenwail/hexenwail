@@ -53,7 +53,6 @@ typedef struct {
 	size_t		v_flags, v_movetype, v_items, v_health, v_frags, cvar_string;
 	int		master_port, a2a_ping, max_qpath, max_ospath;
 	int		max_serverinfo, fs_userdir;
-	int		dm_siege;
 	int		it_shotgun;
 	int		st_defender, st_attacker;
 } sv_ccmds_hw_facts_t;
@@ -72,7 +71,6 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	offsetof (cvar_t, string),
 	PORT_MASTER, A2A_PING, MAX_QPATH, MAX_OSPATH,
 	MAX_SERVERINFO_STRING, FS_USERDIR,
-	DM_SIEGE,
 	IT_SHOTGUN,
 	ST_DEFENDER, ST_ATTACKER
 };

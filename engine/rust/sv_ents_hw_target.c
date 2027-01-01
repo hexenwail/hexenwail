@@ -70,7 +70,6 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	V(velocity), V(skin), V(effects), V(drawflags), V(abslight),
 	V(weaponframe), V(playerclass), V(colormap), V(wpn_sound),
 	PROTOCOL_VERSION_HEXENWAIL_1,
-	EF_NODRAW, DM_SIEGE,
 	ENTALPHA_DEFAULT,
 	&sv_globals.defLosses
 };

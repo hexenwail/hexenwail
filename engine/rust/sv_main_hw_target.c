@@ -59,7 +59,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (server_static_t, last_heartbeat),
 	offsetof (server_static_t, heartbeat_sequence),
 	MAX_INFO_STRING,
-	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON,
 	FS_USERDIR,
 	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM,
 	CVAR_CHANGED, MAX_SERVERINFO_STRING,

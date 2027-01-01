@@ -56,7 +56,7 @@ use crate::svc_ops::{
     HW_SVC_UPDATEDMINFO, HW_SVC_UPDATESTATLONG, HW_SVC_UPDATE_PIV, SVC_UPDATESTAT,
 };
 use crate::vm_callback::VmResult;
-use crate::world_consts::MOVE_NORMAL;
+use crate::world_consts::{EF_NODRAW, MOVE_NORMAL};
 use crate::world_trace::trace_point;
 
 use crate::Vec3;
@@ -113,8 +113,6 @@ struct TargetFacts {
     dmg_inflictor: usize,
     max_models: c_int,
     stat_weapon: c_int,
-    nodraw: c_int,
-    siege: c_int,
 }
 
 #[cfg(all(feature = "net_chan", any(unix, windows)))]
@@ -438,7 +436,7 @@ unsafe fn valid_to_show_name(ent: *mut u8) -> bool {
     let f = facts();
     // SAFETY: both float fields are in the supplied player edict.
     let dead = unsafe { *at::<f32>(ent, f.deadflag) };
-    dead == 0.0 && cvt_c(unsafe { *at::<f32>(ent, f.effects) }) & f.nodraw == 0
+    dead == 0.0 && cvt_c(unsafe { *at::<f32>(ent, f.effects) }) & EF_NODRAW == 0
 }
 
 /// # Safety
@@ -550,7 +548,7 @@ unsafe fn write_score_extra(msg: *mut SizeBufC) {
     // SAFETY: msg is the live recipient's reliable buffer.
     unsafe { MSG_WriteByte(msg, crate::hw_score::class_level(class, level)) };
     // SAFETY: the mode and loss pointer slots are server globals.
-    if unsafe { crate::hw_score::siege(f.siege, f.def_losses) } {
+    if unsafe { crate::hw_score::siege(f.def_losses) } {
         // SAFETY: siege supplies the pair. Load each after the previous write.
         unsafe {
             crate::hw_score::write_losses(msg, f.def_losses, f.att_losses);
