@@ -342,6 +342,9 @@ jobs:
       - name: OIT twins on oit.inc + OitFrag
         run: python3 tools/test_oit_frag_block.py
 
+      - name: 2D pixel aspect leaves 3D projection, viewmodel and bloom unchanged
+        run: python3 tools/test_scr_pixelaspect_3d.py
+
       - name: Dynamic lights stop at the wall
         run: python3 tools/test_dlight_onesided.py
 

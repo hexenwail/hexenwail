@@ -74,6 +74,9 @@ jobs:
       - name: SDL_GPU D3D12 descriptor budget
         run: python3 tools/test_rg_descriptor_budget.py
 
+      - name: 2D pixel aspect leaves 3D projection, viewmodel and bloom unchanged
+        run: python3 tools/test_scr_pixelaspect_3d.py --no-mutants
+
       - uses: ./.github/actions/setup-nix
 
       # The integrated prediction fixture includes GL/gl.h via quakedef.h.

@@ -267,9 +267,13 @@ static qboolean MZ_GunPoint (const float *tip, vec3_t out)
 		MZ_AngleVectors (r_refdef.viewangles, fwd, right, up);
 		MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, out, eye);
 #if defined(GLQUAKE)
-		MZ_ViewmodelFovToWorld (eye, r_refdef.fov_x, r_refdef.fov_y,
-					r_viewmodel_fov.value,
-					(float)r_refdef.vrect.width / (float)r_refdef.vrect.height);
+		{
+			float	view_w, view_h;
+
+			GL_ViewRectToPixels (&r_refdef.vrect, glwidth, glheight, &view_w, &view_h);
+			MZ_ViewmodelFovToWorld (eye, r_refdef.fov_x, r_refdef.fov_y,
+						r_viewmodel_fov.value, view_w / view_h);
+		}
 #else
 		{
 			float	side, height;

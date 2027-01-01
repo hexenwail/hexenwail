@@ -6121,11 +6121,13 @@ static void R_ViewModelBegin (qboolean depthrange)
 		R_GunDepthRange ();
 
 	/* override projection for weapon FOV if set */
-	if (r_viewmodel_fov.value > 0)
+	if (r_viewmodel_fov.value > 0 && r_refdef.vrect.height > 0)
 	{
 		float fov = r_viewmodel_fov.value;
-		float aspect = (float)r_refdef.vrect.width / (float)r_refdef.vrect.height;
+		float view_w, view_h, aspect;
 		GLdouble xmax, ymax;
+		GL_ViewRectToPixels (&r_refdef.vrect, glwidth, glheight, &view_w, &view_h);
+		aspect = view_w / view_h;
 		if (fov < 30) fov = 30;
 		if (fov > 170) fov = 170;
 		ymax = 4.0 * tan(fov * M_PI / 360.0);

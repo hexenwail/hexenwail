@@ -546,8 +546,10 @@ static void SCR_CalcRefdef (void)
 
 	{
 		float fov = SCR_ZoomedFov ();
-		r_refdef.fov_x = AdaptFovx (fov, r_refdef.vrect.width, r_refdef.vrect.height);
-		r_refdef.fov_y = CalcFovy (r_refdef.fov_x, r_refdef.vrect.width, r_refdef.vrect.height);
+		float view_w, view_h;
+		GL_ViewRectToPixels (&r_refdef.vrect, glwidth, glheight, &view_w, &view_h);
+		r_refdef.fov_x = AdaptFovx (fov, view_w, view_h);
+		r_refdef.fov_y = CalcFovy (r_refdef.fov_x, view_w, view_h);
 	}
 
 	SCR_PublishEffectiveFov ();
