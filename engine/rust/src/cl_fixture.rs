@@ -16,6 +16,7 @@ use crate::server_client_h2::{sv, sv_globals};
 use core::{ffi::{c_char, CStr}, mem::MaybeUninit, ptr};
 
 use crate::libc_ffi::{CON_Printf, Host_TryLoadModel};
+use crate::print_flags::PRINT_NORMAL;
 extern "C" {
     static cl_fixture_model_type: usize;
 }
@@ -61,7 +62,7 @@ pub unsafe extern "C" fn CL_TestFixtureAllowed() -> i32 {
             || *sv_globals.deathmatch != 0.0 || *sv_globals.coop != 0.0 || skill.integer > 2
     } {
         // SAFETY: the dispatcher supplies a terminated command name for %s.
-        unsafe { CON_Printf(0, c"%s: single player only, skill 2 or under\n".as_ptr(), Cmd_Argv(0)) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s: single player only, skill 2 or under\n".as_ptr(), Cmd_Argv(0)) };
         return 0;
     }
     1
@@ -75,7 +76,7 @@ unsafe fn next_slot() -> Option<usize> {
     let count = unsafe { cl.num_statics };
     if !(0..MAX_STATICS).contains(&count) {
         // SAFETY: static format with no substitutions.
-        unsafe { CON_Printf(0, c"testentity: too many static entities\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"testentity: too many static entities\n".as_ptr()) };
         return None;
     }
     Some(count as usize)
@@ -90,7 +91,7 @@ pub(crate) unsafe extern "C" fn test_entity() {
     if !matches!(argc, 5 | 8..=10) {
         // SAFETY: static format with no substitutions.
         unsafe {
-            CON_Printf(0, c"usage: testentity <model> <x> <y> <z> [<pitch> <yaw> <roll> [<frame> [<drawflags>]]]\n".as_ptr());
+            CON_Printf(PRINT_NORMAL, c"usage: testentity <model> <x> <y> <z> [<pitch> <yaw> <roll> [<frame> [<drawflags>]]]\n".as_ptr());
         }
         return;
     }
@@ -123,7 +124,7 @@ pub(crate) unsafe extern "C" fn test_entity() {
     // SAFETY: name is a local C string and file is an exclusive unopened handle.
     if unsafe { FS_OpenFileHandle(name, file.as_mut_ptr(), ptr::null_mut()) } < 0 {
         // SAFETY: name is still live and terminated.
-        unsafe { CON_Printf(0, c"testentity: can't find %s\n".as_ptr(), name) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"testentity: can't find %s\n".as_ptr(), name) };
         return;
     }
     let mut id = [0u8; 4];
@@ -133,7 +134,7 @@ pub(crate) unsafe extern "C" fn test_entity() {
     unsafe { FS_fclose(file.as_mut_ptr()) };
     if n != 4 || !matches!(&id, b"IDSP" | b"IDPO" | b"RAPO") {
         // SAFETY: name is still live and terminated.
-        unsafe { CON_Printf(0, c"testentity: %s is not a sprite or an alias model\n".as_ptr(), name) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"testentity: %s is not a sprite or an alias model\n".as_ptr(), name) };
         return;
     }
     let mut model = ptr::null_mut();
@@ -142,7 +143,7 @@ pub(crate) unsafe extern "C" fn test_entity() {
     // SAFETY: C exports the aligned type offset for this renderer's qmodel_t.
     if model.is_null() || !matches!(unsafe { *model.add(cl_fixture_model_type).cast::<i32>() }, 1 | 2) {
         // SAFETY: name is still live and terminated.
-        unsafe { CON_Printf(0, c"testentity: can't load %s\n".as_ptr(), name) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"testentity: can't load %s\n".as_ptr(), name) };
         return;
     }
     // SAFETY: recheck the count after model loading; the renderer's colormap

@@ -11,9 +11,9 @@ extern "C" {
     fn SCR_CenterPrintNoLog(text: *const c_char);
 }
 use crate::libc_ffi::CON_Printf;
+use crate::print_flags::{PRINT_NONOTIFY, PRINT_NORMAL};
 
 const LIMIT: usize = 1024; // scr_centerstring, including the terminator
-const NONOTIFY: u32 = 8;
 
 // Truncate before stripping lettering codes, not after. '@' stays
 // literal in the console copy, unlike the service-message echo.
@@ -45,7 +45,7 @@ unsafe fn print(log: bool) {
     if argc < 2 {
         // SAFETY: The command name is terminated, and the format matches it.
         unsafe {
-            CON_Printf(0, c"usage: %s <text>\n".as_ptr(), Cmd_Argv(0));
+            CON_Printf(PRINT_NORMAL, c"usage: %s <text>\n".as_ptr(), Cmd_Argv(0));
         }
         return;
     }
@@ -67,7 +67,7 @@ unsafe fn print(log: bool) {
     } else if dst != 0 {
         // SAFETY: The format takes one string, never command text as a format.
         unsafe {
-            CON_Printf(NONOTIFY, c"%s\n".as_ptr(), buf.as_ptr());
+            CON_Printf(PRINT_NONOTIFY, c"%s\n".as_ptr(), buf.as_ptr());
         }
     }
 }

@@ -24,6 +24,7 @@ struct Diagnostics {
 }
 
 use crate::libc_ffi::{CON_Printf, q_strcasecmp};
+use crate::print_flags::PRINT_NORMAL;
 extern "C" {
     static CL_Diagnostics: Diagnostics;
 }
@@ -57,7 +58,7 @@ unsafe extern "C" fn lights() {
     let now = unsafe { cl.time };
     let slots = unsafe { (&*(&raw const cl_dlights)).len() };
     // SAFETY: static format, with a double for the timestamp.
-    unsafe { CON_Printf(0, c"--- r_dlightinfo: cl.time=%.2f ---\n".as_ptr(), now) };
+    unsafe { CON_Printf(PRINT_NORMAL, c"--- r_dlightinfo: cl.time=%.2f ---\n".as_ptr(), now) };
     let mut active = 0;
     for i in 0..slots {
         // SAFETY: i is in the permanent pool. Copy the printed values before
@@ -72,7 +73,7 @@ unsafe extern "C" fn lights() {
         let [x, y, z] = dl.origin.map(f64::from);
         // SAFETY: static format, promoted numeric arguments only.
         unsafe {
-            CON_Printf(0, c"[%2d] key=%-4d r=%5.1f ttl=%6.3f col=(%.2f,%.2f,%.2f) org=(%.0f,%.0f,%.0f)".as_ptr(),
+            CON_Printf(PRINT_NORMAL, c"[%2d] key=%-4d r=%5.1f ttl=%6.3f col=(%.2f,%.2f,%.2f) org=(%.0f,%.0f,%.0f)".as_ptr(),
                 i as i32, key, radius, ttl, r, g, b, x, y, z);
         }
         // SAFETY: consult the current count after the console callback.
@@ -82,23 +83,23 @@ unsafe extern "C" fn lights() {
             let model = ent.model;
             if model.is_null() {
                 // SAFETY: static format with no substitutions.
-                unsafe { CON_Printf(0, c" ent=<no model>".as_ptr()) };
+                unsafe { CON_Printf(PRINT_NORMAL, c" ent=<no model>".as_ptr()) };
             } else {
                 let effects = ent.effects as u32;
                 let flags = u32::from(ent.baseline.flags);
                 // SAFETY: model is live; C supplies offsetof(qmodel_t, name).
                 // The two hex arguments are unsigned ints, not bytes.
                 unsafe {
-                    CON_Printf(0, c" ent=%s ef=%08x be=%02x".as_ptr(),
+                    CON_Printf(PRINT_NORMAL, c" ent=%s ef=%08x be=%02x".as_ptr(),
                         model.add(CL_Diagnostics.name), effects, flags);
                 }
             }
         }
         // SAFETY: static format with no substitutions.
-        unsafe { CON_Printf(0, c"\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"\n".as_ptr()) };
     }
     // SAFETY: active is an int bounded by the fixed light pool.
-    unsafe { CON_Printf(0, c"--- %d active dlights ---\n".as_ptr(), active) };
+    unsafe { CON_Printf(PRINT_NORMAL, c"--- %d active dlights ---\n".as_ptr(), active) };
 }
 
 /// # Safety
@@ -109,13 +110,13 @@ unsafe extern "C" fn entities() {
     for i in policy::entities(unsafe { cl.num_entities }) {
         // SAFETY: static format with one int. Acquire the entity only after
         // this call so the prefix may trigger another console command.
-        unsafe { CON_Printf(0, c"%3i:".as_ptr(), i) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"%3i:".as_ptr(), i) };
         // SAFETY: the bounded range cannot outgrow the permanent entity pool.
         let ent = unsafe { &cl_entities[i as usize] };
         let model = ent.model;
         if model.is_null() {
             // SAFETY: static format with no substitutions.
-            unsafe { CON_Printf(0, c"EMPTY\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"EMPTY\n".as_ptr()) };
             continue;
         }
         let [x, y, z] = ent.origin.map(f64::from);
@@ -124,7 +125,7 @@ unsafe extern "C" fn entities() {
         // SAFETY: C supplies the live model's name offset. No pool borrow
         // survives this call; all floating-point arguments are promoted.
         unsafe {
-            CON_Printf(0, c"%s:%2i  (%5.1f,%5.1f,%5.1f) [%5.1f %5.1f %5.1f]\n".as_ptr(),
+            CON_Printf(PRINT_NORMAL, c"%s:%2i  (%5.1f,%5.1f,%5.1f) [%5.1f %5.1f %5.1f]\n".as_ptr(),
                 model.add(CL_Diagnostics.name), frame, x, y, z, p, yaw, roll);
         }
     }
@@ -140,7 +141,7 @@ unsafe extern "C" fn viewpos() {
     let [x, y, z] = unsafe { cl_entities[index].origin }.map(cvt_c);
     let [pitch, yaw, roll] = unsafe { cl.view_angles }.map(cvt_c);
     // SAFETY: six int arguments match the static format.
-    unsafe { CON_Printf(0, c"Viewpos: (%i %i %i) %i %i %i\n".as_ptr(), x, y, z, pitch, yaw, roll) };
+    unsafe { CON_Printf(PRINT_NORMAL, c"Viewpos: (%i %i %i) %i %i %i\n".as_ptr(), x, y, z, pitch, yaw, roll) };
 }
 
 /// # Safety
@@ -150,7 +151,7 @@ unsafe extern "C" fn tracepos() {
     // SAFETY: connection and world are read on their owning thread.
     if unsafe { cls.state != 2 || cl.world.is_null() } {
         // SAFETY: static format with no substitutions.
-        unsafe { CON_Printf(0, c"Tracepos: not connected\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Tracepos: not connected\n".as_ptr()) };
         return;
     }
     // SAFETY: C exports the address of r_refdef.vieworg; take a value copy.
@@ -172,11 +173,11 @@ unsafe extern "C" fn tracepos() {
     }
     if hit.fraction == 1.0 {
         // SAFETY: static format with no substitutions.
-        unsafe { CON_Printf(0, c"Tracepos: trace didn't hit anything\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Tracepos: trace didn't hit anything\n".as_ptr()) };
     } else {
         let [x, y, z] = hit.endpos.map(cvt_c);
         // SAFETY: three int arguments match the static format.
-        unsafe { CON_Printf(0, c"Tracepos: (%i %i %i)\n".as_ptr(), x, y, z) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Tracepos: (%i %i %i)\n".as_ptr(), x, y, z) };
     }
 }
 
@@ -187,7 +188,7 @@ unsafe extern "C" fn sensitivity_save() {
     // SAFETY: dispatch owns the token array until the next command.
     if unsafe { Cmd_Argc() } != 2 {
         // SAFETY: static format with no substitutions.
-        unsafe { CON_Printf(0, c"sensitivity_save <save/restore>\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"sensitivity_save <save/restore>\n".as_ptr()) };
         return;
     }
     // SAFETY: the current token and literals are terminated; neither

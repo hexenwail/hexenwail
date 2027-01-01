@@ -2816,6 +2816,7 @@ mod hw_models {
     use crate::ModelPtr as Model;
     use crate::libc_ffi::Host_TryLoadModel;
     use crate::libc_ffi::CON_Printf;
+    use crate::print_flags::PRINT_DEVEL;
 
     // HWM_GEN_EXPL through HWM_STCLRBM, in the effect reader's enum order.
     const BEFORE: [&core::ffi::CStr; 7] = [
@@ -2896,7 +2897,7 @@ mod hw_models {
         unsafe {
             CACHE[i] = Some(model);
             if model.is_null() {
-                CON_Printf(2, c"HexenWorld temp entity model %s not found; its effects will not draw\n".as_ptr(), path.as_ptr());
+                CON_Printf(PRINT_DEVEL, c"HexenWorld temp entity model %s not found; its effects will not draw\n".as_ptr(), path.as_ptr());
             }
         }
         Ok(ptr::NonNull::new(model))
@@ -3240,6 +3241,7 @@ mod live {
         vm_callback::{status, VmResult},
     };
     use crate::libc_ffi::{CON_Printf, R_GetPimpFlags, R_ParticleExplosion};
+    use crate::print_flags::PRINT_DEVEL;
     extern "C" {
         fn R_LavaSplash(org: *mut Vec3);
         fn R_TeleportSplash(org: *mut Vec3);
@@ -3319,7 +3321,7 @@ mod live {
                 // SAFETY: the sole %d consumes a promoted integer.
                 unsafe {
                     CON_Printf(
-                        2,
+                        PRINT_DEVEL,
                         c"CL_ParseTEntType: Unknown effect type %d, skipping\n".as_ptr(),
                         wire,
                     );
