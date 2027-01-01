@@ -641,6 +641,59 @@ pub(crate) mod svc_ops {
     pub const HW_SVC_PLAYERSKIPPED: i32 = 83;
 }
 
+// SV_StartParticle through SV_StartParticle4. Only the first opcode is
+// common. Hexen II's admission margins are not encoded packet lengths.
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod particle_wire {
+    use super::svc_ops::*;
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Particle {
+        Direction,
+        Bounds,
+        Box,
+        Radius,
+    }
+
+    pub struct Layout {
+        pub h2: i32,
+        pub hw: i32,
+        pub h2_room: i32,
+    }
+
+    impl Particle {
+        pub fn layout(self) -> Layout {
+            match self {
+                Self::Direction => Layout { h2: SVC_PARTICLE, hw: SVC_PARTICLE, h2_room: 16 },
+                Self::Bounds => Layout { h2: SVC_PARTICLE2, hw: HW_SVC_PARTICLE2, h2_room: 36 },
+                Self::Box => Layout { h2: SVC_PARTICLE3, hw: HW_SVC_PARTICLE3, h2_room: 15 },
+                Self::Radius => Layout { h2: SVC_PARTICLE4, hw: HW_SVC_PARTICLE4, h2_room: 13 },
+            }
+        }
+
+        pub fn from_opcode(opcode: i32, hw: bool) -> Option<Self> {
+            [Self::Direction, Self::Bounds, Self::Box, Self::Radius].into_iter().find(|kind| {
+                let layout = kind.layout();
+                opcode == if hw { layout.hw } else { layout.h2 }
+            })
+        }
+    }
+
+    const DIRECTION_UNITS: f32 = 16.0;
+
+    // Convert before clamping: the target C cast can return INT_MIN even
+    // for a positive component outside the range of int.
+    #[cfg(any(feature = "sv_main_sound", feature = "sv_multicast_hw"))]
+    pub fn encode_direction(component: f32) -> i32 {
+        crate::c_cast::cvt_c(component * DIRECTION_UNITS).clamp(-128, 127)
+    }
+
+    pub fn decode_direction(signed: i32) -> f32 {
+        signed as f32 / DIRECTION_UNITS
+    }
+}
+
 // Hexen II svc_clientdata (engine/hexen2/protocol.h). HexenWorld sends
 // playerinfo, kicks and stat updates instead of this short mask.
 #[allow(dead_code)]

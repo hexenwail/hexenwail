@@ -18,16 +18,14 @@ use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::hw_client_state::CS_SPAWNED;
 use crate::print_flags::PRINT_TERMONLY;
 use crate::msg_io::{write_coords, MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
+use crate::particle_wire::Particle;
 use crate::shared_consts::HW_MAX_SOUNDS as MAX_SOUNDS;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sound_bits::{packed_channel, CHANNEL_MASK, HW};
 use crate::sv_event_wire as wire;
-use crate::svc_ops::{
-    HW_SVC_PARTICLE2, HW_SVC_PARTICLE3, HW_SVC_PARTICLE4, HW_SVC_RAINEFFECT,
-    HW_SVC_SOUND_UPDATE_POS, SVC_PARTICLE, SVC_SOUND, SVC_STOPSOUND,
-};
+use crate::svc_ops::{HW_SVC_RAINEFFECT, HW_SVC_SOUND_UPDATE_POS, SVC_SOUND, SVC_STOPSOUND};
 use crate::world_consts::SOLID_BSP;
-use wire::{Particle, SoundControl, SoundResult};
+use wire::{SoundControl, SoundResult};
 
 use crate::HW_RECIPIENTS;
 use crate::{ModelPtr, Vec3};
@@ -277,14 +275,8 @@ pub(crate) unsafe fn dispatch_particle(
     org: *const f32, kind: Particle, payload: impl FnOnce(*mut SizeBufC),
 ) {
     let f = facts();
-    let opcode = match kind {
-        Particle::Direction => SVC_PARTICLE,
-        Particle::Bounds => HW_SVC_PARTICLE2,
-        Particle::Box => HW_SVC_PARTICLE3,
-        Particle::Radius => HW_SVC_PARTICLE4,
-    };
     // SAFETY: the live stage and origin survive each ordered header write.
-    unsafe { wire::effect_begin(f.multicast, opcode, org) };
+    unsafe { wire::effect_begin(f.multicast, kind.layout().hw, org) };
     payload(f.multicast);
     // SAFETY: the world, recipients and original origin remain live.
     unsafe { SV_Multicast(org, PVS) };

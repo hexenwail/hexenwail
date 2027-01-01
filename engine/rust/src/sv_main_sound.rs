@@ -44,13 +44,14 @@ const MAX_MSGLEN_OLD: c_int = 16384;
 use core::ffi::{c_char, c_int};
 
 use crate::msg_io::{write_coords, MSG_WriteByte};
+use crate::particle_wire::Particle;
 use crate::sizebuf::SizeBufC;
 use crate::sv_event_wire as wire;
-use wire::{Particle, SoundControl, SoundResult, SV_StopSound};
+use wire::{SoundControl, SoundResult, SV_StopSound};
 use crate::edict_h2::Edict;
 
 use crate::svc_ops::{
-    SVC_PARTICLE, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_SOUND,
+    SVC_SOUND,
     SVC_SOUND_UPDATE_POS, SVC_SOUND_UPDATE_POS_LARGE, SVC_STOPSOUND, SVC_STOPSOUND_LARGE,
 };
 
@@ -130,21 +131,15 @@ unsafe fn write_sound_origin(msg: *mut SizeBufC, entity: *mut u8) {
 pub(crate) unsafe fn dispatch_particle(
     org: *const f32, kind: Particle, payload: impl FnOnce(*mut SizeBufC),
 ) {
-    // The historical admission margins are larger than the encoded lengths.
-    let (opcode, room) = match kind {
-        Particle::Direction => (SVC_PARTICLE, 16),
-        Particle::Bounds => (SVC_PARTICLE2, 36),
-        Particle::Box => (SVC_PARTICLE3, 15),
-        Particle::Radius => (SVC_PARTICLE4, 13),
-    };
+    let layout = kind.layout();
     // SAFETY: the server owns the datagram throughout. Check admission
     // before reading any vector components, and keep no borrow across writes.
     unsafe {
-        if datagram_full(room) {
+        if datagram_full(layout.h2_room) {
             return;
         }
         let msg = &raw mut sv.map.datagram;
-        wire::effect_begin(msg, opcode, org);
+        wire::effect_begin(msg, layout.h2, org);
         payload(msg);
     }
 }

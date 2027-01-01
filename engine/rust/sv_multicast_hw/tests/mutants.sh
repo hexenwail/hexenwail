@@ -53,6 +53,6 @@ mutate brush 's/if brush { center }/if brush { origin }/'
 mutate stop-route 's/(SVC_STOPSOUND, ALL_R)/(SVC_STOPSOUND, ALL)/'
 mutate update-route 's/(HW_SVC_SOUND_UPDATE_POS, PHS)/(HW_SVC_SOUND_UPDATE_POS, PVS)/'
 mutate update-center 's/write_coords(msg, center.as_ptr())/write_coords(msg, origin.as_ptr())/'
-mutate particle-opcode 's/Particle::Box => HW_SVC_PARTICLE3/Particle::Box => HW_SVC_PARTICLE4/'
+mutate particle-opcode 's/hw: HW_SVC_PARTICLE3/hw: HW_SVC_PARTICLE4/' lib
 mutate particle-route '/fn dispatch_particle(/,/^}/s/SV_Multicast(org, PVS)/SV_Multicast(org, PHS)/'
 mutate rain 's/y_dir as f32/x_dir as f32/'
