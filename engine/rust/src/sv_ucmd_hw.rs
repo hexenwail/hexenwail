@@ -95,6 +95,7 @@ use crate::msg_io::{
 use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::shared_consts::HW_MAX_CLIENTS;
+use crate::hw_redirect::RD_CLIENT;
 use crate::vm_callback::{execute, VmResult};
 
 #[no_mangle]
@@ -203,7 +204,6 @@ struct TargetFacts {
     max_info_string: c_int,
     dm_siege: c_int,
     dead_no: c_int,
-    rd_client: c_int,
 }
 
 /// client_t's name[32], pinned by sv_ucmd_hw_target.c.
@@ -263,7 +263,7 @@ extern "C" {
 use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
 server_facts!(SvUcmdHw_TargetFacts, SvUcmdHw_RustLayout,
-    g_time, client_size, cs_connected, rd_client);
+    g_time, client_size, cs_connected, dead_no);
 
 mod rules {
     #![forbid(unsafe_code)]
@@ -1248,7 +1248,7 @@ unsafe fn execute_user_command(s: *const c_char) -> VmResult<()> {
     unsafe {
         Cmd_TokenizeString(s);
         sv_player = edict_of(host());
-        SV_BeginRedirect(f.rd_client);
+        SV_BeginRedirect(RD_CLIENT);
     }
 
     // SAFETY: argv[0] is a C string; no borrow survives dispatch or reentry.

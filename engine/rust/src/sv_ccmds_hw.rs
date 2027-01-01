@@ -117,6 +117,7 @@
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use crate::shared_consts::HW_MAX_CLIENTS;
+use crate::hw_redirect::RD_NONE;
 use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
@@ -184,7 +185,6 @@ struct TargetFacts {
     cs_connected: c_int,
     cs_spawned: c_int,
     ss_active: c_int,
-    rd_none: c_int,
     dm_siege: c_int,
     it_shotgun: c_int,
     class_paladin: c_int,
@@ -870,7 +870,7 @@ unsafe extern "C" fn status_f() {
     }
 
     // SAFETY: the redirect mode is server-owned. Choose one layout per command.
-    let remote = unsafe { *f.redirected } != f.rd_none;
+    let remote = unsafe { *f.redirected } != RD_NONE;
     if remote {
         // SAFETY: plain literals for 40-column terminals.
         unsafe {

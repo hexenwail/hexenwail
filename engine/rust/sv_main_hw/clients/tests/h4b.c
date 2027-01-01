@@ -1450,7 +1450,7 @@ int main (int argc, char **argv)
 	 || h->protocol_version_hexenwail_1 != PROTOCOL_VERSION_HEXENWAIL_1
 	 || h->num_spawn_parms != NUM_SPAWN_PARMS
 	 || h->whensaid_count != (int) (sizeof (svs.clients[0].whensaid) / sizeof (svs.clients[0].whensaid[0]))
-	 || h->whensaid_count != 10 || h->a2c_print != A2C_PRINT || h->max_info_string != MAX_INFO_STRING)
+	 || h->whensaid_count != 10 || h->max_info_string != MAX_INFO_STRING)
 	{
 		fprintf (stderr, "sv_main_hw driver (h4b): FAIL, the facts table does not match the headers\n");
 		return 1;

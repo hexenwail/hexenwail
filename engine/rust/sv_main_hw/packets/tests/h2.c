@@ -935,7 +935,6 @@ int main (int argc, char **argv)
 #endif
 
 	if (SvMainHw_TargetFacts.fs_userdir != FS_USERDIR
-	 || SvMainHw_TargetFacts.a2c_print != A2C_PRINT
 #ifdef ORACLE
 	 || c_MaxIpFilters () != NFILT || f_MaxIpFilters () != NFILT
 	 || c_IpFilterSize () != sizeof (filt_t) || f_IpFilterSize () != sizeof (filt_t)

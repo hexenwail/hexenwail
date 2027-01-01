@@ -420,7 +420,7 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_cs_spawned)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_class_demon)
 /* slice H2 */
-RUST_ACCESSOR(SvMainHwFacts_offsetof_a2c_print)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_fs_userdir)
 /* slice H3: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_log_buf_size)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_max_datagram)
@@ -810,7 +810,7 @@ int main (void)
 	OFF(sv_main_hw_facts_t, cs_spawned, SvMainHwFacts, cs_spawned);
 	OFF(sv_main_hw_facts_t, class_demon, SvMainHwFacts, class_demon);
 	/* slice H2 */
-	OFF(sv_main_hw_facts_t, a2c_print, SvMainHwFacts, a2c_print);
+	OFF(sv_main_hw_facts_t, fs_userdir, SvMainHwFacts, fs_userdir);
 	/* slice H3 */
 	OFF(sv_main_hw_facts_t, log_buf_size, SvMainHwFacts, log_buf_size);
 	OFF(sv_main_hw_facts_t, max_datagram, SvMainHwFacts, max_datagram);
