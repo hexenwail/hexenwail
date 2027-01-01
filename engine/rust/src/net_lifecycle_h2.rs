@@ -7,10 +7,10 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::Cvar_RegisterVariable;
+use crate::cvar::{host::hostname, Cvar_RegisterVariable};
 use crate::net_loop_h2::{NET_Close, NET_MAXMESSAGE};
-use crate::net_bsd_h2::NetDriver;
-use crate::net_dispatch_h2::{driver, visit_drivers};
+use crate::net_bsd_h2::{driver, NetDriver};
+use crate::net_dispatch_h2::visit_drivers;
 use crate::net_state_h2::*;
 use crate::server_client_h2::svs;
 use crate::net_main_h2::{NET_InitSocketPool, SetNetTime};
@@ -166,7 +166,7 @@ pub unsafe extern "C" fn NET_Shutdown() {
 #[cfg(not(feature = "h2ded_target"))]
 pub(crate) mod client {
     use super::*;
-    use crate::net_bsd_h2::NetLandriver;
+    use crate::net_bsd_h2::lan_driver;
     use crate::net_dispatch_h2::is_loop;
     use crate::net_loop_h2::PollProcedure;
     use crate::net_main_h2::SchedulePollProcedure;
@@ -180,17 +180,6 @@ pub(crate) mod client {
     use crate::cvar::Cvar_Set;
     #[cfg(not(feature = "cvar"))]
     use crate::libc_ffi::Cvar_Set;
-    #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
-    use crate::net_bsd_h2::net_landrivers;
-    #[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
-    extern "C" {
-        static mut net_landrivers: NetLandriver;
-    }
-
-    extern "C" {
-        // The server list is displayed in a persistent, bounded menu buffer.
-    }
-
     mod policy {
         #![forbid(unsafe_code)]
 
@@ -405,15 +394,14 @@ pub(crate) mod client {
         let (name, map, users, maxusers, local) = unsafe {
             ((&raw const (*entry).name).cast::<c_char>(),
              (&raw const (*entry).map).cast::<c_char>(),
-             (*entry).users, (*entry).maxusers, (*entry).driver == 0)
+             (*entry).users, (*entry).maxusers, is_loop((*entry).driver))
         };
         let service = if local {
             // SAFETY: the client table starts with the loopback driver.
             unsafe { (*driver(0)).name }
         } else {
             // SAFETY: the remote entry's LAN index names a live service.
-            let base = (&raw const net_landrivers).cast::<NetLandriver>();
-            unsafe { (*base.add((*entry).ldriver as usize)).name }
+            unsafe { (*lan_driver((*entry).ldriver)).name }
         };
         let fmt = policy::row_format(maxusers).as_ptr();
         if menu {

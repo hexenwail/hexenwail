@@ -35,7 +35,7 @@
 // "registered before defaults were captured" return sits above the set.
 //
 // cvar_t is described here rather than in a module of its own because
-// info_str.rs reads `sv_highchars.integer` through Cvar_FindVar and needs the
+// standalone info_str.rs reads `sv_highchars.integer` through Cvar_FindVar and needs the
 // struct even in a build that links only that port (the info-str-rs test
 // crate); lib.rs compiles
 // this module for either feature and the `#[cfg(feature = "cvar")]` below
@@ -186,21 +186,340 @@ extern "C" {
     pub fn Cvar_SetCallback(var: *mut CvarC, func: CvarCallback);
 }
 
-// H2 registers these objects and reads them during movement. HW snapshots
-// them at map spawn. Isolated replays supply the same symbols from C.
-#[cfg(any(feature = "sv_main_init", feature = "sv_user_h2", feature = "sv_user_hw"))]
+// H2 registers hostname with the network drivers, HW during server init.
+// Only HW publishes it in serverinfo. H2 alone saves developer to config.
+#[allow(dead_code)]
+pub(crate) mod host {
+    use super::CvarC;
+    const HW: bool = cfg!(feature = "sv_main_hw");
+
+    #[cfg(any(feature = "sys_win", feature = "sys_unix"))]
+    pub(crate) use crate::sys_start::sys_nostdout;
+    #[cfg(not(any(feature = "sys_win", feature = "sys_unix")))]
+    extern "C" {
+        pub(crate) static mut sys_nostdout: CvarC;
+    }
+
+    #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+    pub(crate) use crate::host_rules::map_checks;
+    #[cfg(not(all(feature = "engine_storage", feature = "sv_main_init")))]
+    extern "C" {
+        pub(crate) static mut map_checks: CvarC;
+    }
+
+    #[cfg(any(feature = "net_dispatch_h2", all(feature = "engine_storage", feature = "sv_main_hw")))]
+    #[no_mangle]
+    pub static mut hostname: CvarC = CvarC::new(
+        c"hostname", if HW { c"unnamed" } else { c"UNNAMED" },
+        if HW { crate::shared_consts::CVAR_SERVERINFO } else { 0 },
+    );
+    #[cfg(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw")))]
+    #[no_mangle]
+    pub static mut developer: CvarC = CvarC::new(
+        c"developer", c"0", if HW { 0 } else { crate::shared_consts::CVAR_ARCHIVE },
+    );
+
+    // Detached hosts supply any nodes they register themselves.
+    extern "C" {
+        #[cfg(not(any(feature = "net_dispatch_h2", all(feature = "engine_storage", feature = "sv_main_hw"))))]
+        pub static mut hostname: CvarC;
+        #[cfg(not(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw"))))]
+        pub static mut developer: CvarC;
+    }
+}
+
+// One registry node per game rule. HW advertises its mode settings and
+// starts in deathmatch; H2 selects its mode when allocating client slots.
+#[cfg(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw")))]
+pub(crate) mod game {
+    use super::CvarC;
+    use crate::shared_consts::{CVAR_ADVERTISED as ADVERTISED, CVAR_ARCHIVE, CVAR_SERVERINFO};
+
+    const HW: bool = cfg!(feature = "sv_main_hw");
+    const MODE_FLAGS: u32 = if HW { CVAR_SERVERINFO } else { 0 };
+
+    #[no_mangle]
+    pub static mut fraglimit: CvarC = CvarC::new(c"fraglimit", c"0", ADVERTISED);
+    #[no_mangle]
+    pub static mut timelimit: CvarC = CvarC::new(c"timelimit", c"0", ADVERTISED);
+    #[no_mangle]
+    pub static mut teamplay: CvarC = CvarC::new(c"teamplay", c"0", ADVERTISED);
+    #[no_mangle]
+    pub static mut samelevel: CvarC = CvarC::new(c"samelevel", c"0", if HW { ADVERTISED } else { 0 });
+    #[no_mangle]
+    pub static mut noexit: CvarC = CvarC::new(c"noexit", c"0", ADVERTISED);
+    #[no_mangle]
+    pub static mut skill: CvarC = CvarC::new(c"skill", c"1", 0);
+    #[no_mangle]
+    pub static mut coop: CvarC = CvarC::new(c"coop", c"0", MODE_FLAGS);
+    #[no_mangle]
+    pub static mut deathmatch: CvarC = CvarC::new(c"deathmatch", if HW { c"1" } else { c"0" }, MODE_FLAGS);
+    #[no_mangle]
+    pub static mut randomclass: CvarC = CvarC::new(c"randomclass", c"0", MODE_FLAGS);
+    #[no_mangle]
+    pub static mut sv_aim: CvarC = CvarC::new(c"sv_aim", c"0.93", 0);
+    #[no_mangle]
+    pub static mut sv_ce_scale: CvarC = CvarC::new(c"sv_ce_scale", if HW { c"1" } else { c"0" }, CVAR_ARCHIVE);
+    #[no_mangle]
+    pub static mut sv_ce_max_size: CvarC = CvarC::new(c"sv_ce_max_size", c"0", CVAR_ARCHIVE);
+    #[no_mangle]
+    pub static mut max_temp_edicts: CvarC = CvarC::new(c"max_temp_edicts", c"30", CVAR_ARCHIVE);
+
+    // HW keeps the legacy roll distribution and silent extension queries
+    // unless the operator opts in. Only the random policy goes in the config.
+    #[no_mangle]
+    pub static mut sv_gameplayfix_random: CvarC =
+        CvarC::new(c"sv_gameplayfix_random", if HW { c"0" } else { c"1" }, CVAR_ARCHIVE);
+    #[no_mangle]
+    pub static mut pr_checkextension: CvarC =
+        CvarC::new(c"pr_checkextension", if HW { c"0" } else { c"1" }, 0);
+}
+
+// Standalone replays register the host's independent per-case objects.
+#[cfg(not(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw"))))]
+#[allow(dead_code)]
+pub(crate) mod game {
+    use super::CvarC;
+
+    extern "C" {
+        pub static mut fraglimit: CvarC;
+        pub static mut timelimit: CvarC;
+        pub static mut teamplay: CvarC;
+        pub static mut samelevel: CvarC;
+        pub static mut noexit: CvarC;
+        pub static mut skill: CvarC;
+        pub static mut coop: CvarC;
+        pub static mut deathmatch: CvarC;
+        pub static mut randomclass: CvarC;
+        pub static mut sv_aim: CvarC;
+        pub static mut sv_ce_scale: CvarC;
+        pub static mut sv_ce_max_size: CvarC;
+        pub static mut max_temp_edicts: CvarC;
+        pub static mut sv_gameplayfix_random: CvarC;
+        pub static mut pr_checkextension: CvarC;
+    }
+}
+
+// Keep the C symbols distinct from the case-sensitive serverinfo keys.
+#[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
+pub(crate) mod hw_game {
+    use super::CvarC;
+    use crate::shared_consts::CVAR_SERVERINFO;
+
+    #[no_mangle]
+    pub static mut sv_highchars: CvarC = CvarC::new(c"sv_highchars", c"1", 0);
+    #[no_mangle]
+    pub static mut maxclients: CvarC = CvarC::new(c"maxclients", c"8", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut maxspectators: CvarC = CvarC::new(c"maxspectators", c"8", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut damageScale: CvarC = CvarC::new(c"damagescale", c"1.0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut shyRespawn: CvarC = CvarC::new(c"shyRespawn", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut spartanPrint: CvarC = CvarC::new(c"spartanPrint", c"1.0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut meleeDamScale: CvarC = CvarC::new(c"meleeDamScale", c"0.66666", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut manaScale: CvarC = CvarC::new(c"manascale", c"1.0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut tomeMode: CvarC = CvarC::new(c"tomemode", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut tomeRespawn: CvarC = CvarC::new(c"tomerespawn", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut w2Respawn: CvarC = CvarC::new(c"w2respawn", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut altRespawn: CvarC = CvarC::new(c"altrespawn", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut fixedLevel: CvarC = CvarC::new(c"fixedlevel", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut autoItems: CvarC = CvarC::new(c"autoitems", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut dmMode: CvarC = CvarC::new(c"dmmode", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut easyFourth: CvarC = CvarC::new(c"easyfourth", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut patternRunner: CvarC = CvarC::new(c"patternrunner", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut spawn: CvarC = CvarC::new(c"spawn", c"0", CVAR_SERVERINFO);
+}
+
+#[cfg(all(any(feature = "sv_main_hw", feature = "sv_spawn_hw", feature = "sv_send_hw",
+              feature = "sv_ents_hw", feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"),
+          not(all(feature = "engine_storage", feature = "sv_main_hw"))))]
+#[allow(dead_code)]
+pub(crate) mod hw_game {
+    use super::CvarC;
+
+    extern "C" {
+        #[cfg(feature = "sv_main_hw")]
+        pub static mut sv_highchars: CvarC;
+        pub static mut maxclients: CvarC;
+        #[cfg(feature = "sv_main_hw")]
+        pub static mut maxspectators: CvarC;
+        pub static mut damageScale: CvarC;
+        pub static mut shyRespawn: CvarC;
+        pub static mut spartanPrint: CvarC;
+        pub static mut meleeDamScale: CvarC;
+        pub static mut manaScale: CvarC;
+        pub static mut tomeMode: CvarC;
+        pub static mut tomeRespawn: CvarC;
+        pub static mut w2Respawn: CvarC;
+        pub static mut altRespawn: CvarC;
+        pub static mut fixedLevel: CvarC;
+        pub static mut autoItems: CvarC;
+        pub static mut dmMode: CvarC;
+        pub static mut easyFourth: CvarC;
+        pub static mut patternRunner: CvarC;
+        pub static mut spawn: CvarC;
+    }
+}
+
+// HW registers these switches at startup and reads them on each download.
+#[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
+pub(crate) mod download {
+    use super::CvarC;
+
+    #[no_mangle]
+    pub static mut allow_download: CvarC = CvarC::new(c"allow_download", c"1", 0);
+    #[no_mangle]
+    pub static mut allow_download_skins: CvarC = CvarC::new(c"allow_download_skins", c"1", 0);
+    #[no_mangle]
+    pub static mut allow_download_models: CvarC = CvarC::new(c"allow_download_models", c"1", 0);
+    #[no_mangle]
+    pub static mut allow_download_sounds: CvarC = CvarC::new(c"allow_download_sounds", c"1", 0);
+    #[no_mangle]
+    pub static mut allow_download_maps: CvarC = CvarC::new(c"allow_download_maps", c"1", 0);
+}
+
+// Detached init and command replays supply their own policy nodes.
+#[cfg(all(
+    any(feature = "sv_main_hw", feature = "sv_ucmd_hw"),
+    not(all(feature = "engine_storage", feature = "sv_main_hw")),
+))]
+pub(crate) mod download {
+    use super::CvarC;
+
+    extern "C" {
+        pub static mut allow_download: CvarC;
+        pub static mut allow_download_skins: CvarC;
+        pub static mut allow_download_models: CvarC;
+        pub static mut allow_download_sounds: CvarC;
+        pub static mut allow_download_maps: CvarC;
+    }
+}
+
+// HW registers both nodes at startup; sound and player visibility read them live.
+#[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
+pub(crate) mod visibility {
+    use super::CvarC;
+
+    #[no_mangle]
+    pub static mut sv_phs: CvarC = CvarC::new(c"sv_phs", c"1", 0);
+    #[no_mangle]
+    pub static mut sv_namedistance: CvarC = CvarC::new(c"sv_namedistance", c"600", 0);
+}
+
+// Detached replays supply the nodes exercised by their server slice.
+#[cfg(all(
+    any(feature = "sv_main_hw", feature = "sv_multicast_hw", feature = "sv_send_hw"),
+    not(all(feature = "engine_storage", feature = "sv_main_hw")),
+))]
+pub(crate) mod visibility {
+    use super::CvarC;
+
+    extern "C" {
+        #[cfg(any(feature = "sv_main_hw", feature = "sv_multicast_hw"))]
+        pub static mut sv_phs: CvarC;
+        #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw"))]
+        pub static mut sv_namedistance: CvarC;
+    }
+}
+
+// The client archives the Game Options roll slider. Both dedicated
+// servers register the same defaults without writing them to config.
+#[cfg(any(feature = "sv_user_hw", feature = "sv_ucmd_hw", feature = "h2ded_target",
+          all(feature = "engine_storage", feature = "sv_main_init")))]
+pub(crate) mod roll {
+    use super::CvarC;
+    use crate::shared_consts::CVAR_ARCHIVE;
+
+    const CLIENT: bool = !cfg!(any(feature = "h2ded_target", feature = "sv_user_hw", feature = "sv_ucmd_hw"));
+
+    #[no_mangle]
+    pub static mut cl_rollspeed: CvarC = CvarC::new(c"cl_rollspeed", c"200", 0);
+    #[no_mangle]
+    pub static mut cl_rollangle: CvarC =
+        CvarC::new(c"cl_rollangle", c"2.0", if CLIENT { CVAR_ARCHIVE } else { 0 });
+}
+
+// HW reads these bounds on every physics frame, not just at map spawn.
+#[cfg(any(feature = "sv_main_hw", all(feature = "sv_phys_move", feature = "world_trace_hw")))]
+pub(crate) mod tick {
+    use super::CvarC;
+
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_mintic: CvarC = CvarC::new(c"sv_mintic", c"0.03", 0);
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_maxtic: CvarC = CvarC::new(c"sv_maxtic", c"0.1", 0);
+
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        pub static mut sv_mintic: CvarC;
+        pub static mut sv_maxtic: CvarC;
+    }
+}
+
+// Physics reads the velocity cap live on both servers. H2 also reads live
+// gravity; HW snapshots gravity at map spawn. Detached hosts supply the nodes.
+#[cfg(any(feature = "sv_phys", feature = "sv_main_init", feature = "sv_main_hw",
+          feature = "sv_user_h2", feature = "sv_user_hw", feature = "sv_ucmd_hw"))]
 pub(crate) mod movement {
+    #[cfg(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw")))]
+    #[no_mangle]
+    pub static mut sv_debugmovestep: super::CvarC = super::CvarC::new(c"sv_debugmovestep", c"0", 0);
+    #[cfg(all(not(feature = "engine_storage"), any(feature = "sv_main_init", feature = "sv_main_hw")))]
+    extern "C" {
+        pub(crate) static mut sv_debugmovestep: super::CvarC;
+    }
+
+    #[cfg(all(feature = "engine_storage", feature = "sv_phys", not(feature = "world_trace_hw")))]
+    pub(crate) use crate::sv_phys::settings::h2;
+    #[cfg(not(all(feature = "engine_storage", feature = "sv_phys", not(feature = "world_trace_hw"))))]
+    pub(crate) mod h2 {
+        extern "C" {
+            #[cfg(any(feature = "sv_main_init", all(feature = "sv_phys_walk", not(feature = "world_trace_hw"))))]
+            pub(crate) static mut sv_nostep: crate::cvar::CvarC;
+            #[cfg(any(feature = "sv_main_init", all(feature = "sv_phys_push", not(feature = "world_trace_hw"))))]
+            pub(crate) static mut sv_gameplayfix_elevators: crate::cvar::CvarC;
+            #[cfg(any(feature = "sv_main_init", all(feature = "sv_phys_move", not(feature = "world_trace_hw"))))]
+            pub(crate) static mut sv_freezenonclients: crate::cvar::CvarC;
+        }
+    }
+
     #[cfg(all(feature = "engine_storage", feature = "sv_phys"))]
-    pub(crate) use crate::sv_phys::settings::{sv_friction, sv_gravity, sv_stopspeed};
+    pub(crate) use crate::sv_phys::settings::{sv_friction, sv_gravity, sv_maxvelocity, sv_stopspeed};
+    #[cfg(not(all(feature = "engine_storage", feature = "sv_phys")))]
+    extern "C" {
+        #[cfg(any(feature = "sv_phys", feature = "sv_main_init", feature = "sv_main_hw"))]
+        pub(crate) static mut sv_maxvelocity: super::CvarC;
+        #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_hw",
+                  all(feature = "sv_phys", not(feature = "world_trace_hw"))))]
+        pub(crate) static mut sv_gravity: super::CvarC;
+    }
+
+    #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_h2", feature = "sv_user_hw"))]
     #[cfg(not(all(feature = "engine_storage", feature = "sv_phys")))]
     extern "C" {
         pub(crate) static mut sv_friction: super::CvarC;
-        pub(crate) static mut sv_gravity: super::CvarC;
         pub(crate) static mut sv_stopspeed: super::CvarC;
     }
 
     // H2 owns its speed and acceleration in sv_user_h2, HW in physics.
-    #[cfg(all(feature = "sv_user_h2", any(feature = "sv_main_init", feature = "sv_user_hw")))]
+    #[cfg(all(feature = "sv_user_h2", any(feature = "sv_main_init", feature = "sv_main_hw",
+                                         feature = "sv_user_hw", feature = "sv_ucmd_hw")))]
     pub(crate) use crate::sv_user_h2::{sv_accelerate, sv_maxspeed};
     #[cfg(all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"))]
     pub(crate) use crate::sv_phys::settings::hw::{
@@ -212,16 +531,21 @@ pub(crate) mod movement {
         all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"),
     )))]
     extern "C" {
+        #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_hw"))]
         pub(crate) static mut sv_accelerate: super::CvarC;
+        #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_hw", feature = "sv_ucmd_hw"))]
         pub(crate) static mut sv_maxspeed: super::CvarC;
     }
 
-    #[cfg(all(feature = "sv_user_hw", not(all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"))))]
+    #[cfg(all(
+        any(feature = "sv_main_hw", feature = "sv_user_hw"),
+        not(all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw")),
+    ))]
     extern "C" {
-        pub(crate) static sv_airaccelerate: super::CvarC;
-        pub(crate) static sv_spectatormaxspeed: super::CvarC;
-        pub(crate) static sv_wateraccelerate: super::CvarC;
-        pub(crate) static sv_waterfriction: super::CvarC;
+        pub(crate) static mut sv_airaccelerate: super::CvarC;
+        pub(crate) static mut sv_spectatormaxspeed: super::CvarC;
+        pub(crate) static mut sv_wateraccelerate: super::CvarC;
+        pub(crate) static mut sv_waterfriction: super::CvarC;
     }
 }
 
@@ -252,7 +576,7 @@ use crate::shared_consts::Z_MAINZONE;
     not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target"))
 )))]
 pub(crate) use crate::shared_consts::CVAR_ARCHIVE;
-#[cfg(any(feature = "cvar", feature = "render_frame", feature = "engine_storage"))]
+#[cfg(any(feature = "cvar", feature = "render_frame", feature = "engine_storage", feature = "sv_main_hw"))]
 pub(crate) const CVAR_CHANGED: c_uint = 1 << 4;
 #[cfg(any(feature = "cvar", feature = "engine_storage"))]
 pub(crate) const CVAR_ROM: c_uint = 1 << 6;

@@ -14,11 +14,9 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-#[cfg(feature = "hwsv_target")]
-use crate::sys_start::devlog;
 #[cfg(not(feature = "hwsv_target"))]
 use crate::sys_start::isDedicated;
-use crate::sys_start::{self, Action};
+use crate::sys_start::{self, CLIENT};
 use crate::host_args::QuakeParmsC;
 use crate::win_path::{complete, module_name, utf8, wide_utf8, ModuleName, MultiByteToWideChar, CP_ACP};
 use core::ffi::{c_char, c_int, c_long, CStr};
@@ -35,7 +33,6 @@ const ERROR_ALREADY_EXISTS: u32 = 183;
 const DIRECTORY: u32 = 0x10;
 const MOVEFILE_REPLACE_EXISTING: u32 = 1;
 const HWSV: bool = cfg!(feature = "hwsv_target");
-const CLIENT: bool = !HWSV && !cfg!(feature = "h2ded_target");
 
 // WIN32_FIND_DATAW, INPUT_RECORD (only the KEY_EVENT view is used) and
 // SYSTEMTIME. sys_win_target.c checks the SDK layouts on the target.
@@ -73,12 +70,6 @@ struct SystemTime {
     millis: u16,
 }
 
-#[cfg(feature = "sv_main_hw")]
-use crate::sv_main_hw::SV_Init;
-#[cfg(feature = "quakefs")]
-use crate::quakefs::{FS_GetGamedir, FS_GetUserdir};
-#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
-use crate::net_udp_hw::HWNET_CheckReadTimeout as NET_CheckReadTimeout;
 #[cfg(feature = "platform_web")]
 use crate::platform_web::Sys_DoubleTime;
 
@@ -121,18 +112,10 @@ extern "C" {
     fn HW_WinPattern(dst: *mut u16, path: *const u16, pattern: Str) -> c_int;
     #[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
     static HW_WinErrorTitle: Str;
-    #[cfg(not(feature = "hwsv_target"))]
-    fn LOG_Init(p: *mut QuakeParmsC);
 }
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
-use crate::libc_ffi::{COM_CheckParm, COM_ValidateByteorder, CON_Printf, Host_Frame, Host_Init, Sys_CheckSDL, Sys_Error};
+use crate::libc_ffi::{COM_CheckParm, Sys_Error};
 #[cfg(not(feature = "platform_web"))]
 use crate::libc_ffi::Sys_DoubleTime;
-#[cfg(not(feature = "sv_main_hw"))]
-use crate::libc_ffi::{SV_Frame, SV_Init};
-#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
-use crate::libc_ffi::NET_CheckReadTimeout;
 
 // A path from the ANSI environment or basedir fallback may not be UTF-8.
 // Only retry a decoding error, never a short destination (#647).
@@ -349,7 +332,7 @@ pub unsafe extern "C" fn Sys_filesize(path: Str) -> c_long {
 
 // sys.h fsfind_t. FindNextFileW needs only the handle between calls: keep
 // that in priv and let each call supply its own stack record.
-type Find = crate::FileSearch<MAX_PATH>;
+pub(crate) type Find = crate::FileSearch<MAX_PATH>;
 
 /// # Safety
 /// Supply readable C strings and separate aligned writable FindData storage.
@@ -372,70 +355,52 @@ unsafe fn search(path: Str, pattern: Str, data: *mut FindData) -> Handle {
 }
 
 /// # Safety
-/// ctx exclusively owns a live search. data holds its current record and
-/// remains writable for the next one.
-unsafe fn file_name(ctx: *mut Find, data: *mut FindData) -> Str {
+/// Supply a live exclusive handle, its writable current record and MAX_PATH
+/// separate writable bytes for the converted name.
+unsafe fn file_name(handle: Handle, data: *mut FindData, name: Buf) -> Str {
     // SAFETY: a successful find initialized attrs. Advance only with the
     // owning handle and stop before touching data after a failed read.
     while unsafe { (*data).attrs } & DIRECTORY != 0 {
-        if unsafe { FindNextFileW((*ctx).priv_, data) } == 0 {
+        if unsafe { FindNextFileW(handle, data) } == 0 {
             return null();
         }
     }
-    // SAFETY: the current name is terminated and separate from ctx.name.
-    let name = unsafe { (&raw mut (*ctx).name).cast() };
+    // SAFETY: the current name is terminated and separate from the output.
     if unsafe { utf8((&raw const (*data).name).cast(), name, MAX_PATH) } == 0 { null() } else { name }
 }
 
 /// # Safety
-/// Supply an exclusive unopened context and separate C strings. Close the
-/// context even if the first result is null. Names borrow ctx until advancement.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: Str) -> Str {
-    // SAFETY: initialize a closable context without reading any caller bytes.
-    unsafe {
-        (*ctx).priv_ = null_mut();
-        (*ctx).name[0] = 0;
-    }
+/// Supply C strings, an empty handle slot and MAX_PATH writable bytes,
+/// all disjoint. Close any published handle even if conversion fails.
+pub(crate) unsafe fn find_first(path: Str, pattern: Str, slot: &mut Handle, name: Buf) -> Str {
     let mut record = MaybeUninit::uninit();
     // SAFETY: the caller's inputs and the stack output are disjoint.
     let handle = unsafe { search(path, pattern, record.as_mut_ptr()) };
     if handle == INVALID {
         return null();
     }
-    // SAFETY: the search succeeded; transfer its handle to the caller
-    // before filtering the current record.
-    unsafe { (*ctx).priv_ = handle; }
-    unsafe { file_name(ctx, record.as_mut_ptr()) }
+    *slot = handle;
+    // SAFETY: FindFirstFileW already filled the first record.
+    unsafe { file_name(handle, record.as_mut_ptr(), name) }
 }
 
 /// # Safety
-/// Supply the exclusive context initialized by FindFirst. Consume any
-/// returned name before advancing or closing it.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
+/// Supply an exclusive live search and MAX_PATH separate writable bytes.
+pub(crate) unsafe fn find_next(handle: Handle, name: Buf) -> Str {
     let mut record = MaybeUninit::uninit();
-    // SAFETY: ctx has a null or live handle, and record accepts one result.
-    let handle = unsafe { (*ctx).priv_ };
-    if handle.is_null() || unsafe { FindNextFileW(handle, record.as_mut_ptr()) } == 0 {
+    // SAFETY: the handle is live and record accepts one result.
+    if unsafe { FindNextFileW(handle, record.as_mut_ptr()) } == 0 {
         return null();
     }
     // SAFETY: FindNextFileW initialized the current record.
-    unsafe { file_name(ctx, record.as_mut_ptr()) }
+    unsafe { file_name(handle, record.as_mut_ptr(), name) }
 }
 
 /// # Safety
-/// Supply the exclusive context initialized by FindFirst.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
-    // SAFETY: the context owns this handle until it is closed and cleared.
-    let handle = unsafe { (*ctx).priv_ };
-    if !handle.is_null() {
-        unsafe {
-            FindClose(handle);
-            (*ctx).priv_ = null_mut();
-        }
-    }
+/// Transfer sole ownership of the live search returned by find_first.
+pub(crate) unsafe fn find_close(handle: Handle) {
+    // SAFETY: successful FindFirstFileW handles are closed once.
+    unsafe { FindClose(handle); }
 }
 
 /// # Safety
@@ -796,7 +761,6 @@ unsafe extern "C" fn win_sleep(millis: core::ffi::c_ulong) {
 /// Enter once on the main thread with CRT argc/argv for a server, or the
 /// writable WinMain line and optional loaded crash module for the client.
 unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int {
-    const TERM: u32 = 1; // printsys.h: _PRINT_TERMONLY
     let p = &raw mut PARMS;
     if !CLIENT {
         let args = (&raw mut ARGV).cast();
@@ -808,15 +772,8 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
         // before printing or handling early command-line actions.
         unsafe { ((*p).argc, (*p).argv) = (count, args); }
         unsafe { handles(); }
-        unsafe { sys_start::version(); }
-        match unsafe { sys_start::action((*p).argc, (*p).argv) } {
-            Action::Run => {}
-            Action::Version => return 0,
-            Action::Help => {
-                // SAFETY: server argv[0] is live and handles are installed.
-                unsafe { sys_start::help((*p).argv, false); }
-                return 0;
-            }
+        if unsafe { sys_start::early_exit(count, args, false) } {
+            return 0;
         }
     }
 
@@ -854,29 +811,8 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
         // SAFETY: client console mode is now final.
         unsafe { sys_start::version(); }
     }
-    // SAFETY: directories and argv are live; only startup initializes logging.
-    #[cfg(feature = "hwsv_target")]
-    unsafe { devlog = COM_CheckParm(c"-devlog".as_ptr()); }
-    #[cfg(not(feature = "hwsv_target"))]
-    unsafe { LOG_Init(p); }
-    if !CLIENT {
-        // SAFETY: both directory strings are terminated. Load them separately
-        // from PARMS so no references cross a console callback.
-        unsafe {
-            CON_Printf(TERM, c"basedir is: %s\n".as_ptr(), (*p).basedir);
-            CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), (*p).userdir);
-        }
-    }
-    // SAFETY: validate platform prerequisites before hunk allocation.
-    unsafe { COM_ValidateByteorder(); }
-    if CLIENT {
-        unsafe { Sys_CheckSDL(); }
-    }
-    // SAFETY: published PARMS is ready for its first hunk. Failures carry
-    // static C diagnostics.
-    if let Err(message) = unsafe { sys_start::allocate(p) } {
-        unsafe { Sys_Error(c"%s".as_ptr(), message.as_ptr()); }
-    }
+    // SAFETY: startup has published both directory strings and the final argv.
+    unsafe { sys_start::prepare(p); }
     if CLIENT {
         // SAFETY: the process owns parameters, arguments and hunk indefinitely.
         return unsafe { sys_start::client_loop() };
@@ -885,20 +821,12 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
     // SAFETY: the server thread installs its timer origin before any frame.
     unsafe { timeBeginPeriod(1); }
     unsafe { START = timeGetTime(); }
+    // SAFETY: clock and console handles stay live through server initialization
+    // and frame scheduling.
     if HWSV {
-        // SAFETY: SV_Init publishes live filesystem strings for these %s calls.
-        unsafe { SV_Init(); }
-        unsafe {
-            CON_Printf(TERM, c"gamedir is: %s\n".as_ptr(), FS_GetGamedir());
-            CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), FS_GetUserdir());
-        }
-        // SAFETY: server callbacks stay installed for the life of the loop.
-        unsafe { sys_start::hwsv_loop(win_time, NET_CheckReadTimeout, SV_Frame) }
+        unsafe { sys_start::hwsv_loop(win_time) }
     } else {
-        // SAFETY: host parameters are live. Dedicated host frames cannot
-        // unwind or jump back through this loop.
-        unsafe { Host_Init(); }
-        unsafe { sys_start::h2ded_loop(win_time, win_sleep, Host_Frame) }
+        unsafe { sys_start::h2ded_loop(win_time, win_sleep) }
     }
 }
 
@@ -945,10 +873,11 @@ mod policy {
     }
 
     pub(super) fn file_type(attrs: u32) -> c_int {
+        use crate::file_kind::{FS_ENT_DIRECTORY, FS_ENT_FILE, FS_ENT_NONE};
         match attrs {
-            u32::MAX => 0,
-            attrs if attrs & DIRECTORY != 0 => 2,
-            _ => 1,
+            u32::MAX => FS_ENT_NONE,
+            attrs if attrs & DIRECTORY != 0 => FS_ENT_DIRECTORY,
+            _ => FS_ENT_FILE,
         }
     }
 

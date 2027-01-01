@@ -403,8 +403,7 @@ int main (int argc, char **argv)
 	/* the layouts the Rust reads through the shim, against this build's own */
 	if (World_TargetFacts.edict_v != offsetof (edict_t, v) ||
 	    World_TargetFacts.model_hulls != offsetof (qmodel_t, hulls) ||
-	    World_TargetFacts.hull_size != sizeof (hull_t) ||
-	    World_TargetFacts.solid_bsp != SOLID_BSP)
+	    World_TargetFacts.hull_size != sizeof (hull_t))
 	{
 		fprintf (stderr, "harness bug: world_target.c is not this build's\n");
 		return 2;

@@ -57,7 +57,7 @@ mutants=(
 	'angle: truncate positive|s/\(256.0 \/ 360.0\) \+ 0.5/(256.0 \/ 360.0)/'
 	'angle16: wrong scale|s/\(65536.0 \/ 360.0\)/(65535.0 \/ 360.0)/'
 	'command: lose angle3 flag|s/bits \|= CM_ANGLE3;/bits |= CM_ANGLE1;/'
-	'command: wrong movement scale|s/\|value\| value \/ 4/|value| value \/ 2/'
+	'command: wrong movement scale|s/value \/ MOVE_UNIT/value \/ 2/'
 	'command: always send light|s/\(long_msg != 0\)\.then/true.then/'
 	'begin: ignore selected buffer|s/MSG_READBUF = message/MSG_READBUF = \&raw mut net_message/'
 	'begin: retain previous selection|s/MSG_BeginReadingFrom\(default\)/MSG_BeginReadingFrom(MSG_READBUF)/'

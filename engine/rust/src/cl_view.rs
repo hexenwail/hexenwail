@@ -13,12 +13,13 @@ use crate::{
     cl_storage::{cl, cl_entities, ClientState, RenderEntity},
     client_static::cls,
     cvar::{CvarC, CVAR_ARCHIVE},
-    host_frame::host_frametime,
+    host_state::host_frametime,
     texteff::Blood,
 };
 
 use crate::Vec3;
 use crate::libc_ffi::atoi;
+use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
 #[cfg(feature = "cl_entities_hw")]
 use crate::libc_ffi::HWCL_Active;
 
@@ -29,10 +30,6 @@ pub static mut cl_bob: CvarC = CvarC::new(c"cl_bob", c"0.02", CVAR_ARCHIVE);
 pub static mut cl_bobcycle: CvarC = CvarC::new(c"cl_bobcycle", c"0.6", 0);
 #[no_mangle]
 pub static mut cl_bobup: CvarC = CvarC::new(c"cl_bobup", c"0.5", 0);
-#[no_mangle]
-pub static mut cl_rollspeed: CvarC = CvarC::new(c"cl_rollspeed", c"200", 0);
-#[no_mangle]
-pub static mut cl_rollangle: CvarC = CvarC::new(c"cl_rollangle", c"2.0", CVAR_ARCHIVE);
 #[no_mangle]
 pub static mut v_gunkick: CvarC = CvarC::new(c"v_gunkick", c"2", CVAR_ARCHIVE);
 #[no_mangle]
@@ -144,8 +141,7 @@ struct Drift {
 
 #[forbid(unsafe_code)]
 fn drift_view(state: &mut ClientState, controls: Drift, dt: f64) {
-    const FLY: f32 = 5.0;
-    const NOCLIP: f32 = 8.0;
+    use crate::movetypes::qc::{FLY, NOCLIP};
     if state.vars.cameramode != 0 {
         return;
     }
@@ -351,13 +347,11 @@ pub(crate) const REWIND: [crate::cl_demo::Region; 6] = {
 #[no_mangle]
 pub unsafe extern "C" fn V_ParseDamage() {
     use crate::{
+        libc_ffi::IN_GPRumble,
         movement::{basis, dot},
         msg_io::{MSG_ReadByte, MSG_ReadCoord},
         texteff::{TextEff_BloodHit, TextEff_Rand},
     };
-    extern "C" {
-        fn IN_GPRumble(low: f32, high: f32, duration: u32);
-    }
     // SAFETY: Only these two byte and three checked coordinate reads use
     // the selected message. Leave truncation reporting to the shared reader.
     let (armor, blood, mut from): (_, _, Vec3) = unsafe {
@@ -443,7 +437,7 @@ fn view_roll(
 #[forbid(unsafe_code)]
 fn calc_bob(state: &ClientState, amount: f32, period: f32, up: f32) -> f32 {
     use core::f64::consts::PI;
-    if state.vars.movetype == 5.0 {
+    if state.vars.movetype == crate::movetypes::qc::FLY {
         return 1.0;
     }
     // Round the completed cycles and remainder to float as in view.c.

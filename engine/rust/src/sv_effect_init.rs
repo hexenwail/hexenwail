@@ -14,8 +14,8 @@
 use super::*;
 
 // Word offsets in pr_globals, checked by sv_effect_target.h for both targets.
-use crate::shared_consts::OFS_RETURN;
-const OFS_PARM: [usize; 8] = [4, 7, 10, 13, 16, 19, 22, 25];
+use crate::libc_ffi::pr_globals;
+use crate::shared_consts::{OFS_PARM0, OFS_RETURN};
 
 /// Returned to sv_effect_target.h, never delivered from a Rust effect frame.
 #[must_use]
@@ -28,23 +28,37 @@ pub enum EffectStatus {
     BadMulti,
 }
 
-/// Keep the address of pr_globals, not a borrow or a snapshot of VM memory.
+/// Return a static diagnostic. Only the C caller may raise a QC error,
+/// after all Rust frames involved in the effect have returned.
+#[no_mangle]
+pub extern "C" fn SvEffect_Diagnostic(status: EffectStatus) -> *const c_char {
+    match status {
+        EffectStatus::Ok => ptr::null(),
+        EffectStatus::Full => c"MAX_EFFECTS reached".as_ptr(),
+        EffectStatus::BadParse => c"SV_ParseEffect: bad type".as_ptr(),
+        EffectStatus::BadSend => c"SV_SendEffect: bad type".as_ptr(),
+        EffectStatus::BadMulti => c"SV_ParseMultiEffect: bad type".as_ptr(),
+    }
+}
+
+/// Proof of access to the active QC call, not a snapshot of its globals.
 #[derive(Clone, Copy)]
-pub(super) struct Params(*const *mut c_float);
+pub(super) struct Params(());
 
 impl Params {
     /// # Safety
     /// On the server thread, the current VM provides all eight initialized
     /// three-word argument slots and a writable return slot throughout use.
     pub(super) unsafe fn new() -> Self {
-        Self(facts().runtime.globals)
+        Self(())
     }
 
     #[inline(always)]
     fn parm(self, n: usize) -> *mut c_float {
-        let offset = OFS_PARM[n];
+        assert!(n < 8);
+        let offset = OFS_PARM0 + 3 * n;
         // SAFETY: the selected three-word slot is initialized by new's contract.
-        unsafe { (*self.0).add(offset) }
+        unsafe { pr_globals.add(offset) }
     }
 
     pub(super) fn float(self, n: usize) -> c_float {
@@ -69,7 +83,7 @@ impl Params {
 
     pub(super) fn result(self, value: c_float) {
         // SAFETY: OFS_RETURN is writable in the current globals, reloaded here.
-        unsafe { *(*self.0).add(OFS_RETURN) = value }
+        unsafe { *pr_globals.add(OFS_RETURN) = value }
     }
 }
 
@@ -121,7 +135,7 @@ mod parse {
         let f = &facts().fields;
         let (idx, e) = table.iter().find(|&(_, e)| {
             let expire = e.get(f.expire_time);
-            e.get(f.kind) == 0 || (expire != 0.0 && expire as c_double <= now())
+            e.kind() == 0 || (expire != 0.0 && expire as c_double <= now())
         })?;
         if let Some(msg) = multi {
             msg.byte(idx);
@@ -142,7 +156,7 @@ mod parse {
             return Err(EffectStatus::BadParse);
         }
         // A rejected type must neither claim the slot nor change OFS_RETURN.
-        e.set(facts().fields.kind, kind);
+        e.set_kind(kind);
         p.result(idx as c_float);
         Ok((idx, e))
     }
@@ -201,11 +215,13 @@ mod parse {
                 e.set(f.teleporter_skinnum, p.float(3));
                 expire_in(e, 1.0);
             }
-            spinning_missile!() => {
+            missile!() => {
                 motion(p, e, f.missile_origin, f.missile_velocity);
-                e.set(f.missile_angle, p.vector(3));
-                // Stock spin is the velocity (PARM2), not PARM4 (#1201).
-                e.set(f.missile_avelocity, p.vector(2));
+                if matches!(kind, spinning_missile!()) {
+                    e.set(f.missile_angle, p.vector(3));
+                    // Stock spin is the velocity (PARM2), not PARM4 (#1201).
+                    e.set(f.missile_avelocity, p.vector(2));
+                }
                 expire_in(e, 10.0);
             }
             _ => {

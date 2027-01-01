@@ -476,7 +476,7 @@ int main (void)
 	int	iw, k;
 
 	if (Phys_TargetFacts.v_v_angle != offsetof (entvars_t, v_angle) ||
-	    Phys_TargetFacts.fl_waterjump != FL_WATERJUMP ||
+	    Phys_TargetFacts.v_waterlevel != offsetof (entvars_t, waterlevel) ||
 	    World_TargetFacts.v_classname != offsetof (entvars_t, classname))
 	{
 		fprintf (stderr, "harness bug: the target shims are not this build's\n");

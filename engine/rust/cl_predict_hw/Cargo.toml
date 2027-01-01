@@ -5,6 +5,7 @@ edition = "2021"
 license = "GPL-2.0-or-later"
 description = "Test-only replay of HexenWorld client prediction fixtures"
 publish = false
+build = "../msg_io/build.rs"
 # The replay needs private ring and cursor fields, so it is a unit test.
 autotests = false
 
@@ -12,4 +13,4 @@ autotests = false
 doctest = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sizebuf", "cl_entities_hw", "sys_unix_server", "h2ded_target", "hwsv_target"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sizebuf", "msg_io", "cl_hw_serverdata", "cl_entities_hw", "sys_unix_server", "h2ded_target", "hwsv_target"))'] }

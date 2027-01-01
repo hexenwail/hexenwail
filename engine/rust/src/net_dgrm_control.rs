@@ -14,7 +14,7 @@ use super::{h2_dgram, net_message, net_time, CON_Printf, SZ_Clear, CTL, LENGTH_M
 use crate::server_client_h2::{sv, sv_globals, svs};
 use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa};
 use crate::cvar::Cvar_FindVarAfter;
-use super::driver;
+use crate::net_bsd_h2::{lan_driver, lan_drivers};
 use crate::net_loop_h2::{
     net_activeSockets, net_freeSockets, QSockAddr, QSocket, Socket, NET_Close, NET_FreeQSocket,
     NET_NewQSocket,
@@ -39,7 +39,7 @@ const REP_REJECT: c_int = 0x82;
 const REP_SERVER_INFO: c_int = 0x83;
 const REP_PLAYER_INFO: c_int = 0x84;
 const REP_RULE_INFO: c_int = 0x85;
-const CVAR_SERVERINFO: u32 = 4;
+use crate::shared_consts::{CVAR_SERVERINFO, SRC_COMMAND};
 
 mod protocol {
     #![forbid(unsafe_code)]
@@ -90,21 +90,15 @@ mod protocol {
     }
 }
 
-#[cfg(feature = "cmd")]
-use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, cmd_source};
-#[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{cmd_source, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+use crate::cmd_api::{cmd_source, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 use crate::msg_io::{
     MSG_BeginReading, MSG_ReadByte, MSG_ReadLong, MSG_ReadString, MSG_WriteByte, MSG_WriteLong,
     MSG_WriteString,
 };
-#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
-use crate::net_bsd_h2::net_numlandrivers;
-#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
-extern "C" {
-    static net_numlandrivers: c_int;
-}
 
+#[cfg(feature = "net_dispatch_h2")]
+use crate::net_state_h2::{messagesReceived, messagesSent, unreliableMessagesReceived, unreliableMessagesSent};
+#[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
     static messagesSent: c_int;
     static messagesReceived: c_int;
@@ -112,24 +106,14 @@ extern "C" {
     static unreliableMessagesReceived: c_int;
 }
 use crate::libc_ffi::h2_print::SV_ClientPrintf;
-use crate::libc_ffi::{hostname, net_activeconnections, net_driverlevel, safemode, COM_CheckParm};
+use crate::cvar::host::hostname;
+use crate::libc_ffi::{net_activeconnections, net_driverlevel, safemode, COM_CheckParm};
 use crate::libc_ffi::{q_strcasecmp, strcmp};
 
 // Land drivers may cast qsockaddr to sockaddr_in.
 type Addr = super::ReadAddr;
 impl Addr {
     fn new() -> Self { Self(QSockAddr::zeroed()) }
-}
-
-/// # Safety
-/// The engine's LAN table must contain the advertised number of entries.
-unsafe fn drivers() -> core::ops::Range<c_int> {
-    #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
-    let count = net_numlandrivers;
-    #[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
-    // SAFETY: the C host supplies the immutable table length alongside the table.
-    let count = unsafe { net_numlandrivers };
-    0..count
 }
 
 // The engine's MSG_ReadString buffer can be longer than the legacy fields.
@@ -176,7 +160,7 @@ unsafe fn finish() {
 unsafe fn send(index: c_int, socket: Socket, to: *mut QSockAddr) {
     // SAFETY: finalize before passing the current bytes to the selected driver.
     unsafe { finish(); }
-    unsafe { (*driver(index)).write.unwrap()(socket, net_message.data, net_message.cursize, to); }
+    unsafe { (*lan_driver(index)).write.unwrap()(socket, net_message.data, net_message.cursize, to); }
     // SAFETY: re-fetch the shared buffer after the callback.
     unsafe { SZ_Clear(msg()); }
 }
@@ -186,7 +170,7 @@ unsafe fn send(index: c_int, socket: Socket, to: *mut QSockAddr) {
 /// supplies net_message storage for maxsize bytes and the driver respects it.
 unsafe fn read(index: c_int, socket: Socket, from: *mut QSockAddr) -> c_int {
     // SAFETY: the selected driver is live; pass storage and capacity together.
-    let receive = unsafe { (*driver(index)).read.unwrap() };
+    let receive = unsafe { (*lan_driver(index)).read.unwrap() };
     unsafe { receive(socket, net_message.data, net_message.maxsize, from) }
 }
 
@@ -264,7 +248,7 @@ static mut BAN_MASK: u32 = u32::MAX;
 /// remote commands, a current client and initialized game globals.
 unsafe extern "C" fn ban() {
     // SAFETY: command source and server state belong to this dispatch.
-    let print: unsafe extern "C" fn(u32, *const c_char, ...) = if unsafe { cmd_source } == 1 {
+    let print: unsafe extern "C" fn(u32, *const c_char, ...) = if unsafe { cmd_source } == SRC_COMMAND {
         if unsafe { sv.active } == 0 {
             // SAFETY: only a local command can be forwarded or logged here.
             #[cfg(not(feature = "h2ded_target"))]
@@ -336,8 +320,7 @@ pub unsafe extern "C" fn Datagram_Init() -> c_int {
     let mut initialized = false;
     // SAFETY: each table entry has an init callback; the table stays allocated
     // through reentry. Do not borrow a driver across its callback.
-    for i in unsafe { drivers() } {
-        let d = unsafe { driver(i) };
+    for (_, d) in lan_drivers() {
         let socket = unsafe { (*d).init.unwrap()() };
         if socket != INVALID {
             // SAFETY: publish the control socket only for a successful init.
@@ -361,8 +344,7 @@ pub unsafe extern "C" fn Datagram_Init() -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn Datagram_Shutdown() {
     // SAFETY: initialized entries own a shutdown callback; the table survives it.
-    for i in unsafe { drivers() } {
-        let d = unsafe { driver(i) };
+    for (_, d) in lan_drivers() {
         if unsafe { (*d).initialized } != 0 {
             unsafe { (*d).shutdown.unwrap()(); }
             unsafe { (*d).initialized = 0; }
@@ -376,7 +358,7 @@ pub unsafe extern "C" fn Datagram_Shutdown() {
 pub unsafe extern "C" fn Datagram_Close(sock: *mut QSocket) {
     // SAFETY: copy out the owner and handle before the callback can reenter.
     let (index, socket) = unsafe { ((*sock).landriver, (*sock).socket) };
-    unsafe { (*driver(index)).close_socket.unwrap()(socket); }
+    unsafe { (*lan_driver(index)).close_socket.unwrap()(socket); }
 }
 
 /// # Safety
@@ -384,8 +366,7 @@ pub unsafe extern "C" fn Datagram_Close(sock: *mut QSocket) {
 #[no_mangle]
 pub unsafe extern "C" fn Datagram_Listen(state: c_int) {
     // SAFETY: the range covers table entries; only initialized drivers listen.
-    for i in unsafe { drivers() } {
-        let d = unsafe { driver(i) };
+    for (_, d) in lan_drivers() {
         if unsafe { (*d).initialized } != 0 { unsafe { (*d).listen.unwrap()(state); } }
     }
 }
@@ -421,7 +402,7 @@ impl Request {
     /// is an open game socket on this LAN driver.
     unsafe fn accept(&mut self, socket: Socket) {
         // SAFETY: the request was created from this live table entry.
-        let d = unsafe { driver(self.index) };
+        let d = lan_driver(self.index);
         let mut local = Addr::new();
         // SAFETY: the driver fills the aligned local address before reading its port.
         unsafe { begin(REP_ACCEPT); }
@@ -438,7 +419,7 @@ impl Request {
     unsafe fn server_info(&mut self) {
         // SAFETY: MSG returns terminated scratch text; compare before the next read.
         if unsafe { strcmp(MSG_ReadString(), NAME) } != 0 { return; }
-        let d = unsafe { driver(self.index) };
+        let d = lan_driver(self.index);
         let mut local = Addr::new();
         // SAFETY: the request's live driver fills aligned local storage.
         unsafe { begin(REP_SERVER_INFO); }
@@ -523,7 +504,7 @@ impl Request {
             return none;
         }
         // SAFETY: the request's driver and the engine's active list are installed.
-        let d = unsafe { driver(self.index) };
+        let d = lan_driver(self.index);
         let mut s = unsafe { net_activeSockets };
         while !s.is_null() {
             // SAFETY: non-null links are live pool nodes. Pass only raw
@@ -607,8 +588,7 @@ impl Request {
 #[no_mangle]
 pub unsafe extern "C" fn Datagram_CheckNewConnections() -> *mut QSocket {
     // SAFETY: the table range bounds each lookup and initialized drivers can poll.
-    for index in unsafe { drivers() } {
-        let d = unsafe { driver(index) };
+    for (index, d) in lan_drivers() {
         if unsafe { (*d).initialized } == 0 { continue; }
         let socket = unsafe { (*d).check_new_connections.unwrap()() };
         if socket == INVALID { continue; }

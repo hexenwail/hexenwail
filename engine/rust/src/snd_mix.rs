@@ -8,10 +8,20 @@
 // rate. All cursors here count frames, not bytes or interleaved samples.
 
 use crate::snd_types::{
-    Channel, Dma, SamplePair, Sfx, MAX_CHANNELS, MAX_RAW_SAMPLES, SND_EXTRA_CHANNELS,
+    Cache, Channel, Dma, SamplePair, Sfx, MAX_CHANNELS, MAX_RAW_SAMPLES, SND_EXTRA_CHANNELS,
     SND_MAX_OUTPUT_CHANNELS,
 };
 use core::ptr;
+
+// Both the mixer and the playback-only client can link a host effect loader.
+#[cfg(any(feature = "snd_mix", feature = "playback_client"))]
+extern "C-unwind" {
+    /// # Safety
+    /// Pass a live effect on the engine thread with no channel or payload
+    /// borrows across the call. A non-null result is a cache header followed
+    /// by mono PCM, valid only until the next cache relocation or eviction.
+    pub(crate) fn S_LoadSound(sfx: *mut Sfx) -> *mut Cache;
+}
 
 const BLOCK: usize = 2048;
 
@@ -25,16 +35,6 @@ struct PaintJob {
     endtime: i32,
     end: i32,
     gain: i32,
-}
-
-// q_sound.h sfxcache_t up to the variable-length, native-endian PCM payload.
-#[repr(C)]
-pub struct Cache {
-    pub length: i32,
-    pub loopstart: i32,
-    pub speed: i32,
-    pub width: i32,
-    pub stereo: i32,
 }
 
 // The standalone replay includes this file at crate scope, so the lint
@@ -471,23 +471,23 @@ use adapter::paint_channels;
 #[deny(unsafe_op_in_unsafe_fn)]
 mod engine {
     use super::*;
+    use crate::snd_types::dma::{paintedtime, s_rawend, shm};
+    #[cfg(feature = "playback_client")]
+    use crate::snd_playback::dma_client::{
+        s_rawsamples, sfxvolume, snd_channels, snd_waterfx, total_channels,
+    };
+    #[cfg(not(feature = "playback_client"))]
     use crate::cvar::CvarC;
 
+    #[cfg(not(feature = "playback_client"))]
     extern "C" {
-        static mut shm: *mut Dma;
         static mut snd_channels: [Channel; MAX_CHANNELS];
         static mut s_rawsamples: [SamplePair; MAX_RAW_SAMPLES];
-        static mut paintedtime: i32;
-        static mut s_rawend: i32;
         static mut total_channels: i32;
         static mut sfxvolume: CvarC;
         static mut snd_waterfx: CvarC;
     }
     use crate::libc_ffi::host_frametime;
-
-    extern "C-unwind" {
-        fn S_LoadSound(sfx: *mut Sfx) -> *const Cache;
-    }
 
     // Main thread only; retain filter history between updates and keep the
     // block-sized scratch buffers off the stack, including on the web.

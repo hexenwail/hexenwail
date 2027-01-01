@@ -49,13 +49,14 @@ use crate::link_ops::{ClearLink, InsertLinkBefore, LinkC, RemoveLink};
 use crate::mathlib::{BoxOnPlaneSide, MPlane, Vec3};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, AreaNode, AREA_NODES};
 use crate::world_area::tree::Bounds;
-use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts, SV_InitBoxHull};
+use crate::world_consts::{FL_ITEM, SOLID_BSP, SOLID_NOT, SOLID_TRIGGER};
+use crate::world_hull::{edict_to_prog, facts, flags, v, SV_InitBoxHull};
 use crate::world_trace::CONTENTS_SOLID;
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h.
 use crate::print_flags::PRINT_NORMAL;
 
-use crate::libc_ffi::{CON_Printf, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime, World_SvWorldModel};
+use crate::libc_ffi::{CON_Printf, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime, World_SvWorldModel};
 
 pub(crate) use crate::vm_callback::{execute, VmResult};
 
@@ -313,7 +314,7 @@ unsafe fn touch_list(ent: *mut u8, head: *mut LinkC, lnext: *mut *mut LinkC) -> 
             // a previous touch may have changed either without relinking.
             let function = unsafe { *v(touch, f.v_touch).cast::<c_int>() };
             // SAFETY: solid is a scalar in the same target layout.
-            (function != 0 && unsafe { *v(touch, f.v_solid) } == f.solid_trigger as f32)
+            (function != 0 && unsafe { *v(touch, f.v_solid) } == SOLID_TRIGGER)
                 .then_some(function)
         },
         // SAFETY: the mover and each candidate have live absolute bounds.
@@ -426,9 +427,9 @@ pub(crate) unsafe fn link_edict(ent: *mut u8, touch_triggers: c_int) -> VmResult
             min: *v(ent, f.v_mins).cast::<Vec3>(),
             max: *v(ent, f.v_maxs).cast::<Vec3>(),
         };
-        (*v(ent, f.v_origin).cast::<Vec3>(), local, *v(ent, f.v_solid), flags(ent) & f.fl_item != 0)
+        (*v(ent, f.v_origin).cast::<Vec3>(), local, *v(ent, f.v_solid), flags(ent) & FL_ITEM != 0)
     };
-    let angles = (solid == f.solid_bsp as f32).then(|| {
+    let angles = (solid == SOLID_BSP).then(|| {
         // SAFETY: a brush's angles are a readable target vec3.
         unsafe { *v(ent, f.v_angles).cast::<Vec3>() }
     });
@@ -447,7 +448,7 @@ pub(crate) unsafe fn link_edict(ent: *mut u8, touch_triggers: c_int) -> VmResult
     };
     // SAFETY: the target's count field accompanies this edict's leaf array.
     unsafe { *ent.add(f.edict_num_leafs).cast::<c_int>() = count };
-    if solid == f.solid_not as f32 {
+    if solid == SOLID_NOT {
         return Ok(());
     }
 
@@ -459,7 +460,7 @@ pub(crate) unsafe fn link_edict(ent: *mut u8, touch_triggers: c_int) -> VmResult
     });
     // SAFETY: the edict is now detached and the chosen sentinel is live.
     unsafe {
-        let head = if solid == f.solid_trigger as f32 {
+        let head = if solid == SOLID_TRIGGER {
             &raw mut (*node).trigger_edicts
         } else {
             &raw mut (*node).solid_edicts

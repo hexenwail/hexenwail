@@ -64,7 +64,8 @@ fn replay(mode: i32) {
     let mut expected = FIXTURE.lines();
     let mut statuses = [0; 4];
     for (group, count) in [("inventory", 17), ("p18", 14), ("p19", 14), ("p20", 14),
-                           ("p21", 14), ("js19", 15), ("p100", 13), ("commands", 41), ("limits", 8)] {
+                           ("p21", 14), ("js19", 15), ("p100", 13), ("commands", 41), ("limits", 8),
+                           ("baseline", 3)] {
         for _ in 0..count {
             let row = expected.next().expect("short packet fixture");
             let mut fields = row.split_ascii_whitespace();
@@ -76,7 +77,7 @@ fn replay(mode: i32) {
     }
     if mode == 0 {
         assert!(expected.next().is_none());
-        assert_eq!(statuses, [89, 58, 2, 1]);
+        assert_eq!(statuses, [89, 61, 2, 1]);
     } else {
         assert_eq!(statuses, [11, 6, 0, 0]);
     }
@@ -259,6 +260,31 @@ fn truncated_lightstyle() {
 }
 
 #[test]
+fn sparse_clientdata() {
+    isolated("sparse_clientdata", || unsafe {
+        // Complementary wire masks: a full update cannot catch permuted bits.
+        // Height, roll, X/Z velocity, Y punch, water and armor.
+        let mut first = [15, 0xa9, 0x29, 23, 0xfd, 0xfe, 5, 7, 222];
+        let mut packet = begin(&mut first);
+        assert!(advance(&mut packet) == End);
+        assert_eq!((*F.ground, *F.water), (0, 1));
+        assert_eq!((*F.viewheight, *F.roll), (23.0, -3.0));
+        assert_eq!((*F.stats)[4], 222);
+
+        // Pitch, X/Z punch, Y velocity, ground, frame and weapon. Omitted
+        // payloads persist, but absent status bits clear and history advances.
+        let mut second = [15, 0x56, 0x54, 4, 9, 0xfc, 6, 171, 0x26, 2];
+        let mut packet = begin(&mut second);
+        assert!(advance(&mut packet) == End);
+        assert_eq!((*F.ground, *F.water), (1, 0));
+        assert_eq!((*F.viewheight, *F.pitch, *F.roll), (23.0, 4.0, -3.0));
+        assert_eq!(*F.punch, [9.0, 5.0, 6.0]);
+        assert_eq!(*F.velocity, [[-32.0, -64.0, 112.0], [-32.0, 0.0, 112.0]]);
+        assert_eq!(((*F.stats)[2], (*F.stats)[4], (*F.stats)[5]), (550, 222, 171));
+    });
+}
+
+#[test]
 fn sparse_inventory_masks() {
     isolated("sparse_inventory_masks", || unsafe {
         for groups in 0..=u8::MAX {
@@ -292,6 +318,31 @@ fn sparse_inventory_masks() {
 #[test]
 fn packed_channels() {
     isolated("packed_channels", || unsafe {
+        // The same all-ones short names different entities. H2 uses a
+        // separate mask (including both index extensions); HW strips flags.
+        let mut h2 = [6, 0x0f, 128, 48, 0xff, 0xff, 255, 0, 0, 0, 0, 0, 0];
+        let mut p = begin(&mut h2);
+        assert!(advance(&mut p) == Sound);
+        assert_eq!((p.sound.entity, p.sound.channel, p.sound.index), (8191, 7, 1023));
+        assert_eq!((p.sound.volume, p.sound.attenuation), (128.0 / 255.0, 0.75));
+        assert_eq!((msg_readcount, msg_badread), (13, 0));
+
+        let mut hw = [0xff, 0xff, 128, 48, 255, 0, 0, 0, 0, 0, 0];
+        let mut p = begin(&mut hw);
+        MSG_BeginReading();
+        assert!(p.sound.read(svc::SOUND, true) == Sound);
+        assert_eq!((p.sound.entity, p.sound.channel, p.sound.index), (2047, 7, 255));
+        assert_eq!((p.sound.volume, p.sound.attenuation), (128.0 / 255.0, 1.5));
+        assert_eq!((msg_readcount, msg_badread), (11, 0));
+
+        // Protocol 100's explicit channel follows the entity short.
+        let mut large = [6, 0x10, 0, 32, 5, 123, 0, 0, 0, 0, 0, 0];
+        let mut p = begin(&mut large);
+        assert!(advance(&mut p) == Sound);
+        assert_eq!((p.sound.entity, p.sound.channel, p.sound.index), (8192, 5, 123));
+        assert_eq!((p.sound.volume, p.sound.attenuation), (1.0, 1.0));
+        assert_eq!((msg_readcount, msg_badread), (12, 0));
+
         for word in 0..=u16::MAX {
             let [lo, hi] = word.to_le_bytes();
             let mut wire = [0xa5, 16, lo, hi, 1, 0x5a];

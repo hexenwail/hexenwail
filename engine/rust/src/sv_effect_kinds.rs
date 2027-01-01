@@ -173,6 +173,20 @@ macro_rules! spinning_missile {
     () => { CE_BONESHRAPNEL | CE_HWBONEBALL };
 }
 
+// All missiles share motion and expiry. Only the spinning subset appends
+// angle and angular velocity to its wire and save records.
+#[cfg(feature = "sv_effect_h2")]
+pub(super) use spinning_missile as missile;
+#[cfg(feature = "sv_effect_hw")]
+macro_rules! missile {
+    () => {
+        spinning_missile!() | CE_BONESHARD | CE_HWRAVENSTAFF | CE_HWMISSILESTAR
+            | CE_HWEIDOLONSTAR | CE_HWRAVENPOWER
+    };
+}
+#[cfg(feature = "sv_effect_hw")]
+pub(super) use missile;
+
 #[cfg(feature = "sv_effect_hw")]
 macro_rules! smoke_qc {
     () => { common_smoke_qc!() | CE_RIPPLE };

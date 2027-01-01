@@ -18,10 +18,10 @@
 //
 // THE DIAGNOSTICS STAY C
 //
-// sv_debugmovestep (#282) -- the cvar, its change callback, and the three
-// helpers that log a refused step, dump nearby movers and log every
-// SV_CheckBottom exit -- stays in sv_move.c, unchanged except that the
-// helpers are no longer static.  They are variadic or format through
+// The sv_debugmovestep change callback and the three diagnostics that log a
+// refused step, dump nearby movers and log every SV_CheckBottom exit stay
+// in sv_move.c. The server registers the shared Rust cvar and the C callback.
+// The logging helpers are variadic or format through
 // q_vsnprintf, and Rust can call a C-variadic function but not define one.
 // The port calls them at exactly the points the C did, with the same
 // arguments (floats promoted to double, as C's varargs promote them), so a
@@ -72,7 +72,7 @@ use core::ffi::{c_char, c_int, CStr};
 use crate::mathlib::anglemod;
 use crate::c_cast::cvt_c;
 use crate::movement::STEP_SIZE;
-use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, World_SvEdicts};
+use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, PROG_WORLD};
 use crate::world_link::{link_edict, VmResult};
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
 use crate::world_trace::{solid_corners, trace_point, Trace, CONTENTS_EMPTY};
@@ -122,6 +122,7 @@ type Point = [f32; 3];
 // server slot, NOT a borrow of its contents: a touch may free or reuse it.
 mod server {
     use super::*;
+    use crate::world_consts::{MOVE_NOMONSTERS, MOVE_NORMAL};
 
     #[derive(Clone, Copy)]
     pub(super) struct Actor(*mut u8);
@@ -170,9 +171,9 @@ mod server {
 
         pub(super) fn enemy(self) -> Option<Self> {
             // SAFETY: v_enemy stores a VM byte offset in the current arena.
-            let enemy = unsafe { prog_to_edict(*v(self.0, self.layout().v_enemy).cast::<c_int>()) };
-            // SAFETY: Slot zero is the sentinel, not a target.
-            (enemy != unsafe { World_SvEdicts() }).then_some(Self(enemy))
+            let enemy = unsafe { *v(self.0, self.layout().v_enemy).cast::<c_int>() };
+            // SAFETY: Only a non-world offset identifies an enemy slot.
+            (enemy != PROG_WORLD).then(|| Self(unsafe { prog_to_edict(enemy) }))
         }
 
         pub(super) fn goal(self) -> Self {
@@ -228,7 +229,7 @@ mod server {
             let hull = unsafe { v(self.0, self.layout().v_hull) };
             let saved = unsafe { hull.replace(0.0) };
             // SAFETY: the world and mover are live; both endpoints are local.
-            let trace = unsafe { trace_point(&start, &stop, 1, self.0) };
+            let trace = unsafe { trace_point(&start, &stop, MOVE_NOMONSTERS, self.0) };
             // SAFETY: Restore the same slot before any diagnostic or link.
             unsafe { *hull = saved };
             trace
@@ -240,7 +241,7 @@ mod server {
             // stack vectors, and the non-linking trace retains no pointers.
             unsafe {
                 SV_Move(start.as_ptr(), v(self.0, f.v_mins), v(self.0, f.v_maxs),
-                        end.as_ptr(), 0, self.0)
+                        end.as_ptr(), MOVE_NORMAL, self.0)
             }
         }
 
@@ -265,8 +266,7 @@ mod server {
             }
             // SAFETY: A missing hit maps to the world's edict.
             unsafe {
-                let hit = if trace.ent.is_null() { World_SvEdicts() } else { trace.ent.cast() };
-                *g.ent = edict_to_prog(hit);
+                *g.ent = if trace.ent.is_null() { PROG_WORLD } else { edict_to_prog(trace.ent.cast()) };
             }
         }
 
@@ -446,6 +446,7 @@ mod steps {
 
     use super::{Actor, Point, VmResult, DI_NODIR, M_PI, STEP_SIZE, c_int, cvt_c};
     use super::server::{random, trig, wrap};
+    use crate::world_consts::{FL_FLY, FL_ONGROUND, FL_PARTIALGROUND, FL_SWIM};
 
     pub(super) enum Support {
         Ground,
@@ -485,7 +486,6 @@ mod steps {
     }
 
     fn flight(actor: Actor, motion: Point, relink: bool, noenemy: bool, publish: bool) -> VmResult<c_int> {
-        let f = actor.layout();
         let mut first = true;
         loop {
             let origin = actor.origin();
@@ -504,7 +504,7 @@ mod steps {
             }
 
             #[cfg(not(feature = "world_trace_hw"))]
-            let flatten = actor.flags() & f.fl_swim != 0 && actor.empty(neworg);
+            let flatten = actor.flags() & FL_SWIM != 0 && actor.empty(neworg);
             #[cfg(not(feature = "world_trace_hw"))]
             if flatten {
                 neworg[2] = origin[2];
@@ -523,7 +523,7 @@ mod steps {
             // Allow escaping a starting overlap, never moving through it.
             if trace.fraction == 1.0 && trace.allsolid == 0 {
                 #[cfg(feature = "world_trace_hw")]
-                if actor.flags() & f.fl_swim != 0 && actor.empty(trace.endpos) {
+                if actor.flags() & FL_SWIM != 0 && actor.empty(trace.endpos) {
                     actor.blocked(&trace, true);
                     return Ok(0);
                 }
@@ -542,11 +542,13 @@ mod steps {
     }
 
     pub(super) fn try_step(actor: Actor, motion: Point, relink: bool, noenemy: bool, publish: bool) -> VmResult<c_int> {
-        let f = actor.layout();
         let flags = actor.flags();
-        let flier = flags & (f.fl_swim | f.fl_fly) != 0;
+        let flier = flags & (FL_SWIM | FL_FLY) != 0;
         #[cfg(not(feature = "world_trace_hw"))]
-        let flier = flier && flags & (f.fl_huntface | f.fl_noz) == 0;
+        let flier = {
+            let f = actor.layout();
+            flier && flags & (f.fl_huntface | f.fl_noz) == 0
+        };
         if flier {
             return flight(actor, motion, relink, noenemy, publish);
         }
@@ -579,14 +581,14 @@ mod steps {
             }
         }
         if trace.fraction == 1.0 {
-            if actor.flags() & f.fl_partialground != 0 {
+            if actor.flags() & FL_PARTIALGROUND != 0 {
                 // The ground was pulled out. Fall, then clear onground
                 // on the current occupant, not on a pre-touch snapshot.
                 actor.set_origin(desired);
                 if relink {
                     actor.link()?;
                 }
-                actor.set_flags(actor.flags() & !actor.layout().fl_onground);
+                actor.set_flags(actor.flags() & !FL_ONGROUND);
                 return Ok(1);
             }
             actor.ledge(&trace, motion);
@@ -595,7 +597,7 @@ mod steps {
 
         actor.set_origin(trace.endpos);
         if !actor.supported() {
-            if actor.flags() & f.fl_partialground != 0 {
+            if actor.flags() & FL_PARTIALGROUND != 0 {
                 if relink {
                     actor.link()?;
                 }
@@ -606,8 +608,8 @@ mod steps {
             return Ok(0);
         }
         let flags = actor.flags();
-        if flags & f.fl_partialground != 0 {
-            actor.set_flags(flags & !f.fl_partialground);
+        if flags & FL_PARTIALGROUND != 0 {
+            actor.set_flags(flags & !FL_PARTIALGROUND);
         }
         actor.land(&trace);
         if relink {
@@ -684,7 +686,7 @@ mod steps {
         }
         actor.set_ideal_yaw(olddir);
         if !actor.supported() {
-            actor.set_flags(actor.flags() | actor.layout().fl_partialground);
+            actor.set_flags(actor.flags() | FL_PARTIALGROUND);
         }
         Ok(())
     }
@@ -701,11 +703,10 @@ mod steps {
     }
 
     pub(super) fn to_goal(actor: Actor, dist: f32) -> VmResult<()> {
-        let f = actor.layout();
         let goal = actor.goal();
         #[cfg(not(feature = "world_trace_hw"))]
         actor.reset_plane();
-        if actor.flags() & (f.fl_onground | f.fl_fly | f.fl_swim) == 0 {
+        if actor.flags() & (FL_ONGROUND | FL_FLY | FL_SWIM) == 0 {
             actor.result(0.0);
             return Ok(());
         }

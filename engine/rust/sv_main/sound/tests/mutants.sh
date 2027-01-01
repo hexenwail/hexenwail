@@ -18,7 +18,7 @@ run() {
     OUT=$work/run bash "$root/sv_main/sound/tests/replay.sh" >"$work/log" 2>&1
 }
 mutant() {
-    local file=src/sv_main_sound.rs
+    local file=src/${3:-sv_main_sound}.rs
     sed "$2" "$root/$file" >"$crate/$file"
     if cmp -s "$root/$file" "$crate/$file"; then echo "empty: $1"; exit 2; fi
     cargo build --quiet --release --offline --manifest-path "$crate/Cargo.toml" --features sv_main_sound
@@ -26,16 +26,22 @@ mutant() {
         echo "survived: $1"; exit 1
     fi
     if ! grep -Eq '^test (frozen_packets|entity_channel_width) .*FAILED$' "$work/log"; then tail -16 "$work/log"; exit 2; fi
+    cp "$root/$file" "$crate/$file"
     echo "killed: $1"
 }
 run || { tail -18 "$work/log"; exit 2; }
 mutant room 's/cursize > MAX_DATAGRAM/cursize >= MAX_DATAGRAM/'
 mutant packed 's/ent >= SND_MAX_PACKED_ENTITY/ent > SND_MAX_PACKED_ENTITY/'
-mutant stop 's/msg, SVC_STOPSOUND_LARGE/msg, SVC_STOPSOUND/'
-mutant position 's/msg, SVC_SOUND_UPDATE_POS_LARGE/msg, SVC_SOUND_UPDATE_POS/'
-mutant attenuation 's/attenuation, 64.0/attenuation, 63.0/'
-mutant high 's/field_mask |= SND_OVERFLOW2;/field_mask |= SND_OVERFLOW;/'
-mutant low 's/if sound_num >= MAX_SOUNDS_OLD/if sound_num > MAX_SOUNDS_OLD/'
-mutant volume 's/field_mask |= SND_VOLUME;/field_mask |= SND_ATTENUATION;/'
-mutant box 's/\[dmin, dmax\]/[dmax, dmin]/'
-mutant particle 's/org, dir, color, count);/org, dir, count, color);/'
+mutant stop 's/=> SVC_STOPSOUND_LARGE/=> SVC_STOPSOUND/'
+mutant position 's/=> SVC_SOUND_UPDATE_POS_LARGE/=> SVC_SOUND_UPDATE_POS/'
+mutant large-channel 's/MSG_WriteByte(msg, channel);/MSG_WriteByte(msg, ent);/' sv_event_wire
+mutant attenuation 's/units: 64.0/units: 63.0/' lib
+mutant high 's/const SND_OVERFLOW2: i32 = 1 << 3/const SND_OVERFLOW2: i32 = 1 << 2/' lib
+mutant low 's/const SND_OVERFLOW: i32 = 1 << 2/const SND_OVERFLOW: i32 = 0/' lib
+mutant volume 's/flags |= self.volume;/flags |= self.attenuation;/' lib
+mutant direction-room 's/(SVC_PARTICLE, 16)/(SVC_PARTICLE, 15)/'
+mutant bounds-room 's/(SVC_PARTICLE2, 36)/(SVC_PARTICLE2, 35)/'
+mutant box-room 's/(SVC_PARTICLE3, 15)/(SVC_PARTICLE3, 14)/'
+mutant radius-room 's/(SVC_PARTICLE4, 13)/(SVC_PARTICLE4, 12)/'
+mutant box 's/\[dmin, dmax\]/[dmax, dmin]/' sv_event_wire
+mutant particle '/MSG_WriteByte(msg, count);/{s/count/color/;n;s/color/count/;}' sv_event_wire

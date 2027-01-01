@@ -148,6 +148,8 @@ use self::init::{EffectStatus, Params};
 use self::kinds::*;
 use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
+use crate::svc_ops::HW_SVC_START_EFFECT as START_EFFECT;
+use crate::cvar::game::sv_ce_scale;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 
 /// sv_effect_hw_target.c's SvEffectHw_TargetFacts, field for field.
@@ -176,7 +178,6 @@ struct TargetFacts {
     bubble_offset: Field<Vec3>,
     bubble_owner: Field<c_int>,
     bubble_count: Field<c_int>,
-    multieffect: c_int,
     pvs_r: c_int,
     all_r: c_int,
 }
@@ -188,10 +189,9 @@ extern "C" {
     fn SV_Multicast(origin: *const f32, to: c_int);
 }
 
-extern "C" {
-    static SvEffectHw_TargetFacts: TargetFacts;
-}
-use crate::libc_ffi::{clients_multicast, CON_Printf, EDICT_NUM, NUM_FOR_EDICT};
+server_facts!(SvEffectHw_TargetFacts);
+use crate::HW_RECIPIENTS;
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, NUM_FOR_EDICT};
 
 /// printsys.h's _PRINT_DEVEL: Con_DPrintf.
 use crate::print_flags::PRINT_DEVEL;
@@ -213,13 +213,6 @@ const CE_HWDRILLA: c_int = 54;
 const CE_DEATHBUBBLES: c_int = 55;
 const CE_RIPPLE: c_int = 56;
 
-/// The missiles that carry an origin and a velocity.
-macro_rules! missile {
-    () => {
-        CE_BONESHARD | CE_HWRAVENSTAFF | CE_HWMISSILESTAR | CE_HWEIDOLONSTAR | CE_HWRAVENPOWER
-    };
-}
-
 #[path = "sv_effect_wire.rs"]
 mod wire;
 /// SV_seedrand's state, set by SV_setseed (PF_setseed).
@@ -230,12 +223,6 @@ static mut MULTI_EFFECT_IDS: [c_float; 10] = [0.0; 10];
 static mut MULTI_EFFECT_ID_COUNT: c_int = 0;
 static mut FLOOR_EXPLOSION3_WARNED: bool = false;
 
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: the matching target exports this immutable repr(C) table for
-    // the process lifetime. Its pointers do not borrow any mutable storage.
-    unsafe { &SvEffectHw_TargetFacts }
-}
 
 #[path = "sv_effect_init.rs"]
 mod init;
@@ -267,7 +254,7 @@ mod logic {
         let f = facts();
         let mut do_test = scale > 0.0;
         let mut test = [0.0; 3];
-        match e.get(f.fields.kind) {
+        match e.kind() {
             CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => test = e.get(f.xbow_origin.element(5)),
             CE_SCARABCHAIN | CE_TRIPMINE => test = e.get(f.chain_origin),
             CE_TRIPMINESTILL => do_test = false,
@@ -280,7 +267,7 @@ mod logic {
                 }
                 test = owner_origin(owner);
             }
-            CE_HWDRILLA | missile!() => test = e.get(f.fields.missile_origin),
+            CE_HWDRILLA => test = e.get(f.fields.missile_origin),
             kind => match e.common_range(kind)? {
                 Some((origin, _)) => test = origin,
                 None => do_test = false,
@@ -305,7 +292,6 @@ mod logic {
     pub(super) fn variant_payload(msg: Message, e: Effect, kind: c_int) -> EffectStatus {
         let f = facts();
         match kind {
-            missile!() => msg.motion(e, f.fields.missile_origin, f.fields.missile_velocity),
             CE_HWDRILLA => {
                 msg.coords(e.get(f.fields.missile_origin));
                 let angle = e.get(f.fields.missile_angle);
@@ -349,10 +335,6 @@ mod logic {
     pub(super) fn fill(p: Params, e: Effect, kind: c_int, owner: impl FnOnce() -> c_int) -> bool {
         let f = facts();
         match kind {
-            missile!() => {
-                init::motion(p, e, f.fields.missile_origin, f.fields.missile_velocity);
-                init::expire_in(e, 10.0);
-            }
             CE_DEATHBUBBLES => {
                 e.set(f.bubble_offset, p.vector(2));
                 e.set(f.bubble_owner, owner());
@@ -366,8 +348,7 @@ mod logic {
                 init::expire_in(e, 10.0);
             }
             CE_TRIPMINESTILL | CE_TRIPMINE => {
-                e.set(f.chain_origin, p.vector(1));
-                e.set(f.chain_velocity, p.vector(2));
+                init::motion(p, e, f.chain_origin, f.chain_velocity);
                 init::expire_in(e, if kind == CE_TRIPMINESTILL { 70.0 } else { 10.0 });
             }
             CE_SCARABCHAIN => {
@@ -415,10 +396,6 @@ mod logic {
     pub(super) fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
         let f = facts();
         match kind {
-            missile!() => {
-                floats(visit, f.fields.missile_origin);
-                floats(visit, f.fields.missile_velocity);
-            }
             CE_DEATHBUBBLES => {
                 floats(visit, f.bubble_offset);
                 visit(Saved::Int(f.bubble_owner));
@@ -468,8 +445,8 @@ pub unsafe extern "C" fn SvEffect_Send(sb: *mut SizeBufC, idx: c_int) -> EffectS
 /// As for SvEffect_Send, with e the live slot at idx.
 unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus {
     let f = facts();
-    // SAFETY: the target points at the server cvar's live float value.
-    let scale = unsafe { *f.runtime.ce_scale };
+    // SAFETY: the server thread owns the registered effect scale.
+    let scale = unsafe { sv_ce_scale.value };
     let visibility = logic::visibility(e, scale,
         // SAFETY: the server maintains the count for its live edict table.
         || unsafe { *f.num_edicts },
@@ -502,7 +479,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         // its resulting mask only after the call returns, without a borrow.
         unsafe { SV_Multicast(test.as_ptr(), to) };
         // SAFETY: the server thread alone updates this mask.
-        e.set(f.client_list, unsafe { clients_multicast });
+        e.set(f.client_list, unsafe { HW_RECIPIENTS });
     }
     EffectStatus::Ok
 }
@@ -570,7 +547,7 @@ pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus 
     }
     // SAFETY: the caller supplies this message's writable buffer.
     let msg = unsafe { Message::new(sb) };
-    msg.byte(f.multieffect);
+    msg.byte(crate::svc_ops::HW_SVC_MULTIEFFECT);
     msg.byte(effect as c_int);
     let origin = p.vector(1);
     msg.coords(origin);
@@ -580,7 +557,7 @@ pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus 
         let Some((idx, e)) = init::take_slot(table, Some(msg)) else {
             return EffectStatus::Full;
         };
-        e.set(f.fields.kind, CE_HWRAVENPOWER);
+        e.set_kind(CE_HWRAVENPOWER);
         e.set(f.fields.missile_origin, origin);
         e.set(f.fields.missile_velocity, velocity);
         init::expire_in(e, 10.0);

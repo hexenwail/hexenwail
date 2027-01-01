@@ -55,7 +55,6 @@ globals! {
     unreliableMessagesSent: i32 = 0;
     unreliableMessagesReceived: i32 = 0;
     net_messagetimeout: CvarC = CvarC::new(c"net_messagetimeout", c"300", 0);
-    hostname: CvarC = CvarC::new(c"hostname", c"UNNAMED", 0);
     net_allowmultiple: CvarC = CvarC::new(c"net_allowmultiple", c"0", 1);
     net_driverlevel: i32 = 0;
     net_time: f64 = 0.0;

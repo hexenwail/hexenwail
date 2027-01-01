@@ -46,7 +46,6 @@
  * lines include every SV_CheckBottom caller, not just SV_movestep -- the
  * SV_FixCheckBottom path and the QC checkbottom builtin draw on the same
  * budget, as do sliding corpses in Hexen II only. */
-cvar_t	sv_debugmovestep = {"sv_debugmovestep", "0", CVAR_NONE};
 static int sv_debugmovestep_remaining;
 static qboolean sv_debugmovestep_calls;
 

@@ -11,14 +11,20 @@
 #include "phys_target.h"
 #include "quake_sound.h"
 
-/* sv_phys.c's cvars; no header declares them */
-extern	cvar_t	sv_maxvelocity;
-#ifndef H2W
+_Static_assert (MOVETYPE_NONE == 0 && MOVETYPE_WALK == 3 && MOVETYPE_STEP == 4 &&
+		MOVETYPE_FLY == 5 && MOVETYPE_TOSS == 6 && MOVETYPE_PUSH == 7 &&
+		MOVETYPE_NOCLIP == 8 && MOVETYPE_FLYMISSILE == 9 && MOVETYPE_BOUNCE == 10 &&
+		MOVETYPE_BOUNCEMISSILE == 11 && MOVETYPE_FOLLOW == 12 &&
+		MOVETYPE_PUSHPULL == 13 && MOVETYPE_SWIM == 14, "Rust physics movetypes");
+_Static_assert (FL_WATERJUMP == 2048, "Rust water jump flag");
+_Static_assert (FL_MOVECHAIN_ANGLE == 32768, "Rust movechain angle flag");
+
+#ifdef H2W
+_Static_assert (MAX_EDICTS == 768, "Rust HexenWorld pusher capacity");
+_Static_assert (MAX_CLIENTS == 32, "Rust HexenWorld client slots");
+#else
+_Static_assert (MAX_EDICTS == 32000, "Rust Hexen II pusher capacity");
 const int sv_aot_friction = USE_AOT_FRICTION;
-extern	cvar_t	sv_gravity;
-extern	cvar_t	sv_gameplayfix_elevators;
-extern	cvar_t	sv_nostep;
-extern	cvar_t	sv_freezenonclients;
 #endif
 
 #define V(member)	offsetof (entvars_t, member)
@@ -26,12 +32,8 @@ extern	cvar_t	sv_freezenonclients;
 const phys_target_facts_t Phys_TargetFacts =
 {
 	V(velocity), V(nextthink), V(think), V(hoverz),
-	SOLID_PHASE, MOVETYPE_WALK, MOVETYPE_FLYMISSILE, MOVETYPE_BOUNCE,
-	MOVETYPE_BOUNCEMISSILE, MOVETYPE_SWIM,
 	V(ltime), V(avelocity), V(watertype), V(blocked),
-	MOVETYPE_NONE, MOVETYPE_NOCLIP, MOVETYPE_FOLLOW, MAX_EDICTS,
 	V(oldorigin), V(waterlevel), V(v_angle),
-	FL_WATERJUMP, MOVETYPE_STEP, MOVETYPE_TOSS, MOVETYPE_FLY,
 	V(movechain), V(chainmoved),
 #ifdef H2W
 	V(lastruntime),
@@ -39,32 +41,12 @@ const phys_target_facts_t Phys_TargetFacts =
 	0,
 #endif
 	offsetof (edict_t, spawnwalk),
-	FL_MOVECHAIN_ANGLE, MOVETYPE_PUSHPULL,
 #ifdef H2W
-	MAX_CLIENTS, 0, 0
+	0, 0
 #else
-	0, V(frame), offsetof (edict_t, sendinterval)
+	V(frame), offsetof (edict_t, sendinterval)
 #endif
 };
-
-float Phys_MaxVelocity (void)
-{
-	return sv_maxvelocity.value;
-}
-
-float Phys_Gravity (void)
-{
-#ifdef H2W
-	return movevars.gravity;
-#else
-	return sv_gravity.value;
-#endif
-}
-
-int Phys_EdictSize (void)
-{
-	return pr_edict_size;
-}
 
 int Phys_NumEdicts (void)
 {
@@ -75,21 +57,6 @@ int Phys_NumEdicts (void)
 int Phys_MaxClients (void)
 {
 	return svs.maxclients;
-}
-
-int Phys_MapChecks (void)
-{
-	return map_checks.integer;
-}
-
-float Phys_Elevators (void)
-{
-	return sv_gameplayfix_elevators.value;
-}
-
-int Phys_NoStep (void)
-{
-	return sv_nostep.integer;
 }
 
 int Phys_ClientActive (int num)
@@ -119,19 +86,9 @@ int Phys_StartFrame (void)
 }
 
 #ifndef H2W
-int *Phys_PhysicsWalk (void)
-{
-	return &sv_physics_walk;
-}
-
 double *Phys_SvTimePtr (void)
 {
 	return &sv.time;
-}
-
-int Phys_FreezeNonClients (void)
-{
-	return sv_freezenonclients.integer;
 }
 #else
 
@@ -154,15 +111,3 @@ const char *Phys_WaterSound (void)
 #endif
 	return "misc/hith2o.wav";
 }
-
-#ifdef H2W
-float Phys_MinTic (void)
-{
-	return sv_mintic.value;
-}
-
-float Phys_MaxTic (void)
-{
-	return sv_maxtic.value;
-}
-#endif

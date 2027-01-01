@@ -32,7 +32,10 @@ else
     mkdir -p "$dest/tests"
     cp -R cl_predict_hw/{Cargo.toml,src} "$dest/"
     cp -R cl_predict_hw/tests/{fixtures,replay.rs} "$dest/tests/"
-    cp src/{cl_predict_hw,msg_io,sizebuf}.rs "$work/engine/rust/src/"
+    cp src/{lib,cl_predict_hw,msg_io,physent,sizebuf}.rs "$work/engine/rust/src/"
+    mkdir -p "$work/engine/rust"/{msg_io,tests}
+    cp msg_io/build.rs "$work/engine/rust/msg_io/"
+    cp tests/shared_abi.rs "$work/engine/rust/tests/"
     kill_cmd=(replay)
 fi
 cd "$work/engine/rust"
@@ -59,7 +62,7 @@ done <<'MUTANTS'
 frame ceiling|clamp(1, 255)|clamp(1, 254)
 move low bound|clamp(-512, 508)|clamp(-508, 508)
 negative half angle|else { -0.5 }|else { 0.5 }
-angle sign extension|as i16 as f32|as u16 as f32
+angle sign extension|angle16(angle) as i16|angle16(angle) as u16
 impulse mask|self.impulse & 255|self.impulse & 127
 ack inclusive|.sequence <= ack)|.sequence < ack)
 reuse stale prediction|slot.predicted = 0;|slot.predicted = 1;
@@ -71,19 +74,19 @@ error streak|self.bad_streak >= 3|self.bad_streak >= 2
 respawn snap|if respawned|if !respawned
 correction decay|exp(-dt / tau)|exp(-dt * tau)
 stale ack|ack < p.ack|ack > p.ack
-split boundary|while cmd.msec > 50|while cmd.msec >= 50
+split boundary|while msec > 50|while msec >= 50
 split impulse|self.cmd.impulse = 0;|self.cmd.impulse = 1;
 partial impulse|            cmd.impulse = 0;|            cmd.impulse = 3;
 choke hold|if p.choked == 0|if p.choked != 0
-invisible invalidation|*valid = 0;|*valid = 1;
-overrun fallback|p.overflowed != 0|p.overflowed == 0
+invisible invalidation|result.valid = 0;|result.valid = 1;
+overrun fallback|self.overflowed != 0|self.overflowed == 0
 drawn offset|replay.state.origin[k] +=|replay.state.origin[k] -=
-reach margin|256.0 + msec|255.0 + msec
-stable ties|dist[j - 1] > d|dist[j - 1] >= d
+reach margin|return (age, 256.0 + msec|return (age, 255.0 + msec
+stable ties|ranks[pos - 1].0 > distance|ranks[pos - 1].0 >= distance
 selection ceiling|const MAX_SOLIDS: usize = 256|const MAX_SOLIDS: usize = 255
-rotated brush|out.bounds([-radius; 3], [radius; 3]);|out.bounds(*mins, *maxs);
-corpse filter|flags & (1 << 9)|flags & (1 << 8)
-crouch bounds|flags & (1 << 10)|flags & (1 << 11)
+rotated brush|self.bounds([-radius; 3], [radius; 3]);|self.bounds(mins, maxs);
+corpse filter|flags & PF_DEAD|flags & PF_CROUCH
+crouch bounds|flags & PF_CROUCH|flags & PF_DEAD
 MUTANTS
 (( survived == 0 )) || { echo "FAIL: $survived of $count survived"; exit 1; }
 echo "PASS: all $count killed"

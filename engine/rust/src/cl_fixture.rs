@@ -10,7 +10,7 @@ use super::{renderer_colormap, Host_TryAddEfrags, Model, Vec3, MAX_STATICS};
 use crate::cl_storage::{cl, cl_static_entities};
 use crate::client_static::cls;
 use crate::cmd::{Cmd_Argc, Cmd_Argv};
-use crate::host_rules::skill;
+use crate::cvar::game::skill;
 use crate::quakefs::{FS_OpenFileHandle, FS_fclose, FS_fread};
 use crate::server_client_h2::{sv, sv_globals};
 use core::{ffi::{c_char, CStr}, mem::MaybeUninit, ptr};

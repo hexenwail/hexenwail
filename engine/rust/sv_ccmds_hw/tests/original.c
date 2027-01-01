@@ -22,6 +22,8 @@
 
 #include "quakedef.h"
 #include "filenames.h"
+extern netadr_t master_adr[MAX_MASTERS];
+extern char localinfo[MAX_LOCALINFO_STRING + 1];
 extern char *FS_MakePath_VABUF (int, int *, char *, size_t, const char *, ...);
 
 /* The C original of engine/rust/src/sv_ccmds_hw.rs (#1171), frozen from

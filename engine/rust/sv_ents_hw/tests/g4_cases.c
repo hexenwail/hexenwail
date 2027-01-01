@@ -298,9 +298,15 @@ edict_t *EDICT_NUM (int n)
 
 /* the strings: 0 is "", 1 and 2 empty too, the rest model names */
 static char	strs[NSTR][STRMAX];
+static int	reveal_edicts;
 
 const char *PR_GetString (int num)
 {
+	if (reveal_edicts)
+	{
+		sv.num_edicts = max_edicts;
+		reveal_edicts = 0;
+	}
 	/* no case hands out an index past the table, so one in the log is a
 	 * side reading the wrong bytes: a difference, not an abort */
 	if (num < 0 || num >= NSTR)
@@ -1019,6 +1025,10 @@ static void directed_visibility (long i)
 		if (ent->num_leafs == 2)
 			ent->leafnums[1] = 9;
 	}
+	/* The first model lookup exposes the remaining initialized edicts.
+	 * A snapshotted loop bound would miss both visible entities. */
+	sv.num_edicts = first + 1;
+	reveal_edicts = 1;
 	snapshot ();
 	run_side (PRIMARY);
 	record_frame (i);
@@ -1040,8 +1050,8 @@ int main (int argc, char **argv)
 	 || SvEntsHw_TargetFacts.client_lastcmd != offsetof (client_t, lastcmd)
 	 || SvEntsHw_TargetFacts.client_incoming_sequence != offsetof (client_t, netchan.incoming_sequence)
 	 || SvEntsHw_TargetFacts.v_wpn_sound != offsetof (entvars_t, wpn_sound)
-	 || SvEntsHw_TargetFacts.max_packet_entities != MAX_PACKET_ENTITIES || MAX_PACKET_ENTITIES != 64
-	 || SvEntsHw_TargetFacts.pf_sound != PF_SOUND
+	 || MAX_PACKET_ENTITIES != 64
+	 || SvEntsHw_TargetFacts.entalpha_default != ENTALPHA_DEFAULT
 	 || MAX_PLAYER_CLASS != 6
 	 || sizeof (usercmd_t) != 28)
 	{

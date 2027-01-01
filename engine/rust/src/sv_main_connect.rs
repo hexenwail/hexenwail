@@ -53,8 +53,7 @@
 //     isDedicated true, so it is dead there exactly where the C's #if
 //     removed it, and the SERVERONLY differential fixture never takes
 //     it.  The command goes through the Rust cmd port's
-//     Cmd_ExecuteString with the live cmd_source, as the C's
-//     `src_command` global.
+//     Cmd_ExecuteString with the live cmd_source.
 //
 // DEPARTURES FROM THE C
 //
@@ -63,9 +62,9 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::sv_settings_h2::{coop, deathmatch};
+use crate::cvar::game::{coop, deathmatch};
 use crate::server_client_h2::map::{MAX_MODELS, MAX_SOUNDS, SIGNON_BUFFERS, SIGNON_SIZE, SV_ClientInventoryPage};
-use crate::server_client_h2::{
+use crate::h2_protocol::{
     PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
 };
 use crate::server_client_h2::{is_js19, sv, sv_protocol, svs, ServerClient};
@@ -76,13 +75,9 @@ use crate::msg_io::{
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
-use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
-use crate::c_cast::cvt_c;
+use crate::sv_appearance::entalpha_encode;
 use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::server_client_h2::write_angle;
-
-#[path = "sv_model_index.rs"]
-mod model_index;
 
 #[path = "sv_baseline.rs"]
 mod baseline;
@@ -147,15 +142,11 @@ pub unsafe extern "C" fn Host_PrintAll(text: *const c_char) {
     }
 }
 
-const SVC_SETVIEW: c_int = 5;
-use crate::svc_ops::{SVC_PRINT, SVC_SIGNONNUM, SVC_STUFFTEXT};
+use crate::svc_ops::{
+    SVC_CDTRACK, SVC_MIDI_NAME, SVC_MOD_NAME, SVC_PRINT, SVC_SERVERINFO, SVC_SETVIEW,
+    SVC_SIGNONNUM, SVC_SKYBOX, SVC_STUFFTEXT,
+};
 use crate::libc_ffi::strcmp;
-const SVC_SERVERINFO: c_int = 11;
-const SVC_SPAWNBASELINE: c_int = 22;
-const SVC_CDTRACK: c_int = 32;
-const SVC_MIDI_NAME: c_int = 36;
-const SVC_MOD_NAME: c_int = 54;
-const SVC_SKYBOX: c_int = 55;
 const GAME_COOP: c_int = 0;
 const GAME_DEATHMATCH: c_int = 1;
 const ENTALPHA_DEFAULT: c_int = 0;
@@ -165,20 +156,19 @@ pub(crate) const ENGINE_VERSION: f64 = include!(concat!(env!("OUT_DIR"), "/engin
 
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
-#[cfg(feature = "cmd")]
-use crate::cmd::cmd_source;
-#[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::cmd_source;
+use crate::cmd_api::cmd_source;
+#[cfg(feature = "engine_storage")]
+use crate::shared_consts::SRC_COMMAND;
+use crate::net_loop_h2::NET_SendToAll;
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::{
-    NET_CheckNewConnections, NET_IsLocalConnection, NET_MaxUnreliableMessage, NET_SendToAll,
+    NET_CheckNewConnections, NET_IsLocalConnection, NET_MaxUnreliableMessage,
 };
 #[cfg(not(feature = "net_dispatch_h2"))]
 use crate::libc_ffi::{NET_IsLocalConnection, NET_MaxUnreliableMessage};
 #[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
     fn NET_CheckNewConnections() -> *mut u8;
-    fn NET_SendToAll(data: *mut SizeBufC, blocktime: c_double) -> c_int;
 }
 #[cfg(feature = "net_main_h2")]
 use crate::net_main_h2::NET_QSocketGetAddressString;
@@ -775,7 +765,7 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
 pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
     // SAFETY: The map supplies MAX_MODELS slots and lookup stops at null.
     let index = unsafe {
-        model_index::lookup(name, (&raw const sv.map.model_precache).cast(), MAX_MODELS as c_int)
+        crate::sv_precache_index::model(name, (&raw const sv.map.model_precache).cast(), MAX_MODELS as c_int)
     };
     if let Some(i) = index {
         i
@@ -903,7 +893,7 @@ unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_PreSpawn_f() {
-    use crate::cmd::{Cmd_Argv, SRC_COMMAND};
+    use crate::cmd_api::Cmd_Argv;
     use crate::server_client_h2::host_client;
     // SAFETY: Only remote commands have a current host_client.
     if unsafe { cmd_source } == SRC_COMMAND {
@@ -939,7 +929,7 @@ pub unsafe extern "C" fn Host_Begin_f() {
         fn PR_RestoreTorchSound();
     }
     // SAFETY: The dispatcher owns the command source.
-    if unsafe { cmd_source } == crate::cmd::SRC_COMMAND {
+    if unsafe { cmd_source } == SRC_COMMAND {
         // SAFETY: Literal diagnostic without arguments.
         unsafe { CON_Printf(PRINT_NORMAL, c"begin is not valid from the console\n".as_ptr()) };
         return;
@@ -1001,11 +991,9 @@ const _: () = assert!(SIGNON_SIZE >= 29 + 2);
 fn baseline_fields(b: &mut crate::edict_h2::EntityState, vars: &crate::edict_h2::EntVars) {
     b.origin = vars.origin;
     b.angles = vars.angles;
-    b.frame = cvt_c(vars.frame) as u8;
-    b.skin = cvt_c(vars.skin) as u8;
-    b.scale = percent_byte(vars.scale) as u8;
-    b.drawflags = cvt_c(vars.drawflags) as u8;
-    b.abslight = light_byte(vars.abslight) as u8;
+    [b.frame, b.skin] = baseline::frame_skin(vars.frame, vars.skin).map(|v| v as u8);
+    [b.scale, b.drawflags, b.abslight] =
+        baseline::appearance(vars.scale, vars.drawflags, vars.abslight).map(|v| v as u8);
 }
 
 /// SV_CreateBaseline: per-entity baselines for every non-free edict with
@@ -1038,9 +1026,10 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
         }
         // SAFETY: The live edict has disjoint baseline and VM variable fields.
         let (b, vars) = unsafe { (&raw mut (*svent).baseline, &raw const (*svent).v) };
-        if entnum > maxclients && unsafe { (*vars).modelindex == 0.0 } {
+        // SAFETY: only live non-player edicts need the VM model index.
+        let Some(color) = baseline::colormap(entnum, maxclients, || unsafe { (*vars).modelindex }) else {
             continue;
-        }
+        };
         // SAFETY: Borrow these fields only for the scalar conversions, never
         // through field lookup, precache diagnostics or a message write.
         unsafe { baseline_fields(&mut *b, &*vars) };
@@ -1052,13 +1041,12 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
             // SAFETY: The returned field is still live; no callback intervened.
             entalpha_encode(ENTALPHA_DEFAULT, unsafe { *val })
         };
-        let player = entnum > 0 && entnum <= maxclients;
         // SAFETY: The baseline stays writable during spawn. Install alpha and
         // colormap before looking up a non-player's model using its VM string.
         unsafe {
             (*b).alpha = alpha;
-            (*b).colormap = if player { entnum as u8 } else { 0 };
-            (*b).modelindex = if player { 0 } else { SV_ModelIndex(PR_GetString((*vars).model)) as i16 };
+            (*b).colormap = color as u8;
+            (*b).modelindex = if color != 0 { 0 } else { SV_ModelIndex(PR_GetString((*vars).model)) as i16 };
             (*b).clear_count = [99; 32];
         }
 
@@ -1072,7 +1060,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
         // three-float fields stay live and disjoint from the signon message.
         unsafe {
             baseline::write(
-                signon, SVC_SPAWNBASELINE, entnum, (*b).modelindex as u16 as c_int,
+                signon, entnum, (*b).modelindex as u16 as c_int,
                 [(*b).frame, (*b).colormap, (*b).skin, (*b).scale, (*b).drawflags, (*b).abslight].map(c_int::from),
                 (&raw const (*b).origin).cast(), (&raw const (*b).angles).cast(),
                 |a| write_angle(signon, a, js),

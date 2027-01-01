@@ -72,9 +72,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::pr_records::pr_functions;
-use crate::server_client_h2::{localmodels, map};
+use crate::server_client_h2::localmodels;
 use crate::server_client_h2::{PRINT_DIAG_SYS, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
-use crate::server_client_h2::{
+use crate::h2_protocol::{
     PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
 };
 use crate::server_client_h2::{is_js19, sv, sv_protocol, sv_protocol_userset};
@@ -120,22 +120,6 @@ pub unsafe extern "C" fn Host_GetConsoleCommands() {
             Cbuf_AddText(line);
             Cbuf_AddText(c"\n".as_ptr());
         }
-    }
-}
-
-/// # Safety
-/// `i` must be a COM_CheckParm result for the live host argument vector.
-unsafe fn option_value(i: c_int) -> Option<c_int> {
-    if i == 0 {
-        return None;
-    }
-    // SAFETY: A found switch implies initialized host parameters.
-    let argc = unsafe { (*host_parms).argc };
-    if i < argc.wrapping_sub(1) {
-        // SAFETY: The word following the switch exists and is NUL-terminated.
-        Some(unsafe { atoi(*(*host_parms).argv.add(i as usize + 1)) })
-    } else {
-        None
     }
 }
 
@@ -192,7 +176,7 @@ pub(crate) unsafe fn Host_FindMaxClients() {
         crate::cvar::Cvar_Set(c"deathmatch".as_ptr(), c"1".as_ptr());
         #[cfg(not(feature = "h2ded_target"))]
         crate::cvar::Cvar_SetQuick(
-            &raw mut settings::deathmatch,
+            &raw mut crate::cvar::game::deathmatch,
             if svs.maxclients > 1 { c"1" } else { c"0" }.as_ptr(),
         );
     }
@@ -233,7 +217,7 @@ extern "C" {
     fn SV_ProtocolName(protocol: c_int) -> *const c_char;
 }
 
-use crate::cvar::movement::{sv_accelerate, sv_friction, sv_gravity, sv_maxspeed, sv_stopspeed};
+use crate::cvar::movement::{sv_accelerate, sv_debugmovestep, sv_friction, sv_gravity, sv_maxspeed, sv_maxvelocity, sv_stopspeed};
 #[cfg(feature = "sv_user_h2")]
 use crate::sv_user_h2::{sv_altnoclip, sv_edgefriction, sv_idealpitchscale, sv_idealrollscale};
 #[cfg(not(feature = "sv_user_h2"))]
@@ -244,32 +228,21 @@ extern "C" {
     static mut sv_idealrollscale: CvarC;
 }
 
-#[cfg(all(feature = "engine_storage", feature = "sv_phys", not(feature = "world_trace_hw")))]
-use crate::sv_phys::settings::{
-    h2::{sv_freezenonclients, sv_gameplayfix_elevators, sv_nostep},
-    sv_flypitch, sv_maxvelocity, sv_walkpitch,
-};
-#[cfg(not(all(feature = "engine_storage", feature = "sv_phys", not(feature = "world_trace_hw"))))]
+use crate::cvar::movement::h2::{sv_freezenonclients, sv_gameplayfix_elevators, sv_nostep};
+#[cfg(all(feature = "engine_storage", feature = "sv_phys"))]
+use crate::sv_phys::settings::{sv_flypitch, sv_walkpitch};
+#[cfg(not(all(feature = "engine_storage", feature = "sv_phys")))]
 extern "C" {
-    static mut sv_maxvelocity: CvarC;
     static mut sv_flypitch: CvarC;
-    static mut sv_nostep: CvarC;
     static mut sv_walkpitch: CvarC;
-    static mut sv_gameplayfix_elevators: CvarC;
-    static mut sv_freezenonclients: CvarC;
 }
 
+#[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    static mut sv_aim: CvarC;
-    static mut sv_gameplayfix_random: CvarC;
-    static mut pr_checkextension: CvarC;
-    static mut sv_debugmovestep: CvarC;
-
-    #[cfg(not(feature = "engine_storage"))]
     fn Host_Callback_Notify(var: *mut CvarC);
 }
 
-use crate::libc_ffi::{host_parms, COM_CheckParm, CON_Printf, EDICT_NUM, fprintf, PR_GetString, Sys_Error, Sys_fopen};
+use crate::libc_ffi::{option_value, COM_CheckParm, CON_Printf, EDICT_NUM, fprintf, PR_GetString, Sys_Error, Sys_fopen};
 /// `Max_Edicts_f`: the max_edicts callback.  sv.edicts is sized at map load,
 /// so a change made with a map up waits for the next one, and says so.
 ///
@@ -380,28 +353,6 @@ unsafe extern "C" fn sv_protocol_f() {
     }
 }
 
-/// Write only the name and its NUL; the remaining bytes must stay untouched.
-#[forbid(unsafe_code)]
-fn write_localmodel(dst: &mut map::LocalModel, mut n: usize) {
-    const DIGITS: usize = (map::MAX_MODELS - 1).ilog10() as usize + 1;
-    const _: () = assert!(DIGITS + 2 <= core::mem::size_of::<map::LocalModel>());
-    let mut digits = [0u8; DIGITS];
-    let mut len = 0;
-    loop {
-        digits[len] = b'0' + (n % 10) as u8;
-        len += 1;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    dst[0] = b'*' as c_char;
-    for k in 0..len {
-        dst[1 + k] = digits[len - 1 - k] as c_char;
-    }
-    dst[1 + len] = 0;
-}
-
 /// `SV_Init`: register the server cvars and verbs, name the inline models,
 /// and settle the protocol from -protocol or the default.
 ///
@@ -443,7 +394,7 @@ pub unsafe extern "C" fn SV_Init() {
         Cvar_RegisterVariable(&raw mut sv_altnoclip);
         Cvar_RegisterVariable(&raw mut sv_idealpitchscale);
         Cvar_RegisterVariable(&raw mut sv_idealrollscale);
-        Cvar_RegisterVariable(&raw mut sv_aim);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::sv_aim);
         Cvar_RegisterVariable(&raw mut sv_nostep);
         Cvar_RegisterVariable(&raw mut sv_walkpitch);
         Cvar_RegisterVariable(&raw mut sv_gameplayfix_elevators);
@@ -452,8 +403,8 @@ pub unsafe extern "C" fn SV_Init() {
         Cvar_RegisterVariable(&raw mut settings::sv_maxdatagram);
         Cvar_SetCallback(&raw mut settings::max_edicts, Some(max_edicts_f));
         Cvar_RegisterVariable(&raw mut settings::sv_cheats);
-        Cvar_RegisterVariable(&raw mut sv_gameplayfix_random);
-        Cvar_RegisterVariable(&raw mut pr_checkextension);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::sv_gameplayfix_random);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::pr_checkextension);
         Cvar_RegisterVariable(&raw mut settings::hexenwail_version);
         // CVAR_ROM: only this setter can stamp the real version.
         Cvar_SetValueROM(c"hexenwail".as_ptr(), HW_VERSION_NUM as f32);
@@ -466,8 +417,8 @@ pub unsafe extern "C" fn SV_Init() {
         Cvar_RegisterVariable(&raw mut settings::sv_update_missiles);
         Cvar_RegisterVariable(&raw mut settings::sv_update_misc);
         Cvar_RegisterVariable(&raw mut settings::sv_netsort);
-        Cvar_RegisterVariable(&raw mut settings::sv_ce_scale);
-        Cvar_RegisterVariable(&raw mut settings::sv_ce_max_size);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::sv_ce_scale);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::sv_ce_max_size);
     }
 
     // SAFETY: Input and the server verbs register on this same host thread;
@@ -478,10 +429,8 @@ pub unsafe extern "C" fn SV_Init() {
         Cmd_AddCommand(c"sv_protocol".as_ptr(), Some(sv_protocol_f));
     }
 
-    for i in 0..map::MAX_MODELS {
-        // SAFETY: Startup owns this slot; formatting makes no host calls.
-        write_localmodel(unsafe { &mut localmodels[i] }, i);
-    }
+    // SAFETY: Startup owns the names; formatting makes no host calls.
+    crate::sv_localmodels::init(unsafe { &mut *(&raw mut localmodels) });
 
     // initialize King of Hill to world
     // SAFETY: Startup owns map state and the argument vector. COM's index

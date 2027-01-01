@@ -7,96 +7,42 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-#[cfg(feature = "engine_storage")]
-use crate::libc_ffi::h2_print::SV_ClientPrintf;
-#[cfg(not(feature = "engine_storage"))]
-use core::ffi::c_char;
-
-// The command replay compiles this file as its crate root.
-#[cfg(not(feature = "engine_storage"))]
-#[forbid(unsafe_code)]
-mod player_commands;
-
-mod policy {
-    #![forbid(unsafe_code)]
-
-    pub(super) fn kill_time(health: f32, deadflag: f32, time: f64) -> Option<f32> {
-        if crate::player_commands::already_dead(health, deadflag, 0.0) {
-            None
-        } else {
-            Some(time as f32)
-        }
-    }
-}
+use super::player_commands::already_dead;
+use crate::edict_h2::Edict;
+use crate::libc_ffi::{h2_print::SV_ClientPrintf, sv_player};
+use crate::server_client_h2::{sv, sv_globals, PRINT_NORMAL};
+use crate::vm_callback::execute;
 
 /// # Safety
 /// Dispatch on the host thread with live command arguments. For a client
 /// command the current player, edict pool and VM globals must be installed.
-#[cfg(feature = "engine_storage")]
+/// The replay dispatches only client commands. The dispatcher must handle
+/// VM cancellation on return.
 #[no_mangle]
 pub unsafe extern "C" fn Host_Kill_f() {
-    use crate::player_h2::sv_player;
-    use crate::server_client_h2::{sv, sv_globals};
+    #[cfg(feature = "engine_storage")]
     // SAFETY: routing consumes this command or leaves a live server player.
     if !unsafe { crate::host_cheats::player_command() } {
         return;
     }
-    // SAFETY: the routed player's edict belongs to this map. Pass values and
-    // raw VM slots only, since ClientKill may replace the active player.
-    unsafe {
-        client_kill(
-            (*sv_player).v.health,
-            (*sv_player).v.deadflag,
-            sv.time,
-            (sv_player as usize).wrapping_sub(sv.map.edicts as usize) as i32,
-            sv_globals.time,
-            sv_globals.self_entity,
-            *sv_globals.client_kill,
-        );
-    }
-}
-
-// The command replay supplies these fields from its own host layout. Neither
-// host holds a reference into the VM across a re-entrant ClientKill call.
-/// # Safety
-/// Run in the current client's command context. For a live player, provide
-/// writable time and self slots and the loaded program's ClientKill index.
-/// The dispatcher must handle VM cancellation after this function returns.
-#[cfg_attr(not(feature = "engine_storage"), export_name = "Host_ClientKill")]
-pub unsafe extern "C" fn client_kill(
-    health: f32,
-    deadflag: f32,
-    time: f64,
-    entity: i32,
-    vm_time: *mut f32,
-    vm_self: *mut i32,
-    function: i32,
-) {
-    #[cfg(not(feature = "engine_storage"))]
-    extern "C" {
-        fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
-    }
-    let Some(time) = policy::kill_time(health, deadflag, time) else {
-        // SAFETY: the current client owns the reply stream; no format arguments.
-        unsafe { SV_ClientPrintf(0, c"Can't suicide -- already dead!\n".as_ptr()) };
-        return;
+    // SAFETY: the current client has a live player edict in this map.
+    let dead = unsafe {
+        let player = sv_player.cast::<Edict>();
+        already_dead((*player).v.health, (*player).v.deadflag)
     };
-    // SAFETY: both caller-supplied globals are writable before VM entry.
-    unsafe {
-        *vm_time = time;
-        *vm_self = entity;
+    if dead {
+        // SAFETY: the current client owns the reply stream; no format arguments.
+        unsafe { SV_ClientPrintf(PRINT_NORMAL, c"Can't suicide -- already dead!\n".as_ptr()) };
+        return;
     }
-    // Cmd_TryInvoke observes any recorded failure on return; do not unwind
-    // through the Rust dispatcher or perform more work after the VM call.
-    #[cfg(feature = "engine_storage")]
-    // SAFETY: arguments are installed and no borrow crosses VM entry.
-    let _ = unsafe { crate::vm_callback::execute(function, c"ClientKill".as_ptr()) };
-    #[cfg(not(feature = "engine_storage"))]
-    {
-        extern "C" {
-            fn PR_TryExecuteProgram(function: i32, name: *const c_char) -> i32;
-        }
-        // SAFETY: the replay supplies the same slots and checked VM entry.
-        unsafe { PR_TryExecuteProgram(function, c"ClientKill".as_ptr()) };
-    }
+    // SAFETY: install the current player's byte offset and time while the
+    // map and program are live. Only copied values cross the reentrant call.
+    let function = unsafe {
+        *sv_globals.time = sv.time as f32;
+        *sv_globals.self_entity = crate::edict_offset(sv.map.edicts.cast(), sv_player.cast());
+        *sv_globals.client_kill
+    };
+    // SAFETY: the VM arguments are installed. Return immediately so the
+    // dispatcher observes any recorded failure before further host work.
+    let _ = unsafe { execute(function, c"ClientKill".as_ptr()) };
 }

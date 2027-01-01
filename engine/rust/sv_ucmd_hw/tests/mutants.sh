@@ -19,8 +19,6 @@ mkdir "$private"
 cp -R "$crate"/{Cargo.toml,build.rs,src} "$private/"
 mkdir -p "$work/hexenworld/shared"
 cp "$crate/../hexenworld/shared/hufffreq.h" "$work/hexenworld/shared/"
-orig=$crate/src/sv_ucmd_hw.rs
-src=$private/src/sv_ucmd_hw.rs
 export VARIANT=hwsv VM_CALLBACKS=0 HARNESS_SKIP_COVERAGE=1 HARNESS_SKIP_BENCH=1
 export HARNESS_MISMATCH_EXIT=1 HARNESS_FASTMATH=0 CARGO_BUILD_JOBS=1
 export OUT=$work/out RUST_LIB=$private/target/release/libengine_rs.a
@@ -29,37 +27,44 @@ export OUT=$work/out RUST_LIB=$private/target/release/libengine_rs.a
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
 	'CONTROL|a comment changes|s/has no NULL terminator\./has no NULL terminator at all./'
-	'KILL|chunks stop at a third of a datagram|s/f\.max_datagram \/ 2 \{/f.max_datagram \/ 3 {/'
+	'KILL|chunks stop at a third of a datagram|s/HW_MAX_DATAGRAM \/ 2 \{/HW_MAX_DATAGRAM \/ 3 {/'
 	'KILL|classic sound list drops the last of a full precache (#964)|s/\Qclassic_list(list, 1, max)\E/classic_list(list, 1, if models { max } else { max - 1 })/'
 	'KILL|classic model list bounded by the array|s/if full \&\& models \{/if false {/'
 	'KILL|prespawn accepts a negative index (#1161)|s/if buf < 0 \|\| buf >= count \{/if buf >= count {/'
 	'KILL|spectator player number bit 64|s/playernum \|= 128;/playernum |= 64;/'
-	'KILL|level stats by a saturating cast|s/\Qcvt_c(**global)\E/**global as c_int/'
-	'KILL|flood window wraps by nine|s/tmp \+= 10;/tmp += 9;/'
-	'KILL|taunt 251 refused|s/speaknum > 255 - print_sound/speaknum >= 255 - print_sound/'
-	'KILL|kill allowed at zero health|s/if crate::player_commands::already_dead/if health != 0.0 \&\& crate::player_commands::already_dead/'
+	'KILL|level stats by a saturating cast|sv_signon.rs:s/\Qcvt_c(read(global))\E/read(global) as i32/'
+	'KILL|flood window wraps by nine|s/tmp \+= HW_FLOOD_HISTORY;/tmp += 9;/'
+	'KILL|taunt 251 refused|s/speaknum > 255 - PRINT_SOUND/speaknum >= 255 - PRINT_SOUND/'
+	'KILL|kill allowed at zero health|player_commands.rs:s/health <= 0\.0/health < 0.0/'
 	'KILL|rate floor 501|s/clamp\(500, 10000\)/clamp(501, 10000)/'
 	'KILL|current rate by a saturating cast|s{\Qcvt_c_f64(1.0 / interval + 0.5)\E}{(1.0 / interval + 0.5) as i32}'
 	'KILL|models policy on six bytes (#1161)|s{bytes\.starts_with\(b"models/"\)}{bytes.starts_with(b"models")}'
 	'KILL|leading backslash allowed|s/\|\| bytes\.first\(\) == Some\(\&b.\\\\.\)/|| false/'
 	'KILL|download chunk of 1000|s/\.min\(1024\)/.min(1000)/'
-	'KILL|begin leaves the client connected|s/\*at::<c_int>\(host\(\), f\.state\) = f\.spawned;/*at::<c_int>(host(), f.state) = f.connected;/'
-	'KILL|unspawned clients replay moves|s/                if unsafe \{ int_of\(cl, f\.state\) \} != f\.spawned \{\n                    continue;\n                \}\n//'
+	'KILL|begin leaves the client connected|s/\*at::<c_int>\(host\(\), f\.state_off\) = CS_SPAWNED;/*at::<c_int>(host(), f.state_off) = CS_CONNECTED;/'
+	'KILL|unspawned clients replay moves|s/                if unsafe \{ int_of\(cl, f\.state_off\) \} != CS_SPAWNED \{\n                    continue;\n                \}\n//'
 	'KILL|equal sequences slip|s/incoming >= outgoing/incoming > outgoing/'
 	'KILL|sent frame ping 0|s/\*at::<c_float>\(frame, f\.ping_time\) = -1\.0;/*at::<c_float>(frame, f.ping_time) = 0.0;/'
-	'KILL|spectators announce their drop|s/if unsafe \{ int_of\(host\(\), f\.spectator\) \} == 0 \{/if unsafe { int_of(host(), f.spectator) } != 0 {/'
+	'KILL|spectators announce their drop|s/if !unsafe \{ is_spectator\(host\(\)\) \} \{/if unsafe { is_spectator(host()) } {/'
 	'KILL|ptrack off by one|s/i \+ 1 \/\/ tracking numbers/i \/\/ tracking numbers/'
 	'KILL|setinfo sets privileged keys|s/if unsafe \{ \*Cmd_Argv\(1\) \} == b.\*. as c_char \{/if false {/'
-	'KILL|string commands keep the old sv_player|s/\Q*f.sv_player = edict_of(host());\E//'
-	'KILL|siege team without the siege progs check|s/if \*f\.dm_mode == f\.dm_siege \&\& !\(\*f\.g_def_losses\)\.is_null\(\) \{/if *f.dm_mode == f.dm_siege {/'
-	'KILL|spectator spot search from the first non-client|s/let mut i = f\.max_clients - 1;/let mut i = f.max_clients + 1;/'
-	'KILL|team chat reaches spectators|s/strcmp\(sender_team\.as_ptr\(\), t2\) == 0 \&\& int_of\(cl, f\.spectator\) == 0/strcmp(sender_team.as_ptr(), t2) == 0/'
+	'KILL|string commands keep the old sv_player|s/\Qsv_player = edict_of(host());\E//'
+	'KILL|siege team without the siege progs check|s/if progs_have_siege\(\) \{/if crate::cvar::hw_game::dmMode.integer == crate::hw_score::DM_SIEGE {/'
+	'KILL|spectator spot search from the first non-client|s/let mut i = HW_MAX_CLIENTS as c_int - 1;/let mut i = HW_MAX_CLIENTS as c_int + 1;/'
+	'KILL|team chat reaches spectators|s/strcmp\(sender_team\.as_ptr\(\), t2\) == 0 \&\& !is_spectator\(cl\)/strcmp(sender_team.as_ptr(), t2) == 0/'
 	'KILL|default gamedir h2|s/gamedir = c"hw"/gamedir = c"h2"/'
 	'KILL|chunk index at the last slot accepted|s/if n >= last \{/if n > last {/'
-	'KILL|sv_allowtaunts never registered|s/, f\.allowtaunts\]/]/'
-	'KILL|effects sent without a type|s/\* f\.effect_size\)\.cast::<c_int>\(\) != 0/* f.effect_size).cast::<c_int>() != 1/'
+	'KILL|sv_allowtaunts never registered|s/\QCvar_RegisterVariable(&raw mut sv_allowtaunts);\E//'
+	'KILL|effects sent without a type|s/\Qe.kind() != 0\E/e.kind() != 1/'
 	'KILL|flood lock on the IEEE side of NaN|s/if realtime < locked \{/if !(realtime >= locked) {/'
 	'KILL|maps policy before lowercasing only|s/Some\(is_map\)/Some(false)/'
+	'KILL|client say loses the newline like operator chat|s/finish\(tail, Ending::Client\)/finish(tail, Ending::Operator)/'
+	'KILL|taunt keeps the name separator|chat_tail.rs:s/self\.len -= 2;/self.len -= 0;/'
+	'KILL|wrong HexenWorld inventory opcode|lib.rs:s/HW_CLC_INV_SELECT: u8 = 7/HW_CLC_INV_SELECT: u8 = 9/'
+	'KILL|literal 255 mistaken for end of packet|s/if cmd == -1 \{/if cmd == -1 || cmd == 255 {/'
+	'KILL|protocol 26 gets classic precache lists|s/protocol < PROTOCOL_VERSION_EXT/protocol <= PROTOCOL_VERSION_EXT/'
+	'KILL|kill mistakes a dying player for a live one|player_commands.rs:s/DEAD_NO: f32 = 0\.0/DEAD_NO: f32 = 1.0/'
+	'KILL|spawn omits the last lightstyle|s/f\.lightstyles, HW_MAX_LIGHTSTYLES\)/f.lightstyles, HW_MAX_LIGHTSTYLES - 1)/'
 )
 
 pick=()
@@ -80,13 +85,20 @@ killed=0 survived=0
 for i in "${!mutants[@]}"; do
 	if ((i && ${#pick[@]})) && ! printf '%s\n' "${pick[@]}" | grep -qx "$i"; then continue; fi
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
-	cp "$orig" "$src"
+	file=sv_ucmd_hw.rs
+	if [[ $subst == *.rs:* ]]; then
+		file=${subst%%:*}
+		subst=${subst#*:}
+	fi
+	orig="$crate/src/$file"
+	src="$private/src/$file"
 	perl -0pi -e "$subst" "$src"
 	if cmp -s "$orig" "$src"; then
 		echo "FAIL: mutant $i ($name) did not apply" >&2; exit 1
 	fi
 	cargo build -q --release --offline --manifest-path "$private/Cargo.toml" \
-		--features sv_ucmd_hw 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
+		--features sv_ucmd_hw,server_layout 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
+	cp "$orig" "$src"
 	status=0
 	"${run[@]}" >"$work/run-$i.log" 2>&1 || status=$?
 	if [ "$kind" = CONTROL ]; then

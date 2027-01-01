@@ -49,6 +49,8 @@ walk:h2|wall-tangent|if d >= 0.0|if d > 0.0
 walk:hw|short-sweep|if trace.fraction < 1.0|if trace.fraction < 0.999
 move:h2|bounce-stop|vz < 60.0|vz < 61.0
 move:h2|spawn-guard|&& i > max_clients|&& i >= max_clients
+move:h2|chain-angle|& FL_MOVECHAIN_ANGLE != 0|& FL_MOVECHAIN_ANGLE == 0
+move:hw|last-client|i > HW_MAX_CLIENTS as c_int|i >= HW_MAX_CLIENTS as c_int
 move:hw|newmis-frame|host_frametime = 0.05;|host_frametime = 0.1;
 move:hw|mintic|if elapsed < min_tic|if elapsed <= min_tic
 MUTANTS

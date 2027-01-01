@@ -46,6 +46,10 @@ for VARIANT in h2 hw; do
     features=sv_move,vm_callbacks
     if [[ $VARIANT == hw ]]; then features+=,world_trace_hw; fi
     measure baseline
+    mutate fly-bit 'FL_FLY: i32 = 1;' 'FL_FLY: i32 = 2;' lib
+    mutate swim-bit 'FL_SWIM: i32 = 2;' 'FL_SWIM: i32 = 1;' lib
+    mutate ground-bit 'FL_ONGROUND: i32 = 512;' 'FL_ONGROUND: i32 = 1024;' lib
+    mutate partial-bit 'FL_PARTIALGROUND: i32 = 1024;' 'FL_PARTIALGROUND: i32 = 512;' lib
     mutate ledge 'mid - trace.endpos[2] > STEP_SIZE' 'mid - trace.endpos[2] > STEP_SIZE * 2.0'
     mutate flight 'trace.fraction == 1.0 && trace.allsolid == 0' 'trace.fraction == 1.0'
     mutate trace '*g.fraction = trace.fraction;' '*g.fraction = 1.0;'

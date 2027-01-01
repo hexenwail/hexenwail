@@ -59,16 +59,18 @@ while IFS='@' read -r name before after; do
     if $finale; then break; fi
 done <<'MUTANTS'
 wrong-gamecode Quake finale@unsafe { FS_QuakeMode() } != QUAKEMAPS@unsafe { FS_QuakeMode() } == -QUAKEMAPS
-old inventory tail@protocol >= UH2 && !old@protocol >= UH2
+old inventory tail@protocol >= PROTOCOL_UH2_114 && !old@protocol >= PROTOCOL_UH2_114
 page count high bit@count & 127@count & 255
 page capacity@index + 1..pages.len()@index + 1..pages.len() - 1
-inventory callback order@return Some((i - 9, value));@return Some((25 - i, value));
+inventory callback order@return Some((artifact_id(i), value));@return Some((16 - artifact_id(i), value));
 model glow@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba.map(|v| v + 1.0);
 keepalive interval@time - (unsafe { LAST_NOP }) < 5.0@time - (unsafe { LAST_NOP }) < 50.0
-packed sound channel@(word >> 3, word & 7)@(word >> 3, word & 3)
+packed sound channel@unpack_channel(key)@unpack_channel(key & !4)
 js angle wrapping@value % 360.0@value % 180.0
 static alpha@field!(e, alpha, u8) = b.alpha;@field!(e, alpha, u8) = b.alpha ^ 1;
 entity extension bit@self.bits & BIT20 != 0 && protocol@self.bits & BIT20 == 0 && protocol
+clientdata water flag@bits & SU_INWATER@bits & SU_ONGROUND
+clientdata weapon slot@stats[STAT_WEAPON] = wire.short()@stats[STAT_WEAPON + 1] = wire.short()
 puzzle name bound@puzzle, 10);@puzzle, 9);
 seek suppression@if unsafe { *F.seeking } == 0 { return Stuff; }@if unsafe { *F.seeking } != 0 { return Stuff; }
 peak packet size@LastServerMessageSize.max(size)@size

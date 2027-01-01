@@ -11,13 +11,42 @@ pub mod net_loop_h2;
 pub mod pr_records;
 #[path = "../../src/c_cast.rs"]
 pub mod c_cast;
+#[path = "../../src/ping.rs"]
+mod ping;
 #[path = "../../src/quakestore.rs"]
 pub mod quakestore;
+#[path = "../../src/sv_localmodels.rs"]
+mod sv_localmodels;
 #[path = "../../src/sv_stats.rs"]
 mod sv_stats;
+#[path = "../../src/sv_signon.rs"]
+mod sv_signon;
 #[path = "../../src/host_spawn.rs"]
 pub mod host_spawn;
 #[path = "../../src/host_reentry.rs"]
 pub mod host_reentry;
 #[path = "../../src/host_restart.rs"]
 pub mod host_restart;
+
+#[test]
+fn h2_ping_report() {
+    let mut times = [0.0; 16];
+    assert_eq!(ping::h2(&times), 0);
+    // Count even the unfilled slots and truncate negative values toward zero.
+    times[0] = -0.25;
+    times[15] = 0.0625;
+    assert_eq!(ping::h2(&times), -11);
+    // The half second disappears in a left-to-right f32 sum but not in f64.
+    times[..3].copy_from_slice(&[16_777_216.0, 0.5, -16_777_216.0]);
+    assert_eq!(ping::h2(&times), 3);
+    times[0] = f32::INFINITY;
+    assert_eq!(ping::h2(&times), i32::MAX);
+    times[0] = f32::NAN;
+    assert_eq!(ping::h2(&times), 0);
+}
+
+#[test]
+fn js_signon() {
+    extern "C" { fn run_js_signon(); }
+    isolated("js_signon", || unsafe { run_js_signon() });
+}

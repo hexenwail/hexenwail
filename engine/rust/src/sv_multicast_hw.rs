@@ -13,23 +13,34 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
+use crate::cvar::visibility::sv_phs;
+use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
+use crate::hw_client_state::CS_SPAWNED;
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
+use crate::shared_consts::HW_MAX_SOUNDS as MAX_SOUNDS;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
+use crate::sound_bits::{packed_channel, CHANNEL_MASK, HW};
 use crate::sv_event_wire as wire;
-use wire::SoundResult;
+use crate::svc_ops::{
+    HW_SVC_PARTICLE2, HW_SVC_PARTICLE3, HW_SVC_PARTICLE4, HW_SVC_RAINEFFECT,
+    HW_SVC_SOUND_UPDATE_POS, SVC_PARTICLE, SVC_SOUND, SVC_STOPSOUND,
+};
+use crate::world_consts::SOLID_BSP;
+use wire::{Particle, SoundControl, SoundResult};
 
-use crate::Vec3;
+use crate::HW_RECIPIENTS;
+use crate::{ModelPtr, Vec3};
 
 #[repr(C)]
 struct TargetFacts {
     multicast: *mut SizeBufC,
     clients: *mut u8,
-    world: *const *mut u8,
+    world: *const ModelPtr,
     pvs: *const *const u8,
     phs: *const *const u8,
     sounds: *const *const c_char,
     overflow: *const c_int,
-    use_phs: *const c_int,
     client_size: usize,
     state: usize,
     edict: usize,
@@ -42,32 +53,9 @@ struct TargetFacts {
     mins: usize,
     maxs: usize,
     solid: usize,
-    spawned: c_int,
-    bsp: c_int,
-    max_sounds: c_int,
-    volume: c_int,
-    attenuation: c_int,
-    default_volume: c_int,
-    default_attenuation: f32,
-    stop: c_int,
-    update: c_int,
-    sound: c_int,
-    particle: c_int,
-    particle2: c_int,
-    particle3: c_int,
-    particle4: c_int,
-    rain: c_int,
-    normal: c_uint,
-    developer: c_uint,
-    terminal: c_uint,
 }
 
-use crate::libc_ffi::{clients_multicast, strcmp};
-extern "C" {
-    static SvMulticastHw_TargetFacts: TargetFacts;
-    fn Mod_PointInLeaf(point: *const f32, world: *mut u8) -> *const u8;
-}
-use crate::libc_ffi::{CON_Printf, NUM_FOR_EDICT, SV_Error};
+server_facts!(SvMulticastHw_TargetFacts);
 
 const ALL: c_int = 0;
 const PHS: c_int = 1;
@@ -79,7 +67,7 @@ const PHS_OVERRIDE_R: c_int = 8;
 
 #[forbid(unsafe_code)]
 mod routing {
-    use super::{c_int, wire, TargetFacts, ALL, ALL_R, PHS, PHS_OVERRIDE_R, PHS_R, PVS, PVS_R};
+    use super::{c_int, ALL, ALL_R, PHS, PHS_OVERRIDE_R, PHS_R, PVS, PVS_R};
 
     // SV_CalcPHS stores rows 0..=count, each with count word-padded
     // bits for leaves 1..=count (#1131). Row zero is the fallback.
@@ -108,31 +96,12 @@ mod routing {
             ALL
         }
     }
-
-    pub(super) fn sound_field(
-        f: &TargetFacts, ent: c_int, channel: c_int, volume: c_int, attenuation: f32,
-    ) -> c_int {
-        let mut field = wire::packed_channel(ent, channel & 7);
-        if volume != f.default_volume {
-            field |= f.volume;
-        }
-        if attenuation != f.default_attenuation {
-            field |= f.attenuation;
-        }
-        field
-    }
-}
-
-fn facts() -> &'static TargetFacts {
-    // SAFETY: sv_multicast_hw_target.c defines this const table for the
-    // process lifetime. Its pointer targets are not borrowed here.
-    unsafe { &SvMulticastHw_TargetFacts }
 }
 
 /// # Safety
 /// `origin` covers three floats. `world` and its leaf array must remain live;
 /// Mod_PointInLeaf must return null or a pointer into that same array.
-unsafe fn leaf_number(origin: *const f32, world: *mut u8) -> Option<usize> {
+unsafe fn leaf_number(origin: *const Vec3, world: ModelPtr) -> Option<usize> {
     let f = facts();
     // SAFETY: both inputs are valid for the synchronous BSP query.
     let leaf = unsafe { Mod_PointInLeaf(origin, world) };
@@ -140,28 +109,27 @@ unsafe fn leaf_number(origin: *const f32, world: *mut u8) -> Option<usize> {
         return None;
     }
     // SAFETY: the target offset locates the base of the queried leaf array.
-    let bytes = unsafe { leaf.offset_from(*world.add(f.leafs).cast::<*const u8>()) };
+    let bytes = unsafe { leaf.byte_offset_from(*world.add(f.leafs).cast::<*const u8>()) };
     Some(bytes as usize / f.leaf_size)
 }
 
 /// # Safety
-/// Server-thread access to 32 live client slots and the initialized multicast
+/// Server-thread access to the full HW client array and the initialized multicast
 /// buffer. Spawned destinations must stay writable and disjoint from the
 /// staging bytes across `include` and overflow callbacks.
 unsafe fn distribute(reliable: bool, mut include: impl FnMut(*mut u8, c_uint) -> bool) {
     let f = facts();
     let msg = f.multicast;
     let dest = if reliable { f.reliable } else { f.datagram };
-    for i in 0..32 {
-        let client = f.clients.wrapping_add(i * f.client_size);
+    for (i, client) in crate::hw_client_slots(f.clients, f.client_size).enumerate() {
         let bit = 1 << i;
-        // SAFETY: the target supplies the state offset in each of the 32 slots.
+        // SAFETY: the target supplies the state offset in each client_t.
         let state = unsafe { *client.add(f.state).cast::<c_int>() };
-        if state == f.spawned && include(client, bit) {
+        if state == CS_SPAWNED && include(client, bit) {
             // SAFETY: only the server thread updates the mask. Publish the
             // bit before copying from the live, disjoint staging buffer.
             unsafe {
-                clients_multicast |= bit;
+                HW_RECIPIENTS |= bit;
                 SZ_Write(client.add(dest).cast(), (*msg).data.cast(), (*msg).cursize);
             }
         }
@@ -179,12 +147,12 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
     let f = facts();
     // SAFETY: exclusive server-thread access; reset before the first BSP query.
     let (world, count) = unsafe {
-        clients_multicast = 0;
+        HW_RECIPIENTS = 0;
         let world = *f.world;
         (world, *world.add(f.numleafs).cast::<c_int>() as usize)
     };
     // SAFETY: the origin and loaded world meet the query contract.
-    let leaf = unsafe { leaf_number(origin, world) };
+    let leaf = unsafe { leaf_number(origin.cast(), world) };
     let Some((hearable, offset)) = routing::row(to, leaf, count) else {
         // SAFETY: the literal matches the static function name and integer.
         unsafe { SV_Error(c"%s: bad to: %i".as_ptr(), c"SV_Multicast".as_ptr(), to) }
@@ -199,7 +167,7 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
         };
         point[2] += 16.0;
         // SAFETY: the stack copy and loaded world survive this BSP query.
-        let leaf = unsafe { leaf_number(point.as_ptr(), world) };
+        let leaf = unsafe { leaf_number(&point, world) };
         let Some(bit) = routing::listener_bit(leaf, count)
         else {
             return true;
@@ -211,7 +179,7 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
         // SAFETY: the map's table pointer is live, but may have changed.
         if row == unsafe { *f.pvs } {
             // SAFETY: static format without arguments on the server thread.
-            unsafe { CON_Printf(f.terminal, c"suppressed multicast to all!!!\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_TERMONLY, c"suppressed multicast to all!!!\n".as_ptr()) };
         }
         false
     };
@@ -224,7 +192,7 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_MulticastSpecific(clients: c_uint, reliable: c_int) {
     // SAFETY: the recipient mask belongs to this server thread.
-    unsafe { clients_multicast = 0 };
+    unsafe { HW_RECIPIENTS = 0 };
     // SAFETY: the caller provides all slots and buffers; the filter is local.
     unsafe { distribute(reliable != 0, |_, bit| clients & bit != 0) };
 }
@@ -237,7 +205,7 @@ unsafe fn sound_origin(entity: *mut u8, position_update: bool) -> (Vec3, Vec3) {
     let (origin, solid) = unsafe {
         (*entity.add(f.origin).cast::<Vec3>(), *entity.add(f.solid).cast::<f32>())
     };
-    let brush = solid == f.bsp as f32;
+    let brush = solid == SOLID_BSP;
     if !brush && !position_update {
         return (origin, origin);
     }
@@ -251,59 +219,25 @@ unsafe fn sound_origin(entity: *mut u8, position_update: bool) -> (Vec3, Vec3) {
 
 /// # Safety
 /// Supply a live server edict and the world and buffers required by `SV_Multicast`.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
+pub(crate) unsafe fn dispatch_sound_control(entity: *mut u8, channel: c_int, kind: SoundControl) {
     let f = facts();
     // SAFETY: the caller's edict remains in the VM array across the lookup.
     let ent = unsafe { NUM_FOR_EDICT(entity) };
-    let channel = wire::packed_channel(ent, channel);
-    // SAFETY: the edict fields remain readable after NUM_FOR_EDICT.
-    let (origin, _) = unsafe { sound_origin(entity, false) };
-    // SAFETY: the stage and map are live and the stack origin spans delivery.
-    unsafe {
-        MSG_WriteByte(f.multicast, f.stop);
-        MSG_WriteShort(f.multicast, channel);
-        SV_Multicast(origin.as_ptr(), ALL_R);
-    }
-}
-
-/// # Safety
-/// Supply a live server edict and the world and buffers required by `SV_Multicast`.
-#[no_mangle]
-pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
-    let f = facts();
-    // SAFETY: the caller's edict is in the server's VM array.
-    let ent = unsafe { NUM_FOR_EDICT(entity) };
-    let channel = wire::packed_channel(ent, channel);
+    let (opcode, to) = match kind {
+        SoundControl::Stop => (SVC_STOPSOUND, ALL_R),
+        SoundControl::Update => (HW_SVC_SOUND_UPDATE_POS, PHS),
+    };
     // Updates transmit the centre even for non-brush entities, but still
     // determine hearability from the ordinary sound origin.
     // SAFETY: the edict fields remain readable after NUM_FOR_EDICT.
-    let (origin, center) = unsafe { sound_origin(entity, true) };
+    let (origin, center) = unsafe { sound_origin(entity, matches!(kind, SoundControl::Update)) };
     // SAFETY: the stage and map are live; both stack vectors span delivery.
     unsafe {
-        MSG_WriteByte(f.multicast, f.update);
-        MSG_WriteShort(f.multicast, channel);
-        wire::coords(f.multicast, center.as_ptr());
-        SV_Multicast(origin.as_ptr(), PHS);
+        wire::sound_control(f.multicast, kind, opcode, ent, channel, false, |msg| {
+            wire::coords(msg, center.as_ptr());
+        });
+        SV_Multicast(origin.as_ptr(), to);
     }
-}
-
-/// # Safety
-/// `sample` and all non-null entries of the live precache must be C strings.
-unsafe fn precached(sample: *const c_char) -> Option<c_int> {
-    let f = facts();
-    for i in 0..f.max_sounds {
-        // SAFETY: max_sounds is the target's precache capacity.
-        let name = unsafe { *f.sounds.add(i as usize) };
-        if name.is_null() {
-            break;
-        }
-        // SAFETY: both strings are non-null and terminated.
-        if unsafe { strcmp(sample, name) } == 0 {
-            return Some(i);
-        }
-    }
-    None
 }
 
 /// # Safety
@@ -315,30 +249,31 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
 ) -> SoundResult {
     let f = facts();
     let name = c"SV_StartSound".as_ptr();
-    if let Err(status) = wire::validate_sound(channel, volume, attenuation, 15) {
+    if let Err(status) = wire::validate_sound(channel, volume, attenuation, CHANNEL_MASK | PHS_OVERRIDE_R) {
         return status;
     }
-    // SAFETY: sample and any populated precache entry remain readable.
-    let Some(sound) = (unsafe { precached(sample) }) else {
+    // SAFETY: the target checks MAX_SOUNDS; names are live up to the first hole.
+    let sound = unsafe { crate::sv_precache_index::lookup(sample, f.sounds, 0..MAX_SOUNDS as c_int) };
+    let Some(sound) = sound else {
         // Campaign maps that exhausted the precache warned at map load.
         // SAFETY: live overflow flag and two terminated strings for the format.
-        let flags = if unsafe { *f.overflow } != 0 { f.developer } else { f.normal };
+        let flags = if unsafe { *f.overflow } != 0 { PRINT_DEVEL } else { PRINT_NORMAL };
         unsafe { CON_Printf(flags, c"%s: %s not precached\n".as_ptr(), name, sample) };
         return SoundResult::Ok;
     };
     // SAFETY: the edict is in the server's VM array.
     let ent = unsafe { NUM_FOR_EDICT(entity) };
     // SAFETY: the server owns the initialized sv_phs integer.
-    let to = routing::sound_to(channel, || unsafe { *f.use_phs != 0 });
-    let field = routing::sound_field(f, ent, channel, volume, attenuation);
+    let to = routing::sound_to(channel, || unsafe { sv_phs.integer != 0 });
+    let field = packed_channel(ent, channel & CHANNEL_MASK) | HW.flags(volume, attenuation);
     // SAFETY: the edict fields remain readable after NUM_FOR_EDICT.
     let (origin, _) = unsafe { sound_origin(entity, false) };
     // SAFETY: the stage and map remain live across each individual write;
     // origin is a stack copy valid until multicast returns.
     unsafe {
-        MSG_WriteByte(f.multicast, f.sound);
+        MSG_WriteByte(f.multicast, SVC_SOUND);
         MSG_WriteShort(f.multicast, field);
-        wire::sound_options(f.multicast, field, f.volume, f.attenuation, volume, attenuation, 32.0);
+        wire::sound_options(f.multicast, field, &HW, volume, attenuation);
         MSG_WriteByte(f.multicast, sound);
         wire::coords(f.multicast, origin.as_ptr());
         SV_Multicast(origin.as_ptr(), to);
@@ -347,57 +282,23 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
 }
 
 /// # Safety
-/// Meet `SV_Multicast`'s contract and keep both three-float vectors readable.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, color: c_int, count: c_int) {
-    let f = facts();
-    // SAFETY: both vectors and the live stage survive overflow and delivery.
-    unsafe {
-        wire::particle(f.multicast, f.particle, org, dir, color, count);
-        SV_Multicast(org, PVS);
-    }
-}
-
-/// # Safety
-/// Meet `SV_Multicast`'s contract and keep all three-float vectors readable.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle2(
-    org: *const f32, dmin: *const f32, dmax: *const f32, color: c_int, effect: c_int, count: c_int,
+/// Meet `SV_Multicast`'s contract. `payload` must leave the multicast
+/// buffer and the three-float origin live through delivery.
+pub(crate) unsafe fn dispatch_particle(
+    org: *const f32, kind: Particle, payload: impl FnOnce(*mut SizeBufC),
 ) {
     let f = facts();
-    // SAFETY: the origin, bounds and stage survive overflow and delivery.
-    unsafe {
-        wire::particle2(f.multicast, f.particle2, org, [dmin, dmax], color, effect, count);
-        SV_Multicast(org, PVS);
-    }
-}
-
-/// # Safety
-/// Meet `SV_Multicast`'s contract and keep both three-float vectors readable.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle3(
-    org: *const f32, size: *const f32, color: c_int, effect: c_int, count: c_int,
-) {
-    let f = facts();
-    // SAFETY: both vectors and the live stage survive overflow and delivery.
-    unsafe {
-        wire::particle3(f.multicast, f.particle3, org, size, color, effect, count);
-        SV_Multicast(org, PVS);
-    }
-}
-
-/// # Safety
-/// Meet `SV_Multicast`'s contract and keep the three-float origin readable.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle4(
-    org: *const f32, radius: f32, color: c_int, effect: c_int, count: c_int,
-) {
-    let f = facts();
-    // SAFETY: the origin and live stage survive overflow and delivery.
-    unsafe {
-        wire::particle4(f.multicast, f.particle4, org, radius, color, effect, count);
-        SV_Multicast(org, PVS);
-    }
+    let opcode = match kind {
+        Particle::Direction => SVC_PARTICLE,
+        Particle::Bounds => HW_SVC_PARTICLE2,
+        Particle::Box => HW_SVC_PARTICLE3,
+        Particle::Radius => HW_SVC_PARTICLE4,
+    };
+    // SAFETY: the live stage and origin survive each ordered header write.
+    unsafe { wire::effect_begin(f.multicast, opcode, org) };
+    payload(f.multicast);
+    // SAFETY: the world, recipients and original origin remain live.
+    unsafe { SV_Multicast(org, PVS) };
 }
 
 /// # Safety
@@ -406,11 +307,10 @@ pub unsafe extern "C" fn SV_StartParticle4(
 pub unsafe extern "C" fn SV_StartRainEffect(
     org: *const f32, size: *const f32, x_dir: c_int, y_dir: c_int, color: c_int, count: c_int,
 ) {
-    let f = facts();
-    let msg = f.multicast;
+    let msg = facts().multicast;
     // SAFETY: both input vectors remain readable across the staged writes.
     unsafe {
-        wire::effect_begin(msg, f.rain, org);
+        wire::effect_begin(msg, HW_SVC_RAINEFFECT, org);
         wire::coords(msg, size);
     }
     // SAFETY: the caller keeps the stage and map live through delivery.

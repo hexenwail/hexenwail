@@ -13,12 +13,20 @@
 // on the adapters rather than using an inner attribute at the include site.
 
 use core::ffi::{c_char, c_int, c_void, CStr};
+use crate::shared_consts::NUM_SPAWN_PARMS;
 
 #[cfg(all(not(test), feature = "engine_storage", feature = "sv_main_inv", not(feature = "h2ded_target")))]
 pub(crate) use stream::commands::named;
 #[cfg(all(not(test), feature = "sv_main_inv"))]
 #[path = "host_gip.rs"]
 pub(crate) mod gip;
+
+// The listen host registers the C recovery wrapper; only the isolated
+// save replay calls its returning stand-in directly.
+#[cfg(all(not(test), feature = "sv_main_inv", not(feature = "h2ded_target")))]
+extern "C" {
+    pub(crate) fn Host_Reconnect_f();
+}
 
 const VERSION: i32 = 5;
 const COMMENT: usize = 39;
@@ -31,7 +39,7 @@ const CVARS: [&CStr; 5] = [c"deathmatch", c"coop", c"teamplay", c"randomclass", 
 pub struct Snapshot {
     version: i32,
     comment: [c_char; COMMENT + 1],
-    spawn: [f32; 16],
+    spawn: [f32; NUM_SPAWN_PARMS],
     skill: i32,
     map: [c_char; 64],
     time: f64,
@@ -181,7 +189,7 @@ impl Slot {
         self.version = file.version();
         if self.version != VERSION { return Action::BadVersion; }
         file.skip_comment();
-        for _ in 0..16 { file.float(); } // SV_SaveSpawnparms refreshes these after load.
+        for _ in 0..NUM_SPAWN_PARMS { file.float(); } // SV_SaveSpawnparms refreshes these after load.
         let Some(skill) = file.float() else { return Action::Truncated };
         // 1.06 stored skill as a float. C promotes to double before adding 0.1.
         let skill = f64::from(skill) + 0.1;
@@ -444,6 +452,7 @@ mod stream {
     use core::{ptr, slice};
 
     use crate::libc_ffi::{feof, fgetc, fprintf, fscanf};
+    use crate::shared_consts::H2_MAX_LIGHTSTYLES;
 
     // A non-owning view for one cursor transition only. No callbacks into
     // game code run during this step, and the view never escapes the adapter.
@@ -505,9 +514,10 @@ mod stream {
 
         pub(super) fn write_header(&self, skill: f32, time: f64) {
             // SAFETY: the Header transition supplies a terminated comment,
-            // map name and exactly 256 nullable lightstyle strings.
+            // map name and the full H2 array of nullable style strings.
             let (comment, name, styles) = unsafe {
-                (CStr::from_ptr(self.block), CStr::from_ptr(self.name), slice::from_raw_parts(self.styles, 256))
+                (CStr::from_ptr(self.block), CStr::from_ptr(self.name),
+                 slice::from_raw_parts(self.styles, H2_MAX_LIGHTSTYLES))
             };
             self.string(comment);
             self.real(skill.into());
@@ -558,14 +568,8 @@ mod stream {
     /// server state. The private snapshot must not yet have been submitted.
     unsafe fn snapshot(sd: &mut Snapshot) {
         use crate::server_client_h2::{current_skill, sv, svs};
-        use crate::sv_settings_h2::{coop, deathmatch, info_mask, info_mask2};
-        #[cfg(feature = "engine_storage")]
-        use crate::host_rules::{randomclass, teamplay};
-        #[cfg(not(feature = "engine_storage"))]
-        extern "C" {
-            static mut randomclass: crate::cvar::CvarC;
-            static mut teamplay: crate::cvar::CvarC;
-        }
+        use crate::cvar::game::{coop, deathmatch, randomclass, teamplay};
+        use crate::sv_settings_h2::{info_mask, info_mask2};
         #[cfg(feature = "h2ded_target")]
         let (class, artifact) = (1.0, 0);
         #[cfg(not(feature = "h2ded_target"))]
@@ -837,17 +841,14 @@ mod stream {
         use crate::client_static::{cls, dedicated};
         use crate::server_client_h2::{current_skill, sv, sv_globals, svs, PRINT_NORMAL};
         use crate::sv_settings_h2::{info_mask, info_mask2};
-        #[cfg(feature = "cmd")]
-        use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
+        use crate::cmd_api::{cmd_source, Cmd_Argc, Cmd_Argv};
+        use crate::shared_consts::SRC_COMMAND;
         #[cfg(feature = "cvar")]
         use crate::cvar::{Cvar_Set, Cvar_SetValue};
         use crate::fs_bases::MAKEPATH_USERDIR;
         #[cfg(feature = "quakefs")]
         use crate::quakefs::FS_MakePath_BUF;
-        #[cfg(feature = "sys_unix")]
-        use crate::sys_unix::{Sys_mkdir, Sys_unlink};
-        #[cfg(feature = "sys_win")]
-        use crate::sys_win::Sys_unlink;
+        use crate::host_copy::{Sys_mkdir, Sys_unlink};
         #[cfg(all(feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
         use crate::host_async::{Host_IsSaving, Host_WaitForSaveThread};
         #[cfg(all(not(feature = "engine_storage"), not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
@@ -862,8 +863,6 @@ mod stream {
             fn Host_ClientIntermission() -> c_int;
             #[cfg(not(feature = "engine_storage"))]
             fn CL_EstablishConnection(name: *const c_char);
-            #[cfg(not(feature = "engine_storage"))]
-            fn Host_Reconnect_f();
             fn SB_SetSelectedArtifact(id: c_int);
         }
         #[cfg(not(any(feature = "engine_storage", feature = "h2ded_target", target_arch = "wasm32")))]
@@ -873,22 +872,12 @@ mod stream {
         #[cfg(not(feature = "h2ded_target"))]
         use crate::libc_ffi::Key_SetDest;
         use crate::libc_ffi::{CON_Printf, EDICT_NUM, q_snprintf};
-        #[cfg(not(feature = "cmd"))]
-        use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
         #[cfg(not(feature = "cvar"))]
         use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
         #[cfg(not(any(feature = "strlcpy", feature = "h2ded_target")))]
         use crate::libc_ffi::q_strlcpy;
         #[cfg(not(feature = "quakefs"))]
         use crate::libc_ffi::FS_MakePath_BUF;
-        #[cfg(not(feature = "sys_unix"))]
-        use crate::libc_ffi::Sys_mkdir;
-        #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
-        use crate::libc_ffi::Sys_unlink;
-        #[cfg(not(feature = "cmd"))]
-        use crate::libc_ffi::cmd_source;
-        #[cfg(not(feature = "cmd"))]
-        const SRC_COMMAND: i32 = 1;
         // SAFETY: zero selects Begin/Save and initializes all scalar fields.
         let mut s: Slot = unsafe { core::mem::zeroed() };
         s.kind = kind;
@@ -1173,8 +1162,8 @@ mod stream {
     /// # Safety
     /// Supply the stream selected by the current phase (null outside I/O).
     /// For Header, `block` and `name` are C strings and `styles` points to
-    /// 256 nullable strings. For block reads, `block` is exclusive BLOCK-byte
-    /// scratch. All loans end before the next host callback.
+    /// H2_MAX_LIGHTSTYLES nullable strings. For block reads, `block` is
+    /// exclusive BLOCK-byte scratch. All loans end before the next host callback.
     pub(super) unsafe fn step_gip(g: &mut Gip, f: *mut c_void, block: *mut c_char,
                                   name: *const c_char, styles: *const *const c_char) -> Phase {
         g.phase = g.next(&mut File { f, block, name, styles });

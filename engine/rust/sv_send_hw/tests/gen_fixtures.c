@@ -45,7 +45,12 @@ cvar_t dmMode, sv_namedistance;
 vec3_t vec3_origin;
 sizebuf_t net_message;
 
+#ifdef GENERATE
+/* Both C oracles share the slots that the Rust sender owns in replay. */
+int sv_magicmissmodel, sv_playermodel[MAX_PLAYER_CLASS], sv_ravenmodel, sv_raven2model;
+#else
 extern int sv_magicmissmodel, sv_playermodel[MAX_PLAYER_CLASS], sv_ravenmodel, sv_raven2model;
+#endif
 
 /* Two extra float fields past entvars: "gravity" and "maxspeed". */
 #define ESIZE ((int)((sizeof (edict_t) + 8 + 15) & ~15))
@@ -739,6 +744,24 @@ static void record(uint64_t s, struct observation *c)
 /* ------------------------------------------------------------------------ */
 /* Directed cases: a reading of each path against hand-computed bytes.      */
 
+static void check_map_change(int rust)
+{
+	phase = "model indices after map change";
+	sv.model_precache[0] = "";
+	sv.model_precache[1] = "models/paladin.mdl";
+	sv.model_precache[2] = "models/ball.mdl";
+	sv.model_precache[3] = "models/ravproj.mdl";
+	sv.model_precache[4] = "models/vindsht1.mdl";
+	sv.model_precache[5] = NULL;
+	sv_playermodel[5] = 42; /* The unnamed class isn't part of either scan. */
+	CALL(SV_FindModelNumbers);
+	CHECK(sv_playermodel[0] == 1 && sv_magicmissmodel == 2 && sv_ravenmodel == 3 && sv_raven2model == 4);
+	sv.model_precache[1] = NULL;
+	CALL(SV_FindModelNumbers);
+	CHECK(sv_playermodel[0] == -1 && sv_magicmissmodel == -1 && sv_ravenmodel == -1 && sv_raven2model == -1);
+	CHECK(sv_playermodel[5] == 42);
+}
+
 static void directed(int rust, struct observation *pair)
 {
 	/* One spawned client gets frags, PIV, stats and a datagram. */
@@ -961,6 +984,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < cases; ++i)
 		record((uint64_t)i, pair);
 	munmap(pair, 2 * sizeof *pair);
+	check_map_change(0);
 #ifdef GENERATE
 	if (fastmath)
 		fprintf(stderr, "-ffast-math C vs IEEE: %d of %d NaN fixtures differ; %d of %d finite and %d of %d "

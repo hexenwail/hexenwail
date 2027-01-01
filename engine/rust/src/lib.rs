@@ -28,18 +28,122 @@ pub(crate) mod print_flags {
     pub const PRINT_NONOTIFY: u32 = 8;
 }
 
-// engine/h2shared/server.h: edict movetype values shared across H2 and HW.
+// HexenWorld svc_print levels (engine/hexenworld/shared/quakedef.h),
+// distinct from the console routing flags above. Taunts start at PRINT_SOUND.
+#[allow(dead_code)]
+pub(crate) mod hw_print_levels {
+    pub const PRINT_HIGH: i32 = 2;
+    pub const PRINT_CHAT: i32 = 3;
+    pub const PRINT_SOUND: i32 = 4;
+}
+
+// game_defs.h class numbers are shared; only HW adds the siege dwarf.
+#[allow(dead_code)]
+pub(crate) mod player_class {
+    pub const CLASS_PALADIN: i32 = 1;
+    pub const CLASS_CLERIC: i32 = 2;
+    pub const CLASS_NECROMANCER: i32 = 3;
+    pub const CLASS_THIEF: i32 = 4;
+    pub const CLASS_DEMON: i32 = 5;
+    pub const CLASS_DWARF: i32 = 6;
+}
+
+// HexenWorld has a separate dead state; H2 numbers loading and active
+// from zero instead (sv_main_spawn).
+#[allow(dead_code)]
+pub(crate) mod hw_server_state {
+    pub const SS_DEAD: i32 = 0;
+    pub const SS_LOADING: i32 = 1;
+    pub const SS_ACTIVE: i32 = 2;
+}
+// HexenWorld server.h client_state_t. A zombie retains its slot but
+// no longer has an active connection.
+#[allow(dead_code)]
+pub(crate) mod hw_client_state {
+    pub const CS_FREE: i32 = 0;
+    pub const CS_ZOMBIE: i32 = 1;
+    pub const CS_CONNECTED: i32 = 2;
+    pub const CS_SPAWNED: i32 = 3;
+}
+
+// server.h redirect_t.
+#[allow(dead_code)]
+pub(crate) mod hw_redirect {
+    pub const RD_NONE: i32 = 0;
+    pub const RD_CLIENT: i32 = 1;
+    pub const RD_PACKET: i32 = 2;
+}
+
+// Hexen II protocol.h. Raven and jsHexen2 share the version number, not
+// the angle encoding or the meaning of entity update bit 20.
+#[allow(dead_code)]
+pub(crate) mod h2_protocol {
+    pub const PROTOCOL_RAVEN_111: i32 = 18;
+    pub const PROTOCOL_RAVEN_112: i32 = 19;
+    pub const PROTOCOL_UQE_113: i32 = 20;
+    pub const PROTOCOL_UH2_114: i32 = 21;
+    pub const PROTOCOL_HEXENWAIL_1: i32 = 100;
+
+    pub const fn is_js19(protocol: i32, enabled: i32) -> bool {
+        protocol == PROTOCOL_RAVEN_112 && enabled != 0
+    }
+}
+
+// HexenWorld protocol.h. Clients can read legacy v24; servers negotiate v25+.
+#[allow(dead_code)]
+pub(crate) mod hw_protocol {
+    pub const OLD_PROTOCOL_VERSION: i32 = 24;
+    pub const PROTOCOL_VERSION: i32 = 25;
+    pub const PROTOCOL_VERSION_EXT: i32 = 26;
+    pub const PROTOCOL_VERSION_HEXENWAIL_1: i32 = 100;
+
+    pub fn supported(version: i32) -> bool {
+        matches!(version, PROTOCOL_VERSION | PROTOCOL_VERSION_EXT | PROTOCOL_VERSION_HEXENWAIL_1)
+    }
+
+    pub const PORT_MASTER: i32 = 26900;
+    pub const PORT_SERVER: i32 = 26950;
+    pub const A2S_ECHO: i32 = b'g' as i32;
+    pub const S2C_CONNECTION: i32 = b'j' as i32;
+    pub const A2A_PING: i32 = b'k' as i32;
+    pub const A2A_ACK: i32 = b'l' as i32;
+    pub const A2A_NACK: i32 = b'm' as i32;
+    pub const S2M_HEARTBEAT: i32 = b'a' as i32;
+    pub const S2M_SHUTDOWN: i32 = b'C' as i32;
+    pub const A2C_PRINT: i32 = b'n' as i32;
+}
+// engine/h2shared/server_defs.h: edict movetype values shared across H2 and HW.
 #[allow(dead_code)]
 pub(crate) mod movetypes {
     pub const MOVETYPE_NONE: i32 = 0;
     pub const MOVETYPE_WALK: i32 = 3;
     pub const MOVETYPE_STEP: i32 = 4;
     pub const MOVETYPE_FLY: i32 = 5;
+    pub const MOVETYPE_TOSS: i32 = 6;
     pub const MOVETYPE_PUSH: i32 = 7;
     pub const MOVETYPE_NOCLIP: i32 = 8;
     pub const MOVETYPE_FLYMISSILE: i32 = 9;
     pub const MOVETYPE_BOUNCE: i32 = 10;
     pub const MOVETYPE_BOUNCEMISSILE: i32 = 11;
+    pub const MOVETYPE_FOLLOW: i32 = 12;
+    pub const MOVETYPE_PUSHPULL: i32 = 13;
+    pub const MOVETYPE_SWIM: i32 = 14;
+
+    // QC stores movetypes as floats. Compare directly: converting the field
+    // to an integer would also match fractional values.
+    pub mod qc {
+        pub const NONE: f32 = super::MOVETYPE_NONE as f32;
+        pub const WALK: f32 = super::MOVETYPE_WALK as f32;
+        pub const STEP: f32 = super::MOVETYPE_STEP as f32;
+        pub const FLY: f32 = super::MOVETYPE_FLY as f32;
+        pub const PUSH: f32 = super::MOVETYPE_PUSH as f32;
+        pub const NOCLIP: f32 = super::MOVETYPE_NOCLIP as f32;
+        pub const FLYMISSILE: f32 = super::MOVETYPE_FLYMISSILE as f32;
+        pub const BOUNCE: f32 = super::MOVETYPE_BOUNCE as f32;
+        pub const BOUNCEMISSILE: f32 = super::MOVETYPE_BOUNCEMISSILE as f32;
+        pub const FOLLOW: f32 = super::MOVETYPE_FOLLOW as f32;
+        pub const SWIM: f32 = super::MOVETYPE_SWIM as f32;
+    }
 }
 
 // Safe libm scalar math wrappers shared across H2 and HW modules.
@@ -158,30 +262,448 @@ pub(crate) mod libm_math {
     }
 }
 
-// engine/h2shared/protocol.h: server-to-client opcodes shared across H2 and HW.
+// svc_sound: H2 sends a mask byte; HW embeds its options in the channel
+// short. Both send optional bytes in volume, attenuation order.
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod sound_bits {
+    pub const DEFAULT_VOLUME: i32 = 255;
+    pub const DEFAULT_ATTENUATION: f32 = 1.0;
+
+    pub struct OptionBits {
+        pub volume: i32,
+        pub attenuation: i32,
+        pub units: f32,
+    }
+
+    impl OptionBits {
+        pub fn flags(&self, volume: i32, attenuation: f32) -> i32 {
+            let mut flags = 0;
+            if volume != DEFAULT_VOLUME { flags |= self.volume; }
+            if attenuation != DEFAULT_ATTENUATION { flags |= self.attenuation; }
+            flags
+        }
+    }
+
+    pub const H2: OptionBits = OptionBits { volume: 1 << 0, attenuation: 1 << 1, units: 64.0 };
+    pub const HW: OptionBits = OptionBits { volume: 1 << 15, attenuation: 1 << 14, units: 32.0 };
+    // Only HW starts strip the option bits and sign extension of MSG_ReadShort.
+    pub const HW_START_KEY: i32 = u16::MAX as i32 & !(HW.volume | HW.attenuation);
+
+    // H2 index bits 8 and 9 occupy mask bits 2 and 3. Both can be set.
+    const SND_OVERFLOW: i32 = 1 << 2;
+    const SND_OVERFLOW2: i32 = 1 << 3;
+    const INDEX_BITS: i32 = SND_OVERFLOW | SND_OVERFLOW2;
+    const INDEX_SHIFT: u32 = 8 - 2;
+    pub const SND_LARGEENTITY: i32 = 1 << 4;
+
+    pub fn h2_index_flags(index: i32) -> i32 {
+        (index >> INDEX_SHIFT) & INDEX_BITS
+    }
+
+    pub fn h2_index_base(mask: i32) -> i32 {
+        (mask & INDEX_BITS) << INDEX_SHIFT
+    }
+
+    const CHANNEL_BITS: u32 = 3;
+    pub const CHANNEL_MASK: i32 = (1 << CHANNEL_BITS) - 1;
+    pub const SND_MAX_PACKED_ENTITY: i32 = 1 << (16 - CHANNEL_BITS);
+
+    // HW starts remove the routing override before packing. Controls pass
+    // the original channel through, as in both C writers.
+    pub fn packed_channel(entity: i32, channel: i32) -> i32 {
+        (entity << CHANNEL_BITS) | channel
+    }
+
+    pub fn unpack_channel(word: i32) -> (i32, i32) {
+        (word >> CHANNEL_BITS, word & CHANNEL_MASK)
+    }
+}
+
+// Client-to-server opcodes. Only the bytes in message_opcodes.h are common;
+// in particular, 5 and 6 select different payloads in the two protocols.
+#[allow(dead_code)]
+pub(crate) mod clc_ops {
+    pub const CLC_BAD: u8 = 0;
+    pub const CLC_NOP: u8 = 1;
+    pub const CLC_MOVE: u8 = 3;
+    pub const CLC_STRINGCMD: u8 = 4;
+
+    // Hexen II protocol.h
+    pub const CLC_DISCONNECT: u8 = 2;
+    pub const CLC_INV_SELECT: u8 = 5;
+    pub const CLC_FRAME: u8 = 6;
+
+    // HexenWorld protocol.h
+    pub const HW_CLC_DELTA: u8 = 5;
+    pub const HW_CLC_TMOVE: u8 = 6;
+    pub const HW_CLC_INV_SELECT: u8 = 7;
+    pub const HW_CLC_GET_EFFECT: u8 = 8;
+}
+
+// Server-to-client opcodes used by both writers and readers. The common
+// wire values live in engine/h2shared/message_opcodes.h; others are protocol-specific.
 #[allow(dead_code)]
 pub(crate) mod svc_ops {
     pub const SVC_NOP: i32 = 1;
+    pub const SVC_DISCONNECT: i32 = 2;
     pub const SVC_UPDATESTAT: i32 = 3;
+    pub const SVC_SETVIEW: i32 = 5;
+    pub const SVC_SOUND: i32 = 6;
     pub const SVC_TIME: i32 = 7;
     pub const SVC_PRINT: i32 = 8;
     pub const SVC_STUFFTEXT: i32 = 9;
     pub const SVC_SETANGLE: i32 = 10;
-    pub const SVC_UPDATENAME: i32 = 13;
+    pub const SVC_LIGHTSTYLE: i32 = 12;
     pub const SVC_UPDATEFRAGS: i32 = 14;
+    pub const SVC_STOPSOUND: i32 = 16;
+    pub const SVC_PARTICLE: i32 = 18;
+    pub const SVC_DAMAGE: i32 = 19;
+    pub const SVC_SPAWNSTATIC: i32 = 20;
+    pub const SVC_SPAWNBASELINE: i32 = 22;
+    pub const SVC_TEMP_ENTITY: i32 = 23;
+    pub const SVC_CENTERPRINT: i32 = 26;
+    pub const SVC_KILLEDMONSTER: i32 = 27;
+    pub const SVC_FOUNDSECRET: i32 = 28;
+    pub const SVC_SPAWNSTATICSOUND: i32 = 29;
+    pub const SVC_INTERMISSION: i32 = 30;
+    pub const SVC_FINALE: i32 = 31;
+    pub const SVC_CDTRACK: i32 = 32;
+    pub const SVC_SELLSCREEN: i32 = 33;
+
+    // Hexen II protocol.h. Protocol 100 adds separate entity and channel fields.
+    pub const SVC_VERSION: i32 = 4;
+    pub const SVC_SERVERINFO: i32 = 11;
+    pub const SVC_UPDATENAME: i32 = 13;
+    pub const SVC_CLIENTDATA: i32 = 15;
     pub const SVC_UPDATECOLORS: i32 = 17;
+    pub const SVC_RAINEFFECT: i32 = 21;
+    pub const SVC_SETPAUSE: i32 = 24;
     pub const SVC_SIGNONNUM: i32 = 25;
+    pub const SVC_PARTICLE2: i32 = 34;
+    pub const SVC_MIDI_NAME: i32 = 36;
     pub const SVC_UPDATECLASS: i32 = 37;
+    pub const SVC_PARTICLE3: i32 = 38;
+    pub const SVC_PARTICLE4: i32 = 39;
+    pub const SVC_SET_VIEW_FLAGS: i32 = 40;
+    pub const SVC_CLEAR_VIEW_FLAGS: i32 = 41;
+    pub const SVC_START_EFFECT: i32 = 42;
+    pub const SVC_END_EFFECT: i32 = 43;
+    pub const SVC_PLAQUE: i32 = 44;
+    pub const SVC_PARTICLE_EXPLOSION: i32 = 45;
+    pub const SVC_SET_VIEW_TINT: i32 = 46;
+    pub const SVC_REFERENCE: i32 = 47;
+    pub const SVC_CLEAR_EDICTS: i32 = 48;
+    pub const SVC_UPDATE_INV: i32 = 49;
+    pub const SVC_SETANGLE_INTERPOLATE: i32 = 50;
+    pub const SVC_UPDATE_KINGOFHILL: i32 = 51;
+    pub const SVC_TOGGLE_STATBAR: i32 = 52;
+    pub const SVC_SOUND_UPDATE_POS: i32 = 53;
+    pub const SVC_MOD_NAME: i32 = 54;
+    pub const SVC_SKYBOX: i32 = 55;
+    pub const SVC_FOG: i32 = 56;
+    pub const SVC_STOPSOUND_LARGE: i32 = 57;
+    pub const SVC_SOUND_UPDATE_POS_LARGE: i32 = 58;
+
+    // HexenWorld shared/protocol.h reuses some H2 bytes for different services.
+    pub const HW_SVC_SERVERDATA: i32 = 11;
+    pub const HW_SVC_SMALLKICK: i32 = 34;
+    pub const HW_SVC_BIGKICK: i32 = 35;
+    pub const HW_SVC_UPDATEPING: i32 = 36;
+    pub const HW_SVC_UPDATEENTERTIME: i32 = 37;
+    pub const HW_SVC_UPDATESTATLONG: i32 = 38;
+    pub const HW_SVC_MUZZLEFLASH: i32 = 39;
+    pub const HW_SVC_UPDATEUSERINFO: i32 = 40;
+    pub const HW_SVC_DOWNLOAD: i32 = 41;
+    pub const HW_SVC_PLAYERINFO: i32 = 42;
+    pub const HW_SVC_NAILS: i32 = 43;
+    pub const HW_SVC_CHOKECOUNT: i32 = 44;
+    pub const HW_SVC_MODELLIST: i32 = 45;
+    pub const HW_SVC_SOUNDLIST: i32 = 46;
+    pub const HW_SVC_PACKETENTITIES: i32 = 47;
+    pub const HW_SVC_DELTAPACKETENTITIES: i32 = 48;
+    pub const HW_SVC_MAXSPEED: i32 = 49;
+    pub const HW_SVC_ENTGRAVITY: i32 = 50;
+    pub const HW_SVC_PLAQUE: i32 = 51;
+    pub const HW_SVC_PARTICLE_EXPLOSION: i32 = 52;
+    pub const HW_SVC_SET_VIEW_TINT: i32 = 53;
+    pub const HW_SVC_START_EFFECT: i32 = 54;
+    pub const HW_SVC_END_EFFECT: i32 = 55;
+    pub const HW_SVC_SET_VIEW_FLAGS: i32 = 56;
+    pub const HW_SVC_CLEAR_VIEW_FLAGS: i32 = 57;
+    pub const HW_SVC_UPDATE_INV: i32 = 58;
+    pub const HW_SVC_PARTICLE2: i32 = 59;
+    pub const HW_SVC_PARTICLE3: i32 = 60;
+    pub const HW_SVC_PARTICLE4: i32 = 61;
+    pub const HW_SVC_TURN_EFFECT: i32 = 62;
+    pub const HW_SVC_UPDATE_EFFECT: i32 = 63;
+    pub const HW_SVC_MULTIEFFECT: i32 = 64;
+    pub const HW_SVC_MIDI_NAME: i32 = 65;
+    pub const HW_SVC_RAINEFFECT: i32 = 66;
+    pub const HW_SVC_PACKMISSILE: i32 = 67;
+    pub const HW_SVC_INDEXED_PRINT: i32 = 68;
+    pub const HW_SVC_TARGETUPDATE: i32 = 69;
+    pub const HW_SVC_NAME_PRINT: i32 = 70;
+    pub const HW_SVC_SOUND_UPDATE_POS: i32 = 71;
+    pub const HW_SVC_UPDATE_PIV: i32 = 72;
+    pub const HW_SVC_PLAYER_SOUND: i32 = 73;
+    pub const HW_SVC_UPDATEPCLASS: i32 = 74;
+    pub const HW_SVC_UPDATEDMINFO: i32 = 75;
+    pub const HW_SVC_UPDATESIEGEINFO: i32 = 76;
+    pub const HW_SVC_UPDATESIEGETEAM: i32 = 77;
+    pub const HW_SVC_UPDATESIEGELOSSES: i32 = 78;
+    pub const HW_SVC_HASKEY: i32 = 79;
+    pub const HW_SVC_NONEHASKEY: i32 = 80;
+    pub const HW_SVC_ISDOC: i32 = 81;
+    pub const HW_SVC_NODOC: i32 = 82;
+    pub const HW_SVC_PLAYERSKIPPED: i32 = 83;
 }
 
-// engine/h2shared/bspfile.h & server.h: world/entity constants shared across H2 and HW.
+// Hexen II svc_clientdata (engine/hexen2/protocol.h). HexenWorld sends
+// playerinfo, kicks and stat updates instead of this short mask.
+#[allow(dead_code)]
+pub(crate) mod clientdata_bits {
+    pub const SU_VIEWHEIGHT: i32 = 1 << 0;
+    pub const SU_IDEALPITCH: i32 = 1 << 1;
+    pub const SU_PUNCH1: i32 = 1 << 2;
+    pub const SU_PUNCH2: i32 = 1 << 3;
+    pub const SU_PUNCH3: i32 = 1 << 4;
+    pub const SU_VELOCITY1: i32 = 1 << 5;
+    pub const SU_VELOCITY2: i32 = 1 << 6;
+    pub const SU_VELOCITY3: i32 = 1 << 7;
+    pub const SU_IDEALROLL: i32 = 1 << 8;
+    // Ground and water carry no payload. Only the reader uses SU_INWATER.
+    pub const SU_ONGROUND: i32 = 1 << 10;
+    pub const SU_INWATER: i32 = 1 << 11;
+    pub const SU_WEAPONFRAME: i32 = 1 << 12;
+    pub const SU_ARMOR: i32 = 1 << 13;
+    pub const SU_WEAPON: i32 = 1 << 14;
+
+    // The payload interleaves punch and velocity, unlike the mask.
+    pub const MOTION_BITS: [(i32, i32); 3] = [
+        (SU_PUNCH1, SU_VELOCITY1), (SU_PUNCH2, SU_VELOCITY2), (SU_PUNCH3, SU_VELOCITY3),
+    ];
+    pub const VELOCITY_SCALE: i32 = 16;
+}
+
+// svc_update_inv (engine/h2shared/inventory_delta.h and each protocol.h).
+#[allow(dead_code)]
+pub(crate) mod inventory_bits {
+    pub const SC1_HEALTH: i32 = 1 << 0;
+    pub const SC1_LEVEL: i32 = 1 << 1;
+    pub const SC1_INTELLIGENCE: i32 = 1 << 2;
+    pub const SC1_WISDOM: i32 = 1 << 3;
+    pub const SC1_STRENGTH: i32 = 1 << 4;
+    pub const SC1_DEXTERITY: i32 = 1 << 5;
+    // Bit 6 sends a weapon byte in H2, but only signals a movement lock in HW.
+    pub const SC1_WEAPON: i32 = 1 << 6;
+    pub const SC1_TELEPORT_TIME: i32 = 1 << 6;
+    pub const SC1_BLUEMANA: i32 = 1 << 7;
+    pub const SC1_GREENMANA: i32 = 1 << 8;
+    pub const SC1_EXPERIENCE: i32 = 1 << 9;
+    pub const SC1_CNT_TORCH: i32 = 1 << 10;
+    pub const SC1_CNT_H_BOOST: i32 = 1 << 11;
+    pub const SC1_CNT_SH_BOOST: i32 = 1 << 12;
+    pub const SC1_CNT_MANA_BOOST: i32 = 1 << 13;
+    pub const SC1_CNT_TELEPORT: i32 = 1 << 14;
+    pub const SC1_CNT_TOME: i32 = 1 << 15;
+    pub const SC1_CNT_SUMMON: i32 = 1 << 16;
+    pub const SC1_CNT_INVISIBILITY: i32 = 1 << 17;
+    pub const SC1_CNT_GLYPH: i32 = 1 << 18;
+    pub const SC1_CNT_HASTE: i32 = 1 << 19;
+    pub const SC1_CNT_BLAST: i32 = 1 << 20;
+    pub const SC1_CNT_POLYMORPH: i32 = 1 << 21;
+    pub const SC1_CNT_FLIGHT: i32 = 1 << 22;
+    pub const SC1_CNT_CUBEOFFORCE: i32 = 1 << 23;
+    pub const SC1_CNT_INVINCIBILITY: i32 = 1 << 24;
+    pub const SC1_ARTIFACT_ACTIVE: i32 = 1 << 25;
+    pub const SC1_ARTIFACT_LOW: i32 = 1 << 26;
+    pub const SC1_MOVETYPE: i32 = 1 << 27;
+    pub const SC1_CAMERAMODE: i32 = 1 << 28;
+    pub const SC1_HASTED: i32 = 1 << 29;
+    pub const SC1_INVENTORY: i32 = 1 << 30;
+    pub const SC1_RINGS_ACTIVE: i32 = 1 << 31;
+
+    pub const SC2_RINGS_LOW: i32 = 1 << 0;
+    pub const SC2_AMULET: i32 = 1 << 1;
+    pub const SC2_BRACER: i32 = 1 << 2;
+    pub const SC2_BREASTPLATE: i32 = 1 << 3;
+    pub const SC2_HELMET: i32 = 1 << 4;
+    pub const SC2_FLIGHT_T: i32 = 1 << 5;
+    pub const SC2_WATER_T: i32 = 1 << 6;
+    pub const SC2_TURNING_T: i32 = 1 << 7;
+    pub const SC2_REGEN_T: i32 = 1 << 8;
+    // Only H2 sends these timers, even when HW sets every bit.
+    pub const SC2_HASTE_T: i32 = 1 << 9;
+    pub const SC2_TOME_T: i32 = 1 << 10;
+    pub const SC2_PUZZLE1: i32 = 1 << 11;
+    pub const SC2_PUZZLE2: i32 = 1 << 12;
+    pub const SC2_PUZZLE3: i32 = 1 << 13;
+    pub const SC2_PUZZLE4: i32 = 1 << 14;
+    pub const SC2_PUZZLE5: i32 = 1 << 15;
+    pub const SC2_PUZZLE6: i32 = 1 << 16;
+    pub const SC2_PUZZLE7: i32 = 1 << 17;
+    pub const SC2_PUZZLE8: i32 = 1 << 18;
+    pub const SC2_MAXHEALTH: i32 = 1 << 19;
+    pub const SC2_MAXMANA: i32 = 1 << 20;
+    pub const SC2_FLAGS: i32 = 1 << 21;
+    // Objectives follow the common fields in H2 after Raven 1.11.
+    pub const SC2_OBJ: i32 = 1 << 22;
+    pub const SC2_OBJ2: i32 = 1 << 23;
+
+    // H2 redraws the status bar for stats through the counts, or armor.
+    pub const SC1_STAT_BAR: i32 = SC1_ARTIFACT_ACTIVE - 1;
+    pub const SC2_STAT_BAR: i32 = SC2_AMULET | SC2_BRACER | SC2_BREASTPLATE | SC2_HELMET;
+    pub const SC1_INV: i32 = SC1_STAT_BAR & !(SC1_CNT_TORCH - 1);
+
+    // The client QC slots follow bit order up to the separately stored puzzles.
+    pub const fn sc_index(bit: i32) -> usize {
+        bit.trailing_zeros() as usize
+    }
+
+    // SC1 count slots 10..=24 correspond to extended inventory IDs 1..=15.
+    pub const fn artifact_id(slot: usize) -> i32 {
+        (slot + 1 - sc_index(SC1_CNT_TORCH)) as i32
+    }
+}
+
+// engine/h2shared/entity_alpha.h and the two server protocol headers.
+#[allow(dead_code)]
+pub(crate) mod entity_update {
+    // Only the negotiated Hexenwail protocols share the alpha flag.
+    pub const BIT20: i32 = 1 << 20;
+    pub const U_ALPHA: i32 = BIT20;
+
+    // C subtracts as floats, then compares with unsuffixed double literals.
+    #[inline]
+    pub fn origin_changed(miss: f32) -> bool {
+        (miss as f64) < -0.1 || (miss as f64) > 0.1
+    }
+
+    // Both servers interleave origin and angle by axis. Read each live
+    // component at its write, not before a possible buffer callback.
+    #[inline]
+    pub fn write_pose(
+        bits: i32, masks: [(i32, i32); 3], mut coord: impl FnMut(usize), mut angle: impl FnMut(usize),
+    ) {
+        for (axis, (pos, rot)) in masks.into_iter().enumerate() {
+            if bits & pos != 0 { coord(axis); }
+            if bits & rot != 0 { angle(axis); }
+        }
+    }
+
+    // H2 fast updates. HW packetentities use a different header and masks.
+    pub mod h2 {
+        pub const U_MOREBITS: i32 = 1 << 0;
+        pub const U_ORIGIN1: i32 = 1 << 1;
+        pub const U_ORIGIN2: i32 = 1 << 2;
+        pub const U_ORIGIN3: i32 = 1 << 3;
+        pub const U_ANGLE2: i32 = 1 << 4;
+        pub const U_NOLERP: i32 = 1 << 5;
+        pub const U_FRAME: i32 = 1 << 6;
+        pub const U_SIGNAL: i32 = 1 << 7;
+        pub const U_ANGLE1: i32 = 1 << 8;
+        pub const U_ANGLE3: i32 = 1 << 9;
+        pub const U_MODEL: i32 = 1 << 10;
+        pub const U_CLEAR_ENT: i32 = 1 << 11;
+        pub const U_LONGENTITY: i32 = 1 << 14;
+        pub const U_MOREBITS2: i32 = 1 << 15;
+        pub const U_SKIN: i32 = 1 << 16;
+        pub const U_EFFECTS: i32 = 1 << 17;
+        pub const U_SCALE: i32 = 1 << 18;
+        pub const U_COLORMAP: i32 = 1 << 19;
+        // jsHexen2 sends a deadline before scale, not alpha after it.
+        pub const U_LERPFINISH: i32 = super::BIT20;
+
+        pub const POSE_BITS: [(i32, i32); 3] = [
+            (U_ORIGIN1, U_ANGLE1), (U_ORIGIN2, U_ANGLE2), (U_ORIGIN3, U_ANGLE3),
+        ];
+    }
+
+    // HW uses the low nine bits of the first short for the entity number.
+    // Extension bytes carry the low and high flag groups, not more ID bits.
+    pub mod hw {
+        pub const ENTITY_MASK: i32 = (1 << 9) - 1;
+        pub const U_ORIGIN1: i32 = 1 << 9;
+        pub const U_ORIGIN2: i32 = 1 << 10;
+        pub const U_ORIGIN3: i32 = 1 << 11;
+        pub const U_ANGLE2: i32 = 1 << 12;
+        pub const U_FRAME: i32 = 1 << 13;
+        pub const U_REMOVE: i32 = 1 << 14;
+        pub const U_MOREBITS: i32 = 1 << 15;
+        pub const U_ANGLE1: i32 = 1 << 0;
+        pub const U_ANGLE3: i32 = 1 << 1;
+        pub const U_SCALE: i32 = 1 << 2;
+        pub const U_COLORMAP: i32 = 1 << 3;
+        pub const U_SKIN: i32 = 1 << 4;
+        pub const U_EFFECTS: i32 = 1 << 5;
+        pub const U_MODEL16: i32 = 1 << 6;
+        pub const U_MOREBITS2: i32 = 1 << 7;
+        pub const U_MODEL: i32 = 1 << 16;
+        pub const U_SOUND: i32 = 1 << 17;
+        pub const U_DRAWFLAGS: i32 = 1 << 18;
+        pub const U_ABSLIGHT: i32 = 1 << 19;
+
+        pub const POSE_BITS: [(i32, i32); 3] = [
+            (U_ORIGIN1, U_ANGLE1), (U_ORIGIN2, U_ANGLE2), (U_ORIGIN3, U_ANGLE3),
+        ];
+
+        // Playerinfo is a separate 16-bit record, not an entity delta.
+        pub const PF_MSEC: i32 = 1 << 0;
+        pub const PF_COMMAND: i32 = 1 << 1;
+        pub const PF_VELOCITY1: i32 = 1 << 2;
+        pub const PF_VELOCITY2: i32 = 1 << 3;
+        pub const PF_VELOCITY3: i32 = 1 << 4;
+        pub const PF_MODEL: i32 = 1 << 5;
+        pub const PF_SKINNUM: i32 = 1 << 6;
+        pub const PF_EFFECTS: i32 = 1 << 7;
+        pub const PF_WEAPONFRAME: i32 = 1 << 8;
+        pub const PF_DEAD: i32 = 1 << 9;
+        pub const PF_CROUCH: i32 = 1 << 10;
+        pub const PF_EFFECTS2: i32 = 1 << 11;
+        pub const PF_DRAWFLAGS: i32 = 1 << 12;
+        pub const PF_SCALE: i32 = 1 << 13;
+        pub const PF_ABSLIGHT: i32 = 1 << 14;
+        pub const PF_SOUND: i32 = 1 << 15;
+    }
+}
+
+// Shared H2 and HW values from common/bspfile.h and h2shared/{server_defs,world}.h.
 #[allow(dead_code)]
 pub(crate) mod world_consts {
     pub const CONTENTS_SOLID: i32 = -2;
     pub const CONTENTS_EMPTY: i32 = -1;
     pub const CONTENTS_WATER: i32 = -3;
     pub const CONTENTS_SLIME: i32 = -4;
+    pub const CONTENTS_LAVA: i32 = -5;
+
+    // QuakeC stores the solid selector as a float on both protocols.
+    pub const SOLID_NOT: f32 = 0.0;
+    pub const SOLID_TRIGGER: f32 = 1.0;
+    pub const SOLID_BBOX: f32 = 2.0;
+    pub const SOLID_SLIDEBOX: f32 = 3.0;
+    pub const SOLID_BSP: f32 = 4.0;
+    pub const SOLID_PHASE: f32 = 5.0;
+
+    pub const FL_FLY: i32 = 1;
+    pub const FL_SWIM: i32 = 2;
+    pub const FL_MONSTER: i32 = 32;
+    pub const FL_GODMODE: i32 = 64;
+    pub const FL_NOTARGET: i32 = 128;
+    pub const FL_ITEM: i32 = 256;
     pub const FL_ONGROUND: i32 = 512;
+    pub const FL2_CROUCHED: i32 = 4096;
+    pub const HULL_CROUCH: i32 = 4;
+    pub const EF_NODRAW: i32 = 0x80;
+    pub const FL_PARTIALGROUND: i32 = 1024;
+    pub const FL_WATERJUMP: i32 = 2048;
+    pub const FL_MOVECHAIN_ANGLE: i32 = 32768;
+
+    pub const MOVE_NORMAL: i32 = 0;
+    pub const MOVE_NOMONSTERS: i32 = 1;
+    pub const MOVE_MISSILE: i32 = 2;
+    pub const MOVE_WATER: i32 = 3;
+    pub const MOVE_PHASE: i32 = 4;
 }
 
 #[allow(dead_code)]
@@ -195,38 +717,100 @@ pub(crate) fn ptr_at<T>(base: *mut u8, offset: usize) -> *mut T {
     base.wrapping_add(offset).cast::<T>()
 }
 
+/// Address a zero-based HexenWorld slot using the host's client_t stride.
+/// This neither borrows a client nor checks that the index is in range.
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) fn hw_client_at(clients: *mut u8, client_size: usize, index: usize) -> *mut u8 {
+    ptr_at(clients, index.wrapping_mul(client_size))
+}
+
+/// Walk the fixed HW client array in slot order. Only addresses are fixed:
+/// read each slot's state after the preceding slot's callbacks.
+#[allow(dead_code)]
+pub(crate) fn hw_client_slots(clients: *mut u8, client_size: usize) -> impl Iterator<Item = *mut u8> {
+    (0..shared_consts::HW_MAX_CLIENTS).map(move |i| hw_client_at(clients, client_size, i))
+}
+
+/// HW frame history wraps by the low sequence bits, including for signed
+/// sequence values. The caller handles any sentinel before indexing.
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) fn hw_frame_offset(sequence: i32, stride: usize) -> usize {
+    (sequence as usize & (shared_consts::HW_UPDATE_BACKUP - 1)) * stride
+}
+
 #[allow(dead_code)]
 #[inline(always)]
 pub(crate) fn edict_offset(base: *mut u8, edict: *mut u8) -> core::ffi::c_int {
     (edict as isize).wrapping_sub(base as isize) as core::ffi::c_int
 }
 
-// Shared engine limits and cvar flags across H2 and HW modules.
+// Shared engine limits and flags across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod shared_consts {
     pub const Z_MAINZONE: core::ffi::c_int = 1 << 0;
     pub const OFS_RETURN: usize = 1;
     pub const OFS_PARM0: usize = 4;
-    pub const PROTOCOL_RAVEN_111: core::ffi::c_int = 18;
+    pub const NUM_SPAWN_PARMS: usize = 16;
     pub const H2_MAX_EDICTS: i32 = 32000;
     pub const H2_MAX_CLIENTS: usize = 16;
     pub const HW_MAX_EDICTS: usize = 768;
     pub const HW_MAX_CLIENTS: usize = 32;
+    pub const HW_FLOOD_HISTORY: i32 = 10;
+    pub const HW_UPDATE_BACKUP: usize = 64;
+    pub const HW_MAX_PLAYER_CLASS: usize = 6;
+    pub const HW_MAX_MODELS: usize = 512;
+    pub const HW_MAX_SOUNDS: usize = 256;
+    pub const H2_MAX_LIGHTSTYLES: usize = 256;
+    pub const HW_MAX_LIGHTSTYLES: usize = 64;
+    // jsHexen2 limits the H2 wire prefix, not the map or native save layout.
+    pub const JS_MAX_LIGHTSTYLES: usize = 64;
+    pub const HW_MAX_DATAGRAM: i32 = 1400;
+    pub const HW_MAX_INFO_STRING: usize = 196;
+    pub const HW_MAX_SERVERINFO_STRING: usize = 512;
     pub const PTR_SIZE: usize = core::mem::size_of::<*mut core::ffi::c_void>();
     pub const PTR_ALIGN: usize = core::mem::align_of::<*mut core::ffi::c_void>();
     pub const MAX_QPATH: usize = 64;
     pub const WIN_MAX_PATH: usize = 260;
+
+    /// `MAX_OSPATH` from common/q_stdinc.h, which is the C library's PATH_MAX:
+    /// 4096 on glibc and emscripten's musl, 260 on mingw-w64, 1024 on Apple
+    /// and the BSDs. The Win32 replay also targets the Windows ABI.
+    #[cfg(any(windows, feature = "sys_win"))]
+    pub const PATH_MAX: usize = WIN_MAX_PATH;
+    #[cfg(all(not(feature = "sys_win"), any(target_vendor = "apple", target_os = "freebsd",
+              target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
+    pub const PATH_MAX: usize = 1024;
+    #[cfg(not(any(windows, feature = "sys_win", target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
+                  target_os = "openbsd", target_os = "dragonfly")))]
+    pub const PATH_MAX: usize = 4096;
     pub const HWNET_MAX_MSGLEN: usize = 7500;
     pub const NET_MAXMESSAGE: usize = 32768;
     pub const PITCH: usize = 0;
     pub const YAW: usize = 1;
     pub const ROLL: usize = 2;
     pub const DIST_EPSILON: f64 = 0.03125;
+    pub const MAX_MAP_LEAFS: usize = 65535;
+    pub const HW_MAX_SIGNON_BUFFERS: i32 = 8;
     pub const MAX_STATICS: i32 = 2048;
+    pub const STAT_WEAPON: usize = 2;
+    // game_defs.h: entity draw flags shared by the clients and renderer.
+    pub const MLS_ABSLIGHT: i32 = 7;
+    pub const SCALE_TYPE_XYONLY: i32 = 8;
+    pub const DRF_TRANSLUCENT: i32 = 128;
     pub const MAX_FILES_IN_PACK: usize = 2048;
+    // cmd.h: cmd_source_t travels as an int across the ABI.
+    pub const SRC_CLIENT: core::ffi::c_int = 0;
+    pub const SRC_COMMAND: core::ffi::c_int = 1;
     pub const MAX_MATCHES: core::ffi::c_int = 128;
     pub const PAK_PATH_LENGTH: usize = 56;
+    pub const GAME_REGISTERED: u32 = 1 << 4;
+    pub const GAME_PORTALS: u32 = 1 << 7;
     pub const CVAR_ARCHIVE: u32 = 1 << 0;
+    pub const CVAR_NOTIFY: u32 = 1 << 1;
+    pub const CVAR_SERVERINFO: u32 = 1 << 2;
+    pub const CVAR_ADVERTISED: u32 = CVAR_NOTIFY | CVAR_SERVERINFO;
 }
 
 /// `netadr_t` from engine/hexenworld/shared/net.h, shared across HW modules.
@@ -250,6 +834,15 @@ const _: () = {
 pub type Vec3 = [f32; 3];
 #[allow(dead_code)]
 pub(crate) type ModelPtr = *mut u8;
+
+/// `Sys_FileType` results from engine/h2shared/quakefs.h, not OS attributes.
+pub mod file_kind {
+    use core::ffi::c_int;
+
+    pub const FS_ENT_NONE: c_int = 0;
+    pub const FS_ENT_FILE: c_int = 1 << 0;
+    pub const FS_ENT_DIRECTORY: c_int = 1 << 1;
+}
 
 /// C string pointer and opaque libc `FILE` aliases shared across H2 and HW.
 pub type Text = *const core::ffi::c_char;
@@ -277,15 +870,116 @@ pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
     unsafe { rand() }
 }
 
+// Keep mount state and lookup results with the filesystem that produced
+// them. Standalone replays supply the same ABI from their C host.
+#[cfg(feature = "quakefs")]
+#[allow(unused_imports)]
+pub(crate) use crate::quakefs as fs_api;
+#[cfg(not(feature = "quakefs"))]
+#[allow(unused_imports)]
+pub(crate) use crate::libc_ffi as fs_api;
+
+// Read the source and arguments from the same dispatcher. Isolated
+// replays without the Rust command registry use their C host's state.
+#[cfg(feature = "cmd")]
+#[allow(unused_imports)]
+pub(crate) use crate::cmd as cmd_api;
+#[cfg(not(feature = "cmd"))]
+#[allow(unused_imports)]
+pub(crate) use crate::libc_ffi as cmd_api;
+
 /// Common libc C ABI declarations shared across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod libc_ffi {
     use core::ffi::{c_char, c_int, c_long, c_void};
 
+    #[cfg(all(feature = "host_string", any(feature = "cl_parse_h2", feature = "sv_main_inv", feature = "sv_spawn_hw")))]
+    pub(crate) use crate::host_string::host_string_count;
+    #[cfg(not(feature = "host_string"))]
+    extern "C" {
+        pub(crate) static mut host_string_count: c_int;
+    }
+
+    #[cfg(feature = "mathlib")]
+    pub(crate) use crate::vec3_origin;
+    #[cfg(feature = "sv_main_init")]
+    pub(crate) use crate::sv_settings_h2::sv_kingofhill;
+
+    #[cfg(feature = "net_dispatch_h2")]
+    pub(crate) use crate::net_state_h2::{net_activeconnections, net_driverlevel, net_message, net_time};
+    #[cfg(not(feature = "net_dispatch_h2"))]
+    extern "C" {
+        pub static mut net_activeconnections: c_int;
+        pub static mut net_time: f64;
+        pub static mut net_driverlevel: c_int;
+    }
+
+    #[cfg(all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw")))]
+    pub(crate) use crate::host_state::{host_frametime, host_initialized, host_parms, realtime};
+    #[cfg(not(all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw"))))]
+    extern "C" {
+        pub static mut host_initialized: c_int;
+        pub static mut host_frametime: f64;
+        pub static mut realtime: f64;
+        #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
+                  feature = "sv_main_init", feature = "sv_main_hw", feature = "net_lifecycle_h2", feature = "net_win_h2",
+                  all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
+        pub static mut host_parms: *mut crate::host_args::QuakeParmsC;
+    }
+
+    #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw"))]
+    /// # Safety
+    /// `i` must be a COM_CheckParm result for the live host argument vector.
+    pub(crate) unsafe fn option_value(i: c_int) -> Option<c_int> {
+        if i == 0 {
+            return None;
+        }
+        // SAFETY: A found switch implies initialized host parameters.
+        let argc = unsafe { (*host_parms).argc };
+        if i < argc.wrapping_sub(1) {
+            // SAFETY: The word following the switch exists and is NUL-terminated.
+            Some(unsafe { atoi(*(*host_parms).argv.add(i as usize + 1)) })
+        } else {
+            None
+        }
+    }
+
+    #[cfg(all(any(feature = "sys_win", feature = "sys_unix"),
+              not(any(feature = "sys_unix_hw", feature = "hwsv_target"))))]
+    pub(crate) use crate::sys_start::isDedicated;
+
+    // H2 input and movement own the typed player slot. Standalone H2
+    // command and physics hosts supply their own edict pointer in C.
+    #[cfg(any(feature = "sv_user_h2", feature = "sv_input_h2"))]
+    #[cfg(any(feature = "sv_phys", feature = "host_spawn_replay",
+              all(feature = "engine_storage", feature = "sv_main_init")))]
+    pub(crate) use crate::player_h2::sv_player;
+
+    #[cfg(feature = "platform_input")]
+    pub(crate) use crate::platform_input::IN_GPRumble;
+
+    // Standalone replays can link each client consumer without its Rust owner.
+    #[cfg(all(feature = "cl_parse_h2", any(feature = "cl_input",
+              all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))))]
+    pub(crate) use crate::cl_parse_h2::cl_protocol;
+    #[cfg(all(feature = "cl_demo", any(feature = "cl_entities", feature = "cl_parse_h2")))]
+    pub(crate) use crate::cl_demo::intro_playing;
+    #[cfg(all(feature = "cl_demo", any(feature = "playback_client", feature = "silent_client")))]
+    pub(crate) use crate::snd_playback::snd_mute_starts;
+
     // Host_Error prints a complete console line before shutdown. Sys_Error
     // adds its own line ending on the fatal path.
     pub const HOST_ERROR_LINE: &core::ffi::CStr = c"Host_Error: %s\n";
     pub const HOST_ERROR_MESSAGE: &core::ffi::CStr = c"Host_Error: %s";
+
+    // Engine paths are UTF-8. On Windows only Sys_fopen may fall back to
+    // the narrow CRT; elsewhere standalone replays link libc directly.
+    #[allow(unused_imports)]
+    #[cfg(windows)]
+    pub use self::Sys_fopen as fs_fopen;
+    #[allow(unused_imports)]
+    #[cfg(not(windows))]
+    pub use self::fopen as fs_fopen;
 
     // Both servers export the same C names, but only HW passes a client
     // pointer and a print level. The integrated HW client still hosts H2.
@@ -309,6 +1003,39 @@ pub(crate) mod libc_ffi {
             pub fn SV_BroadcastCommand(fmt: *const c_char, ...);
             pub fn SV_EndRedirect();
         }
+    }
+
+    // model.h: GLOW_SETTINGS_COUNT floats in both model and override records.
+    pub type Glow = [f32; 10];
+
+    // Only contents is common to the client and dedicated mleaf_t layouts.
+    // Use the target's sizeof(mleaf_t), never this prefix, for array strides.
+    #[repr(C)]
+    pub struct LeafPrefix {
+        pub contents: c_int,
+    }
+
+    // r_part.h: decal_kind_t and its renderer entry point are GL-only.
+    #[cfg(not(feature = "platform_web_soft"))]
+    pub mod decal {
+        pub const IMPACT: i32 = 0;
+        pub const BLOOD: i32 = 1;
+        pub const SCORCH: i32 = 2;
+
+        extern "C" {
+            pub fn R_AddDecal(origin: &crate::Vec3, kind: i32);
+        }
+    }
+
+    #[cfg(not(feature = "quakefs"))]
+    extern "C" {
+        pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
+        pub static mut gameflags: core::ffi::c_uint;
+        pub static mut fs_filesize: c_long;
+        pub fn FS_GetBasedir() -> *const c_char;
+        pub fn FS_GetUserbase() -> *const c_char;
+        pub fn FS_GetGamedirPathID() -> u32;
+        pub fn FS_QuakeModeForGame(dir: *const c_char) -> c_int;
     }
 
     extern "C" {
@@ -348,7 +1075,6 @@ pub(crate) mod libc_ffi {
         pub fn World_SvWorldModel() -> *mut u8;
         pub fn World_SvEdicts() -> *mut u8;
         pub fn World_SvModels() -> *mut *mut u8;
-        pub fn Phys_Gravity() -> f32;
         pub fn Phys_NumEdicts() -> c_int;
         pub fn Phys_FrameTimeGlobal() -> *mut f32;
         pub fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
@@ -357,6 +1083,7 @@ pub(crate) mod libc_ffi {
         pub fn ED_ClearEdict(e: *mut u8);
         pub fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut crate::CFile;
         pub fn Mod_ForName(name: *const c_char, crash: c_int) -> *mut u8;
+        pub fn Mod_PointInLeaf(point: *const crate::Vec3, world: crate::ModelPtr) -> *const LeafPrefix;
         pub fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
         pub fn Host_Error(fmt: *const c_char, ...) -> !;
         pub fn SV_Error(fmt: *const c_char, ...) -> !;
@@ -389,11 +1116,25 @@ pub(crate) mod libc_ffi {
         pub fn COM_SkipPath(pathname: *const c_char) -> *const c_char;
         pub fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
         pub fn FS_GetGamedir() -> *const c_char;
+        #[cfg(not(feature = "cl_parse_h2"))]
+        pub static mut cl_protocol: c_int;
+        #[cfg(not(feature = "cl_demo"))]
+        pub static mut intro_playing: c_int;
         pub fn Key_GetDest() -> c_int;
         pub fn Key_SetDest(dest: c_int);
+        pub fn Key_IsDown(key: c_int) -> c_int;
+        pub fn VID_MenuGetVSync() -> c_int;
+        #[cfg(not(feature = "platform_input"))]
+        pub fn IN_GPRumble(low: f32, high: f32, duration: u32);
         pub fn HWCL_Active() -> c_int;
         pub fn CL_Disconnect();
+        pub fn CL_PrecacheTEntSounds();
+        pub fn CL_ShutdownCSProgs();
+        pub fn D_ShowLoadingSize();
         pub fn SCR_EndLoadingPlaque();
+        pub fn Host_TryWaitingForServer() -> c_int;
+        pub fn Host_TryHWCancelDownload() -> c_int;
+        pub fn Host_TryHWDisconnect() -> c_int;
         pub fn Host_TryPacketPrint(text: *const c_char) -> c_int;
         pub fn Host_TryLoadModel(name: *const c_char, model: *mut *mut u8) -> c_int;
         pub fn SV_ModelIndex(name: *const c_char) -> c_int;
@@ -410,6 +1151,8 @@ pub(crate) mod libc_ffi {
         pub fn V_StopPitchDrift();
         pub fn SCR_BeginLoadingPlaque();
         pub fn R_ClearParticles();
+        pub fn R_ParticleExplosion(origin: *const crate::Vec3);
+        pub fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const Glow) -> c_int;
         pub fn CDAudio_Stop();
         pub fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
         pub fn MSG_ReadByte() -> c_int;
@@ -428,6 +1171,8 @@ pub(crate) mod libc_ffi {
         pub fn NET_CheckReadTimeout(sec: core::ffi::c_long, usec: core::ffi::c_long) -> c_int;
         pub fn SCR_LoadingTick();
         pub fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> c_int;
+        pub fn Host_TrySound(ent: c_int, channel: c_int, sound: *mut u8, org: *mut f32,
+                             volume: f32, attenuation: f32) -> c_int;
         pub fn Host_ClearMemory();
         pub fn Host_RecordError(message: *const c_char);
         pub fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
@@ -441,44 +1186,34 @@ pub(crate) mod libc_ffi {
         pub fn anglemod(a: f32) -> f32;
         pub fn getenv(name: *const c_char) -> *mut c_char;
         pub fn AngleVectors(angles: *const crate::Vec3, forward: *mut crate::Vec3, right: *mut crate::Vec3, up: *mut crate::Vec3);
-        pub static mut host_frametime: f64;
-        pub static mut realtime: f64;
+        #[cfg(any(not(any(feature = "sys_win", feature = "sys_unix")),
+                  feature = "sys_unix_hw", feature = "hwsv_target"))]
         pub static mut isDedicated: c_int;
         pub static mut loading_stage: c_int;
         pub static mut total_loading_size: c_int;
         pub static mut current_loading_size: c_int;
         pub static mut r_origin: crate::Vec3;
         pub static mut safemode: c_int;
-        pub static mut net_activeconnections: c_int;
-        pub static mut net_time: f64;
-        pub static mut net_driverlevel: c_int;
+        #[cfg(not(feature = "cmd"))]
         pub static mut cmd_source: c_int;
+        #[cfg(not(any(feature = "playback_client", feature = "silent_client")))]
         pub static mut snd_mute_starts: c_int;
+        #[cfg(not(feature = "sv_main_init"))]
         pub static mut sv_kingofhill: c_int;
         pub static mut pr_globals: *mut f32;
         pub static mut pr_edict_size: c_int;
-        pub static mut clients_multicast: core::ffi::c_uint;
+        #[cfg(not(feature = "mathlib"))]
         pub static mut vec3_origin: crate::Vec3;
-        pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
         pub static mut com_token: [c_char; 1024];
+        #[cfg(not(any(feature = "sv_user_h2", feature = "sv_input_h2")))]
+        #[cfg(any(all(feature = "sv_phys", not(feature = "world_trace_hw")),
+                  feature = "host_spawn_replay", all(feature = "engine_storage", feature = "sv_main_init")))]
         pub static mut sv_player: *mut u8;
-        #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "playback_client", feature = "snd_mix"))]
-        pub static mut developer: crate::cvar::CvarC;
-        #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "host_spawn_replay",
-                  all(feature = "host_save", feature = "sv_main_inv")))]
-        pub static mut skill: crate::cvar::CvarC;
-        #[cfg(any(feature = "cvar", feature = "sv_main_spawn"))]
-        pub static mut randomclass: crate::cvar::CvarC;
-        #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "net_loop_h2",
-                  feature = "net_dgrm_control", feature = "engine_storage"))]
-        pub static mut hostname: crate::cvar::CvarC;
+        #[cfg(feature = "cl_entities")]
+        pub static mut gl_missile_glows: crate::cvar::CvarC;
+        #[cfg(not(feature = "net_dispatch_h2"))]
         #[cfg(any(feature = "msg_io", feature = "net_loop_h2", feature = "net_dgrm_h2"))]
         pub static mut net_message: crate::sizebuf::SizeBufC;
-        #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
-                  all(feature = "engine_storage", feature = "host_tick"),
-                  feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
-                  all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
-        pub static mut host_parms: *mut crate::host_args::QuakeParmsC;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;
@@ -507,6 +1242,7 @@ pub(crate) mod libc_ffi {
         pub fn malloc(size: usize) -> *mut c_void;
         pub fn free(ptr: *mut c_void);
         pub fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+        pub fn fopen(path: *const c_char, mode: *const c_char) -> *mut crate::CFile;
         pub fn fread(ptr: *mut c_void, size: usize, n: usize, stream: *mut crate::CFile) -> usize;
         pub fn fwrite(ptr: *const c_void, size: usize, n: usize, stream: *mut crate::CFile) -> usize;
         pub fn fseek(stream: *mut crate::CFile, off: c_long, whence: c_int) -> c_int;
@@ -542,6 +1278,25 @@ pub(crate) mod msg_io {
     }
 }
 
+// Standalone command and early-config replays supply the redirect in C.
+#[cfg(all(any(feature = "cmd", feature = "cfgfile"),
+          not(all(feature = "quakefs", feature = "engine_storage"))))]
+mod cfgshare {
+    use core::ffi::{c_char, c_int};
+
+    extern "C" {
+        fn FS_SharedConfigPath(name: *const c_char, write: c_int, path: *mut c_char, size: usize) -> c_int;
+    }
+
+    /// # Safety
+    /// `name` is a live terminated filename disjoint from the output slice.
+    pub(crate) unsafe fn shared_config_path(name: *const c_char, write: bool, out: &mut [c_char]) -> bool {
+        // SAFETY: the host consumes the name synchronously and receives the
+        // full writable extent. A successful redirect includes the terminator.
+        unsafe { FS_SharedConfigPath(name, write.into(), out.as_mut_ptr(), out.len()) != 0 }
+    }
+}
+
 // Isolated client replays supply the config reader instead of linking quakefs.
 #[cfg(not(feature = "cfgfile"))]
 #[allow(dead_code)]
@@ -568,6 +1323,22 @@ pub(crate) unsafe fn read_config_cvars(vars: &[Text]) {
     unsafe { cfgfile::CFG_ReadCvars(vars.as_ptr(), vars.len() as i32) }
 }
 // END shared replay ABI
+
+// engine/h2shared/host_state.h. Each executable has one host thread and
+// one clock pair. Detached replays supply these same globals from C.
+#[cfg(all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw")))]
+mod host_state {
+    use core::ffi::c_int;
+
+    #[no_mangle]
+    pub static mut host_parms: *mut crate::host_args::QuakeParmsC = core::ptr::null_mut();
+    #[no_mangle]
+    pub static mut host_initialized: c_int = 0;
+    #[no_mangle]
+    pub static mut realtime: f64 = 0.0;
+    #[no_mangle]
+    pub static mut host_frametime: f64 = 0.0;
+}
 
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
@@ -665,13 +1436,14 @@ pub mod mathlib;
 #[cfg(any(feature = "quakefs", feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "sv_user_h2", feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
 pub mod sizebuf;
 
-// cvar is the Phase 6 engine-state port, and info_str reads
+// Standalone info_str builds use the registry for
 // `sv_highchars.integer` through Cvar_FindVar, so it needs cvar_t even in a
 // build that links only that port (the info-str-rs test crate).  Same split as sizebuf/msg_io: the
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "render_frame", feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv"), feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_connect", feature = "sv_user_h2", feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "cl_entities", feature = "lightmap_policy", feature = "sys_win", feature = "sys_unix", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "sv_ucmd_hw", feature = "sv_ccmds_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "sv_phys", feature = "sv_ents_hw", feature = "pr_exec_live", feature = "pr_client",
+    feature = "sv_effect_h2", feature = "sv_effect_hw", feature = "sv_multicast_hw", feature = "sv_send_hw", feature = "render_frame", feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv"), feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_connect", feature = "sv_user_h2", feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "cl_entities", feature = "lightmap_policy", feature = "sys_win", feature = "sys_unix", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "sv_spawn_hw", feature = "sv_ucmd_hw", feature = "sv_ccmds_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // Dedicated binaries have no client zone or UI commands. A graphical
@@ -701,6 +1473,8 @@ pub mod link_ops;
 
 #[cfg(any(feature = "host_spawn_replay", feature = "pr_exec", feature = "sv_main_init", feature = "sv_main_spawn"))]
 pub mod pr_records;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "sv_main_hw")))]
+mod pr_mod_cvars;
 
 #[cfg(feature = "pr_exec")]
 pub mod pr_exec;
@@ -720,6 +1494,8 @@ pub mod pr_builtins;
 pub mod pr_movement;
 #[cfg(feature = "pr_exec_live")]
 pub mod pr_network;
+#[cfg(any(feature = "sv_effect_h2", feature = "sv_effect_hw", feature = "sv_ucmd_hw", feature = "pr_exec_live"))]
+mod sv_effect_pool;
 #[cfg(feature = "pr_exec_live")]
 pub mod pr_effects;
 #[cfg(any(feature = "pr_client", all(feature = "pr_exec_live", feature = "vm_callbacks")))]
@@ -812,6 +1588,29 @@ pub mod vm_callback {
     #[cfg(not(feature = "vm_callbacks"))]
     pub type Cancelled = core::convert::Infallible;
     pub type VmResult<T> = Result<T, Cancelled>;
+
+    /// Restore spatial links without firing triggers during load or teleport.
+    ///
+    /// # Safety
+    /// Pass a live writable edict in the current server's arena. Release all
+    /// borrows of the slot and area links before calling.
+    #[cfg(any(feature = "sv_ucmd_hw", all(feature = "host_save", feature = "sv_main_inv")))]
+    pub(crate) unsafe fn link_without_touch(ent: *mut u8) -> VmResult<()> {
+        #[cfg(feature = "world_link")]
+        // SAFETY: the caller owns the slot and linking state on this thread.
+        unsafe { crate::world_link::link_edict(ent, 0) }
+
+        #[cfg(not(feature = "world_link"))]
+        {
+            extern "C" {
+                fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
+            }
+            // SAFETY: detached hosts link the same slot synchronously. With
+            // touches disabled they cannot enter a trigger's VM callback.
+            unsafe { SV_LinkEdict(ent, 0) };
+            Ok(())
+        }
+    }
 
     // HW startup and map changes use SV_Error, not the listen host's
     // Host_Error. Checked callers must return immediately after recording.
@@ -988,6 +1787,16 @@ pub mod sv_phys_walk;
 #[cfg(feature = "sv_phys_move")]
 pub mod sv_phys_move;
 
+// ED_Alloc stamps new edicts with H2's active walk. HW leaves it zero.
+#[cfg(all(feature = "engine_storage", feature = "sv_phys_move"))]
+#[no_mangle]
+pub static mut sv_physics_walk: core::ffi::c_int = 0;
+#[cfg(not(all(feature = "engine_storage", feature = "sv_phys_move")))]
+#[cfg(any(feature = "sv_main_spawn", all(feature = "sv_phys_move", not(feature = "world_trace_hw"))))]
+extern "C" {
+    static mut sv_physics_walk: core::ffi::c_int;
+}
+
 #[cfg(any(
     feature = "sv_main_sound",
     feature = "sv_multicast_hw",
@@ -1001,6 +1810,14 @@ mod sv_clientdata;
 
 #[cfg(any(feature = "sv_main_sound", feature = "sv_multicast_hw"))]
 mod sv_event_wire;
+
+#[cfg(any(
+    feature = "sv_main_sound",
+    feature = "sv_multicast_hw",
+    feature = "sv_main_connect",
+    feature = "sv_spawn_hw"
+))]
+mod sv_precache_index;
 
 #[cfg(any(feature = "sv_main_datagram", feature = "sv_ents_hw"))]
 mod sv_artifacts;
@@ -1048,6 +1865,9 @@ pub mod sv_main_inv;
 // E2 / slice E of #469: Hexen II's SV_SpawnServer and the map_checks readout.
 #[cfg(feature = "sv_main_spawn")]
 pub mod sv_main_spawn;
+#[cfg(any(feature = "engine_storage", feature = "sv_main_sound", feature = "sv_main_init",
+          feature = "sv_main_spawn", feature = "sv_main_hw", feature = "sv_spawn_hw"))]
+mod sv_localmodels;
 // Slice F of #469: Hexen II's SV_Init, its console verbs and SV_Edicts.
 #[cfg(feature = "sv_main_init")]
 pub mod sv_main_init;
@@ -1072,16 +1892,60 @@ pub mod sv_ents_hw;
 // SV_ReadPackets and SV_Frame (hwsv only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;
-#[cfg(any(feature = "chase", feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
+
+// HW startup records the low mark that map changes rewind to.
+#[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
+static mut HOST_HUNKLEVEL: core::ffi::c_int = 0;
+#[cfg(all(any(feature = "sv_main_hw", feature = "sv_spawn_hw"),
+          not(all(feature = "engine_storage", feature = "sv_main_hw"))))]
+extern "C" {
+    #[link_name = "host_hunklevel"]
+    static mut HOST_HUNKLEVEL: core::ffi::c_int;
+}
+
+#[cfg(any(feature = "chase", feature = "sv_user_h2", feature = "pmovetst",
+          feature = "world_move", feature = "sv_ucmd_hw"))]
 mod movement;
 #[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod edict_h2;
 #[cfg(any(feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod player_h2;
+#[cfg(any(feature = "sv_user_hw", feature = "sv_send_hw", feature = "sv_spawn_hw",
+          feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"))]
+mod player_hw;
 #[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod server_client_h2;
 #[cfg(feature = "sv_user_h2")]
 pub mod sv_user_h2;
+
+// Only the target descriptor is immutable. Its raw pointers address live
+// engine state and must never be borrowed across callbacks.
+#[allow(unused_macros)]
+macro_rules! server_facts {
+    ($table:ident $(, $layout:ident, $a:ident, $b:ident, $c:ident, $d:ident)?) => {
+        extern "C" {
+            static $table: TargetFacts;
+        }
+
+        #[inline(always)]
+        fn facts() -> &'static TargetFacts {
+            // SAFETY: The matching C adapter provides a process-lifetime
+            // const table with this module's repr(C) layout.
+            unsafe { &$table }
+        }
+
+        $(
+            #[cfg(feature = "server_layout")]
+            #[no_mangle]
+            pub static $layout: [usize; 6] = [
+                core::mem::size_of::<TargetFacts>(), core::mem::align_of::<TargetFacts>(),
+                core::mem::offset_of!(TargetFacts, $a), core::mem::offset_of!(TargetFacts, $b),
+                core::mem::offset_of!(TargetFacts, $c), core::mem::offset_of!(TargetFacts, $d),
+            ];
+        )?
+    };
+}
+
 // #1152: Hexen II's sv_effect.c, the server side of the client effects.
 #[cfg(feature = "sv_effect_h2")]
 pub mod sv_effect_h2;
@@ -1104,6 +1968,8 @@ mod host_frame;
 mod host_boot;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_rules;
+#[cfg(any(feature = "sv_main_hw", all(feature = "engine_storage", feature = "sv_main_init")))]
+mod ping;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
 mod host_stats;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
@@ -1162,6 +2028,17 @@ mod host_reentry;
 mod host_dedicated;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
 mod host_fatal;
+// The server publishes each recipient before writing its message. Detached
+// replay hosts observe the same slot during overflow callbacks.
+#[cfg(all(feature = "sv_multicast_hw", feature = "engine_storage"))]
+static mut HW_RECIPIENTS: core::ffi::c_uint = 0;
+#[cfg(all(any(feature = "sv_multicast_hw", feature = "sv_effect_hw"),
+          not(all(feature = "sv_multicast_hw", feature = "engine_storage"))))]
+extern "C" {
+    #[link_name = "clients_multicast"]
+    static mut HW_RECIPIENTS: core::ffi::c_uint;
+}
+
 #[cfg(feature = "sv_multicast_hw")]
 pub mod sv_multicast_hw;
 #[cfg(feature = "sv_send_hw")]
@@ -1174,6 +2051,52 @@ pub mod sv_spawn_hw;
 pub mod sv_effect_hw;
 #[cfg(any(feature = "sv_effect_hw", all(feature = "engine_storage", feature = "cl_entities", feature = "cl_parse_h2")))]
 mod effect_seed;
+// Operator commands set the flood policy that client chat enforces. The
+// detached command hosts each supply their own copy of these server slots.
+#[cfg(any(feature = "sv_ccmds_hw", feature = "sv_ucmd_hw"))]
+mod hw_flood {
+    use core::ffi::{c_char, c_int};
+
+    pub const FP_MSG_SIZE: usize = 255;
+    #[cfg(feature = "engine_storage")]
+    pub static mut FP_MESSAGES: c_int = 4;
+    #[cfg(feature = "engine_storage")]
+    pub static mut FP_PERSECOND: c_int = 4;
+    #[cfg(feature = "engine_storage")]
+    pub static mut FP_SECONDSDEAD: c_int = 10;
+    #[cfg(feature = "engine_storage")]
+    pub static mut FP_MSG: [c_char; FP_MSG_SIZE] = [0; FP_MSG_SIZE];
+
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        #[link_name = "fp_messages"]
+        pub static mut FP_MESSAGES: c_int;
+        #[link_name = "fp_persecond"]
+        pub static mut FP_PERSECOND: c_int;
+        #[link_name = "fp_secondsdead"]
+        pub static mut FP_SECONDSDEAD: c_int;
+        #[link_name = "fp_msg"]
+        pub static mut FP_MSG: [c_char; FP_MSG_SIZE];
+    }
+}
+
+// HW operator settings persist across maps. The server thread writes them
+// through localinfo and reads them on a world infokey miss. Detached command
+// and VM hosts each supply the original C array.
+#[cfg(any(feature = "sv_ccmds_hw", all(feature = "pr_exec_live", feature = "info_str")))]
+mod hw_localinfo {
+    use core::ffi::c_char;
+
+    pub const MAX_LOCALINFO_STRING: usize = 32768;
+    #[cfg(feature = "engine_storage")]
+    pub static mut LOCALINFO: [c_char; MAX_LOCALINFO_STRING + 1] = [0; MAX_LOCALINFO_STRING + 1];
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        #[link_name = "localinfo"]
+        pub static mut LOCALINFO: [c_char; MAX_LOCALINFO_STRING + 1];
+    }
+}
+
 // #1151: HexenWorld's client string commands and message execution (hwsv only).
 #[cfg(feature = "sv_ucmd_hw")]
 pub mod sv_ucmd_hw;
@@ -1246,6 +2169,12 @@ pub mod cl_content;
 pub mod chase;
 #[cfg(feature = "cdaudio")]
 pub mod cdaudio;
+#[cfg(any(
+    feature = "sv_ucmd_hw",
+    feature = "host_spawn_replay",
+    all(feature = "engine_storage", feature = "sv_main_init")
+))]
+mod sv_signon;
 #[cfg(any(
     feature = "sv_quakestats",
     feature = "sv_send_hw",
@@ -1330,7 +2259,8 @@ extern "C" {
     fn abort() -> !;
 }
 
-#[cfg(any(feature = "host_save", feature = "cmd", feature = "quakefs", feature = "sv_main_init"))]
+#[cfg(any(feature = "host_save", feature = "cmd", feature = "quakefs", feature = "sv_main_init",
+          feature = "sv_main_hw", feature = "sv_ccmds_hw"))]
 pub mod fs_bases;
 
 #[cfg(feature = "quakefs")]
@@ -1349,7 +2279,7 @@ pub mod quakefs;
 pub mod quakestore;
 
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
-          all(feature = "engine_storage", feature = "host_tick"),
+          feature = "sv_main_hw", all(feature = "engine_storage", feature = "host_tick"),
           feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
           all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
 pub mod host_args;
@@ -1362,12 +2292,97 @@ mod net_ipv4;
 #[cfg(feature = "net_udp_hw")]
 pub mod net_udp_hw;
 
+#[cfg(any(feature = "sv_main_hw", feature = "sv_ents_hw", feature = "sv_send_hw",
+          feature = "sv_ucmd_hw", feature = "sv_ccmds_hw", feature = "pr_exec_live"))]
+mod hw_score {
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
+    use crate::{c_cast::cvt_c, msg_io::MSG_WriteByte, sizebuf::SizeBufC};
+
+    pub(super) const DM_SIEGE: i32 = 3;
+
+    /// # Safety
+    /// The server thread owns the mode and the live defLosses binding slot.
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_ents_hw", feature = "sv_send_hw",
+              feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"))]
+    pub(super) unsafe fn siege(def_losses: *const *mut f32) -> bool {
+        // SAFETY: older progs leave the slot null. Never follow its value here.
+        unsafe { crate::cvar::hw_game::dmMode.integer == DM_SIEGE && !(*def_losses).is_null() }
+    }
+
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
+    pub(super) fn class_level(class: i32, level: f32) -> i32 {
+        class.wrapping_shl(5) | (cvt_c(level) & 31)
+    }
+
+    /// Append a scoreboard opcode and two byte fields. A write can roll the
+    /// buffer over and run host code, so sample each field only on its turn.
+    ///
+    /// # Safety
+    /// The server thread must keep `msg` live and writable across all three
+    /// writes. The field readers must not retain borrows of host state.
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
+    pub(super) unsafe fn write_pair(
+        msg: *mut SizeBufC, opcode: i32, first: impl FnOnce() -> i32, second: impl FnOnce() -> i32,
+    ) {
+        // SAFETY: each write uses the same live sizebuf, not a cached data pointer.
+        unsafe {
+            MSG_WriteByte(msg, opcode);
+            MSG_WriteByte(msg, first());
+            MSG_WriteByte(msg, second());
+        }
+    }
+
+    /// # Safety
+    /// The message is writable and siege progs bind both loss counters.
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw"))]
+    pub(super) unsafe fn write_losses(
+        msg: *mut SizeBufC, def_losses: *const *mut f32, att_losses: *const *mut f32,
+    ) {
+        // SAFETY: resolve each live counter after the preceding message write.
+        unsafe {
+            write_pair(msg, crate::svc_ops::HW_SVC_UPDATESIEGELOSSES,
+                || cvt_c(**def_losses), || cvt_c(**att_losses))
+        }
+    }
+}
+
+// Operator commands update these slots between packets. Never borrow a
+// master across a send: the transport can change the next destination.
+#[cfg(any(feature = "sv_main_hw", feature = "sv_ccmds_hw"))]
+mod hw_server {
+    use crate::{CFile, NetAdrC};
+    pub const MAX_MASTERS: usize = 8;
+    pub const STATFRAMES: i32 = 100;
+
+    #[cfg(feature = "engine_storage")]
+    pub static mut MASTERS: [NetAdrC; MAX_MASTERS] = [NetAdrC { ip: [0; 4], port: 0, pad: 0 }; MAX_MASTERS];
+    // sv_send.c writes console text; pr_cmds.c writes frag records.
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_logfile: *mut CFile = core::ptr::null_mut();
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_fraglogfile: *mut CFile = core::ptr::null_mut();
+
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        #[link_name = "master_adr"]
+        pub static mut MASTERS: [NetAdrC; MAX_MASTERS];
+        pub static mut sv_logfile: *mut CFile;
+        pub static mut sv_fraglogfile: *mut CFile;
+    }
+}
+
 // The integrated transport exports HWNET_*; isolated hwsv hosts supply
 // the original NET_* symbols, distinct from the H2 socket interface.
 #[cfg(any(feature = "sv_main_hw", feature = "sv_ccmds_hw"))]
 #[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
 mod hw_transport {
     pub use crate::net_udp_hw::{HWNET_AdrToString as NET_AdrToString, HWNET_SendPacket as NET_SendPacket};
+    #[cfg(feature = "sv_main_hw")]
+    pub(crate) use crate::net_udp_hw::{FROM, MESSAGE};
+    #[cfg(feature = "sv_ccmds_hw")]
+    pub(crate) use crate::net_udp_hw::LOCAL;
     #[cfg(feature = "sv_main_hw")]
     pub use crate::net_udp_hw::{HWNET_CompareAdr as NET_CompareAdr, HWNET_GetPacket as NET_GetPacket,
         HWNET_Init as NET_Init, HWNET_Shutdown as NET_Shutdown};
@@ -1385,6 +2400,10 @@ mod hw_transport {
     }
     #[cfg(feature = "sv_main_hw")]
     extern "C" {
+        #[link_name = "net_from"]
+        pub static mut FROM: NetAdrC;
+        #[link_name = "net_message"]
+        pub static mut MESSAGE: crate::sizebuf::SizeBufC;
         pub fn NET_Init(port: c_int);
         pub fn NET_Shutdown();
         pub fn NET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
@@ -1392,6 +2411,8 @@ mod hw_transport {
     }
     #[cfg(feature = "sv_ccmds_hw")]
     extern "C" {
+        #[link_name = "net_local_adr"]
+        pub static mut LOCAL: NetAdrC;
         pub fn NET_StringToAdr(s: *const c_char, a: *mut NetAdrC) -> c_int;
         pub fn NET_BaseAdrToString(a: *const NetAdrC) -> *const c_char;
     }

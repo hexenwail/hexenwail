@@ -10,6 +10,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::cvt_c;
+use crate::hw_score;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_ulong};
@@ -27,26 +28,17 @@ pub extern "C" fn VM_HWClass(class: f32, siege_mode: i32, siege_fields: i32) -> 
 /// `msg` must be a live, exclusively writable reliable datagram.
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteClass(msg: *mut SizeBufC, slot: i32, class: i32, level: f32) {
-    let packed = rules::pack_class(class, level);
-    // SAFETY: append the three bytes separately to the caller's datagram.
-    unsafe {
-        MSG_WriteByte(msg, 74); // svc_updatepclass
-        MSG_WriteByte(msg, slot);
-        MSG_WriteByte(msg, packed);
-    }
+    let packed = hw_score::class_level(class, level);
+    // SAFETY: the caller owns the live datagram and supplies both fields by value.
+    unsafe { hw_score::write_pair(msg, crate::svc_ops::HW_SVC_UPDATEPCLASS, || slot, || packed) };
 }
 
 /// # Safety
 /// `msg` must be a live, exclusively writable reliable datagram.
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteSiegeTeam(msg: *mut SizeBufC, slot: i32, team: i32) {
-    // SAFETY: append the opcode to the caller's datagram.
-    unsafe { MSG_WriteByte(msg, 77) }; // svc_updatesiegeteam
-    // SAFETY: the datagram remains live for both payload writes.
-    unsafe {
-        MSG_WriteByte(msg, slot);
-        MSG_WriteByte(msg, team);
-    }
+    // SAFETY: the caller owns the live datagram and supplies both fields by value.
+    unsafe { hw_score::write_pair(msg, crate::svc_ops::HW_SVC_UPDATESIEGETEAM, || slot, || team) };
 }
 
 /// # Safety
@@ -64,12 +56,13 @@ pub unsafe extern "C" fn VM_UpdateSiegeInfo(
     time: f32,
     frags: f32,
 ) {
+    // Unlike a full scoreboard update, the VM snapshots both limits once
+    // and narrows ceil's result to a QC float before converting it to int.
     // SAFETY: the libm adapters take only scalars and accept all QC values.
     let (time, frags) = unsafe { (VM_Ceil(time), VM_Ceil(frags)) };
     let (time, frags) = (cvt_c(time), cvt_c(frags));
     for i in 0..count {
-        // SAFETY: the bounded index and host stride select a client record.
-        let client = unsafe { clients.add(i * stride) };
+        let client = crate::hw_client_at(clients, stride, i);
         // SAFETY: C passes offsetof(client_t, state) and checks its width.
         if unsafe { *client.add(state).cast::<i32>() } < connected {
             continue;
@@ -78,9 +71,7 @@ pub unsafe extern "C" fn VM_UpdateSiegeInfo(
         // Keep only raw addresses between writes, including on rollover.
         unsafe {
             let msg = client.add(message).cast::<SizeBufC>();
-            MSG_WriteByte(msg, 76); // svc_updatesiegeinfo
-            MSG_WriteByte(msg, time);
-            MSG_WriteByte(msg, frags);
+            hw_score::write_pair(msg, crate::svc_ops::HW_SVC_UPDATESIEGEINFO, || time, || frags);
         }
     }
 }
@@ -89,32 +80,23 @@ pub unsafe extern "C" fn VM_UpdateSiegeInfo(
 /// Validate the float before truncation (including NaN and negative fractions).
 ///
 /// # Safety
-/// `slots` spans `count` records; `stride` and `kind` locate their aligned
-/// integer type fields, writable for an end request. Non-null `expected`
-/// points to a readable QC word.
+/// The server thread owns the live pool. Non-null `expected` points to a
+/// readable QC word. An end request clears the type, not the payload.
 #[no_mangle]
-pub unsafe extern "C" fn VM_EffectSlot(
-    raw: f32,
-    count: i32,
-    slots: *mut u8,
-    stride: usize,
-    kind: usize,
-    expected: *const f32,
-    end: i32,
-) -> i32 {
-    let Some(index) = rules::slot(raw, count) else { return -1 };
-    // SAFETY: the validated index and C offsets select this slot's type.
-    let slot_type = unsafe { slots.add(index * stride + kind).cast::<i32>() };
-    // SAFETY: `expected` is read only for an occupied slot and if supplied.
-    let current = unsafe { *slot_type };
+pub unsafe extern "C" fn VM_EffectSlot(raw: f32, expected: *const f32, end: i32) -> i32 {
+    use crate::sv_effect_pool::Table;
+    let Some(index) = rules::slot(raw, Table::CAPACITY) else { return -1 };
+    // SAFETY: the caller owns the table and slot() validated the float index.
+    let slot = unsafe { Table::new().slot(index) };
+    let current = slot.kind();
+    // SAFETY: read the expected QC type only for an occupied slot.
     if current == 0 || (!expected.is_null() && current != cvt_c(unsafe { *expected })) {
         return -1;
     }
     if end != 0 {
-        // SAFETY: an end request owns the matching slot.
-        unsafe { *slot_type = 0; }
+        slot.set_kind(0);
     }
-    index as i32
+    index
 }
 
 use crate::Vec3;
@@ -159,7 +141,7 @@ pub unsafe extern "C" fn VM_TurnEffect(
     }
     // SAFETY: append to the live multicast; input vectors remain readable.
     unsafe {
-        MSG_WriteByte(msg, 62); // svc_turn_effect
+        MSG_WriteByte(msg, crate::svc_ops::HW_SVC_TURN_EFFECT);
         MSG_WriteByte(msg, index);
         MSG_WriteFloat(msg, time);
         coords(msg, position);
@@ -206,7 +188,7 @@ pub unsafe extern "C" fn VM_UpdateEffect(
 ) -> i32 {
     // SAFETY: the multicast is writable even for unknown effect types.
     unsafe {
-        MSG_WriteByte(msg, 63); // svc_update_effect
+        MSG_WriteByte(msg, crate::svc_ops::HW_SVC_UPDATE_EFFECT);
         MSG_WriteByte(msg, index);
         MSG_WriteByte(msg, kind);
     }
@@ -386,12 +368,8 @@ mod rules {
         if class > 5.0 && (siege_mode == 0 || siege_fields == 0) { 1.0 } else { class }
     }
 
-    pub(super) fn pack_class(class: i32, level: f32) -> i32 {
-        (class << 5) | (cvt_c(level) & 31)
-    }
-
-    pub(super) fn slot(raw: f32, count: i32) -> Option<usize> {
-        (raw >= 0.0 && raw < count as f32).then_some(raw as usize)
+    pub(super) fn slot(raw: f32, count: i32) -> Option<i32> {
+        (raw >= 0.0 && raw < count as f32).then_some(raw as i32)
     }
 
     pub(super) fn scarab(word: f32) -> (i32, i32, i32) {

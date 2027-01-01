@@ -10,8 +10,7 @@
 use crate::edict_h2::Edict;
 use crate::pr_records::{pr_functions, progs, Function};
 use crate::libc_ffi::{r_origin, CON_Printf, PR_GetString};
-#[cfg(not(feature = "engine_storage"))]
-use crate::libc_ffi::skill;
+use crate::cvar::game::skill;
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
 use crate::server_client_h2::{sv, sv_globals, svs, PRINT_NORMAL};
@@ -20,8 +19,6 @@ use core::ptr;
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Argv};
-#[cfg(feature = "engine_storage")]
-use crate::host_rules::skill;
 
 const MAXCMDLINE: usize = 256;
 const PREFIX: &[u8] = b">create ";

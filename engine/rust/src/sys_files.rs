@@ -7,6 +7,7 @@
 
 use core::ffi::c_int;
 use core::ptr::{null, null_mut};
+use crate::libc_ffi::fopen;
 #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
 use crate::quakestore::{Path, PATH_MAX};
 
@@ -14,7 +15,6 @@ use crate::{Buf, CFile, Text as Str};
 type File = *mut CFile;
 
 extern "C" {
-    fn fopen(path: Str, mode: Str) -> File;
     #[cfg_attr(windows, link_name = "_open")]
     fn open(path: Str, flags: c_int, ...) -> c_int;
 }

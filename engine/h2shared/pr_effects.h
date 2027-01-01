@@ -7,8 +7,7 @@
 #define PR_EFFECTS_H
 
 int VM_EffectPrecache (const char *name, const char *const *names, int first, int count);
-int VM_EffectSlot (float raw, int count, void *slots, size_t stride, size_t kind,
-		   const float *expected, int end);
+int VM_EffectSlot (float raw, const float *expected, int end);
 void VM_EndEffect (sizebuf_t *msg, int opcode, int index);
 
 #ifdef H2W

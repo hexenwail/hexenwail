@@ -39,7 +39,7 @@ case $1 in
         objects=("$dir/original.o" "$dir/fastmath.o" "$OUT/support/release/libengine_rs.a") ;;
     replay)
         opts=(-O2)
-        objects=("$engine/../common/qsnprint.c" "$engine/rust/sv_effect_h2_target.c" "${RUST_LIB:?set the sv_effect_h2 release archive}") ;;
+        objects=("$engine/../common/qsnprint.c" -DSV_EFFECT_H2_LAYOUT "$engine/rust/tests/server_layout.c" "${RUST_LIB:?set the sv_effect_h2 release archive}") ;;
     *) exit 2 ;;
 esac
 cc "${flags[@]}" "${ieee[@]}" "${opts[@]}" "$here/scenarios.c" "${objects[@]}" "$gc" -lm -ldl -o "$dir/effects"

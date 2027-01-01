@@ -75,7 +75,7 @@ survived=0
 for mutation in "${mutants[@]}"; do
     IFS=@ read -r name from to <<< "$mutation"
     case $name in
-        fatal-state|fatal-log|quit-shutdown|hw-log|help-gl) file=sys_start.rs ;;
+        fatal-state|fatal-log|quit-shutdown|hw-log|help-gl|dedicated|devlog) file=sys_start.rs ;;
         *) file=sys_unix.rs ;;
     esac
     FROM="$from" TO="$to" perl -0pe '

@@ -43,7 +43,7 @@ pub mod streams;
 // Rust-to-Rust calls are not intercepted by ld --wrap. Select the same
 // fixture at the open/path boundary; reads, seeks and closes stay real.
 mod quakefs {
-    pub(crate) use super::streams::{FSHandleC, gameflags, GAME_PORTALS, FS_fread, FS_fclose,
+    pub(crate) use super::streams::{FSHandleC, gameflags, FS_fread, FS_fclose,
                             FS_fseek, FS_fgetc};
     use std::ffi::{c_char, c_long};
     // A committed key records its resume offset exactly once, including
@@ -81,11 +81,7 @@ pub mod hashindex;
 mod cmd {
     use super::vm_callback::VmResult;
     use std::ffi::{c_char, c_int};
-    pub const SRC_COMMAND: c_int = 1;
     extern "C" {
-        pub static mut cmd_source: c_int;
-        pub fn Cmd_Argc() -> c_int;
-        pub fn Cmd_Argv(n: c_int) -> *const c_char;
         pub fn Cbuf_InsertText(text: *const c_char);
         fn Cmd_ExecuteString(text: *const c_char, source: c_int);
     }

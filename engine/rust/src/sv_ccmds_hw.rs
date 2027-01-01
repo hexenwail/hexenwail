@@ -10,9 +10,9 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// hwsv only.  sv_ccmds.c keeps the storage: the cheats flag and the flood
-// protection settings, which sv_ucmd_hw.rs reads too. The isolated harness
-// records each call into another subsystem.
+// hwsv only. The server owns the cheat flag here and shares the flood
+// settings with sv_ucmd_hw.rs. The isolated harness supplies the slots
+// and records each call into another subsystem.
 // Layouts, globals and constants come from engine/rust/sv_ccmds_hw_target.c.
 // The C is frozen in engine/rust/sv_ccmds_hw/tests/original.c; the
 // release tests replay the recorded command results and status lines.
@@ -27,8 +27,8 @@
 //
 // C SEMANTICS KEPT
 //
-//   * host_client, sv_player and every sv_globals pointer are the C
-//     globals, re-read after every engine call, as the C re-reads them.
+//   * Re-read host_client, sv_player and every sv_globals pointer after
+//     every engine call, as the C re-reads them.
 //   * god, noclip, give and user go through SV_SetPlayer, which leaves
 //     host_client and sv_player pointing at the named player.
 //   * setmaster clears the master list first, and a bad address or "none"
@@ -116,39 +116,43 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
+use crate::fs_bases::MAKEPATH_USERDIR;
+use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_SERVERINFO_STRING, MAX_QPATH, PATH_MAX};
+use crate::hw_protocol::{A2A_PING, PORT_MASTER};
+use crate::hw_redirect::RD_NONE;
 use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::player_commands::cheats::{self, Give};
+use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED, CS_ZOMBIE};
+use crate::hw_server_state::SS_ACTIVE;
+use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_MSG_SIZE, FP_PERSECOND, FP_SECONDSDEAD};
+use crate::hw_localinfo::{LOCALINFO, MAX_LOCALINFO_STRING};
+use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
+use crate::player_commands::cheats;
 use crate::vm_callback::{execute, VmResult};
+
+#[cfg(feature = "engine_storage")]
+static mut ALLOW_CHEATS: c_int = 0;
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    #[link_name = "sv_allow_cheats"]
+    static mut ALLOW_CHEATS: c_int;
+}
 
 /// sv_ccmds_hw_target.c's `sv_ccmds_hw_facts_t`, field for field.
 #[repr(C)]
 struct TargetFacts {
     clients: *mut u8,
-    host_client: *mut *mut u8,
-    sv_player: *mut *mut u8,
     edicts: *const *mut u8,
-    master_adr: *mut u8,
     last_heartbeat: *mut c_double,
-    logfile: *mut *mut c_void,
-    fraglogfile: *mut *mut c_void,
-    allow_cheats: *mut c_int,
     latched_active: *const c_double,
     latched_idle: *const c_double,
     latched_packets: *const c_int,
-    local_adr: *const u8,
-    dm_mode: *const c_int,
     time: *const c_double,
     name: *const c_char,
     state: *const c_int,
     redirected: *const c_int,
     info: *mut c_char,
-    localinfo: *mut c_char,
-    fp_messages: *mut c_int,
-    fp_persecond: *mut c_int,
-    fp_secondsdead: *mut c_int,
-    fp_msg: *mut c_char,
     g_time: *const *mut c_float,
     g_self: *const *mut c_int,
     g_smite_player: *const *mut c_int,
@@ -174,50 +178,11 @@ struct TargetFacts {
     v_items: usize,
     v_health: usize,
     v_frags: usize,
-    cvar_string: usize,
-    max_clients: c_int,
-    max_masters: c_int,
-    port_master: c_int,
-    a2a_ping: c_int,
-    max_qpath: c_int,
-    max_ospath: c_int,
-    max_serverinfo: c_int,
-    max_localinfo: c_int,
-    fs_userdir: c_int,
-    cs_zombie: c_int,
-    cs_connected: c_int,
-    cs_spawned: c_int,
-    ss_active: c_int,
-    rd_none: c_int,
-    dm_siege: c_int,
-    print_high: c_int,
-    print_chat: c_int,
-    fl_godmode: c_int,
-    movetype_noclip: c_int,
-    movetype_walk: c_int,
-    it_shotgun: c_int,
-    class_paladin: c_int,
-    class_cleric: c_int,
-    class_necromancer: c_int,
-    class_theif: c_int,
-    class_demon: c_int,
-    class_dwarf: c_int,
-    st_defender: c_int,
-    st_attacker: c_int,
 }
 
-/// netadr_t: ip[4], port, pad; pinned by sv_ccmds_hw_target.c.
-const NETADR_SIZE: usize = 8;
-const NETADR_PORT: usize = 4;
-/// At least MAX_QPATH and MAX_OSPATH, pinned by sv_ccmds_hw_target.c.
-const QPATH_BUF: usize = 256;
-const OSPATH_BUF: usize = 4096;
 /// SV_ConSay_f's text[1024].
 const SAY_SIZE: usize = 1024;
-/// sizeof (fp_msg), pinned by sv_ccmds_hw_target.c.
-const FP_MSG_SIZE: usize = 255;
-/// STATFRAMES, pinned by sv_ccmds_hw_target.c.
-const STATFRAMES: c_int = 100;
+use crate::chat_tail::{open, Ending, Message};
 use crate::print_flags::PRINT_NORMAL;
 
 #[cfg(feature = "cmd")]
@@ -234,6 +199,8 @@ use crate::info_str::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, 
 #[cfg(not(feature = "info_str"))]
 use crate::libc_ffi::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey};
 use crate::libc_ffi::Sys_Quit;
+use crate::hw_server::{sv_fraglogfile, sv_logfile, MASTERS, MAX_MASTERS};
+use crate::hw_transport::LOCAL;
 use crate::hw_transport::{NET_AdrToString, NET_BaseAdrToString, NET_SendPacket, NET_StringToAdr};
 #[cfg(feature = "quakefs")]
 use crate::quakefs::{FS_FileExists, FS_Gamedir, FS_GetGamedir, FS_MakePath, FS_MakePath_BUF};
@@ -268,22 +235,18 @@ crate::vm_import!(feature = "sv_send_hw", sv_send_hw::send_messages_to_all,
 crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::spawn_server,
     SV_SpawnServer, SV_TrySpawnServer, (server: *const c_char, startspot: *const c_char));
 
-extern "C" {
-    static SvCcmdsHw_TargetFacts: TargetFacts;
-}
+server_facts!(SvCcmdsHw_TargetFacts, SvCcmdsHw_RustLayout,
+    g_time, client_size, siege_team, v_frags);
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_ClientPrintf};
-use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
 
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: the C target supplies a const table with this exact layout.
-    // Only the addresses are immutable, not the objects they point at.
-    unsafe { &SvCcmdsHw_TargetFacts }
-}
 
 #[path = "sv_command_fields_hw.rs"]
 mod fields;
-use fields::{at, client, edict_of, edict_to_prog, host, int_of, player};
+use fields::{
+    arg_int, at, client, edict_of, for_each_spawned, host, int_of, is_spectator, player,
+    progs_have_siege, select_client, set_qc_context,
+};
 
 fn floor_int(value: c_double) -> c_int {
     // SAFETY: libm floor accepts every double, including NaNs and infinities.
@@ -293,7 +256,12 @@ fn floor_int(value: c_double) -> c_int {
 mod rules {
     #![forbid(unsafe_code)]
 
-    use super::{cvt_c, floor_int, CStr, TargetFacts, NETADR_SIZE, STATFRAMES};
+    use super::{cvt_c, floor_int, CStr};
+    use crate::hw_server::STATFRAMES;
+    use crate::shared_consts::HW_FLOOD_HISTORY;
+    use crate::player_class::{
+        CLASS_CLERIC, CLASS_DEMON, CLASS_DWARF, CLASS_NECROMANCER, CLASS_PALADIN, CLASS_THIEF,
+    };
 
     pub(super) enum Master {
         None,
@@ -309,7 +277,7 @@ mod rules {
         } else if none {
             Master::None
         } else {
-            Master::Slot((i - 1) as usize * NETADR_SIZE)
+            Master::Slot((i - 1) as usize)
         }
     }
 
@@ -327,7 +295,7 @@ mod rules {
     pub(super) fn flood_error(arg1: i32, arg2: i32, arg3: i32) -> Option<&'static CStr> {
         if arg1 <= 0 || arg2 <= 0 || arg3 <= 0 {
             Some(c"All values must be positive numbers\n")
-        } else if arg1 > 10 {
+        } else if arg1 > HW_FLOOD_HISTORY {
             Some(c"Can only track up to 10 messages.\n")
         } else {
             None
@@ -354,31 +322,25 @@ mod rules {
         100.0 * drops as f64 / sequence as f64
     }
 
-    pub(super) fn class_label(class: i32, f: &TargetFacts) -> &'static CStr {
-        if class == f.class_paladin {
-            c"P"
-        } else if class == f.class_cleric {
-            c"C"
-        } else if class == f.class_necromancer {
-            c"N"
-        } else if class == f.class_theif {
-            c"A"
-        } else if class == f.class_demon {
-            c"S"
-        } else if class == f.class_dwarf {
-            c"D"
-        } else {
-            c"?"
+    pub(super) fn class_label(class: i32) -> &'static CStr {
+        match class {
+            CLASS_PALADIN => c"P",
+            CLASS_CLERIC => c"C",
+            CLASS_NECROMANCER => c"N",
+            CLASS_THIEF => c"A",
+            CLASS_DEMON => c"S",
+            CLASS_DWARF => c"D",
+            _ => c"?",
         }
     }
 
-    pub(super) fn team_label(team: i32, f: &TargetFacts) -> &'static CStr {
-        if team == f.st_defender {
-            c"D"
-        } else if team == f.st_attacker {
-            c"A"
-        } else {
-            c"?"
+    pub(super) fn team_label(team: i32) -> &'static CStr {
+        const ST_DEFENDER: i32 = 1;
+        const ST_ATTACKER: i32 = 2;
+        match team {
+            ST_DEFENDER => c"D",
+            ST_ATTACKER => c"A",
+            _ => c"?",
         }
     }
 
@@ -398,24 +360,16 @@ unsafe fn con(fmt: &CStr) {
 }
 
 /// # Safety
-/// The server owns the mode and current QC global bindings.
-#[inline(always)]
-unsafe fn progs_have_siege() -> bool {
-    let f = facts();
-    // SAFETY: both addresses are permanent; test, don't dereference, the binding.
-    unsafe { *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null() }
-}
-
-/// # Safety
-/// Called during a server command with the cheat flag and console live.
-unsafe fn no_cheats() -> bool {
-    // SAFETY: sv_ccmds.c owns this flag throughout command dispatch.
-    if unsafe { *facts().allow_cheats } == 0 {
+/// Server dispatch owns the console, command arguments and client selection.
+unsafe fn select_cheat_player() -> bool {
+    // SAFETY: startup and command dispatch run on the same server thread.
+    if unsafe { ALLOW_CHEATS } == 0 {
         // SAFETY: plain literal on the server console.
         unsafe { con(c"You must run the server with -cheats to enable this command.\n") };
-        return true;
+        return false;
     }
-    false
+    // SAFETY: only enabled cheats may look up and publish the target player.
+    unsafe { set_player() }
 }
 
 /// SV_SetMaster_f: make a master server current.
@@ -425,21 +379,21 @@ unsafe fn no_cheats() -> bool {
 /// arguments and networking live for this dispatch.
 unsafe extern "C" fn setmaster_f() {
     let f = facts();
-    // SAFETY: target pins the master count and 8-byte netadr_t stride.
-    unsafe { ptr::write_bytes(f.master_adr, 0, f.max_masters as usize * NETADR_SIZE) };
+    // SAFETY: clear the full table before parsing any command arguments.
+    unsafe { ptr::write_bytes(&raw mut MASTERS, 0, 1) };
 
     let mut i = 1;
     // SAFETY: the current command supplies argc and terminated argument strings.
     while i < unsafe { Cmd_Argc() } {
         // SAFETY: in range; the borrow ends before the next engine call.
         let arg = unsafe { CStr::from_ptr(Cmd_Argv(i)) };
-        let adr = match rules::master(i, f.max_masters, arg.to_bytes()) {
+        let adr = match rules::master(i, MAX_MASTERS as c_int, arg.to_bytes()) {
             rules::Master::Overflow => {
                 // SAFETY: both arguments match the two int conversions.
                 unsafe {
                     CON_Printf(PRINT_NORMAL,
                         c"Only %d master servers; ignoring the other %d.\n".as_ptr(),
-                        f.max_masters, Cmd_Argc() - i);
+                        MAX_MASTERS as c_int, Cmd_Argc() - i);
                 }
                 break;
             }
@@ -448,29 +402,29 @@ unsafe extern "C" fn setmaster_f() {
                 unsafe { con(c"Setting nomaster mode.\n") };
                 return;
             }
-            rules::Master::Slot(offset) => f.master_adr.wrapping_add(offset),
+            rules::Master::Slot(index) => (&raw mut MASTERS).cast::<crate::NetAdrC>().wrapping_add(index),
         };
         // SAFETY: the slot is in bounds, aligned and writable; argv is terminated.
-        if unsafe { NET_StringToAdr(Cmd_Argv(i), adr.cast()) } == 0 {
+        if unsafe { NET_StringToAdr(Cmd_Argv(i), adr) } == 0 {
             // SAFETY: plain console literal.
             unsafe { con(c"Setting nomaster mode.\n") };
             return;
         }
-        // SAFETY: the target asserts a u16 port at byte four of the live slot.
-        let port = unsafe { &mut *at::<u16>(adr, NETADR_PORT) };
+        // SAFETY: the parser initialized this slot; no call sees the borrow.
+        let port = unsafe { &mut (*adr).port };
         if *port == 0 {
-            *port = (f.port_master as u16).to_be();
+            *port = (PORT_MASTER as u16).to_be();
         }
 
         // SAFETY: release the port borrow before formatting the initialized
         // address. Consume the returned C string before any further lookup.
         unsafe {
-            CON_Printf(PRINT_NORMAL, c"Master server at %s\n".as_ptr(), NET_AdrToString(adr.cast()));
+            CON_Printf(PRINT_NORMAL, c"Master server at %s\n".as_ptr(), NET_AdrToString(adr));
             con(c"Sending a ping.\n");
         }
-        let mut data = [f.a2a_ping as c_char, 0];
+        let mut data = [A2A_PING as c_char, 0];
         // SAFETY: synchronous send from two local bytes to the live master slot.
-        unsafe { NET_SendPacket(2, data.as_mut_ptr().cast(), adr.cast()) };
+        unsafe { NET_SendPacket(2, data.as_mut_ptr().cast(), adr) };
         i += 1;
     }
 
@@ -500,32 +454,31 @@ unsafe extern "C" fn quit_f() {
 /// # Safety
 /// The server thread owns the log slot (null or open FILE) and filesystem.
 unsafe extern "C" fn logfile_f() {
-    let f = facts();
     // SAFETY: the slot is live even with logging disabled.
-    if unsafe { !(*f.logfile).is_null() } {
+    if unsafe { !sv_logfile.is_null() } {
         // SAFETY: printing can use the file but cannot close it. Close once
         // and clear its owner before returning to the dispatcher.
         unsafe {
             con(c"File logging off.\n");
-            fclose(*f.logfile);
-            *f.logfile = ptr::null_mut();
+            fclose(sv_logfile);
+            sv_logfile = ptr::null_mut();
         }
         return;
     }
 
     // SAFETY: the userdir path stays terminated through the print and open.
     unsafe {
-        let name = FS_MakePath(f.fs_userdir, ptr::null_mut(), c"hwsv.log".as_ptr());
+        let name = FS_MakePath(MAKEPATH_USERDIR, ptr::null_mut(), c"hwsv.log".as_ptr());
         CON_Printf(PRINT_NORMAL, c"Logging text to %s.\n".as_ptr(), name);
-        *f.logfile = Sys_fopen(name, c"w".as_ptr());
+        sv_logfile = Sys_fopen(name, c"w".as_ptr());
     }
     // SAFETY: Sys_fopen wrote either null or a fresh stream into our slot.
-    if unsafe { (*f.logfile).is_null() } {
+    if unsafe { sv_logfile.is_null() } {
         // SAFETY: plain console literal.
         unsafe { con(c"Failed opening hwsv.log\n") };
     } else {
         // SAFETY: the stream just opened successfully.
-        unsafe { fflush(*f.logfile) };
+        unsafe { fflush(sv_logfile) };
     }
 }
 
@@ -534,16 +487,15 @@ unsafe extern "C" fn logfile_f() {
 /// # Safety
 /// The server thread owns the frag log slot (null or open FILE) and filesystem.
 unsafe extern "C" fn fraglogfile_f() {
-    let f = facts();
-    let mut name: [c_char; OSPATH_BUF] = [0; OSPATH_BUF];
+    let mut name = [0 as c_char; PATH_MAX];
 
     // SAFETY: the slot is live even with logging disabled.
-    if unsafe { !(*f.fraglogfile).is_null() } {
+    if unsafe { !sv_fraglogfile.is_null() } {
         // SAFETY: the console does not close the file. Clear after close.
         unsafe {
             con(c"Frag file logging off.\n");
-            fclose(*f.fraglogfile);
-            *f.fraglogfile = ptr::null_mut();
+            fclose(sv_fraglogfile);
+            sv_fraglogfile = ptr::null_mut();
         }
         return;
     }
@@ -551,32 +503,32 @@ unsafe extern "C" fn fraglogfile_f() {
     let mut i: c_int = 0;
     let mut tail = [0; 16];
     while i < 1000 {
-        // SAFETY: the int fits the tail format; the target pins MAX_OSPATH
-        // within name. The resulting strings are local and NUL terminated.
+        // SAFETY: the int fits the tail format. Both local buffers include
+        // the terminator and stay live through the open calls.
         unsafe {
             q_snprintf(tail.as_mut_ptr(), tail.len(), c"frag_%i.log".as_ptr(), i);
-            FS_MakePath_BUF(f.fs_userdir, ptr::null_mut(), name.as_mut_ptr(), f.max_ospath as usize, tail.as_ptr());
-            *f.fraglogfile = Sys_fopen(name.as_ptr(), c"r".as_ptr());
+            FS_MakePath_BUF(MAKEPATH_USERDIR, ptr::null_mut(), name.as_mut_ptr(), name.len(), tail.as_ptr());
+            sv_fraglogfile = Sys_fopen(name.as_ptr(), c"r".as_ptr());
         }
         // SAFETY: the read probe has populated the server's slot.
-        if unsafe { (*f.fraglogfile).is_null() } {
+        if unsafe { sv_fraglogfile.is_null() } {
             // SAFETY: same local path, no read stream to close.
-            unsafe { *f.fraglogfile = Sys_fopen(name.as_ptr(), c"w".as_ptr()) };
+            unsafe { sv_fraglogfile = Sys_fopen(name.as_ptr(), c"w".as_ptr()) };
             // SAFETY: check the write result before using the stream.
-            if unsafe { (*f.fraglogfile).is_null() } {
+            if unsafe { sv_fraglogfile.is_null() } {
                 i = 1000;
             }
             break;
         }
         // SAFETY: non-null read stream; the next iteration replaces the slot.
-        unsafe { fclose(*f.fraglogfile) };
+        unsafe { fclose(sv_fraglogfile) };
         i += 1;
     }
     if i == 1000 {
         // SAFETY: no live stream remains; the console doesn't use the frag log.
         unsafe {
             con(c"Can't open any logfiles.\n");
-            *f.fraglogfile = ptr::null_mut();
+            sv_fraglogfile = ptr::null_mut();
         }
         return;
     }
@@ -584,7 +536,7 @@ unsafe extern "C" fn fraglogfile_f() {
     // SAFETY: name is terminated and the successful write stream is open.
     unsafe {
         CON_Printf(PRINT_NORMAL, c"Logging frags to %s.\n".as_ptr(), name.as_ptr());
-        fflush(*f.fraglogfile);
+        fflush(sv_fraglogfile);
     }
 }
 
@@ -592,11 +544,11 @@ unsafe extern "C" fn fraglogfile_f() {
 /// The server thread must own the initialized client slots during lookup.
 unsafe fn find_user(uid: c_int, spawned: bool) -> Option<*mut u8> {
     let f = facts();
-    for i in 0..f.max_clients {
+    for i in 0..HW_MAX_CLIENTS as c_int {
         let cl = client(i);
         // SAFETY: i selects one complete slot with target-provided int fields.
         let state = unsafe { int_of(cl, f.state_off) };
-        let eligible = if spawned { state == f.cs_spawned } else { state != 0 };
+        let eligible = if spawned { state == CS_SPAWNED } else { state != CS_FREE };
         // SAFETY: read userid only for a populated slot, before any callback.
         if eligible && unsafe { int_of(cl, f.userid) } == uid {
             return Some(cl);
@@ -611,16 +563,12 @@ unsafe fn find_user(uid: c_int, spawned: bool) -> Option<*mut u8> {
 /// # Safety
 /// Run during server dispatch with live client edicts and writable selection.
 unsafe fn set_player() -> bool {
-    let f = facts();
     // SAFETY: Cmd_Argv returns a C string even for a missing argument.
-    let idnum = unsafe { atoi(Cmd_Argv(1)) };
+    let idnum = unsafe { arg_int(1) };
     // SAFETY: the server owns the slot array throughout lookup.
     if let Some(cl) = unsafe { find_user(idnum, false) } {
         // SAFETY: publish the selected slot and its current edict together.
-        unsafe {
-            *f.host_client = cl;
-            *f.sv_player = edict_of(host());
-        }
+        unsafe { select_client(cl) };
         return true;
     }
     // SAFETY: one int for %i.
@@ -628,23 +576,28 @@ unsafe fn set_player() -> bool {
     false
 }
 
+/// # Safety
+/// Dispatch owns the client slots. `offset` selects a live QC float and
+/// `apply` makes no engine calls and returns a message without conversions.
+unsafe fn toggle(offset: usize, apply: impl FnOnce(&mut f32) -> &'static CStr) {
+    // SAFETY: the cheat gate must precede any access to the target edict.
+    if !unsafe { select_cheat_player() } {
+        return;
+    }
+
+    // SAFETY: the exclusive borrow ends before the client print callback.
+    let msg = apply(unsafe { &mut *at::<c_float>(player(), offset) });
+    // SAFETY: print the plain message to the current selected client.
+    unsafe { SV_ClientPrintf(host(), PRINT_HIGH, msg.as_ptr()) };
+}
+
 /// SV_God_f.
 ///
 /// # Safety
 /// The server thread owns command arguments, client slots and their edicts.
 unsafe extern "C" fn god_f() {
-    let f = facts();
-    // SAFETY: dispatch permits selection; cheats must be checked first.
-    if unsafe { no_cheats() || !set_player() } {
-        return;
-    }
-
-    // SAFETY: the selected edict owns this float; the borrow ends before printing.
-    let flags = unsafe { &mut *at::<c_float>(player(), f.v_flags) };
-    let on = cheats::toggle_flag(flags, f.fl_godmode, cvt_c);
-    let msg = if on { c"godmode ON\n" } else { c"godmode OFF\n" };
-    // SAFETY: the selected client is live, and neither message takes arguments.
-    unsafe { SV_ClientPrintf(host(), f.print_high, msg.as_ptr()) };
+    // SAFETY: flags is a QC float; the shared rule returns a plain literal.
+    unsafe { toggle(facts().v_flags, |flags| cheats::god(flags, cvt_c)) };
 }
 
 /// SV_Noclip_f.
@@ -652,18 +605,8 @@ unsafe extern "C" fn god_f() {
 /// # Safety
 /// The server thread owns command arguments, client slots and their edicts.
 unsafe extern "C" fn noclip_f() {
-    let f = facts();
-    // SAFETY: dispatch permits selection; cheats must be checked first.
-    if unsafe { no_cheats() || !set_player() } {
-        return;
-    }
-
-    // SAFETY: only this non-reentrant calculation borrows the selected field.
-    let movetype = unsafe { &mut *at::<c_float>(player(), f.v_movetype) };
-    let on = cheats::noclip(movetype, f.movetype_noclip as f32, f.movetype_walk as f32);
-    let msg = if on { c"noclip ON\n" } else { c"noclip OFF\n" };
-    // SAFETY: the selected client is live, with a plain format string.
-    unsafe { SV_ClientPrintf(host(), f.print_high, msg.as_ptr()) };
+    // SAFETY: movetype is a QC float; the shared rule returns a plain literal.
+    unsafe { toggle(facts().v_movetype, cheats::noclip) };
 }
 
 /// SV_Give_f.
@@ -673,24 +616,20 @@ unsafe extern "C" fn noclip_f() {
 unsafe extern "C" fn give_f() {
     let f = facts();
     // SAFETY: dispatch permits selection; cheats must be checked first.
-    if unsafe { no_cheats() || !set_player() } {
+    if !unsafe { select_cheat_player() } {
         return;
     }
 
     // SAFETY: Cmd_Argv supplies terminated strings, including "" if missing.
-    let (key, v) = unsafe { (*Cmd_Argv(2) as u8, atoi(Cmd_Argv(3))) };
-    match cheats::give(key, f.it_shotgun) {
-        Give::Item(mask) => {
-            // SAFETY: exclusive float field of the selected live edict.
-            let items = unsafe { &mut *at::<c_float>(player(), f.v_items) };
-            *items = (cvt_c(*items) | mask) as c_float;
-        }
-        Give::Health => {
-            // SAFETY: selected edict has writable health at the target offset.
-            unsafe { *at::<c_float>(player(), f.v_health) = v as c_float };
-        }
-        Give::Ignore => {}
-    }
+    let (key, v) = unsafe { (*Cmd_Argv(2) as u8, arg_int(3)) };
+    cheats::give(
+        key,
+        cvt_c,
+        // SAFETY: borrow the selected items field only for the weapon update.
+        || unsafe { &mut *at::<c_float>(player(), f.v_items) },
+        // SAFETY: the selected edict has writable health at the target offset.
+        || unsafe { *at::<c_float>(player(), f.v_health) = v as c_float },
+    );
 }
 
 /// SV_Map_f: map <levelname> [startspot].
@@ -709,36 +648,35 @@ unsafe extern "C" fn map_f() {
 /// map changes and their synchronous callbacks are permitted.
 unsafe fn map() -> VmResult<()> {
     let f = facts();
-    let mut level: [c_char; QPATH_BUF] = [0; QPATH_BUF];
-    let mut expanded: [c_char; QPATH_BUF] = [0; QPATH_BUF];
-    let mut startspot_buf: [c_char; QPATH_BUF] = [0; QPATH_BUF];
-    let qpath = f.max_qpath as usize;
 
     // SAFETY: command arguments are live during dispatch.
     if unsafe { Cmd_Argc() } < 2 {
         // SAFETY: plain literal; re-read the current server state after printing.
         unsafe { con(c"map <levelname> : continue game on a new level\n") };
         // SAFETY: the target supplies the live server state.
-        if unsafe { *f.state } == f.ss_active {
+        if unsafe { *f.state } == SS_ACTIVE {
             // SAFETY: active map supplies two terminated strings for %s.
             unsafe { CON_Printf(PRINT_NORMAL, c"Current level: %s [ %s ]\n".as_ptr(), SV_GetLevelname(), f.name) };
         }
         return Ok(());
     }
 
-    // SAFETY: MAX_QPATH fits both local buffers, argv strings are terminated.
-    unsafe { q_strlcpy(level.as_mut_ptr(), Cmd_Argv(1), qpath) };
+    let mut level = [0; MAX_QPATH];
+    let mut startspot_buf = [0; MAX_QPATH];
+    // SAFETY: argv strings are terminated; bound each copy by its destination.
+    unsafe { q_strlcpy(level.as_mut_ptr(), Cmd_Argv(1), level.len()) };
     // SAFETY: re-read argc after copying the level.
     let startspot = if unsafe { Cmd_Argc() } == 2 {
         ptr::null()
     } else {
         // SAFETY: the optional argument is present and fits via bounded copy.
-        unsafe { q_strlcpy(startspot_buf.as_mut_ptr(), Cmd_Argv(2), qpath) };
+        unsafe { q_strlcpy(startspot_buf.as_mut_ptr(), Cmd_Argv(2), startspot_buf.len()) };
         startspot_buf.as_ptr()
     };
 
+    let mut expanded = [0; MAX_QPATH];
     // SAFETY: local non-overlapping paths, bounded by MAX_QPATH.
-    unsafe { q_snprintf(expanded.as_mut_ptr(), qpath, c"maps/%s.bsp".as_ptr(), level.as_ptr()) };
+    unsafe { q_snprintf(expanded.as_mut_ptr(), expanded.len(), c"maps/%s.bsp".as_ptr(), level.as_ptr()) };
     // SAFETY: expanded is terminated; path_id is optional.
     if unsafe { FS_FileExists(expanded.as_ptr(), ptr::null_mut()) } == 0 {
         // SAFETY: the local path remains live for this %s.
@@ -775,14 +713,14 @@ unsafe extern "C" fn kick_f() {
 unsafe fn kick() -> VmResult<()> {
     let f = facts();
     // SAFETY: even a missing argument is a terminated string.
-    let uid = unsafe { atoi(Cmd_Argv(1)) };
+    let uid = unsafe { arg_int(1) };
     // SAFETY: the initialized client array is stable during dispatch.
     if let Some(cl) = unsafe { find_user(uid, false) } {
         // SAFETY: populated slot with terminated name. Print directly too:
         // the dropped client won't receive the broadcast.
         unsafe {
-            SV_BroadcastPrintf(f.print_high, c"%s was kicked\n".as_ptr(), at::<c_char>(cl, f.cl_name));
-            SV_ClientPrintf(cl, f.print_high, c"You were kicked from the game\n".as_ptr());
+            SV_BroadcastPrintf(PRINT_HIGH, c"%s was kicked\n".as_ptr(), at::<c_char>(cl, f.cl_name));
+            SV_ClientPrintf(cl, PRINT_HIGH, c"You were kicked from the game\n".as_ptr());
         }
         // SAFETY: the slot is live through drop; do not access it afterwards
         // or run ClientKill on the unrelated sv_player (#1180).
@@ -816,7 +754,7 @@ unsafe fn smite() -> VmResult<()> {
     }
 
     // SAFETY: Cmd_Argv returns a terminated string even if the id is missing.
-    let uid = unsafe { atoi(Cmd_Argv(1)) };
+    let uid = unsafe { arg_int(1) };
     // SAFETY: only spawned clients have usable QC state.
     if let Some(cl) = unsafe { find_user(uid, true) } {
         let name = at::<c_char>(cl, f.cl_name);
@@ -827,14 +765,13 @@ unsafe fn smite() -> VmResult<()> {
             return Ok(());
         }
         // SAFETY: the same client name is live for the broadcast.
-        unsafe { SV_BroadcastPrintf(f.print_high, c"%s was Smitten by GOD!\n".as_ptr(), name) };
+        unsafe { SV_BroadcastPrintf(PRINT_HIGH, c"%s was Smitten by GOD!\n".as_ptr(), name) };
 
         // SAFETY: resolve the live QC globals after printing. The spawned
         // client's edict belongs to this VM. Keep only scalar values across QC.
         let old_self = unsafe {
             let old_self = **f.g_self;
-            **f.g_time = *f.time as c_float;
-            **f.g_self = edict_to_prog(edict_of(cl));
+            set_qc_context(edict_of(cl));
             old_self
         };
         // SAFETY: SmitePlayer is bound and the current self and time are set.
@@ -873,7 +810,7 @@ unsafe extern "C" fn status_f() {
     // SAFETY: consume the local address string immediately. Remaining
     // formats receive promoted ints and a double, not a float.
     unsafe {
-        CON_Printf(PRINT_NORMAL, c"net address      : %s\n".as_ptr(), NET_AdrToString(f.local_adr.cast()));
+        CON_Printf(PRINT_NORMAL, c"net address      : %s\n".as_ptr(), NET_AdrToString(&raw const LOCAL));
         CON_Printf(PRINT_NORMAL, c"cpu utilization  : %3i%%\n".as_ptr(), cpu);
         CON_Printf(PRINT_NORMAL, c"avg response time: %i ms\n".as_ptr(), avg);
         CON_Printf(PRINT_NORMAL, c"packets/frame    : %5.2f\n".as_ptr(), pak);
@@ -906,7 +843,7 @@ unsafe extern "C" fn status_f() {
     }
 
     // SAFETY: the redirect mode is server-owned. Choose one layout per command.
-    let remote = unsafe { *f.redirected } != f.rd_none;
+    let remote = unsafe { *f.redirected } != RD_NONE;
     if remote {
         // SAFETY: plain literals for 40-column terminals.
         unsafe {
@@ -921,10 +858,10 @@ unsafe extern "C" fn status_f() {
             con(c"----- ------ --------------- --------------- ---- ---- ----- -----\n");
         }
     }
-    for i in 0..f.max_clients {
+    for i in 0..HW_MAX_CLIENTS as c_int {
         let cl = client(i);
         // SAFETY: i selects a complete slot, including its state field.
-        if unsafe { int_of(cl, f.state_off) } == 0 {
+        if unsafe { int_of(cl, f.state_off) } == CS_FREE {
             continue;
         }
         // SAFETY: nonfree slots have a current edict, name, and address.
@@ -932,12 +869,12 @@ unsafe extern "C" fn status_f() {
         unsafe { status_identity(cl, remote) };
         // SAFETY: re-read the live state after printing the identity.
         let state = unsafe { int_of(cl, f.state_off) };
-        if state == f.cs_connected {
+        if state == CS_CONNECTED {
             // SAFETY: plain console literal.
             unsafe { con(c"CONNECTING\n") };
             continue;
         }
-        if state == f.cs_zombie {
+        if state == CS_ZOMBIE {
             // SAFETY: plain console literal.
             unsafe { con(c"ZOMBIE\n") };
             continue;
@@ -974,7 +911,7 @@ unsafe fn status_identity(cl: *mut u8, remote: bool) {
                        cvt_c(*at::<c_float>(edict_of(cl), f.v_frags)));
         }
         // SAFETY: the spectator field is a live int; both suffixes are plain.
-        let spectator = unsafe { int_of(cl, f.spectator) } != 0;
+        let spectator = unsafe { is_spectator(cl) };
         // SAFETY: format the client's address directly from its target offset.
         unsafe {
             con(if spectator { c" (s)\n" } else { c"\n" });
@@ -1003,7 +940,7 @@ unsafe fn status_identity(cl: *mut u8, remote: bool) {
 unsafe fn status_siege(cl: *mut u8) {
     let f = facts();
     // SAFETY: this slot has the target's spectator int.
-    if unsafe { int_of(cl, f.spectator) } != 0 {
+    if unsafe { is_spectator(cl) } {
         // SAFETY: plain console literal.
         unsafe { con(c" (s)\n") };
         return;
@@ -1012,8 +949,8 @@ unsafe fn status_siege(cl: *mut u8) {
     // from the current slot after each preceding print, not a copied client.
     unsafe {
         con(c" ");
-        con(rules::class_label(int_of(cl, f.playerclass), f));
-        con(rules::team_label(int_of(cl, f.siege_team), f));
+        con(rules::class_label(int_of(cl, f.playerclass)));
+        con(rules::team_label(int_of(cl, f.siege_team)));
     }
     // SAFETY: old_v.flags2 is a float in the same live slot.
     let flags2 = cvt_c(unsafe { *at::<c_float>(cl, f.old_flags2) });
@@ -1031,8 +968,7 @@ unsafe fn status_siege(cl: *mut u8) {
 /// # Safety
 /// The server thread owns command text, siege bindings and client queues.
 unsafe extern "C" fn consay_f() {
-    let f = facts();
-    let mut text: [c_char; SAY_SIZE] = [0; SAY_SIZE];
+    let mut text = [0; SAY_SIZE];
 
     // SAFETY: the command frame is live.
     if unsafe { Cmd_Argc() } < 2 {
@@ -1041,22 +977,17 @@ unsafe extern "C" fn consay_f() {
 
     // SAFETY: use the current map's siege bindings.
     let prefix = if unsafe { progs_have_siege() } { c"GOD SAYS: " } else { c"ServerAdmin: " };
-    // SAFETY: prefix and terminated command tail do not alias the local,
-    // nonempty text buffer. Finish the append before any client callback.
-    unsafe {
-        q_strlcpy(text.as_mut_ptr(), prefix.as_ptr(), SAY_SIZE);
-        let (tail, quoted) = crate::chat_tail::open(Cmd_Args());
-        crate::chat_tail::append(&mut text, tail, quoted);
-    }
+    let message = Message::new(&mut text, &[prefix.to_bytes()]);
+    // SAFETY: argc >= 2 supplies a terminated tail. Consume it before any
+    // client callback can replace the command.
+    let tail = open(unsafe { CStr::from_ptr(Cmd_Args()) });
+    message.finish(tail, Ending::Operator);
 
-    for j in 0..f.max_clients {
-        let cl = client(j);
-        // SAFETY: j selects a complete slot with a state int.
-        if unsafe { int_of(cl, f.state_off) } != f.cs_spawned {
-            continue;
-        }
-        // SAFETY: the client is spawned and the local string is terminated.
-        unsafe { SV_ClientPrintf(cl, f.print_chat, c"%s\n".as_ptr(), text.as_ptr()) };
+    // SAFETY: each spawned slot is live for its print; text is terminated.
+    unsafe {
+        for_each_spawned(|_, cl| {
+            SV_ClientPrintf(cl, PRINT_CHAT, c"%s\n".as_ptr(), text.as_ptr().cast::<c_char>());
+        });
     }
 }
 
@@ -1124,13 +1055,13 @@ unsafe extern "C" fn serverinfo_f() {
         // locks and callback, not through a borrow of its old value (#1180).
         unsafe {
             Cvar_SetQuick(var, Cmd_Argv(2));
-            *at::<*const c_char>(var.cast(), f.cvar_string)
+            (*var).string.cast_const()
         }
     };
     // SAFETY: both strings are live; the target pins the writable info
     // capacity. Broadcast its terminated contents only after the update.
     unsafe {
-        Info_SetValueForKey(f.info, Cmd_Argv(1), value, f.max_serverinfo as usize);
+        Info_SetValueForKey(f.info, Cmd_Argv(1), value, HW_MAX_SERVERINFO_STRING);
         SV_BroadcastCommand(c"fullserverinfo \"%s\"\n".as_ptr(), f.info);
     }
 }
@@ -1140,14 +1071,14 @@ unsafe extern "C" fn serverinfo_f() {
 /// # Safety
 /// The server thread owns the initialized local info and command arguments.
 unsafe extern "C" fn localinfo_f() {
-    let f = facts();
+    let info = (&raw mut LOCALINFO).cast::<c_char>();
     // SAFETY: the local info string is terminated, both messages are plain.
-    let set = unsafe { info_args(c"Local info settings:\n", f.localinfo, c"usage: localinfo [ <key> <value> ]\n") };
+    let set = unsafe { info_args(c"Local info settings:\n", info, c"usage: localinfo [ <key> <value> ]\n") };
     if !set {
         return;
     }
-    // SAFETY: two present arguments, with target-pinned local capacity.
-    unsafe { Info_SetValueForKey(f.localinfo, Cmd_Argv(1), Cmd_Argv(2), f.max_localinfo as usize) };
+    // SAFETY: both arguments are present. Keep the array's extra byte outside the write limit.
+    unsafe { Info_SetValueForKey(info, Cmd_Argv(1), Cmd_Argv(2), MAX_LOCALINFO_STRING) };
 }
 
 /// SV_User_f: examine a user's info string.
@@ -1204,7 +1135,7 @@ unsafe extern "C" fn sv_gamedir() {
     }
 
     // SAFETY: dir is still live and separate from the target-sized info.
-    unsafe { Info_SetValueForStarKey(f.info, c"*gamedir".as_ptr(), dir, f.max_serverinfo as usize) };
+    unsafe { Info_SetValueForStarKey(f.info, c"*gamedir".as_ptr(), dir, HW_MAX_SERVERINFO_STRING) };
 }
 
 /// SV_Floodprot_f.
@@ -1212,17 +1143,16 @@ unsafe extern "C" fn sv_gamedir() {
 /// # Safety
 /// The server thread owns the command arguments and flood settings.
 unsafe extern "C" fn floodprot_f() {
-    let f = facts();
     // SAFETY: command frame is live.
     let argc = unsafe { Cmd_Argc() };
     if argc == 1 {
         // SAFETY: the three server-owned settings have C int storage.
-        if unsafe { *f.fp_messages } != 0 {
+        if unsafe { FP_MESSAGES } != 0 {
             // SAFETY: three live ints for the three %d conversions.
             unsafe {
                 CON_Printf(PRINT_NORMAL,
                            c"Current floodprot settings: \nAfter %d msgs per %d seconds, silence for %d seconds\n".as_ptr(),
-                           *f.fp_messages, *f.fp_persecond, *f.fp_secondsdead);
+                           FP_MESSAGES, FP_PERSECOND, FP_SECONDSDEAD);
             }
             return;
         }
@@ -1241,18 +1171,18 @@ unsafe extern "C" fn floodprot_f() {
     }
 
     // SAFETY: three terminated arguments. Keep the target's atoi semantics.
-    let (arg1, arg2, arg3) = unsafe { (atoi(Cmd_Argv(1)), atoi(Cmd_Argv(2)), atoi(Cmd_Argv(3))) };
+    let (arg1, arg2, arg3) = unsafe { (arg_int(1), arg_int(2), arg_int(3)) };
     if let Some(error) = rules::flood_error(arg1, arg2, arg3) {
         // SAFETY: both error messages are plain literals.
         unsafe { con(error) };
         return;
     }
 
-    // SAFETY: writable C settings; commit only after all three validate.
+    // SAFETY: the server thread commits only after all three validate.
     unsafe {
-        *f.fp_messages = arg1;
-        *f.fp_persecond = arg2;
-        *f.fp_secondsdead = arg3;
+        FP_MESSAGES = arg1;
+        FP_PERSECOND = arg2;
+        FP_SECONDSDEAD = arg3;
     }
 }
 
@@ -1261,20 +1191,20 @@ unsafe extern "C" fn floodprot_f() {
 /// # Safety
 /// The server thread owns the command and the terminated flood message.
 unsafe extern "C" fn floodprotmsg_f() {
-    let f = facts();
     // SAFETY: command frame is live.
     let argc = unsafe { Cmd_Argc() };
+    let msg = (&raw mut FP_MSG).cast::<c_char>();
     if argc == 1 {
         // SAFETY: server message is a terminated string for %s.
-        unsafe { CON_Printf(PRINT_NORMAL, c"Current msg: %s\n".as_ptr(), f.fp_msg) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Current msg: %s\n".as_ptr(), msg) };
         return;
     } else if argc != 2 {
         // SAFETY: plain console literal.
         unsafe { con(c"Usage: floodprotmsg \"<message>\"\n") };
         return;
     }
-    // SAFETY: present string argument and target-asserted 255-byte buffer.
-    unsafe { q_snprintf(f.fp_msg, FP_MSG_SIZE, c"%s".as_ptr(), Cmd_Argv(1)) };
+    // SAFETY: present string argument and the full writable message array.
+    unsafe { q_snprintf(msg, FP_MSG_SIZE, c"%s".as_ptr(), Cmd_Argv(1)) };
 }
 
 /// SV_Gamedir_f: sets the gamedir and path to a different directory.
@@ -1344,8 +1274,8 @@ pub unsafe extern "C" fn SV_InitOperatorCommands() {
     if unsafe { COM_CheckParm(c"-cheats".as_ptr()) } != 0 {
         // SAFETY: server owns the flag and target-sized info during startup.
         unsafe {
-            *f.allow_cheats = 1;
-            Info_SetValueForStarKey(f.info, c"*cheats".as_ptr(), c"ON".as_ptr(), f.max_serverinfo as usize);
+            ALLOW_CHEATS = 1;
+            Info_SetValueForStarKey(f.info, c"*cheats".as_ptr(), c"ON".as_ptr(), HW_MAX_SERVERINFO_STRING);
         }
     }
 
@@ -1376,8 +1306,3 @@ pub unsafe extern "C" fn SV_InitOperatorCommands() {
     }
 }
 
-/// The layout check the harness makes against sv_ccmds_hw_target.c.
-#[no_mangle]
-pub extern "C" fn SvCcmdsHw_RustFactsSize() -> usize {
-    core::mem::size_of::<TargetFacts>()
-}

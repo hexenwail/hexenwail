@@ -34,6 +34,7 @@ mod flags;
 mod devices;
 mod motion;
 use devices::*;
+pub(crate) use devices::IN_GPRumble;
 
 cvars!(ui_mouse, mwheelthreshold, _enable_mouse, m_rawinput, in_debugkeys,
        in_debugmouse, joyadvanced, joy_swapmovelook, joy_deadzone_look,

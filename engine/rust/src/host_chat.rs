@@ -7,36 +7,21 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::chat_tail::{open, Ending, Message};
 use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Args, Cmd_Argv, SRC_COMMAND};
 use crate::host_cheats::player_command;
-use crate::host_rules::teamplay;
+use crate::cvar::game::teamplay;
 use crate::server_client_h2::{host_client, svs, ServerClient, PRINT_TERMONLY};
 use crate::sv_main_connect::print_client;
 use core::ffi::{c_char, CStr};
 
-use crate::libc_ffi::{hostname, COM_Parse, CON_Printf, q_snprintf, q_strcasecmp};
+use crate::cvar::host::hostname;
+use crate::libc_ffi::{COM_Parse, CON_Printf, q_strcasecmp};
 
 #[forbid(unsafe_code)]
-mod chat {
-    use core::ffi::c_char;
-
-    pub(super) fn finish(text: &mut [c_char; 64], quoted: bool) {
-        // A full buffer loses its last byte to the newline; only trim a
-        // closing quote when the entire formatted message fit.
-        let len = text.iter().position(|&ch| ch == 0).unwrap_or(text.len() - 1);
-        let end = if len == text.len() - 1 {
-            len - 1
-        } else {
-            crate::chat_tail::end(&text[..len], quoted, true)
-        };
-        text[end] = b'\n' as c_char;
-        text[end + 1] = 0;
-    }
-
-    pub(super) fn slot(number: f64, maxclients: i32) -> Option<usize> {
-        let index = (number - 1.0) as i32;
-        (0..maxclients).contains(&index).then_some(index as usize)
-    }
+fn kick_slot(number: f64, maxclients: i32) -> Option<usize> {
+    let index = (number - 1.0) as i32;
+    (0..maxclients).contains(&index).then_some(index as usize)
 }
 
 /// # Safety
@@ -59,21 +44,18 @@ unsafe fn dedicated() -> bool {
 /// # Safety
 /// Dispatch must provide live arguments, a bound sender for peer commands
 /// (always for tell), and a registered hostname for console broadcasts.
-unsafe fn format_chat(text: &mut [c_char; 64], tell: bool) {
-    // SAFETY: the argument tail is terminated and stays live until formatting.
-    let (tail, quoted) = unsafe { crate::chat_tail::open(Cmd_Args()) };
-    // SAFETY: each selected source owns a terminated name. Use only raw
-    // pointers into the current client or cvar until q_snprintf consumes them.
-    let (fmt, name) = if tell {
-        (c"%s: %s", unsafe { &raw const (*host_client).name }.cast::<c_char>())
-    } else if unsafe { cmd_source } == SRC_COMMAND {
-        (c"\x01<%s> %s", unsafe { hostname.string }.cast_const())
+unsafe fn format_chat(text: &mut [u8; 64], tell: bool) {
+    // SAFETY: the command tail and selected name are terminated and stable
+    // during formatting. No engine call observes either borrow.
+    let tail = open(unsafe { CStr::from_ptr(Cmd_Args()) });
+    let message = if !tell && unsafe { cmd_source } == SRC_COMMAND {
+        let name = unsafe { CStr::from_ptr(hostname.string) };
+        Message::new(text, &[b"\x01<", name.to_bytes(), b"> "])
     } else {
-        (c"\x01%s: %s", unsafe { &raw const (*host_client).name }.cast::<c_char>())
+        let name = unsafe { CStr::from_ptr((&raw const (*host_client).name).cast()) };
+        Message::new(text, &[if tell { b"" } else { b"\x01" }, name.to_bytes(), b": "])
     };
-    // SAFETY: two string conversions, bounded by the disjoint output buffer.
-    unsafe { q_snprintf(text.as_mut_ptr(), text.len(), fmt.as_ptr(), name, tail) };
-    chat::finish(text, quoted);
+    message.finish(tail, Ending::Host);
 }
 
 /// # Safety
@@ -102,11 +84,11 @@ unsafe fn say(team_only: bool) {
             continue;
         }
         // SAFETY: the client owns a reliable buffer; the local text is terminated.
-        unsafe { print_client(client, text.as_ptr()) };
+        unsafe { print_client(client, text.as_ptr().cast()) };
     }
     if console {
         // SAFETY: skip the public color byte, retaining the final NUL.
-        unsafe { CON_Printf(PRINT_TERMONLY, c"%s".as_ptr(), text[1..].as_ptr()) };
+        unsafe { CON_Printf(PRINT_TERMONLY, c"%s".as_ptr(), text[1..].as_ptr().cast::<c_char>()) };
     }
 }
 
@@ -160,7 +142,7 @@ pub unsafe extern "C" fn Host_Tell_f() {
     unsafe { format_chat(&mut text, true) };
     if let Some(client) = unsafe { named_client(true) } {
         // SAFETY: the first matching spawned client receives terminated text.
-        unsafe { print_client(client, text.as_ptr()) };
+        unsafe { print_client(client, text.as_ptr().cast()) };
     }
 }
 
@@ -173,7 +155,7 @@ unsafe fn kick_target(by_number: bool) -> Option<*mut ServerClient> {
         return unsafe { named_client(false) };
     }
     // SAFETY: command tokens are terminated; the bounded slot lies in svs.clients.
-    let slot = chat::slot(unsafe { atof(Cmd_Argv(2)) }, unsafe { svs.maxclients })?;
+    let slot = kick_slot(unsafe { atof(Cmd_Argv(2)) }, unsafe { svs.maxclients })?;
     let client = unsafe { svs.clients.add(slot) };
     // SAFETY: the slot is initialized even if it has no active connection.
     (unsafe { (*client).active } != 0).then_some(client)

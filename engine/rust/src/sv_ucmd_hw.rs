@@ -10,16 +10,15 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// hwsv only.  sv_user.c keeps sv_player, its four cvars, the roll cvar
-// pointers and the pmove area walk. A clc_move runs sv_user_hw.rs's replay
-// directly when it is linked. Layouts, globals and constants come from
-// engine/rust/sv_ucmd_hw_target.c.  The C is frozen in
+// hwsv only. A clc_move runs sv_user_hw.rs's replay directly when it is
+// linked. Wire opcodes come from clc_ops and svc_ops; the C adapter supplies
+// layouts, globals and target constants. The C is frozen in
 // engine/rust/sv_ucmd_hw/tests/original.c, which supplies the command
 // and message records for the replay.
 //
 // C SEMANTICS KEPT
 //
-//   * host_client and sv_player are the C globals, re-read after every
+//   * host_client and sv_player are shared cursors, re-read after every
 //     engine call, as the C re-reads them: QuakeC runs inside begin and
 //     kill, and a string command runs inside SV_ExecuteClientMessage's loop.
 //   * #964: a full sound precache has no NULL terminator.  The classic list
@@ -75,22 +74,45 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use core::ptr;
 
-use crate::c_cast::cvt_c;
+use crate::clc_ops::{
+    CLC_MOVE, CLC_NOP, CLC_STRINGCMD, HW_CLC_DELTA, HW_CLC_GET_EFFECT, HW_CLC_INV_SELECT,
+    HW_CLC_TMOVE,
+};
+use crate::cvar::movement::sv_maxspeed;
+use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
+use crate::cvar::{download, CvarC, Cvar_RegisterVariable};
+use crate::svc_ops::{
+    HW_SVC_DOWNLOAD, HW_SVC_MIDI_NAME, HW_SVC_MODELLIST, HW_SVC_SERVERDATA,
+    HW_SVC_SOUNDLIST, HW_SVC_UPDATEPING, SVC_CDTRACK, SVC_STUFFTEXT,
+};
+use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
+use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_PERSECOND, FP_SECONDSDEAD};
+use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
+use crate::hw_protocol::PROTOCOL_VERSION_EXT;
+use crate::movement::hw::movevars;
 use crate::msg_io::{
     msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
     MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
 };
+use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
+use crate::shared_consts::{
+    HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_LIGHTSTYLES, HW_MAX_MODELS,
+    HW_MAX_SOUNDS, NUM_SPAWN_PARMS, PATH_MAX,
+};
+use crate::hw_redirect::RD_CLIENT;
 use crate::vm_callback::{execute, VmResult};
+
+#[no_mangle]
+pub static mut sv_spectalk: CvarC = CvarC::new(c"sv_spectalk", c"1", 0);
+#[no_mangle]
+pub static mut sv_allowtaunts: CvarC = CvarC::new(c"sv_allowtaunts", c"1", 0);
 
 /// sv_ucmd_hw_target.c's `sv_ucmd_hw_facts_t`, field for field.
 #[repr(C)]
 struct TargetFacts {
     clients: *mut u8,
-    host_client: *mut *mut u8,
-    sv_player: *mut *mut u8,
     edicts: *const *mut u8,
-    realtime: *const c_double,
     time: *const c_double,
     spawncount: *const c_int,
     info: *mut c_char,
@@ -104,9 +126,6 @@ struct TargetFacts {
     midi_name: *const c_char,
     cd_track: *const u8,
     num_edicts: *const c_int,
-    effects: *const u8,
-    effect_size: usize,
-    movevars: *const c_float,
     progs: *const *const u8,
     entityfields: usize,
     g_total_secrets: *const *mut c_float,
@@ -121,26 +140,9 @@ struct TargetFacts {
     g_client_kill: *const *mut c_int,
     g_def_losses: *const *mut c_float,
     spectator_connect: *const c_int,
-    rollspeed: *mut c_void,
-    rollangle: *mut c_void,
-    spectalk: *mut c_void,
-    allowtaunts: *mut c_void,
-    spectalk_integer: *const c_int,
-    allowtaunts_integer: *const c_int,
-    dm_mode: *const c_int,
-    allow_download: *const c_int,
-    allow_skins: *const c_int,
-    allow_models: *const c_int,
-    allow_sounds: *const c_int,
-    allow_maps: *const c_int,
-    maxspeed: *const c_float,
-    fp_messages: *const c_int,
-    fp_persecond: *const c_int,
-    fp_secondsdead: *const c_int,
-    fp_msg: *const c_char,
     file_from_pak: *const c_int,
     client_size: usize,
-    state: usize,
+    state_off: usize,
     protocol: usize,
     spectator: usize,
     sendinfo: usize,
@@ -195,60 +197,18 @@ struct TargetFacts {
     v_deadflag: usize,
     v_skin: usize,
     v_inventory: usize,
-    connected: c_int,
-    spawned: c_int,
-    protocol_ext: c_int,
-    max_sounds: c_int,
-    max_models: c_int,
-    max_datagram: c_int,
-    max_clients: c_int,
-    max_lightstyles: c_int,
-    spawn_parms_count: c_int,
-    max_effects: c_int,
-    update_mask: c_int,
-    max_ospath: c_int,
-    max_info_string: c_int,
-    dm_siege: c_int,
-    dead_no: c_int,
-    print_high: c_int,
-    print_chat: c_int,
-    print_sound: c_int,
-    rd_client: c_int,
-    svc_serverdata: c_int,
-    svc_cdtrack: c_int,
-    svc_midi_name: c_int,
-    svc_stufftext: c_int,
-    svc_soundlist: c_int,
-    svc_modellist: c_int,
-    svc_lightstyle: c_int,
-    svc_updatestatlong: c_int,
-    svc_download: c_int,
-    svc_updateping: c_int,
-    stat_totalsecrets: c_int,
-    stat_totalmonsters: c_int,
-    stat_secrets: c_int,
-    stat_monsters: c_int,
-    clc_nop: c_int,
-    clc_move: c_int,
-    clc_stringcmd: c_int,
-    clc_delta: c_int,
-    clc_tmove: c_int,
-    clc_inv_select: c_int,
-    clc_get_effect: c_int,
 }
 
 /// client_t's name[32], pinned by sv_ucmd_hw_target.c.
 const NAME_SIZE: usize = 32;
-/// At least MAX_OSPATH, pinned by sv_ucmd_hw_target.c.
-const OSPATH_BUF: usize = 4096;
+use crate::chat_tail::{open, Ending, Message};
 use crate::print_flags::{PRINT_NORMAL, PRINT_TERMONLY};
-use crate::libc_ffi::{atoi, fclose, fread, memset, q_snprintf, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, fread, memset, realtime, strcmp};
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
-use crate::cvar::Cvar_RegisterVariable;
 #[cfg(feature = "info_str")]
 use crate::info_str::{Info_Print, Info_SetValueForKey, Info_ValueForKey};
 #[cfg(not(feature = "info_str"))]
@@ -259,10 +219,6 @@ use crate::quakefs::FS_OpenFile;
 extern "C" {
     fn FS_OpenFile(filename: *const c_char, file: *mut *mut c_void, path_id: *mut c_uint) -> core::ffi::c_long;
 }
-#[cfg(feature = "strlcat")]
-use crate::strlcat::q_strlcat;
-#[cfg(not(feature = "strlcat"))]
-use crate::libc_ffi::q_strlcat;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
@@ -290,9 +246,6 @@ crate::vm_import!(feature = "sv_user_hw", sv_user_hw::replay_commands,
     SV_ReplayCommands, SV_TryReplayCommands, (cl: *mut u8, oldest: *const UsercmdC, oldcmd: *const UsercmdC, newcmd: *const UsercmdC));
 
 extern "C" {
-    static SvUcmdHw_TargetFacts: TargetFacts;
-    #[cfg(not(feature = "world_link"))]
-    fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
     #[cfg(not(feature = "vm_callbacks"))]
     fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int);
     #[cfg(feature = "vm_callbacks")]
@@ -300,19 +253,15 @@ extern "C" {
 }
 use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
-// Only this table is immutable. Its pointees are live C storage, not
-// references: callbacks may change host_client, sv_player and QC globals.
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: the matching C target exports a const table for the whole process.
-    unsafe { &*ptr::addr_of!(SvUcmdHw_TargetFacts) }
-}
+server_facts!(SvUcmdHw_TargetFacts, SvUcmdHw_RustLayout,
+    lightstyles, g_time, client_size, v_inventory);
 
 mod rules {
     #![forbid(unsafe_code)]
 
-    use super::TargetFacts;
     use crate::c_cast::cvt_c_f64;
+    use crate::hw_print_levels::PRINT_SOUND;
+    use crate::shared_consts::HW_FLOOD_HISTORY;
 
     pub(super) enum Command {
         New, Models, Sounds, Prespawn, Spawn, Begin, Drop, Pings, Rate, Kill,
@@ -340,24 +289,6 @@ mod rules {
             b"nextdl" => Command::NextDownload,
             b"ptrack" => Command::Track,
             _ => Command::Unknown,
-        }
-    }
-
-    pub(super) enum Message {
-        End, Nop, Delta, Move, StringCmd, Teleport, Inventory, Effect, Unknown,
-    }
-
-    pub(super) fn message(c: i32, f: &TargetFacts) -> Message {
-        match c {
-            -1 => Message::End,
-            _ if c == f.clc_nop => Message::Nop,
-            _ if c == f.clc_delta => Message::Delta,
-            _ if c == f.clc_move => Message::Move,
-            _ if c == f.clc_stringcmd => Message::StringCmd,
-            _ if c == f.clc_tmove => Message::Teleport,
-            _ if c == f.clc_inv_select => Message::Inventory,
-            _ if c == f.clc_get_effect => Message::Effect,
-            _ => Message::Unknown,
         }
     }
 
@@ -427,21 +358,21 @@ mod rules {
     pub(super) fn history(head: i32, messages: i32) -> (i32, i32) {
         let mut tmp = head.wrapping_sub(messages).wrapping_add(1);
         if tmp < 0 {
-            tmp += 10;
+            tmp += HW_FLOOD_HISTORY;
         }
         let next = head.wrapping_add(1);
-        (tmp, if next > 9 { 0 } else { next })
+        (tmp, if next >= HW_FLOOD_HISTORY { 0 } else { next })
     }
 
     pub(super) fn flooding(said: f64, now: f64, window: i32) -> bool {
         said != 0.0 && now - said < window as f64
     }
 
-    pub(super) fn taunt(speaknum: i32, print_sound: i32) -> Option<i32> {
-        if speaknum <= 0 || speaknum > 255 - print_sound {
+    pub(super) fn taunt(speaknum: i32) -> Option<i32> {
+        if speaknum <= 0 || speaknum > 255 - PRINT_SOUND {
             None
         } else {
-            Some(print_sound + speaknum - 1)
+            Some(PRINT_SOUND + speaknum - 1)
         }
     }
 
@@ -477,15 +408,10 @@ mod rules {
 
 #[path = "sv_command_fields_hw.rs"]
 mod fields;
-use fields::{at, client, edict_of, edict_to_prog, host, int_of, player};
-
-/// # Safety
-/// The command tokenizer must have an active argument list on this thread.
-#[inline(always)]
-unsafe fn arg_int(n: c_int) -> c_int {
-    // SAFETY: Cmd_Argv supplies a terminated string even for a missing argument.
-    unsafe { atoi(Cmd_Argv(n)) }
-}
+use fields::{
+    arg_int, at, client, edict_of, for_each_spawned, host, int_of, is_spectator, player,
+    progs_have_siege, select_client, set_qc_context,
+};
 
 /// # Safety
 /// host_client must select a live client_t on the server thread.
@@ -515,7 +441,7 @@ unsafe fn same_level(func: &CStr) -> bool {
 unsafe fn connecting(kind: &CStr, func: &CStr) -> bool {
     let f = facts();
     // SAFETY: state is an int in the current host client.
-    if unsafe { int_of(host(), f.state) } != f.connected {
+    if unsafe { int_of(host(), f.state_off) } != CS_CONNECTED {
         // SAFETY: the sole %s receives the command's terminated name.
         unsafe { CON_Printf(PRINT_NORMAL, c"%s not valid -- already spawned\n".as_ptr(), kind.as_ptr()) };
         return false;
@@ -534,11 +460,11 @@ unsafe fn new_f() {
     // SAFETY: these client fields are writable on the server thread.
     unsafe {
         let hc = host();
-        if int_of(hc, f.state) == f.spawned {
+        if int_of(hc, f.state_off) == CS_SPAWNED {
             return;
         }
-        *at::<c_int>(hc, f.state) = f.connected;
-        *at::<c_double>(hc, f.connection_started) = *f.realtime;
+        *at::<c_int>(hc, f.state_off) = CS_CONNECTED;
+        *at::<c_double>(hc, f.connection_started) = realtime;
         *at::<c_int>(hc, f.sendinfo) = 1;
     }
 
@@ -551,30 +477,38 @@ unsafe fn new_f() {
 
     // SAFETY: write the header in wire order through the live host channel.
     unsafe {
-        MSG_WriteByte(out(), f.svc_serverdata);
+        MSG_WriteByte(out(), HW_SVC_SERVERDATA);
         MSG_WriteLong(out(), int_of(host(), f.protocol));
         MSG_WriteLong(out(), *f.spawncount);
         MSG_WriteString(out(), gamedir);
     }
     // SAFETY: NUM_FOR_EDICT gets the current client's edict; reload host afterwards.
     let (edict, spectator) = unsafe {
-        (NUM_FOR_EDICT(edict_of(host())), int_of(host(), f.spectator) != 0)
+        (NUM_FOR_EDICT(edict_of(host())), is_spectator(host()))
     };
     let number = rules::player_number(edict, spectator);
-    // SAFETY: the levelname and music fields are engine strings; the C target
-    // pins ten consecutive movevars. Consume va's buffer before another va.
+    // SAFETY: level and music strings are live, and the server thread owns
+    // movevars. Write its current values in wire order, not the live cvars.
+    // Consume va's buffer before another va.
     unsafe {
         MSG_WriteByte(out(), number);
         let levelname = SV_GetLevelname();
         MSG_WriteString(out(), levelname);
-        for i in 0..10 {
-            MSG_WriteFloat(out(), *f.movevars.add(i));
-        }
-        MSG_WriteByte(out(), f.svc_cdtrack);
+        MSG_WriteFloat(out(), movevars.gravity);
+        MSG_WriteFloat(out(), movevars.stopspeed);
+        MSG_WriteFloat(out(), movevars.maxspeed);
+        MSG_WriteFloat(out(), movevars.spectatormaxspeed);
+        MSG_WriteFloat(out(), movevars.accelerate);
+        MSG_WriteFloat(out(), movevars.airaccelerate);
+        MSG_WriteFloat(out(), movevars.wateraccelerate);
+        MSG_WriteFloat(out(), movevars.friction);
+        MSG_WriteFloat(out(), movevars.waterfriction);
+        MSG_WriteFloat(out(), movevars.entgravity);
+        MSG_WriteByte(out(), SVC_CDTRACK);
         MSG_WriteByte(out(), *f.cd_track as c_int);
-        MSG_WriteByte(out(), f.svc_midi_name);
+        MSG_WriteByte(out(), HW_SVC_MIDI_NAME);
         MSG_WriteString(out(), f.midi_name);
-        MSG_WriteByte(out(), f.svc_stufftext);
+        MSG_WriteByte(out(), SVC_STUFFTEXT);
         let text = va(c"fullserverinfo \"%s\"\n".as_ptr(), f.info);
         MSG_WriteString(out(), text);
     }
@@ -585,10 +519,10 @@ unsafe fn new_f() {
 /// # Safety
 /// `first` is 0 or 1, `list` covers `max` live precache entries (null or
 /// C string), and a connected client owns the current outgoing channel.
-unsafe fn classic_list(list: *const *const c_char, first: c_int, max: c_int) -> bool {
+unsafe fn classic_list(list: *const *const c_char, first: usize, max: usize) -> bool {
     for i in first..max {
         // SAFETY: first is 0 or 1; the loop never inspects the slot at max.
-        let name = unsafe { *list.add(i as usize) };
+        let name = unsafe { *list.add(i) };
         if name.is_null() {
             return false;
         }
@@ -603,9 +537,9 @@ unsafe fn classic_list(list: *const *const c_char, first: c_int, max: c_int) -> 
 unsafe fn list_f(models: bool) {
     let f = facts();
     let (list, max, svc, kind, func) = if models {
-        (f.model_precache, f.max_models, f.svc_modellist, c"modellist", c"SV_Modellist_f")
+        (f.model_precache, HW_MAX_MODELS, HW_SVC_MODELLIST, c"modellist", c"SV_Modellist_f")
     } else {
-        (f.sound_precache, f.max_sounds, f.svc_soundlist, c"soundlist", c"SV_Soundlist_f")
+        (f.sound_precache, HW_MAX_SOUNDS, HW_SVC_SOUNDLIST, c"soundlist", c"SV_Soundlist_f")
     };
     // SAFETY: read protocol before the signon checks, as in the C handlers.
     let protocol = unsafe { int_of(host(), f.protocol) };
@@ -613,7 +547,7 @@ unsafe fn list_f(models: bool) {
     if !unsafe { connecting(kind, func) } {
         return;
     }
-    if protocol < f.protocol_ext {
+    if protocol < PROTOCOL_VERSION_EXT {
         // SAFETY: list and max come from the same array. #964: the last sound
         // can be non-null. Only a full *model* list continues with sound slot 0.
         let full = unsafe {
@@ -622,7 +556,7 @@ unsafe fn list_f(models: bool) {
         };
         if full && models {
             // SAFETY: switch bases rather than reading off the end of the models.
-            unsafe { classic_list(f.sound_precache, 0, f.max_sounds) };
+            unsafe { classic_list(f.sound_precache, 0, HW_MAX_SOUNDS) };
         }
         // SAFETY: terminate the list on the active channel.
         unsafe { MSG_WriteByte(out(), 0) };
@@ -649,7 +583,7 @@ unsafe fn list_f(models: bool) {
         // SAFETY: the unsigned bound leaves room for the skipped spawn dummy.
         let name = unsafe { *list.add(1 + n as usize) };
         // SAFETY: out points to the active client's embedded sizebuf.
-        if name.is_null() || unsafe { (*out()).cursize } >= f.max_datagram / 2 {
+        if name.is_null() || unsafe { (*out()).cursize } >= HW_MAX_DATAGRAM / 2 {
             break;
         }
         // SAFETY: the name is a non-null level string.
@@ -680,7 +614,7 @@ unsafe fn prespawn_f() {
     unsafe {
         let size = *f.signon_sizes.wrapping_offset(buf as isize);
         SZ_Write(out(), data.cast(), size);
-        MSG_WriteByte(out(), f.svc_stufftext);
+        MSG_WriteByte(out(), SVC_STUFFTEXT);
         let text = if buf + 1 == *f.num_signon {
             va(c"cmd spawn %i\n".as_ptr(), *f.spawncount)
         } else {
@@ -706,7 +640,7 @@ unsafe fn spawn_f() {
         let fields = int_of((*f.progs).cast_mut(), f.entityfields);
         memset(at(ent, f.v_entvars), 0, fields.wrapping_mul(4) as isize as usize);
         *at::<c_float>(ent, f.v_colormap) = NUM_FOR_EDICT(ent) as c_float;
-        *at::<c_float>(ent, f.v_team) = if *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null() {
+        *at::<c_float>(ent, f.v_team) = if progs_have_siege() {
             *at::<c_float>(ent, f.v_siege_team)
         } else {
             0.0
@@ -722,52 +656,44 @@ unsafe fn spawn_f() {
     }
 
     // SAFETY: optional field lookups return null or a writable QC float.
+    // Read the registered speed by value on the server thread at each use.
     unsafe {
         *at::<c_float>(host(), f.entgravity) = 1.0;
         let val = GetEdictFieldValue(ent, c"gravity".as_ptr());
         if !val.is_null() {
             *val = 1.0;
         }
-        *at::<c_float>(host(), f.cl_maxspeed) = *f.maxspeed;
+        *at::<c_float>(host(), f.cl_maxspeed) = sv_maxspeed.value;
         let val = GetEdictFieldValue(ent, c"maxspeed".as_ptr());
         if !val.is_null() {
-            *val = *f.maxspeed;
+            *val = sv_maxspeed.value;
         }
     }
 
     // SAFETY: clear the live channel before writing bounded client updates.
     unsafe { SZ_Clear(out()) };
-    for i in 0..f.max_clients {
+    for i in 0..HW_MAX_CLIENTS as c_int {
         // SAFETY: i indexes svs.clients; reload the channel after every update.
         unsafe { SV_FullClientUpdate(client(i), out()) };
     }
-    for i in 0..f.max_lightstyles {
-        // SAFETY: i indexes the level's lightstyles; MSG_WriteString accepts null.
-        unsafe {
-            MSG_WriteByte(out(), f.svc_lightstyle);
-            MSG_WriteByte(out(), i as i8 as c_int);
-            MSG_WriteString(out(), *f.lightstyles.add(i as usize));
-        }
-    }
-
-    // SAFETY: stats_size is the target's exact size of the client's stats array.
-    unsafe { memset(at(host(), f.stats), 0, f.stats_size) };
-    for (stat, global) in [
-        (f.stat_totalsecrets, f.g_total_secrets),
-        (f.stat_totalmonsters, f.g_total_monsters),
-        (f.stat_secrets, f.g_found_secrets),
-        (f.stat_monsters, f.g_killed_monsters),
-    ] {
-        // SAFETY: fetch the host and the bound QC float at each write, never
-        // holding either by reference across the previous message operation.
-        unsafe {
-            crate::sv_stats::write_long(|| out(), f.svc_updatestatlong, stat, || cvt_c(**global));
-        }
+    // SAFETY: the adapter checks the HW style extent and supplies the stats size.
+    // Clear that cache between the two blocks. Resolve the channel for every
+    // field and follow each current QC binding only when writing its value.
+    unsafe {
+        crate::sv_signon::lightstyles(|| out(), f.lightstyles, HW_MAX_LIGHTSTYLES);
+        memset(at(host(), f.stats), 0, f.stats_size);
+        let stats = [
+            f.g_total_secrets,
+            f.g_total_monsters,
+            f.g_found_secrets,
+            f.g_killed_monsters,
+        ];
+        crate::sv_signon::level_stats(|| out(), crate::svc_ops::HW_SVC_UPDATESTATLONG, stats, |slot| **slot);
     }
 
     // SAFETY: the active client's channel consumes va's string immediately.
     unsafe {
-        MSG_WriteByte(out(), f.svc_stufftext);
+        MSG_WriteByte(out(), SVC_STUFFTEXT);
         let text = va(c"skins\n".as_ptr());
         MSG_WriteString(out(), text);
     }
@@ -783,7 +709,7 @@ unsafe fn spawn_spectator() {
         *at::<[c_float; 3]>(player(), f.v_view_ofs) = [0.0, 0.0, 22.0];
     }
 
-    let mut i = f.max_clients - 1;
+    let mut i = HW_MAX_CLIENTS as c_int - 1;
     // SAFETY: num_edicts belongs to the active level.
     while i < unsafe { *f.num_edicts } {
         // SAFETY: i is a live edict number, and classname is a QC string index.
@@ -807,9 +733,11 @@ unsafe fn spawn_spectator() {
 /// The client and the loaded program must each supply NUM_SPAWN_PARMS floats.
 unsafe fn copy_parms() {
     let f = facts();
-    for i in 0..f.spawn_parms_count as usize {
-        // SAFETY: the target bound applies to both arrays.
-        unsafe { *(*f.g_parm).add(i) = *at::<c_float>(host(), f.spawn_parms).add(i) };
+    // SAFETY: the current client and VM own separate fixed-size blocks.
+    // Copy bits, not numeric values: parm3 can hold a string handle.
+    unsafe {
+        let parms = at::<c_float>(host(), f.spawn_parms);
+        parms.copy_to_nonoverlapping(*f.g_parm, NUM_SPAWN_PARMS);
     }
 }
 
@@ -817,12 +745,10 @@ unsafe fn copy_parms() {
 /// `func` names a bound function slot in the current program. The current
 /// player and QC globals must be valid for execution on this server thread.
 unsafe fn run_qc(func: *const *mut c_int, name: &CStr) -> VmResult<()> {
-    let f = facts();
     // SAFETY: time and self are writable QC globals. Resolve the function
     // only after both stores; no borrowed VM state crosses execute.
     let number = unsafe {
-        **f.g_time = *f.time as c_float;
-        **f.g_self = edict_to_prog(player());
+        set_qc_context(player());
         **func
     };
     // SAFETY: number came from the current program; name covers this call.
@@ -834,14 +760,14 @@ unsafe fn run_qc(func: *const *mut c_int, name: &CStr) -> VmResult<()> {
 unsafe fn begin_f() -> VmResult<()> {
     let f = facts();
     // SAFETY: mark the live client spawned *before* even a failed level check.
-    unsafe { *at::<c_int>(host(), f.state) = f.spawned; }
+    unsafe { *at::<c_int>(host(), f.state_off) = CS_SPAWNED; }
     // SAFETY: begin uses the active command's level argument.
     if !unsafe { same_level(c"SV_Begin_f") } {
         return Ok(());
     }
 
     // SAFETY: spectator is a client_t int on the current host.
-    if unsafe { int_of(host(), f.spectator) } != 0 {
+    if unsafe { is_spectator(host()) } {
         // SAFETY: sv_player identifies this spectator's live edict.
         unsafe { spawn_spectator() };
         // SAFETY: this server slot stores the optional spectator function number.
@@ -849,8 +775,7 @@ unsafe fn begin_f() -> VmResult<()> {
             // SAFETY: initialize the live VM slots before invoking SpectatorConnect.
             unsafe {
                 copy_parms();
-                **f.g_time = *f.time as c_float;
-                **f.g_self = edict_to_prog(player());
+                set_qc_context(player());
                 execute(*f.spectator_connect, c"SpectatorConnect".as_ptr())?;
             }
         }
@@ -898,7 +823,7 @@ unsafe fn next_download_f() {
     let r = unsafe { fread(buffer.as_mut_ptr().cast(), 1, r as usize, download) as c_int };
     // SAFETY: emit the actual read size and reload host after the header.
     let (count, size) = unsafe {
-        MSG_WriteByte(out(), f.svc_download);
+        MSG_WriteByte(out(), HW_SVC_DOWNLOAD);
         MSG_WriteShort(out(), r);
         let hc = host();
         let count = int_of(hc, f.downloadcount).wrapping_add(r);
@@ -940,10 +865,9 @@ unsafe fn close_download() {
 /// # Safety
 /// A live client owns the current outgoing channel.
 unsafe fn refuse_download() {
-    let f = facts();
     // SAFETY: write the refusal's byte, signed short and percent in order.
     unsafe {
-        MSG_WriteByte(out(), f.svc_download);
+        MSG_WriteByte(out(), HW_SVC_DOWNLOAD);
         MSG_WriteShort(out(), -1);
         MSG_WriteByte(out(), 0);
     }
@@ -954,20 +878,19 @@ unsafe fn refuse_download() {
 /// (including any owned download stream) are live on this thread.
 unsafe fn begin_download_f() {
     let f = facts();
-    let mut buffer = [0u8; OSPATH_BUF];
-    // SAFETY: MAX_OSPATH is positive and pinned to fit the local buffer.
-    let len = unsafe {
-        q_strlcpy(buffer.as_mut_ptr().cast(), Cmd_Argv(1), f.max_ospath as usize);
-        strlen(buffer.as_ptr().cast())
-    };
-    // SAFETY: the table points to the server's initialized policy cvars.
+    let mut buffer = [0u8; PATH_MAX];
+    // SAFETY: the active argument is terminated and disjoint from buffer.
+    // q_strlcpy reports the source length, even when the copy was truncated.
+    let len = unsafe { q_strlcpy(buffer.as_mut_ptr().cast(), Cmd_Argv(1), buffer.len()) }
+        .min(buffer.len() - 1);
+    // SAFETY: The server thread reads its registered cvars by value before any file I/O.
     let allow = unsafe {
         rules::Downloads {
-            enabled: *f.allow_download != 0,
-            skins: *f.allow_skins != 0,
-            models: *f.allow_models != 0,
-            sounds: *f.allow_sounds != 0,
-            maps: *f.allow_maps != 0,
+            enabled: download::allow_download.integer != 0,
+            skins: download::allow_download_skins.integer != 0,
+            models: download::allow_download_models.integer != 0,
+            sounds: download::allow_download_sounds.integer != 0,
+            maps: download::allow_download_maps.integer != 0,
         }
     };
     let Some(is_map) = rules::download(&mut buffer[..len], allow) else {
@@ -1008,39 +931,39 @@ unsafe fn begin_download_f() {
 /// Flood protection permits at most ten messages in its configured window.
 unsafe fn chat_blocked() -> bool {
     let f = facts();
-    // SAFETY: fp_messages is the server thread's flood control setting.
-    let messages = unsafe { *f.fp_messages };
+    // SAFETY: the server thread owns the flood settings and chat history.
+    let messages = unsafe { FP_MESSAGES };
     if messages == 0 {
         return false;
     }
-    // SAFETY: both clocks have the target's double width.
+    // SAFETY: the server thread owns the clock and the live client's lock.
     let (hc, now, locked) = unsafe {
         let hc = host();
-        (hc, *f.realtime, *at::<c_double>(hc, f.lockedtill))
+        (hc, realtime, *at::<c_double>(hc, f.lockedtill))
     };
     if let Some(left) = rules::lock_remaining(now, locked) {
         // SAFETY: %d takes the remaining seconds as a C int.
-        unsafe { SV_ClientPrintf(hc, f.print_chat, c"You can't talk for %d more seconds\n".as_ptr(), left) };
+        unsafe { SV_ClientPrintf(hc, PRINT_CHAT, c"You can't talk for %d more seconds\n".as_ptr(), left) };
         return true;
     }
     // SAFETY: whensaidhead is the initialized history cursor.
     let head = unsafe { int_of(hc, f.whensaidhead) };
     let (oldest, next) = rules::history(head, messages);
     // SAFETY: head and messages keep the wrapped index in the ten-slot array.
-    let (said, window) = unsafe { (*at::<c_double>(hc, f.whensaid).add(oldest as usize), *f.fp_persecond) };
+    let (said, window) = unsafe { (*at::<c_double>(hc, f.whensaid).add(oldest as usize), FP_PERSECOND) };
     if rules::flooding(said, now, window) {
-        // SAFETY: write the lock before printing. fp_msg is a terminated
+        // SAFETY: write the lock before printing. FP_MSG is a terminated
         // server buffer, and the fallback takes the integer timeout.
         unsafe {
-            *at::<c_double>(hc, f.lockedtill) = now + *f.fp_secondsdead as c_double;
-            if *f.fp_msg != 0 {
-                SV_ClientPrintf(hc, f.print_chat, c"FloodProt: %s\n".as_ptr(), f.fp_msg);
+            *at::<c_double>(hc, f.lockedtill) = now + FP_SECONDSDEAD as c_double;
+            if FP_MSG[0] != 0 {
+                SV_ClientPrintf(hc, PRINT_CHAT, c"FloodProt: %s\n".as_ptr(), (&raw const FP_MSG).cast::<c_char>());
             } else {
                 SV_ClientPrintf(
                     hc,
-                    f.print_chat,
+                    PRINT_CHAT,
                     c"FloodProt: You can't talk for %d seconds.\n".as_ptr(),
-                    *f.fp_secondsdead,
+                    FP_SECONDSDEAD,
                 );
             }
         }
@@ -1062,19 +985,19 @@ unsafe fn receives_chat(cl: *mut u8, team: bool, sender_team: &[c_char; 32]) -> 
     let f = facts();
     // SAFETY: read the live sender and spectator setting for each recipient.
     let audience = unsafe {
-        rules::audience(int_of(host(), f.spectator) != 0, *f.spectalk_integer != 0, team)
+        rules::audience(is_spectator(host()), sv_spectalk.integer != 0, team)
     };
     match audience {
         Audience::Everyone => return true,
         // SAFETY: the recipient's spectator flag is a client_t int.
-        Audience::Spectators => return unsafe { int_of(cl, f.spectator) != 0 },
+        Audience::Spectators => return unsafe { is_spectator(cl) },
         Audience::Team => (),
     }
     // SAFETY: the recipient's userinfo is terminated. Look up team even for
     // siege and only then reload host, since the lookup calls the engine.
     let t2 = unsafe { Info_ValueForKey(at(cl, f.userinfo), c"team".as_ptr()) };
     // SAFETY: siege requires the mode *and* a bound defLosses QC slot.
-    if unsafe { *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null() } {
+    if unsafe { progs_have_siege() } {
         // SAFETY: spawned clients supply both edicts, with float skin fields.
         unsafe {
             let hc = host();
@@ -1087,7 +1010,7 @@ unsafe fn receives_chat(cl: *mut u8, team: bool, sender_team: &[c_char; 32]) -> 
         }
     } else {
         // SAFETY: compare the two C strings before any subsequent info lookup.
-        unsafe { strcmp(sender_team.as_ptr(), t2) == 0 && int_of(cl, f.spectator) == 0 }
+        unsafe { strcmp(sender_team.as_ptr(), t2) == 0 && !is_spectator(cl) }
     }
 }
 
@@ -1100,9 +1023,8 @@ unsafe fn say(team: bool) {
     if unsafe { Cmd_Argc() } < 2 {
         return;
     }
-    let mut text = [0 as c_char; 2048];
+    let mut text = [0; 2048];
     let mut t1 = [0 as c_char; 32];
-    let size = text.len();
     if team {
         // SAFETY: copy the temporary info result before the next engine call.
         unsafe {
@@ -1111,15 +1033,16 @@ unsafe fn say(team: bool) {
     }
     // SAFETY: the host and cvar are read after the team lookup.
     let audience = unsafe {
-        rules::audience(int_of(host(), f.spectator) != 0, *f.spectalk_integer != 0, team)
+        rules::audience(is_spectator(host()), sv_spectalk.integer != 0, team)
     };
-    let prefix = match audience {
-        rules::Audience::Spectators => c"[SPEC] %s: ",
-        rules::Audience::Team => c"(%s): ",
-        rules::Audience::Everyone => c"%s: ",
+    // SAFETY: copy the current client's terminated name into the local
+    // prefix before flood protection can call back into the engine.
+    let name = unsafe { CStr::from_ptr(at(host(), f.name)) }.to_bytes();
+    let message = match audience {
+        rules::Audience::Spectators => Message::new(&mut text, &[b"[SPEC] ", name, b": "]),
+        rules::Audience::Team => Message::new(&mut text, &[b"(", name, b"): "]),
+        rules::Audience::Everyone => Message::new(&mut text, &[name, b": "]),
     };
-    // SAFETY: each prefix takes one client name; text has size bytes.
-    unsafe { q_snprintf(text.as_mut_ptr(), size, prefix.as_ptr(), at::<c_char>(host(), f.name)) };
     // SAFETY: check the active host's flood window after formatting the prefix.
     if unsafe { chat_blocked() } {
         return;
@@ -1127,39 +1050,35 @@ unsafe fn say(team: bool) {
 
     // SAFETY: argc >= 2 supplies a terminated argument tail. Consume it
     // before any console or client callback can replace the command.
-    let (p, quoted) = unsafe { crate::chat_tail::open(Cmd_Args()) };
-    // SAFETY: p points at the first byte (possibly NUL) inside that tail.
-    let taunt = if unsafe { *p == b'`' as c_char && int_of(host(), f.spectator) == 0 && *f.allowtaunts_integer != 0 } {
-        // SAFETY: the backtick is non-NUL, so the suffix is a C string.
-        rules::taunt(unsafe { atoi(p.add(1)) }, f.print_sound)
+    let tail = open(unsafe { CStr::from_ptr(Cmd_Args()) });
+    // SAFETY: inspect the current sender and policy without a callback.
+    let taunt = if tail.body.to_bytes().starts_with(b"`")
+        && unsafe { !is_spectator(host()) && sv_allowtaunts.integer != 0 }
+    {
+        // SAFETY: skip the backtick; atoi reads only the terminated suffix.
+        rules::taunt(unsafe { atoi(tail.body[1..].as_ptr()) })
     } else {
         None
     };
-    if taunt.is_some() {
-        // SAFETY: the prefix ends with ": " even for an empty name and a
-        // 32-byte client name cannot truncate it in the 2048-byte buffer.
-        unsafe {
-            let len = strlen(text.as_ptr());
-            *text.as_mut_ptr().add(len - 2) = 0;
-            q_strlcat(text.as_mut_ptr(), c" speaks!\n".as_ptr(), size);
-        }
+    let level = if let Some(level) = taunt {
+        message.speak();
+        level
     } else {
-        // SAFETY: text is a terminated local buffer distinct from the command.
-        unsafe {
-            crate::chat_tail::append(&mut text, p, quoted);
-            q_strlcat(text.as_mut_ptr(), c"\n".as_ptr(), size);
-        }
-    }
+        message.finish(tail, Ending::Client);
+        PRINT_CHAT
+    };
 
     // SAFETY: text remains terminated for the diagnostic and all recipients.
-    unsafe { CON_Printf(PRINT_TERMONLY, c"%s".as_ptr(), text.as_ptr()) };
-    for j in 0..f.max_clients {
-        let cl = client(j);
-        // SAFETY: j is in bounds; only spawned clients have chat state.
-        if unsafe { int_of(cl, f.state) == f.spawned && receives_chat(cl, team, &t1) } {
-            // SAFETY: the recipient and local string cover this print call.
-            unsafe { SV_ClientPrintf(cl, taunt.unwrap_or(f.print_chat), c"%s".as_ptr(), text.as_ptr()) };
-        }
+    let text = text.as_ptr().cast::<c_char>();
+    unsafe { CON_Printf(PRINT_TERMONLY, c"%s".as_ptr(), text) };
+    // SAFETY: each spawned slot has live chat state. Recheck the audience
+    // for each recipient; both local strings remain valid across prints.
+    unsafe {
+        for_each_spawned(|_, cl| {
+            if receives_chat(cl, team, &t1) {
+                SV_ClientPrintf(cl, level, c"%s".as_ptr(), text);
+            }
+        });
     }
 }
 
@@ -1169,20 +1088,14 @@ unsafe fn say(team: bool) {
 /// # Safety
 /// The server client array and current outgoing channel must be live.
 unsafe fn pings_f() {
-    let f = facts();
-    for j in 0..f.max_clients {
-        let cl = client(j);
-        // SAFETY: j is bounded by this target's client count.
-        if unsafe { int_of(cl, f.state) } != f.spawned {
-            continue;
-        }
-        // SAFETY: calculate ping only for a spawned client, then reload out.
-        unsafe {
-            MSG_WriteByte(out(), f.svc_updateping);
+    // SAFETY: calculate ping only for a spawned client, then reload out.
+    unsafe {
+        for_each_spawned(|j, cl| {
+            MSG_WriteByte(out(), HW_SVC_UPDATEPING);
             MSG_WriteByte(out(), j);
             let ping = SV_CalcPing(cl);
             MSG_WriteShort(out(), ping);
-        }
+        });
     }
 }
 
@@ -1195,9 +1108,9 @@ unsafe fn kill_f() -> VmResult<()> {
         let p = player();
         (*at::<c_float>(p, f.v_health), *at::<c_float>(p, f.v_deadflag))
     };
-    if crate::player_commands::already_dead(health, deadflag, f.dead_no as f32) {
+    if crate::player_commands::already_dead(health, deadflag) {
         // SAFETY: the client is active and the print takes no arguments.
-        unsafe { SV_ClientPrintf(host(), f.print_high, c"Can't suicide -- already dead!\n".as_ptr()) };
+        unsafe { SV_ClientPrintf(host(), PRINT_HIGH, c"Can't suicide -- already dead!\n".as_ptr()) };
         return Ok(());
     }
     // SAFETY: the bound ClientKill slot and current player belong to this VM.
@@ -1211,9 +1124,9 @@ unsafe fn drop_f() -> VmResult<()> {
     // SAFETY: end the active redirect before broadcasting.
     unsafe { SV_EndRedirect() };
     // SAFETY: reload the active client after ending the redirect.
-    if unsafe { int_of(host(), f.spectator) } == 0 {
+    if !unsafe { is_spectator(host()) } {
         // SAFETY: %s receives the live client's terminated name.
-        unsafe { SV_BroadcastPrintf(f.print_high, c"%s dropped\n".as_ptr(), at::<c_char>(host(), f.name)) };
+        unsafe { SV_BroadcastPrintf(PRINT_HIGH, c"%s dropped\n".as_ptr(), at::<c_char>(host(), f.name)) };
     }
     // SAFETY: no client data is borrowed through the disconnect callback.
     unsafe { drop_client(host()) }
@@ -1227,14 +1140,14 @@ unsafe fn ptrack_f() {
     let track = if unsafe { Cmd_Argc() } == 2 {
         // SAFETY: argument 1 is the requested client number.
         let i = unsafe { arg_int(1) };
-        if i >= 0 && i < f.max_clients
+        if i >= 0 && i < HW_MAX_CLIENTS as c_int
             // SAFETY: both bounds precede indexing the target client array.
-            && unsafe { int_of(client(i), f.state) == f.spawned && int_of(client(i), f.spectator) == 0 }
+            && unsafe { int_of(client(i), f.state_off) == CS_SPAWNED && !is_spectator(client(i)) }
         {
             i + 1 // tracking numbers are one-based
         } else {
             // SAFETY: the requester is live and the diagnostic takes no arguments.
-            unsafe { SV_ClientPrintf(host(), f.print_high, c"Invalid client to track\n".as_ptr()) };
+            unsafe { SV_ClientPrintf(host(), PRINT_HIGH, c"Invalid client to track\n".as_ptr()) };
             0
         }
     } else {
@@ -1253,14 +1166,14 @@ unsafe fn rate_f() {
         // SAFETY: netchan.rate is a double in the current host.
         let rate = rules::current_rate(unsafe { *at::<c_double>(host(), f.rate) });
         // SAFETY: the rate is a C int for %i.
-        unsafe { SV_ClientPrintf(host(), f.print_high, c"Current rate is %i\n".as_ptr(), rate) };
+        unsafe { SV_ClientPrintf(host(), PRINT_HIGH, c"Current rate is %i\n".as_ptr(), rate) };
         return;
     }
     // SAFETY: argument 1 is present in the active command.
     let rate = rules::rate(unsafe { arg_int(1) });
     // SAFETY: print the int, then update the live host's double interval.
     unsafe {
-        SV_ClientPrintf(host(), f.print_high, c"Net rate set to %i\n".as_ptr(), rate);
+        SV_ClientPrintf(host(), PRINT_HIGH, c"Net rate set to %i\n".as_ptr(), rate);
         *at::<c_double>(host(), f.rate) = 1.0 / rate as c_double;
     }
 }
@@ -1278,7 +1191,7 @@ unsafe fn msg_f() {
         c"Msg level set to %i\n"
     };
     // SAFETY: both formats take the current host's int message level.
-    unsafe { SV_ClientPrintf(host(), f.print_high, fmt.as_ptr(), int_of(host(), f.messagelevel)) };
+    unsafe { SV_ClientPrintf(host(), PRINT_HIGH, fmt.as_ptr(), int_of(host(), f.messagelevel)) };
 }
 
 /// # Safety
@@ -1305,10 +1218,10 @@ unsafe fn setinfo_f() {
         return; // privileged key
     }
 
-    // SAFETY: the target pins both capacities. Copy the info result before
+    // SAFETY: the adapter checks both client arrays. Copy the info result before
     // another lookup and re-read host for each update after engine calls.
     unsafe {
-        Info_SetValueForKey(at(host(), f.userinfo), Cmd_Argv(1), Cmd_Argv(2), f.max_info_string as usize);
+        Info_SetValueForKey(at(host(), f.userinfo), Cmd_Argv(1), Cmd_Argv(2), HW_MAX_INFO_STRING);
         let name = Info_ValueForKey(at(host(), f.userinfo), c"name".as_ptr());
         q_strlcpy(at(host(), f.name), name, NAME_SIZE);
         *at::<c_int>(host(), f.sendinfo) = 1;
@@ -1327,8 +1240,8 @@ unsafe fn execute_user_command(s: *const c_char) -> VmResult<()> {
     // SAFETY: rebind sv_player to the post-tokenization host before redirecting.
     unsafe {
         Cmd_TokenizeString(s);
-        *f.sv_player = edict_of(host());
-        SV_BeginRedirect(f.rd_client);
+        sv_player = edict_of(host());
+        SV_BeginRedirect(RD_CLIENT);
     }
 
     // SAFETY: argv[0] is a C string; no borrow survives dispatch or reentry.
@@ -1370,15 +1283,14 @@ crate::vm_export!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, execute_c
 /// edict and message buffer. The server thread owns the level and packet
 /// reader. Its client slots remain allocated even when a command drops one.
 pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
-    use rules::Message;
     let f = facts();
     let this = c"SV_ExecuteClientMessage".as_ptr();
     let frames = cl.wrapping_add(f.frames);
-    // SAFETY: the target's update mask bounds both frame indexes. Record
+    // SAFETY: the shared history mask bounds both frame indexes. Record
     // the acknowledged frame before possibly reusing it for this reply.
     let (incoming, outgoing) = unsafe {
-        let frame = frames.add((int_of(cl, f.incoming_acknowledged) & f.update_mask) as usize * f.frame_size);
-        *at::<c_float>(frame, f.ping_time) = (*f.realtime - *at::<c_double>(frame, f.senttime)) as c_float;
+        let frame = frames.add(crate::hw_frame_offset(int_of(cl, f.incoming_acknowledged), f.frame_size));
+        *at::<c_float>(frame, f.ping_time) = (realtime - *at::<c_double>(frame, f.senttime)) as c_float;
         (int_of(cl, f.incoming_sequence), int_of(cl, f.outgoing_sequence))
     };
     if let Some(seq) = rules::reply_sequence(incoming, outgoing) {
@@ -1392,11 +1304,10 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
     // SAFETY: timestamp the masked outgoing frame and install this client
     // and its edict for command callbacks before reading the first opcode.
     unsafe {
-        let frame = frames.add((int_of(cl, f.outgoing_sequence) & f.update_mask) as usize * f.frame_size);
-        *at::<c_double>(frame, f.senttime) = *f.realtime;
+        let frame = frames.add(crate::hw_frame_offset(int_of(cl, f.outgoing_sequence), f.frame_size));
+        *at::<c_double>(frame, f.senttime) = realtime;
         *at::<c_float>(frame, f.ping_time) = -1.0;
-        *f.host_client = cl;
-        *f.sv_player = edict_of(cl);
+        select_client(cl);
         *at::<c_double>(cl, f.localtime) = *f.time;
         *at::<c_int>(cl, f.delta_sequence) = -1;
     }
@@ -1410,15 +1321,19 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
             return unsafe { drop_client(cl) };
         }
 
-        // SAFETY: MSG_ReadByte checks the current packet and returns -1 at end.
-        match rules::message(unsafe { MSG_ReadByte() }, f) {
-            Message::End => return Ok(()),
-            Message::Nop => (),
-            Message::Delta => {
+        // SAFETY: MSG_ReadByte checks the current packet. Only -1 ends it;
+        // a literal 0xff is an unknown command, unlike H2's signed read.
+        let cmd = unsafe { MSG_ReadByte() };
+        if cmd == -1 {
+            return Ok(());
+        }
+        match cmd as u8 {
+            CLC_NOP => (),
+            HW_CLC_DELTA => {
                 // SAFETY: store the next byte in the originating client's int.
                 unsafe { *at::<c_int>(cl, f.delta_sequence) = MSG_ReadByte() };
             }
-            Message::Move => {
+            CLC_MOVE => {
                 let mut oldest = core::mem::MaybeUninit::<UsercmdC>::uninit();
                 let mut oldcmd = core::mem::MaybeUninit::<UsercmdC>::uninit();
                 let mut newcmd = core::mem::MaybeUninit::<UsercmdC>::uninit();
@@ -1430,46 +1345,43 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                     MSG_ReadUsercmd(newcmd.as_mut_ptr(), 1);
                 }
                 // SAFETY: the original client slot is still live after decoding.
-                if unsafe { int_of(cl, f.state) } != f.spawned {
+                if unsafe { int_of(cl, f.state_off) } != CS_SPAWNED {
                     continue;
                 }
                 // SAFETY: all three decoded commands live through synchronous replay.
                 unsafe { replay_commands(cl, oldest.as_ptr(), oldcmd.as_ptr(), newcmd.as_ptr())? };
             }
-            Message::StringCmd => {
+            CLC_STRINGCMD => {
                 // SAFETY: tokenize the reader's terminated string before reusing it.
                 unsafe { execute_user_command(MSG_ReadString())? };
             }
-            Message::Teleport => {
+            HW_CLC_TMOVE => {
                 // SAFETY: consume all coordinates even for non-spectators.
                 let origin = unsafe { [MSG_ReadCoord(), MSG_ReadCoord(), MSG_ReadCoord()] };
                 // SAFETY: consult the live host after any preceding user command.
-                if unsafe { int_of(host(), f.spectator) } != 0 {
+                if unsafe { is_spectator(host()) } {
                     // SAFETY: copy the vector into the current spectator edict,
                     // then link without retaining a reference through the callback.
                     unsafe {
-                        *at::<[c_float; 3]>(player(), f.v_origin) = origin;
-                        #[cfg(feature = "world_link")]
-                        crate::world_link::link_edict(player(), 0)?;
-                        #[cfg(not(feature = "world_link"))]
-                        SV_LinkEdict(player(), 0);
+                        let spectator = player();
+                        *at::<[c_float; 3]>(spectator, f.v_origin) = origin;
+                        crate::vm_callback::link_without_touch(spectator)?;
                     }
                 }
             }
-            Message::Inventory => {
+            HW_CLC_INV_SELECT => {
                 // SAFETY: the originating client supplies the target edict.
                 unsafe {
                     let item = MSG_ReadByte();
                     *at::<c_float>(edict_of(cl), f.v_inventory) = item as c_float;
                 }
             }
-            Message::Effect => {
+            HW_CLC_GET_EFFECT => {
                 // SAFETY: read a single packet byte; -1 is not an effect index.
                 let c = unsafe { MSG_ReadByte() };
-                if c >= 0 && c < f.max_effects
-                    // SAFETY: the bounded index and C stride select a type int.
-                    && unsafe { *f.effects.add(c as usize * f.effect_size).cast::<c_int>() != 0 }
-                {
+                // SAFETY: this server thread owns the pool until the next callback.
+                let table = unsafe { crate::sv_effect_pool::Table::new() };
+                if table.get(c).is_some_and(|e| e.kind() != 0) {
                     // SAFETY: the effect exists; fetch the channel after printing.
                     unsafe {
                         CON_Printf(PRINT_NORMAL, c"Getting effect %d\n".as_ptr(), c);
@@ -1477,7 +1389,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                     }
                 }
             }
-            Message::Unknown => {
+            _ => {
                 // SAFETY: the diagnostic takes a literal and cl is a live slot.
                 unsafe { CON_Printf(PRINT_NORMAL, c"%s: unknown command char\n".as_ptr(), this) };
                 // SAFETY: do not consume more bytes after this disconnect.
@@ -1491,16 +1403,12 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
 /// Call on the server thread during startup with the cvar registry ready.
 #[no_mangle]
 pub unsafe extern "C" fn SV_UserInit() {
-    let f = facts();
-    // Registration order is observable in the cvar registry.
-    for var in [f.rollspeed, f.rollangle, f.spectalk, f.allowtaunts] {
-        // SAFETY: the C target supplies four distinct static cvar_t objects.
-        unsafe { Cvar_RegisterVariable(var.cast()) };
+    // SAFETY: register these process-lifetime cvars once, in registry order.
+    unsafe {
+        Cvar_RegisterVariable(&raw mut cl_rollspeed);
+        Cvar_RegisterVariable(&raw mut cl_rollangle);
+        Cvar_RegisterVariable(&raw mut sv_spectalk);
+        Cvar_RegisterVariable(&raw mut sv_allowtaunts);
     }
 }
 
-/// The layout check the harness makes against sv_ucmd_hw_target.c.
-#[no_mangle]
-pub extern "C" fn SvUcmdHw_RustFactsSize() -> usize {
-    core::mem::size_of::<TargetFacts>()
-}

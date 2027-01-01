@@ -49,7 +49,7 @@ server_t	sv;
 sv_globals_t	sv_globals;
 sizebuf_t	net_message;
 int		sv_magicmissmodel, sv_playermodel[MAX_PLAYER_CLASS], sv_ravenmodel, sv_raven2model;
-/* what sv_ents_hw_target.c's slice G4 accessors read; unused here */
+/* Server and VM globals read by slice G4; unused here */
 server_static_t	svs;
 cvar_t		dmMode;
 int		pr_edict_size;
@@ -657,7 +657,7 @@ int main (int argc, char **argv)
 
 	if (SvEntsHw_TargetFacts.entvars_size != sizeof (entvars_t)
 	 || SvEntsHw_TargetFacts.client_old_v != offsetof (client_t, old_v)
-	 || SvEntsHw_TargetFacts.sc2_flags != SC2_FLAGS
+	 || SvEntsHw_TargetFacts.client_send_all_v != offsetof (client_t, send_all_v)
 	 || sizeof (client_init.send_all_v) != sizeof (int)
 	 || NFIELD > (int) (sizeof (picked) / sizeof (picked[0])))
 	{

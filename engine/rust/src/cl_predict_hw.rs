@@ -13,6 +13,7 @@ use crate::Vec3;
 const RING: usize = 128;
 const MAX_SOLIDS: usize = 256;
 use crate::movetypes::MOVETYPE_WALK;
+use crate::entity_update::hw::{PF_CROUCH, PF_DEAD};
 // Candidate input cannot exceed the HW packet table.
 const MAX_CANDIDATES: c_int = crate::shared_consts::HW_MAX_EDICTS as c_int;
 
@@ -279,13 +280,7 @@ impl Predictor {
 #[forbid(unsafe_code)]
 impl Replay {
     fn command(&mut self, mut cmd: Command) {
-        // SV_RunCmd splits both halves identically, losing odd milliseconds
-        // on each split. Only the first leaf may carry the impulse.
-        self.pieces = 1;
-        while cmd.msec > 50 {
-            cmd.msec /= 2;
-            self.pieces *= 2;
-        }
+        (cmd.msec, self.pieces) = crate::msg_io::command_steps(cmd.msec);
         self.cmd = cmd;
     }
 
@@ -335,20 +330,21 @@ pub extern "C" fn HWCL_FrameMsec(seconds: f64) -> c_int {
     milliseconds(seconds).clamp(1, 255)
 }
 
-fn move_byte(value: c_int) -> c_int {
-    value.clamp(-512, 508) / 4
-}
-
 #[forbid(unsafe_code)]
 impl Command {
+    fn movement(&self) -> [c_int; 3] {
+        [self.forward, self.side, self.up].map(|v| v.clamp(-512, 508))
+    }
+
     // Keep the *decoded* command in the ring. MSG_ReadAngle16 sign extends
     // its short; moves are signed chars in units of four.
     fn wire(self) -> Self {
+        let [forward, side, up] = self.movement().map(crate::msg_io::wire::predicted_move);
         Command {
-            angles: self.angles.map(|a| crate::msg_io::angle16(a) as i16 as f32 * (360.0 / 65536.0)),
-            forward: move_byte(self.forward) * 4,
-            side: move_byte(self.side) * 4,
-            up: move_byte(self.up) * 4,
+            angles: self.angles.map(crate::msg_io::wire::predicted_angle),
+            forward,
+            side,
+            up,
             buttons: self.buttons & 255,
             impulse: self.impulse & 255,
             msec: self.msec & 255,
@@ -393,7 +389,7 @@ impl Solid {
         &mut self, slot: c_int, local: c_int, flags: c_int, origin: &Vec3,
         mins: &Vec3, maxs: &Vec3, crouch: &Vec3,
     ) -> bool {
-        if slot == local || flags & (1 << 9) != 0 {
+        if slot == local || flags & PF_DEAD != 0 {
             return false;
         }
         self.info = slot + 1;
@@ -401,7 +397,7 @@ impl Solid {
         self.origin = *origin;
         self.angles = [0.0; 3];
         self.mins = *mins;
-        self.maxs = if flags & (1 << 10) != 0 { *crouch } else { *maxs };
+        self.maxs = if flags & PF_CROUCH != 0 { *crouch } else { *maxs };
         self.bounds(self.mins, self.maxs);
         true
     }
@@ -572,7 +568,7 @@ mod ffi {
             history.ready = 1;
         }
         // clc_move, two short commands (13 bytes max), one with light (14).
-        data[0] = 3;
+        data[0] = crate::clc_ops::CLC_MOVE;
         let mut len = 1;
         let backups = &mut history.backups;
         for (cmd, light) in [
@@ -580,10 +576,9 @@ mod ffi {
         ] {
             crate::msg_io::wire::command(
                 cmd.angles,
-                [cmd.forward, cmd.side, cmd.up],
+                cmd.movement(),
                 [cmd.buttons, cmd.impulse, cmd.msec],
                 light,
-                move_byte,
                 |field| {
                     data[len..len + field.len()].copy_from_slice(field);
                     len += field.len();

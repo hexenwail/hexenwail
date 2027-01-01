@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::{ffi::CStr, path::PathBuf, process::Command};
 
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 #[path = "../../src/platform_web/canvas.rs"]
 mod canvas;
 #[path = "../../src/platform_web/soft.rs"]

@@ -36,12 +36,8 @@
 //    rotation, so it is part of the contract, and the fixture replay checks
 //    successive calls rather than a single one.
 //
-// 3. The C reads the hwsv-only global `sv_highchars` directly. This port
-//    predates the per-feature-set archives: it reads through Cvar_FindVar
-//    because the former all-target archive could not reference that global.
-//    Keep the proved-equivalent lookup (see sv_highchars_integer); the hwsv
-//    archive now contains this module, while the client and h2ded archives do
-//    not. A future hwsv-only port need not inherit this indirection.
+// 3. Native hwsv reads the registered high-character policy directly.
+//    Standalone info-string hosts expose only a registry lookup.
 //
 // The parse order, the in-place rewrite boundaries (Info_RemoveKey's overlapping
 // copy, Info_RemovePrefixedKeys restarting from the beginning), the
@@ -71,47 +67,26 @@ use crate::libc_ffi::strcmp;
 
 const BACKSLASH: c_char = b'\\' as c_char;
 
-use crate::cvar::Cvar_FindVar;
 use crate::libc_ffi::CON_Printf;
 
-/// `sv_highchars.integer` from engine/hexenworld/server/sv_main.c, read through
-/// the cvar table instead of the global.
+/// Read the integer field, not the float: 0.5 still enables filtering.
+/// Before registration the native node's integer is zero, as is a lookup miss.
+/// The filter cannot change this setting, so sample it once per call.
 ///
-/// The C reads the global directly and this module cannot (see the module
-/// comment).  The two are the same value in every state the engine reaches,
-/// and the reason is init ordering, not luck:
-///
-///   * `cvar_t sv_highchars = {"sv_highchars", "1", CVAR_NONE}` is registered by
-///     pointer -- `Cvar_RegisterVariable(&sv_highchars)`, inside SV_InitLocal
-///     (sv_main_hw.rs since #469 slice I2).  So Cvar_FindVar("sv_highchars") returns exactly
-///     &sv_highchars after that call, and `.integer` is the same field of the
-///     same object the C reads.
-///   * Registration cannot fail or land on another variable: the two ways
-///     Cvar_RegisterVariable bails out are an existing cvar of that name and a
-///     command of that name, and everything that could create either -- server
-///     configs (`exec server.cfg`) and the command line's +commands -- is
-///     stuffed strictly after SV_InitLocal, by SV_Init's Cbuf_InsertText and
-///     Cmd_StuffCmds_f.
-///   * Before registration the two agree as well: Cvar_FindVar returns NULL
-///     and the answer is 0, which is what the C global's `.integer` holds --
-///     the brace initialiser sets only name, string and flags, so the rest of
-///     the struct is zero.  That is the ordering that applies to any Info_ call
-///     reached during init, and it is why NULL must map to 0 rather than to
-///     "filtering off".
-///
-/// Cvar_VariableValue is NOT equivalent and is deliberately not used: it
-/// returns the float `value`, so "0.5" would give 0.5 there while the C's
-/// `.integer` is 0 -- opposite filtering decisions.
-///
-/// Read once per Info_SetValueForStarKey / Info_SetValueForKey call rather than
-/// per filtered byte as the C does: the filter calls nothing that could set a
-/// cvar, so the value cannot change inside it.
-///
+/// # Safety
+/// The server thread owns the cvar throughout this read.
+#[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
+pub(crate) unsafe fn sv_highchars_integer() -> c_int {
+    // SAFETY: the registered node has static storage on the server thread.
+    unsafe { crate::cvar::hw_game::sv_highchars.integer }
+}
+
+#[cfg(not(all(feature = "engine_storage", feature = "sv_main_hw")))]
 /// # Safety
 /// Run on the engine thread with the cvar table stable during lookup.
 pub(crate) unsafe fn sv_highchars_integer() -> c_int {
     // SAFETY: static terminated name; the caller serializes the cvar table.
-    let var = unsafe { Cvar_FindVar(c"sv_highchars".as_ptr()) };
+    let var = unsafe { crate::cvar::Cvar_FindVar(c"sv_highchars".as_ptr()) };
 
     if var.is_null() {
         0

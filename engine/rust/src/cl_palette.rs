@@ -6,6 +6,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cvar::{CvarC, Cvar_SetQuick, CVAR_ARCHIVE, CVAR_CHANGED};
+#[cfg(all(feature = "engine_storage", feature = "host_tick", not(feature = "h2ded_target")))]
+use crate::host_boot::host_basepal;
 
 #[no_mangle]
 pub static mut gl_cshiftpercent_contents: CvarC =
@@ -119,10 +121,11 @@ pub unsafe extern "C" fn V_SetContentsColor(contents: i32) {
 
 #[forbid(unsafe_code)]
 fn contents_tint(contents: i32, water: f32, empty: Shift) -> Shift {
+    use crate::world_consts::{CONTENTS_EMPTY, CONTENTS_LAVA, CONTENTS_SLIME, CONTENTS_SOLID};
     match contents {
-        -1 | -2 => empty,
-        -5 => [255, 80, 0, 150],
-        -4 => [0, 25, 5, 150],
+        CONTENTS_EMPTY | CONTENTS_SOLID => empty,
+        CONTENTS_LAVA => [255, 80, 0, 150],
+        CONTENTS_SLIME => [0, 25, 5, 150],
         _ => match water as i32 {
             1 => [30, 60, 120, 128],
             2 => [20, 100, 50, 128],
@@ -391,7 +394,9 @@ unsafe fn software_palette(force: bool) {
     };
     // SAFETY: The base palette contains 256 RGB triples. The gamma table
     // and scales are separate from the shift cache and read only here.
-    let (base, gamma, scale) = unsafe { (&*host_basepal, &*(&raw const gammatable), scales()) };
+    let (base, gamma, scale) = unsafe {
+        (&*host_basepal.cast::<Palette>(), &*(&raw const gammatable), scales())
+    };
     let out = mix_palette(base, previous, &scale, master, gamma);
     // SAFETY: The driver consumes all 768 stack bytes synchronously. No
     // references to engine state remain live across the submission.
@@ -414,7 +419,8 @@ extern "C" {
     static V_Items: *const i32;
     static V_Artifacts: *const f32;
     static V_Connection: *const i32;
-    static host_basepal: *const Palette;
+    #[cfg(not(all(feature = "engine_storage", feature = "host_tick", not(feature = "h2ded_target"))))]
+    static mut host_basepal: *mut u8;
     fn VID_ShiftPalette(palette: *const u8);
 }
 use crate::libc_ffi::host_frametime;

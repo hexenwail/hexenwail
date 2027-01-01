@@ -11,6 +11,53 @@ use core::ffi::c_int;
 
 use crate::c_cast::cvt_c_f64;
 
+#[cfg(any(feature = "sv_main_ents", feature = "sv_ents_hw"))]
+pub const FL_CLASS_DEPENDENT: c_int = 1 << 21;
+
+// Replace the byte before the four-byte extension. Stop at the first NUL
+// or the path limit, and only fetch the target-specific class if it fits.
+#[cfg(any(feature = "sv_main_ents", feature = "sv_ents_hw"))]
+pub fn class_model_name(
+    new_name: &mut [u8; crate::shared_consts::MAX_QPATH],
+    byte_at: impl Fn(usize) -> u8,
+    digit: impl FnOnce() -> u8,
+) {
+    let mut len = 0;
+    while len < new_name.len() - 1 {
+        let byte = byte_at(len);
+        if byte == 0 {
+            break;
+        }
+        new_name[len] = byte;
+        len += 1;
+    }
+    new_name[len] = 0;
+    if len >= 5 {
+        new_name[len - 5] = digit();
+    }
+}
+
+/// HexenWorld's protocol.h `entity_state_t`: ints, floats and one byte, so
+/// one layout on every target.  The harness checks it against the header.
+#[cfg(any(feature = "sv_spawn_hw", feature = "sv_ents_hw"))]
+#[repr(C)]
+pub struct EntityStateHw {
+    pub number: c_int,
+    pub flags: c_int,
+    pub origin: [f32; 3],
+    pub angles: [f32; 3],
+    pub modelindex: c_int,
+    pub frame: c_int,
+    pub colormap: c_int,
+    pub skinnum: c_int,
+    pub effects: c_int,
+    pub scale: c_int,
+    pub drawflags: c_int,
+    pub abslight: c_int,
+    pub wpn_sound: c_int,
+    pub alpha: u8,
+}
+
 // Scale on both protocols and HexenWorld player light are percentages.
 // Multiply in double before truncating and keeping the low byte.
 #[inline]

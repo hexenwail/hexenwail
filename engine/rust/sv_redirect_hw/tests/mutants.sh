@@ -26,7 +26,9 @@ elif (( $# == 0 )); then
 	cp -r "$here/../Cargo.toml" "$here/../src" "$work/sv_redirect_hw/"
 	cp -r "$here/replay.rs" "$here/fixtures" "$work/sv_redirect_hw/tests/"
 	ln -s "$here/../../msg_io" "$work/msg_io"
-	cp "$here/../../src/"{sizebuf,msg_io}.rs "$work/src/"
+	mkdir -p "$work/tests"
+	cp "$here/../../tests/"{shared_abi,replay_build}.rs "$work/tests/"
+	cp "$here/../../src/lib.rs" "$work/src/"
 	kill_cmd=(replay)
 else
 	echo "usage: $0 [-- command ...]" >&2; exit 2
@@ -49,14 +51,14 @@ mutants=(
 	'self.flags & TERM_ONLY != 0@self.flags & TERM_ONLY == 0'
 	'Echo => Log@Echo => Done'
 	'Source::Client if self.level <@Source::Client if self.level <='
-	'Source::Command if self.state == 0@Source::Command if self.state != 0'
+	'Source::Command if self.state == SS_DEAD@Source::Command if self.state != SS_DEAD'
 	'Source::Broadcast => BroadcastEcho@Source::Broadcast => self.next_client()'
 	'self.index < self.count@self.index < self.count - 1'
 	'Lookup if self.level <@Lookup if self.level <='
-	'self.threshold || self.state == 0@self.threshold || self.state != 0'
+	'self.threshold || self.state == CS_FREE@self.threshold || self.state != CS_FREE'
 	'self.level = PRINT_HIGH;@self.level = 1;'
-	'SVC_PRINT: c_int = 8@SVC_PRINT: c_int = 9'
-	'SVC_STUFFTEXT: c_int = 9@SVC_STUFFTEXT: c_int = 8'
+	'else { SVC_PRINT };@else { SVC_STUFFTEXT };'
+	'{ SVC_STUFFTEXT } else@{ SVC_PRINT } else'
 	'self.byte = self.level;@self.byte = 0;'
 	'Opcode | Level => Text@Opcode | Level => Done'
 	'0xff, 0xff, 0xff, 0xff@0xff, 0xff, 0xff, 0xfe'

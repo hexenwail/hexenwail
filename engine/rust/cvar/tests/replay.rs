@@ -251,14 +251,14 @@ unsafe fn state() {
     });
 }
 
-unsafe fn config() {
+unsafe fn with_config(check: impl FnOnce(&[u8])) {
     let mut data = ptr::null_mut();
     let mut size = 0;
     let f = open_memstream(&mut data, &mut size);
     assert!(!f.is_null());
     Cvar_WriteVariables(f);
     assert_eq!(fclose(f), 0);
-    event!("config {size} {}", encode(std::slice::from_raw_parts(data.cast(), size)));
+    check(std::slice::from_raw_parts(data.cast(), size));
     free(data.cast());
 }
 
@@ -339,7 +339,7 @@ unsafe fn execute(op: &str, args: &[Input]) {
         "dirty" => event!("dirty {}", Cvar_ConfigDirty()),
         "mark" => Cvar_MarkConfigDirty(),
         "written" => Cvar_ConfigWritten(),
-        "write" => config(),
+        "write" => with_config(|bytes| event!("config {} {}", bytes.len(), encode(bytes))),
         "dispatch" | "cmd" => {
             HOST.with_borrow_mut(|h| h.argv = args.iter().map(Input::ptr).collect());
             if op == "dispatch" {
@@ -382,9 +382,42 @@ fn layout() {
     assert!(CvarC_offsetof_default_string() > CvarC_offsetof_next());
 }
 
+// Keep the gamecode preference and saved slots, not the transient mod slots.
+unsafe fn mod_config() {
+    use cvar_rs::pr_mod_cvars::{nomonsters, sv_gamecode, PR_RegisterGameCvars};
+    Cvar_RegisterVariable(&raw mut sv_gamecode);
+    Cvar_RegisterVariable(&raw mut nomonsters);
+    PR_RegisterGameCvars();
+    Cvar_ConfigWritten();
+    for name in [c"nomonsters", c"gamecfg", c"scratch1", c"scratch2", c"scratch3", c"scratch4"] {
+        Cvar_Set(name.as_ptr(), c"7".as_ptr());
+        assert_eq!(Cvar_VariableValue(name.as_ptr()), 7.0, "{name:?}");
+    }
+    assert_eq!(Cvar_ConfigDirty(), 0);
+    for (name, value) in [(c"sv_gamecode", c"3"), (c"savedgamecfg", c"5"), (c"saved1", c"1"), (c"saved2", c"2"),
+                          (c"saved3", c"3"), (c"saved4", c"4")] {
+        Cvar_Set(name.as_ptr(), value.as_ptr());
+    }
+    assert_ne!(Cvar_ConfigDirty(), 0);
+    with_config(|bytes| assert_eq!(bytes,
+        b"saved4 \"4\"\nsaved3 \"3\"\nsaved2 \"2\"\nsaved1 \"1\"\nsavedgamecfg \"5\"\nsv_gamecode \"3\"\n"));
+}
+
+fn run_case(name: &str) {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "replay_cases"]).env("CVAR_REPLAY_CASE", name).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && stdout.contains("test replay_cases ... ok"),
+        "{name}: {}\n{stdout}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+}
+
 #[test]
 fn replay_cases() {
     let child = std::env::var("CVAR_REPLAY_CASE").ok();
+    if child.as_deref() == Some("mod_config") {
+        unsafe { alarm(10); mod_config(); }
+        return;
+    }
     let mut count = 0;
     for case in TRACE.trim_end_matches('\n').split("\ncase ").skip(1) {
         let name = case.lines().next().unwrap();
@@ -396,14 +429,11 @@ fn replay_cases() {
             }
             continue;
         }
-        let out = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "replay_cases"]).env("CVAR_REPLAY_CASE", name).output().unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success() && stdout.contains("test replay_cases ... ok"),
-            "{name}: {}\n{stdout}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+        run_case(name);
         count += 1;
     }
     assert!(count >= 12, "ran {count} scenarios");
+    run_case("mod_config");
     for (kind, floor) in [("case", 12), (">", 680), ("state", 170), ("node", 620), ("order", 178),
         ("add", 14), ("exists", 164), ("callback", 17), ("malloc", 380), ("free", 55),
         ("dup", 326), ("print", 15), ("config", 4), ("found", 6), ("number", 3),

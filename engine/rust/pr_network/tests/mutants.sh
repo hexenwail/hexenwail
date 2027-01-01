@@ -12,10 +12,8 @@ ln -s "$rust/../../common" .
 ln -s "$rust"/../{h2shared,hexen2,hexenworld} engine/
 ln -s "$rust/sv_main" engine/rust/
 cp -r "$rust/$port/tests" "engine/rust/$port/"
-mkdir engine/rust/src
-ln -s "$rust"/src/{c_cast,cvar,info_pair,info_str,msg_io,orientation,sizebuf,pr_builtins,strlcpy}.rs engine/rust/src/
+cp -R "$rust"/{src,build.rs,Cargo.toml} engine/rust/
 source_rs=engine/rust/src/$port.rs
-cp "$rust/src/$port.rs" "$source_rs"
 if [[ ${1:-} == -- ]]; then
     shift
     cp "$rust/../../scripts/check-rust-pr-network.sh" scripts/
@@ -50,7 +48,7 @@ mutant static-scale 's/scale as f64 \* 100.0/scale as f64 * 90.0/'
 mutant spawn-tail 's/src, dst, count);/src, dst, count - 1);/'
 mutant repeat-map 's/\*issued = 1;/*issued = 0;/'
 mutant localinfo 's/\*result == 0/*result != 0/'
-mutant plaque-opcode 's/MSG_WriteByte(buf, 51)/MSG_WriteByte(buf, 50)/'
+mutant plaque-opcode 's/MSG_WriteByte(buf, crate::svc_ops::HW_SVC_PLAQUE)/MSG_WriteByte(buf, 50)/'
 mutant rain-height 's/\*max.add(2)/\*max.add(1)/'
 mutant explosion-radius 's/cvt_c(radius)/cvt_c(radius + 1.0)/'
 mutant gasp-threshold 's/< now + 9.0/<= now + 9.0/'

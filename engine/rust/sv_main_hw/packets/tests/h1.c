@@ -1271,11 +1271,8 @@ int main (int argc, char **argv)
 	 || SvMainHw_TargetFacts.frame_ping_time != offsetof (client_frame_t, ping_time)
 	 || SvMainHw_TargetFacts.v_next_playerclass != offsetof (entvars_t, next_playerclass)
 	 || SvMainHw_TargetFacts.name_size != 32
-	 || SvMainHw_TargetFacts.max_info_string != MAX_INFO_STRING || MAX_INFO_STRING != 196
-	 || SvMainHw_TargetFacts.userinfo_size != MAX_INFO_STRING
-	 || SvMainHw_TargetFacts.msg_updateuserinfo != svc_updateuserinfo
-	 || SvMainHw_TargetFacts.update_backup != UPDATE_BACKUP
-	 || SvMainHw_TargetFacts.max_clients != MAX_CLIENTS)
+	 || sizeof (svs.clients[0].userinfo) != MAX_INFO_STRING
+	 || sizeof (((client_t *) 0)->frames) != UPDATE_BACKUP * sizeof (client_frame_t))
 	{
 		printf ("sv_main_hw (h1): FAIL, the facts table does not match the headers\n");
 		return 1;

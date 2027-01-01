@@ -16,7 +16,12 @@ use core::{ffi::c_char, ptr, slice};
 
 mod music;
 #[cfg(feature = "playback_client")]
-mod dma_client;
+pub(crate) mod dma_client;
+
+// Demo seeks nest on the client thread, even in mixer-free builds.
+#[cfg(any(feature = "playback_client", feature = "silent_client"))]
+#[no_mangle]
+pub static mut snd_mute_starts: i32 = 0;
 
 // The registry and playback client can be built independently. Both must
 // agree on the null driver's precedence and the host option-value bounds.
@@ -444,7 +449,8 @@ pub extern "C" fn hw_snd_ambient(channels: &mut Channels, sounds: &[*mut Sfx; AM
         ch.leftvol = ch.master_vol;
         ch.rightvol = ch.master_vol;
     }
-    if matches!(contents, -5..=-3) { 1.0 } else { 0.0 }
+    use crate::world_consts::{CONTENTS_LAVA, CONTENTS_SLIME, CONTENTS_WATER};
+    if matches!(contents, CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA) { 1.0 } else { 0.0 }
 }
 
 #[no_mangle]

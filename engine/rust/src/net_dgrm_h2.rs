@@ -11,7 +11,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::server_client_h2::{is_js19, sv_protocol};
-use crate::net_bsd_h2::NetLandriver;
+use crate::net_bsd_h2::lan_driver;
 use crate::net_loop_h2::{QSockAddr, QSocket, MAX_DATAGRAM, MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use core::ffi::{c_char, c_int, CStr};
@@ -68,26 +68,12 @@ static mut h2_dgram: DatagramState = DatagramState {
     duplicates: 0, short_packets: 0, dropped: 0,
 };
 
-#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
-use crate::net_bsd_h2::net_landrivers;
-#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
-extern "C" {
-    static mut net_landrivers: NetLandriver;
-}
-
-/// # Safety
-/// `index` must select a live LAN driver in the target's table.
-unsafe fn driver(index: c_int) -> *mut NetLandriver {
-    // SAFETY: C declares the first entry here, but the owner provides the table.
-    unsafe { (&raw mut net_landrivers).cast::<NetLandriver>().add(index as usize) }
-}
-
 /// # Safety
 /// The engine thread owns the active socket and initialized LAN driver.
 /// `len` bytes are ready in the shared packet, and `to` is a live aligned address.
 unsafe fn write_packet(sock: *mut QSocket, len: c_int, to: *mut QSockAddr) -> c_int {
     // SAFETY: snapshot the live socket's dispatch fields, not a table borrow.
-    let (write, id) = unsafe { ((*driver((*sock).landriver)).write.unwrap(), (*sock).socket) };
+    let (write, id) = unsafe { ((*lan_driver((*sock).landriver)).write.unwrap(), (*sock).socket) };
     // SAFETY: the driver consumes the indicated prefix and destination synchronously.
     unsafe { write(id, (&raw mut h2_dgram).cast(), len, to) }
 }
@@ -105,9 +91,9 @@ unsafe fn report_addresses(expected: *const QSockAddr, received: *const QSockAdd
 
 extern "C" {
     static h2_dgram_debug: c_int;
-    #[cfg(not(feature = "h2ded_target"))]
-    static mut cl_protocol: c_int;
 }
+#[cfg(not(feature = "h2ded_target"))]
+use crate::libc_ffi::cl_protocol;
 use crate::libc_ffi::{net_message, net_time};
 
 enum Send { First, Next, Resend }
@@ -376,7 +362,7 @@ pub unsafe extern "C" fn Datagram_GetMessage(sock: *mut QSocket) -> c_int {
     let result = loop {
         // SAFETY: read only into the wire prefix and aligned source address.
         let n = unsafe {
-            let read = (*driver((*sock).landriver)).read.unwrap();
+            let read = (*lan_driver((*sock).landriver)).read.unwrap();
             read((*sock).socket, (&raw mut h2_dgram).cast(),
                  (HEADER + MAX_DATAGRAM) as c_int, &raw mut from.0)
         };
@@ -387,7 +373,7 @@ pub unsafe extern "C" fn Datagram_GetMessage(sock: *mut QSocket) -> c_int {
             return -1;
         }
         // SAFETY: reselect the driver after Read. Both addresses are live and aligned.
-        let compare = unsafe { (*driver((*sock).landriver)).addr_compare.unwrap() };
+        let compare = unsafe { (*lan_driver((*sock).landriver)).addr_compare.unwrap() };
         // SAFETY: the driver only compares the two addresses during this call.
         if unsafe { compare(&raw mut from.0, &raw mut (*sock).addr) } != 0 {
             // SAFETY: fixed format and addresses that survive the diagnostics.

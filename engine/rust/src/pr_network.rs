@@ -57,7 +57,6 @@ pub unsafe extern "C" fn VM_WriteByte(
     value: f32,
     to_wire: Option<unsafe extern "C" fn(c_int) -> c_int>,
     is_quake: Option<unsafe extern "C" fn() -> c_int>,
-    temp_entity: c_int,
 ) {
     let mut byte = cvt_c(value);
     if let Some(translate) = to_wire {
@@ -73,7 +72,7 @@ pub unsafe extern "C" fn VM_WriteByte(
     // SAFETY: the caller supplied a writable sizebuf for this field.
     unsafe { MSG_WriteByte(buf, byte) };
     // SAFETY: the optional mode query is a synchronous C leaf.
-    if byte == temp_entity && is_quake.is_some_and(|active| unsafe { active() != 0 }) {
+    if byte == crate::svc_ops::SVC_TEMP_ENTITY && is_quake.is_some_and(|active| unsafe { active() != 0 }) {
         // SAFETY: sample the live cursor after the write (including rollover).
         unsafe {
             TENT_BUFFER = buf;
@@ -255,25 +254,28 @@ pub unsafe extern "C" fn VM_LogFrag(
 }
 
 /// # Safety
-/// For non-null `info`, it, `key` and any fallback must be readable C
-/// strings across both lookups. The hook must return normally with a live
-/// C string; its next call may invalidate the preceding result.
+/// For non-null `info`, it and `key` must be readable C strings. The server
+/// thread serializes localinfo updates and lookups. Consume a hit before
+/// Info_ValueForKey reuses its result slot.
+#[cfg(feature = "info_str")]
 #[no_mangle]
 pub unsafe extern "C" fn VM_InfoKey(
-    lookup: unsafe extern "C" fn(*const c_char, *const c_char) -> *const c_char,
     key: *const c_char,
     info: *const c_char,
-    fallback: *const c_char,
+    world: c_int,
 ) -> *const c_char {
+    use crate::hw_localinfo::LOCALINFO;
+    use crate::info_str::Info_ValueForKey;
+
     if info.is_null() {
         return c"".as_ptr();
     }
     // SAFETY: the primary info string is present and the key is live.
-    let result = unsafe { lookup(info, key) };
+    let result = unsafe { Info_ValueForKey(info, key) };
     // SAFETY: inspect only the first byte before any subsequent lookup.
-    if !fallback.is_null() && unsafe { *result == 0 } {
-        // SAFETY: the fallback is present; no borrow of `result` survives.
-        unsafe { lookup(fallback, key) }
+    if world != 0 && unsafe { *result == 0 } {
+        // SAFETY: localinfo is terminated; no borrow of the first result survives.
+        unsafe { Info_ValueForKey((&raw const LOCALINFO).cast(), key) }
     } else {
         result
     }
@@ -289,7 +291,7 @@ pub extern "C" fn VM_NetInt(x: f32) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn VM_WritePlaque(buf: *mut SizeBufC, index: c_int) {
     // SAFETY: append the HW opcode, then the index as a separate field.
-    unsafe { MSG_WriteByte(buf, 51) }; // HW svc_plaque
+    unsafe { MSG_WriteByte(buf, crate::svc_ops::HW_SVC_PLAQUE) };
     // SAFETY: the buffer remains writable after the opcode.
     unsafe { MSG_WriteShort(buf, index) };
 }
@@ -415,14 +417,13 @@ pub struct Water {
 
 const SWIM: c_int = 2;
 const IN_WATER: c_int = 16;
-const GOD: c_int = 64;
-const WATER_JUMP: c_int = 2048;
 const IMMUNE_WATER: c_int = 131072;
 const IMMUNE_SLIME: c_int = 262144;
 const IMMUNE_LAVA: c_int = 524288;
-const WATER: c_int = -3;
-const SLIME: c_int = -4;
-const LAVA: c_int = -5;
+use crate::world_consts::{
+    CONTENTS_LAVA as LAVA, CONTENTS_SLIME as SLIME, CONTENTS_WATER as WATER,
+    FL_GODMODE as GOD, FL_WATERJUMP as WATER_JUMP,
+};
 
 /// # Safety
 /// `w` is C's exclusive poll record. Its field pointers designate distinct
@@ -496,7 +497,7 @@ mod rules {
     }
 
     pub(super) fn water(w: &mut Water, fields: Fields<'_>, now: f64, dt: f64) -> *const c_char {
-        if w.movetype == 8.0 { // MOVETYPE_NOCLIP
+        if w.movetype == crate::movetypes::qc::NOCLIP {
             *fields.air = (now + 12.0) as f32;
             return ptr::null();
         }

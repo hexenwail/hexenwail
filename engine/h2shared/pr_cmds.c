@@ -30,7 +30,7 @@
 
 /* rust/src/pr_builtins.rs. Host actions, including any operation that can
  * abort or reenter QC, take place only between calls to these leaves. */
-float VM_Roll (int, int, float);
+float VM_Roll (int, int);
 float VM_Round (float, int);
 float VM_Fabs (float);
 float VM_Floor (float);
@@ -83,7 +83,7 @@ static struct vm_builtin_edicts PR_BuiltinEdicts (void)
 	struct vm_builtin_edicts edicts = { &builtin_fields, sv.edicts, pr_edict_size, sv.num_edicts };
 	return edicts;
 }
-int VM_FindRadius (const struct vm_builtin_edicts *, const float *, float, int);
+int VM_FindRadius (const struct vm_builtin_edicts *, const float *, float);
 int VM_FindEntity (const struct vm_builtin_edicts *, int, int, const char *, int *);
 void VM_DropEnd (const float *, float *);
 int VM_Land (float, int, const float *, float *);
@@ -1444,30 +1444,6 @@ static void PF_vectoangles (void)
 
 /*
 =================
-PF_Random
-
-Returns a number from 0 <= num < 1
-
-random()
-=================
-*/
-/* Keep hwsv's original rolls and silent extension queries unless the
- * operator opts in. Before registration both numeric fields were zero. */
-#ifdef H2W
-cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "0", CVAR_ARCHIVE};
-cvar_t	pr_checkextension = {"pr_checkextension", "0", CVAR_NONE};
-#else
-cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "1", CVAR_ARCHIVE};
-
-/* Spike's master switch over QuakeC extension negotiation.  Ironwail's name
- * and default verbatim; 0 makes checkextension answer "no" to everything
- * including anything we might later advertise, which is the one place to reach
- * for when a mod misreads the answer.  uhexen2-a5nn.35 */
-cvar_t	pr_checkextension = {"pr_checkextension", "1", CVAR_NONE};
-#endif
-
-/*
-=================
 PF_checkextension -- #130
 float checkextension(string extname)
 
@@ -1531,7 +1507,7 @@ cvar to 0 restores the old values bit for bit rather than approximately.
 static float PR_RandomFloat (void)
 {
 #ifdef PR_EXEC_LIVE
-	return VM_Roll (rand(), RAND_MAX, sv_gameplayfix_random.value);
+	return VM_Roll (rand(), RAND_MAX);
 #else
 	if (sv_gameplayfix_random.value)
 		return (float) (((rand() & 0x7fff) + 0.5) * (1.0 / 0x8000));
@@ -2688,7 +2664,7 @@ static void PF_findradius (void)
 {
 #ifdef PR_EXEC_LIVE
 	struct vm_builtin_edicts edicts = PR_BuiltinEdicts ();
-	G_INT(OFS_RETURN) = VM_FindRadius (&edicts, G_VECTOR(OFS_PARM0), G_FLOAT(OFS_PARM1), SOLID_NOT);
+	G_INT(OFS_RETURN) = VM_FindRadius (&edicts, G_VECTOR(OFS_PARM0), G_FLOAT(OFS_PARM1));
 #else
 	edict_t	*ent, *chain;
 	float	rad;
@@ -3703,7 +3679,7 @@ Pick a vector for the player to shoot along
 vector aim(entity, missilespeed)
 =============
 */
-cvar_t	sv_aim = {"sv_aim", "0.93", CVAR_NONE};
+extern cvar_t	sv_aim;
 static void PF_aim (void)
 {
 #ifdef PR_EXEC_LIVE
@@ -3988,7 +3964,7 @@ struct vm_write_dest {
 	int action; /* reserve length for a direct buffer; otherwise a host action */
 };
 extern struct vm_write_dest VM_WriteDest (float, sizebuf_t *, sizebuf_t *, sizebuf_t *, int);
-extern void VM_WriteByte (sizebuf_t *, float, int (*)(int), int (*)(void), int);
+extern void VM_WriteByte (sizebuf_t *, float, int (*)(int), int (*)(void));
 extern void VM_WriteChar (sizebuf_t *, float);
 extern void VM_WriteShort (sizebuf_t *, float);
 extern void VM_WriteLong (sizebuf_t *, float);
@@ -4044,9 +4020,9 @@ static void PF_WriteByte (void)
 {
 	sizebuf_t *buf = WriteDest ();
 #ifdef H2W
-	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), NULL, NULL, svc_temp_entity);
+	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), NULL, NULL);
 #else
-	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), QuakeTEnt_ToWire, PR_QuakeTempEntity, svc_temp_entity);
+	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), QuakeTEnt_ToWire, PR_QuakeTempEntity);
 #endif
 }
 
@@ -4355,8 +4331,7 @@ static void PF_cos (void)
 
 #ifdef H2W
 extern const char *VM_LogFrag (sizebuf_t *, int, const char *, const char *);
-extern const char *VM_InfoKey (const char *(*)(const char *, const char *),
-			       const char *, const char *, const char *);
+extern const char *VM_InfoKey (const char *key, const char *info, int world);
 extern int VM_NetInt (float);
 
 static void PF_logfrag (void)
@@ -4380,7 +4355,7 @@ static void PF_infokey (void)
 	int client = VM_ClientIndex (entity, SV_MAXCLIENTS);
 	const char *key = G_STRING(OFS_PARM1);
 	const char *info = !entity ? svs.info : client >= 0 ? svs.clients[client].userinfo : NULL;
-	RETURN_STRING (VM_InfoKey (Info_ValueForKey, key, info, entity ? NULL : localinfo));
+	RETURN_STRING (VM_InfoKey (key, info, entity == 0));
 }
 
 static void PF_multicast (void)
@@ -5440,15 +5415,9 @@ static void PF_updateSiegeInfo (void)
 }
 #endif
 
-static int PF_EffectSlot (float raw, const float *expected, int end)
-{
-	return VM_EffectSlot (raw, MAX_EFFECTS, sv.Effects, sizeof(sv.Effects[0]),
-			      offsetof(struct EffectT, type), expected, end);
-}
-
 static void PF_endeffect (void)
 {
-	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM1), NULL, true);
+	int idx = VM_EffectSlot (G_FLOAT(OFS_PARM1), NULL, true);
 #ifdef H2W
 	sizebuf_t *msg = &sv.multicast;
 #else
@@ -5465,7 +5434,7 @@ static void PF_endeffect (void)
 #ifdef H2W
 static void PF_turneffect (void)
 {
-	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM0), NULL, false);
+	int idx = VM_EffectSlot (G_FLOAT(OFS_PARM0), NULL, false);
 	if (idx < 0)
 		return;
 	VM_TurnEffect (&sv.multicast, idx, sv.time, sv.Effects[idx].ef.Missile.origin,
@@ -5492,7 +5461,7 @@ static const pr_effect_fields_t pr_effect_fields = {
 
 static void PF_updateeffect (void)
 {
-	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM0), G_VECTOR(OFS_PARM1), false);
+	int idx = VM_EffectSlot (G_FLOAT(OFS_PARM0), G_VECTOR(OFS_PARM1), false);
 	if (idx < 0)
 		return;
 	if (VM_UpdateEffect (&sv.multicast, idx, &pr_effect_fields, &sv.Effects[idx],

@@ -75,33 +75,16 @@ use crate::msg_io::{
 use crate::sizebuf::{SZ_Clear, SZ_Init, SizeBufC};
 use crate::sv_clientdata;
 use crate::sv_main_ents::{SV_CleanupEnts, SV_PrepareClientEntities};
-use crate::server_client_h2::{PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
+use crate::h2_protocol::{PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
 use crate::net_loop_h2::{MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::server_client_h2::write_angle;
 use crate::c_cast::cvt_c;
 use crate::sv_artifacts as inventory;
 
-const SVC_DAMAGE: c_int = 19;
-use crate::svc_ops::{SVC_NOP, SVC_SETANGLE, SVC_TIME, SVC_UPDATEFRAGS};
-const SVC_CLIENTDATA: c_int = 15;
-const SVC_UPDATE_INV: c_int = 49;
-
-const SU_VIEWHEIGHT: c_int = 1 << 0;
-const SU_IDEALPITCH: c_int = 1 << 1;
-const SU_IDEALROLL: c_int = 1 << 8;
-const SU_PUNCH1: c_int = 1 << 2;
-const SU_VELOCITY1: c_int = 1 << 5;
-const SU_ONGROUND: c_int = 1 << 10;
-const SU_WEAPONFRAME: c_int = 1 << 12;
-const SU_ARMOR: c_int = 1 << 13;
-const SU_WEAPON: c_int = 1 << 14;
-
-const SC1_WEAPON: c_int = 1 << 6;
-const SC2_HASTE_T: c_int = 1 << 9;
-const SC2_TOME_T: c_int = 1 << 10;
-const SC2_OBJ: c_int = 1 << 22;
-const SC2_OBJ2: c_int = 1 << 23;
+use crate::clientdata_bits::*;
+use crate::inventory_bits::*;
+use crate::svc_ops::{SVC_CLIENTDATA, SVC_NOP, SVC_TIME, SVC_UPDATEFRAGS, SVC_UPDATE_INV};
 
 use crate::world_consts::FL_ONGROUND;
 
@@ -110,48 +93,41 @@ mod delta {
 
     use super::*;
 
+    // The refresh cycle covers exactly the payload fields of a full update,
+    // but visits all velocities before the punches, not in wire order.
+    const REFRESH_BITS: [c_int; 12] = [
+        SU_VIEWHEIGHT, SU_IDEALPITCH, SU_IDEALROLL,
+        SU_VELOCITY1, SU_VELOCITY2, SU_VELOCITY3,
+        SU_PUNCH1, SU_PUNCH2, SU_PUNCH3,
+        SU_WEAPONFRAME, SU_ARMOR, SU_WEAPON,
+    ];
+
     // Every third call forces one extra bit. As in the C, increment before
     // selecting, and keep counting even on full updates and across maps.
-    pub(super) fn refresh(count: &mut c_int, next: &mut c_int) -> c_int {
+    pub(super) fn refresh(count: &mut c_int, next: &mut usize) -> c_int {
         *count += 1;
         if *count < 3 {
             return 0;
         }
         *count = 0;
         *next += 1;
-        if *next > 11 {
+        if *next == REFRESH_BITS.len() {
             *next = 0;
         }
-        match *next {
-            0 => SU_VIEWHEIGHT,
-            1 => SU_IDEALPITCH,
-            2 => SU_IDEALROLL,
-            3 => SU_VELOCITY1,
-            4 => SU_VELOCITY1 << 1,
-            5 => SU_VELOCITY1 << 2,
-            6 => SU_PUNCH1,
-            7 => SU_PUNCH1 << 1,
-            8 => SU_PUNCH1 << 2,
-            9 => SU_WEAPONFRAME,
-            10 => SU_ARMOR,
-            _ => SU_WEAPON,
-        }
+        REFRESH_BITS[*next]
     }
 
     pub(super) fn view(v: &EntVars, old: &EntVars, full: bool) -> c_int {
         let mut bits = 0;
         if full {
-            bits = SU_VIEWHEIGHT | SU_IDEALPITCH | SU_IDEALROLL
-                | SU_VELOCITY1 | (SU_VELOCITY1 << 1) | (SU_VELOCITY1 << 2)
-                | SU_PUNCH1 | (SU_PUNCH1 << 1) | (SU_PUNCH1 << 2)
-                | SU_WEAPONFRAME | SU_ARMOR | SU_WEAPON;
+            bits = REFRESH_BITS.into_iter().fold(0, |mask, bit| mask | bit);
         } else {
             inventory::mark(&mut bits, SU_VIEWHEIGHT, v.view_ofs[2], old.view_ofs[2]);
             inventory::mark(&mut bits, SU_IDEALPITCH, v.idealpitch, old.idealpitch);
             inventory::mark(&mut bits, SU_IDEALROLL, v.idealroll, old.idealroll);
-            for i in 0..3 {
-                inventory::mark(&mut bits, SU_PUNCH1 << i, v.punchangle[i], old.punchangle[i]);
-                inventory::mark(&mut bits, SU_VELOCITY1 << i, v.velocity[i], old.velocity[i]);
+            for (i, (punch, velocity)) in MOTION_BITS.into_iter().enumerate() {
+                inventory::mark(&mut bits, punch, v.punchangle[i], old.punchangle[i]);
+                inventory::mark(&mut bits, velocity, v.velocity[i], old.velocity[i]);
             }
             inventory::mark(&mut bits, SU_WEAPONFRAME, v.weaponframe, old.weaponframe);
             inventory::mark(&mut bits, SU_ARMOR, v.armorvalue, old.armorvalue);
@@ -163,11 +139,6 @@ mod delta {
         bits
     }
 
-    // SC1 bits 10 through 24 correspond to extended inventory IDs 1 through 15.
-    pub(super) const fn artifact_bit(id: c_int) -> c_int {
-        1 << (9 + id)
-    }
-
     pub(super) fn inventory_masks(
         v: &EntVars, old: &EntVars, objectives: Option<([u32; 2], [u32; 2])>,
     ) -> (c_int, c_int) {
@@ -176,19 +147,17 @@ mod delta {
             ($mask:ident, $field:ident, $bit:expr) => {
                 inventory::mark(&mut $mask, $bit, v.$field, old.$field);
             };
-            ($hw_bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
-                diff!($mask, $field, 1 << $n);
+            ($bit:ident, $mask:ident, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+                diff!($mask, $field, $bit);
             };
-        }
-        macro_rules! diff_count {
-            ($hw_bit:ident, $field:ident, $id:literal) => {
-                diff!(sc1, $field, artifact_bit($id));
+            ($bit:ident, $field:ident) => {
+                diff!(sc1, $field, $bit);
             };
         }
         inventory::stats!(diff, sc1);
         diff!(sc1, weapon, SC1_WEAPON);
         inventory::mana_experience!(diff, sc1);
-        inventory::artifact_counts!(diff_count);
+        inventory::artifact_counts!(diff);
         inventory::equipment!(diff, sc1, sc2, float);
         diff!(sc2, haste_time, SC2_HASTE_T);
         diff!(sc2, tome_time, SC2_TOME_T);
@@ -269,7 +238,7 @@ use crate::libc_ffi::realtime;
 /// next_count`: every third call forces one more SU_* bit, cycling through
 /// the twelve.  Unresettable, like the C's; the differential harness runs
 /// both sides in lockstep call counts.
-static mut NEXT_UPDATE: c_int = 0;
+static mut NEXT_UPDATE: usize = 0;
 static mut NEXT_COUNT: c_int = 0;
 
 /// SV_ClearDatagram: the broadcast datagram is cleared every frame, and a
@@ -317,7 +286,6 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     unsafe {
         sv_clientdata::write_damage(
             msg,
-            SVC_DAMAGE,
             &raw mut (*v).dmg_save,
             &raw mut (*v).dmg_take,
             || {
@@ -329,20 +297,13 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 
     // SAFETY: the current server player and world are installed.
     unsafe { SV_SetIdealPitch() };
-    // SAFETY: re-read the live player's request after the pitch callback.
-    if unsafe { (*v).fixangle != 0.0 } {
-        // SAFETY: select the active codec once. The request fields and
-        // destination stay live through all three angle writes.
-        unsafe {
+    // SAFETY: the request and angles are live after pitch calculation. Select
+    // the protocol only for a pending request and keep it for all three axes.
+    unsafe {
+        sv_clientdata::write_setangle(msg, &raw mut (*v).fixangle, &raw const (*v).angles, || {
             let js = js_protocol19();
-            sv_clientdata::write_setangle(
-                msg,
-                SVC_SETANGLE,
-                &raw mut (*v).fixangle,
-                &raw const (*v).angles,
-                |angle| write_angle(msg, angle, js),
-            );
-        }
+            move |angle| write_angle(msg, angle, js)
+        });
     }
 
     // SAFETY: the player and cache are initialized. These shared reads end
@@ -407,9 +368,9 @@ unsafe fn write_view(msg: *mut SizeBufC, v: *const EntVars, bits: c_int) {
     field!(SU_VIEWHEIGHT, MSG_WriteChar, (*v).view_ofs[2]);
     field!(SU_IDEALPITCH, MSG_WriteChar, (*v).idealpitch);
     field!(SU_IDEALROLL, MSG_WriteChar, (*v).idealroll);
-    for i in 0..3 {
-        field!(SU_PUNCH1 << i, MSG_WriteChar, (*v).punchangle[i]);
-        field!(SU_VELOCITY1 << i, MSG_WriteChar, (*v).velocity[i] / 16.0);
+    for (i, (punch, velocity)) in MOTION_BITS.into_iter().enumerate() {
+        field!(punch, MSG_WriteChar, (*v).punchangle[i]);
+        field!(velocity, MSG_WriteChar, (*v).velocity[i] / VELOCITY_SCALE as f32);
     }
     field!(SU_WEAPONFRAME, MSG_WriteByte, (*v).weaponframe);
     field!(SU_ARMOR, MSG_WriteByte, (*v).armorvalue);
@@ -440,19 +401,19 @@ unsafe fn write_inventory(
                 unsafe { inventory::write_field!($wire, hc_msg, (*v).$field) };
             }
         };
-        ($hw_bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
-            put!($mask, 1 << $n, $field, $wire);
+        ($bit:ident, $mask:ident, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+            put!($mask, $bit, $field, $wire);
         };
     }
     macro_rules! cnt {
-        ($bit:ident, $field:ident, $id:expr) => {
-            if sc1 & delta::artifact_bit($id) != 0 {
+        ($bit:ident, $field:ident) => {
+            if sc1 & $bit != 0 {
                 // SAFETY: each artifact ID names a host inventory item. The
                 // count must reach the wire before updating its page.
                 unsafe {
                     let n = cvt_c((*v).$field);
                     MSG_WriteByte(hc_msg, n);
-                    INV_UpdateExItem(ex, $id, n, 0);
+                    INV_UpdateExItem(ex, artifact_id(sc_index($bit)), n, 0);
                 }
             }
         };

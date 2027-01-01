@@ -163,11 +163,6 @@ pub unsafe fn entities(model: *mut u8) -> *mut c_char {
     field!(model, entities)
 }
 /// # Safety
-/// `model` must have the linked brush layout and readable leaf count.
-pub unsafe fn numleafs(model: *mut u8) -> i32 {
-    field!(model, leafs.count)
-}
-/// # Safety
 /// `model` must have the linked brush layout and readable submodel count.
 pub unsafe fn numsubmodels(model: *mut u8) -> i32 {
     field!(model, numsubmodels)

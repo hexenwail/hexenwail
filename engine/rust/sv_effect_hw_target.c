@@ -4,12 +4,7 @@
  * for sv_effect_hw.rs (#1153).
  */
 #include "quakedef.h"
-#include "sv_effect_target.h"
-
-void SV_ParseEffect (sizebuf_t *sb)
-{
-	SvEffect_Finish (SvEffect_Parse (sb));
-}
+#include "sv_effect_adapter.inc"
 
 void SV_SendEffect (sizebuf_t *sb, int idx)
 {
@@ -21,10 +16,10 @@ void VM_RecordRunError (const char *fmt, ...);
 
 int SV_TrySendEffect (sizebuf_t *sb, int idx)
 {
-	const char *message = SvEffect_Diagnostic (SvEffect_Send (sb, idx));
-	if (!message)
+	sv_effect_status_t status = SvEffect_Send (sb, idx);
+	if (status == SV_EFFECT_OK)
 		return 0;
-	VM_RecordRunError ("%s", message);
+	VM_RecordRunError ("%s", SvEffect_Diagnostic (status));
 	return 1;
 }
 #endif
@@ -36,8 +31,9 @@ void SV_ParseMultiEffect (sizebuf_t *sb)
 
 void SV_SaveEffects (FILE *fh)
 {
-	if (SvEffect_Save (fh).status != SV_EFFECT_FILE_OK)
-		SV_Error ("%s: bad type", "SV_SaveEffects");
+	sv_effect_file_result_t result = SvEffect_Save (fh);
+	if (result.status != SV_EFFECT_FILE_OK)
+		SV_Error ("%s", effect_file_error (result, 1, NULL));
 }
 
 void SV_LoadEffects (FILE *fh)
@@ -46,20 +42,8 @@ void SV_LoadEffects (FILE *fh)
 	if (result.status == SV_EFFECT_FILE_OK)
 		return;
 	fclose (fh);
-	switch (result.status)
-	{
-	case SV_EFFECT_BAD_COUNT:
-		SV_Error ("%s: bad numeffects", "SV_LoadEffects");
-	case SV_EFFECT_BAD_INDEX:
-		SV_Error ("%s: bad index", "SV_LoadEffects");
-	case SV_EFFECT_BAD_TYPE:
-		SV_Error ("%s: bad type", "SV_LoadEffects");
-	default:
-		SV_Error ("Error while loading effects.");
-	}
+	SV_Error ("%s", effect_file_error (result, 0, NULL));
 }
-
-extern cvar_t sv_ce_scale;
 
 /* sv_effect_hw.rs matches on these numbers: the effect types are wire values
  * the client switches on, so a change here is a protocol change. */
@@ -90,7 +74,7 @@ const struct {
 	size_t		xbow_origin, xbow_angle, xbow_vel, xbow_activebolts, xbow_turnedbolts;
 	size_t		xbow_bolts, xbow_randseed;
 	size_t		bubble_offset, bubble_owner, bubble_count;
-	int		multieffect, pvs_r, all_r;
+	int		pvs_r, all_r;
 } SvEffectHw_TargetFacts = {
 	SV_EFFECT_RUNTIME, &sv.multicast, &sv.num_edicts, &sv.edicts,
 	SV_EFFECT_FIELDS, EF(client_list),
@@ -100,5 +84,5 @@ const struct {
 	EF(ef.Xbow.origin), EF(ef.Xbow.angle), EF(ef.Xbow.vel), EF(ef.Xbow.activebolts),
 	EF(ef.Xbow.turnedbolts), EF(ef.Xbow.bolts), EF(ef.Xbow.randseed),
 	EF(ef.Bubble.offset), EF(ef.Bubble.owner), EF(ef.Bubble.count),
-	svc_multieffect, MULTICAST_PVS_R, MULTICAST_ALL_R
+	MULTICAST_PVS_R, MULTICAST_ALL_R
 };

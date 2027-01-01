@@ -17,7 +17,7 @@ use core::{ffi::{c_char, CStr}, ptr};
 pub(crate) mod diagnostics;
 
 use crate::Vec3;
-type Glow = [f32; 10];
+use crate::libc_ffi::Glow;
 
 // Match the engine pools and the standalone C replay (cl_entities.h).
 #[cfg(feature = "engine_storage")]
@@ -321,7 +321,6 @@ mod reset {
         #[cfg(not(feature = "engine_storage"))]
         static CL_ResetFields: Reset;
         static mut v_bloodscreen: crate::texteff::Blood;
-        fn CL_ShutdownCSProgs();
         fn V_ResetPunchAngle();
         fn CL_ClearTEnts();
         fn CL_ClearEffects();
@@ -329,6 +328,7 @@ mod reset {
         fn SCR_SetPlaqueMessage(message: *const c_char);
         fn SB_InvReset();
     }
+    use crate::libc_ffi::CL_ShutdownCSProgs;
     #[cfg(not(feature = "engine_storage"))]
     use crate::libc_ffi::Host_ClearMemory;
     #[cfg(not(feature = "cl_demo"))]
@@ -690,16 +690,16 @@ unsafe fn alias_flash(renderer: i32, index: i32, event: bool) {
 mod presentation {
     use super::*;
     #[cfg(feature = "engine_storage")]
-    use crate::{cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, cl_numvisedicts}, host_frame::host_frametime};
+    use crate::cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, cl_numvisedicts};
 
     // Interpolation and light hints survive level changes, unlike the pools.
     // SAFETY: the hints, counters and scratch light contain only numeric values.
     static mut STATE: State = State { presented: -1, ..unsafe { core::mem::zeroed() } };
     #[cfg(feature = "engine_storage")]
     use crate::{cl_storage::{cl_entity_layout, cl_visedicts}, client_static::cls,
-        cl_init::{cl_nolerp, r_lerpmove, r_dlight_profiles}, chase::chase_active, cl_demo::intro_playing};
+        cl_init::{cl_nolerp, r_lerpmove, r_dlight_profiles}, chase::chase_active};
     use crate::cvar::CvarC;
-    use crate::libc_ffi::r_origin;
+    use crate::libc_ffi::{gl_missile_glows, intro_playing, r_origin};
 
     #[repr(C)]
     struct RenderLayout { kind: usize, flags: usize, profile: usize, extra: usize, renderer: i32 }
@@ -730,7 +730,6 @@ mod presentation {
         static mut r_dynamic: CvarC;
         static mut gl_extra_dynamic_lights: CvarC;
         static mut gl_torch_dlight: CvarC;
-        static mut gl_missile_glows: CvarC;
         static mut gl_coloredlight: CvarC;
         #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
         fn HWCL_LerpPoint() -> f32;
@@ -749,12 +748,10 @@ mod presentation {
         static INPUTS: Inputs;
         static mut cl_visedicts: [*mut u8; 16384];
         static mut cl_nolerp: CvarC;
-        static mut intro_playing: i32;
         static mut r_lerpmove: CvarC;
         static mut chase_active: CvarC;
         static mut r_dlight_profiles: CvarC;
     }
-    #[cfg(not(feature = "engine_storage"))]
     use crate::libc_ffi::host_frametime;
 
     /// # Safety
@@ -1246,12 +1243,12 @@ unsafe fn trail_light(frame: &Frame, actor: &Actor, org: &Vec3) {
 unsafe fn relink(
     frame: &Frame, actor: &mut Actor, entities: *mut u8, count: *const i32, clients: *const i32,
 ) -> bool {
+    use crate::libc_ffi::R_GetPimpFlags;
     extern "C" {
         fn R_RemoveEfrags(ent: *mut u8);
         fn CL_Muzzle_Apply(ent: *mut u8, old: *mut Vec3) -> i32;
         fn CL_QuakeLights(index: i32, clients: i32) -> i32;
         fn R_DarkFieldParticles(ent: *mut u8);
-        fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const Glow) -> i32;
         fn R_GetEntityModelFlags(ent: *mut u8) -> i32;
         fn Host_TryRocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32) -> i32;
     }
@@ -1338,7 +1335,7 @@ pub extern "C" fn h2_cl_visible(renderer: i32, kind: i32, alpha: i32, draw: &mut
     if renderer != 0 && kind != 0 {
         if alpha == 1 { return 0; }
         // WEBSOFT reads the alpha itself and must not inherit a drawflag.
-        if renderer == 2 && alpha != 0 && alpha < 255 { *draw |= 128; }
+        if renderer == 2 && alpha != 0 && alpha < 255 { *draw |= crate::shared_consts::DRF_TRANSLUCENT; }
     }
     1
 }

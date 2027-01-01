@@ -44,7 +44,7 @@ const F: Fields = unsafe {
     Fields {
         oem: &raw const crate::quakefs::oem.integer,
         time: &raw const cl.time,
-        realtime: &raw const crate::host_frame::realtime,
+        realtime: &raw const crate::host_state::realtime,
         intermission: &raw mut cl.intermission,
         completed: &raw mut cl.completed_time,
         message: &raw mut cl.message_index,

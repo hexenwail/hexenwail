@@ -27,7 +27,6 @@ esac
 sources=("$here/gen_fixtures.c")
 case $port in
     sv_user_hw)
-        sources+=("$server/sv_user.c")
         original=("$here/sv_user_replay.c" "$shared/pmove.c" "$shared/pmovetst.c")
         dependencies=mathlib,link_ops
         adapters=("$rust/"{sv_user_hw,world,phys}_target.c)

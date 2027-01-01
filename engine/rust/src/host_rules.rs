@@ -9,35 +9,19 @@
 
 use crate::cmd::{cmd_source, SRC_COMMAND};
 use crate::host_commands::Host_InitCommands;
-use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
+use crate::cvar::{host::developer, CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
 use crate::server_client_h2::{sv, svs, PRINT_NORMAL};
 use core::ffi::c_char;
 
-const CVAR_NOTIFY: u32 = 1 << 1;
-const CVAR_SERVERINFO: u32 = 1 << 2;
-const ADVERTISED: u32 = CVAR_NOTIFY | CVAR_SERVERINFO;
+use crate::cvar::game::{
+    coop, deathmatch, fraglimit, noexit, randomclass, samelevel, skill, teamplay, timelimit,
+};
 
-#[no_mangle]
-pub static mut fraglimit: CvarC = CvarC::new(c"fraglimit", c"0", ADVERTISED);
-#[no_mangle]
-pub static mut timelimit: CvarC = CvarC::new(c"timelimit", c"0", ADVERTISED);
-#[no_mangle]
-pub static mut teamplay: CvarC = CvarC::new(c"teamplay", c"0", ADVERTISED);
-#[no_mangle]
-pub static mut samelevel: CvarC = CvarC::new(c"samelevel", c"0", 0);
-#[no_mangle]
-pub static mut noexit: CvarC = CvarC::new(c"noexit", c"0", ADVERTISED);
 // Quake rerelease progs read these directly; campaign 1 selects an episode.
 #[no_mangle]
 pub static mut campaign: CvarC = CvarC::new(c"campaign", c"0", 0);
 #[no_mangle]
 pub static mut horde: CvarC = CvarC::new(c"horde", c"0", 0);
-#[no_mangle]
-pub static mut skill: CvarC = CvarC::new(c"skill", c"1", 0);
-#[no_mangle]
-pub static mut coop: CvarC = CvarC::new(c"coop", c"0", 0);
-#[no_mangle]
-pub static mut deathmatch: CvarC = CvarC::new(c"deathmatch", c"0", 0);
 #[cfg(not(feature = "h2ded_target"))]
 #[no_mangle]
 pub static mut sv_autoload: CvarC = CvarC::new(c"sv_autoload", c"2", 1);
@@ -45,8 +29,6 @@ pub static mut sv_autoload: CvarC = CvarC::new(c"sv_autoload", c"2", 1);
 pub(crate) static mut sv_autosave: CvarC = CvarC::new(c"sv_autosave", c"1", crate::cvar::CVAR_ARCHIVE);
 #[cfg(not(feature = "h2ded_target"))]
 pub(crate) static mut sv_autosave_interval: CvarC = CvarC::new(c"sv_autosave_interval", c"30", crate::cvar::CVAR_ARCHIVE);
-#[no_mangle]
-pub static mut randomclass: CvarC = CvarC::new(c"randomclass", c"0", 0);
 #[no_mangle]
 pub static mut pausable: CvarC = CvarC::new(c"pausable", c"1", 0);
 #[no_mangle]
@@ -59,11 +41,6 @@ mod rules {
     pub(super) fn connected_time(now: f64, connected: f64) -> (i32, i32, i32) {
         let seconds = (now - connected) as i32;
         (seconds / 3600, seconds / 60 % 60, seconds % 60)
-    }
-
-    pub(super) fn ping_ms(samples: &[f32]) -> i32 {
-        let mean = samples.iter().sum::<f32>() / samples.len() as f32;
-        (mean * 1000.0) as i32
     }
 
     pub(super) fn toggle_pause(previous: i32) -> (i32, &'static CStr) {
@@ -93,14 +70,18 @@ pub(crate) unsafe extern "C" fn Host_Callback_Notify(var: *mut CvarC) {
 #[no_mangle]
 pub static mut sys_ticrate: CvarC = CvarC::new(c"sys_ticrate", c"0.05", 0);
 #[no_mangle]
-pub static mut developer: CvarC = CvarC::new(c"developer", c"0", crate::cvar::CVAR_ARCHIVE);
-#[no_mangle]
 pub static mut map_checks: CvarC = CvarC::new(c"map_checks", c"0", 0);
 
 use crate::libc_ffi::h2_print::{SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, PR_GetString};
+use crate::cvar::host::sys_nostdout;
+#[cfg(all(any(feature = "sys_win", feature = "sys_unix"),
+          not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target"))))]
+use crate::sys_start::sys_throttle;
 extern "C" {
-    static mut sys_nostdout: CvarC;
+    #[cfg(all(not(feature = "h2ded_target"), any(feature = "sys_unix_server", feature = "hwsv_target",
+              not(any(feature = "sys_win", feature = "sys_unix")))))]
+    static mut sys_throttle: CvarC;
 }
 
 /// # Safety
@@ -226,7 +207,7 @@ pub unsafe extern "C" fn Host_Ping_f() {
         // SAFETY: the host owns the slot throughout dispatch.
         if unsafe { (*client).active } != 0 {
             // SAFETY: only borrow the initialized sample array for arithmetic.
-            let ping = rules::ping_ms(unsafe { &(*client).ping_times });
+            let ping = crate::ping::h2(unsafe { &(*client).ping_times });
             // SAFETY: the slot's terminated name is consumed synchronously.
             unsafe {
                 SV_ClientPrintf(0, c"%4i %s\n".as_ptr(), ping, (&raw const (*client).name).cast::<c_char>());
@@ -244,7 +225,7 @@ pub unsafe extern "C" fn Host_Pause_f() {
     use crate::player_h2::sv_player;
     extern "C" {
     }
-    const SVC_SETPAUSE: i32 = 24;
+    use crate::svc_ops::SVC_SETPAUSE;
     // SAFETY: command dispatch owns the source and any forwarding tokens.
     if !unsafe { crate::host_cheats::player_command() } {
         return;
@@ -326,10 +307,6 @@ pub unsafe extern "C" fn Host_InitLocal() {
     use crate::host_frame::{host_framerate, host_timescale, serverprofile};
     #[cfg(not(feature = "h2ded_target"))]
     use crate::host_render::{cl_fixangle_hold, host_maxfps, host_speeds, map_checks_changed, startmap, sv_physfps, tick_changed};
-    #[cfg(not(feature = "h2ded_target"))]
-    extern "C" {
-        static mut sys_throttle: CvarC;
-    }
     // SAFETY: the command registry is open and retains only static names
     // and host-thread callbacks. Localization follows command registration.
     unsafe {

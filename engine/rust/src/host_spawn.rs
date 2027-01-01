@@ -8,8 +8,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::cvt_c;
+use crate::cmd_api::cmd_source;
 use crate::edict_h2::Edict;
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, Sys_DoubleTime};
+use crate::libc_ffi::{sv_player, CON_Printf, EDICT_NUM, Sys_DoubleTime};
 use crate::msg_io::{
     MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort, MSG_WriteString,
 };
@@ -18,21 +19,21 @@ use crate::server_client_h2::{
     host_client, is_js19, sv, sv_globals, sv_protocol, svs, write_angle, PRINT_NORMAL,
     PRINT_TERMONLY,
 };
+use crate::shared_consts::{H2_MAX_LIGHTSTYLES, JS_MAX_LIGHTSTYLES, SRC_COMMAND};
 use crate::sizebuf::{SZ_Clear, SizeBufC};
 use crate::vm_callback::{execute, invoke, VmResult};
+use crate::cvar::game::deathmatch;
 use core::ffi::c_char;
 
 #[cfg(feature = "engine_storage")]
 use crate::{
-    cmd::cmd_source, host_rules::deathmatch, net_main_h2::NET_QSocketGetTime, player_h2::sv_player,
+    net_main_h2::NET_QSocketGetTime,
     sv_main_datagram::SV_WriteClientdataToMessage, sv_quakestats::SV_SpawnQuakeStats,
 };
 
 // The command generator and replay own their peer and program images.
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    static mut deathmatch: crate::cvar::CvarC;
-    static mut sv_player: *mut Edict;
     fn NET_QSocketGetTime(socket: *const crate::net_loop_h2::QSocket) -> f64;
     fn SV_SpawnQuakeStats(client: *mut crate::server_client_h2::ServerClient);
     fn SV_WriteClientdataToMessage(
@@ -41,8 +42,15 @@ extern "C" {
         msg: *mut SizeBufC,
     );
 }
+
+// The fixture generator and command replay both build this H2 host module
+// without the live command registry.
 #[cfg(not(feature = "engine_storage"))]
-use crate::libc_ffi::cmd_source;
+#[path = "player_commands.rs"]
+mod player_commands;
+#[cfg(not(feature = "engine_storage"))]
+#[path = "host_kill.rs"]
+mod host_kill;
 
 extern "C" {
     fn PR_InitSpawnParms();
@@ -56,7 +64,6 @@ use crate::svc_ops::{
     SVC_SETANGLE, SVC_SIGNONNUM, SVC_TIME, SVC_UPDATECLASS, SVC_UPDATECOLORS,
     SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
 };
-const SVC_LIGHTSTYLE: i32 = 12;
 
 mod signon {
     #![forbid(unsafe_code)]
@@ -67,11 +74,6 @@ mod signon {
 
     pub(super) fn announce(now: f64, connected: f64, map_time: f64) -> bool {
         now - connected <= map_time
-    }
-
-    pub(super) fn lightstyles(js: bool) -> core::ops::Range<i32> {
-        // jsHexen2 rejects even an empty style at index 64.
-        0..if js { 64 } else { 256 }
     }
 }
 
@@ -104,7 +106,7 @@ unsafe fn enter() -> VmResult<()> {
     // argument is the byte offset of this player in the current edict pool.
     let connect = unsafe {
         *sv_globals.time = sv.time as f32;
-        *sv_globals.self_entity = (sv_player as usize).wrapping_sub(sv.map.edicts as usize) as i32;
+        *sv_globals.self_entity = crate::edict_offset(sv.map.edicts.cast(), sv_player.cast());
         *sv_globals.client_connect
     };
     // SAFETY: spawn arguments are installed and the VM is unborrowed.
@@ -134,7 +136,7 @@ unsafe fn enter() -> VmResult<()> {
 #[no_mangle]
 pub unsafe extern "C" fn Host_Spawn_f() {
     // SAFETY: the dispatcher sets the source before selecting a client.
-    if unsafe { cmd_source == 1 } {
+    if unsafe { cmd_source == SRC_COMMAND } {
         // SAFETY: static format with no arguments; no client is needed.
         unsafe { CON_Printf(PRINT_NORMAL, c"spawn is not valid from the console\n".as_ptr()) };
         return;
@@ -180,27 +182,19 @@ pub unsafe extern "C" fn Host_Spawn_f() {
     }
     // SAFETY: protocol selection is stable for the running map.
     let js = unsafe { is_js19(sv_protocol) };
-    for i in signon::lightstyles(js) {
-        // SAFETY: both ranges fit the map table. MSG_WriteString also
-        // accepts a null pointer for an unused style.
-        unsafe {
-            MSG_WriteByte(msg, SVC_LIGHTSTYLE);
-            MSG_WriteByte(msg, i);
-            MSG_WriteString(msg, sv.map.lightstyles[i as usize]);
-        }
-    }
-    // SAFETY: the loaded VM supplies all four stat slots through the write loop.
-    let stats = unsafe { [
-        sv_globals.total_secrets,
-        sv_globals.total_monsters,
-        sv_globals.found_secrets,
-        sv_globals.killed_monsters,
-    ] };
-    for (i, value) in stats.into_iter().enumerate() {
-        // SAFETY: read the slot only after the opcode and index are written.
-        unsafe {
-            crate::sv_stats::write_long(|| msg, SVC_UPDATESTAT, 11 + i as i32, || cvt_c(*value));
-        }
+    // jsHexen2 rejects even empty styles past its wire limit.
+    let styles = if js { JS_MAX_LIGHTSTYLES } else { H2_MAX_LIGHTSTYLES };
+    // SAFETY: both counts fit the map's style table. Keep this message selected and
+    // snapshot the VM bindings after styles, but defer each float read.
+    unsafe {
+        crate::sv_signon::lightstyles(|| msg, (&raw const sv.map.lightstyles).cast(), styles);
+        let stats = [
+            sv_globals.total_secrets,
+            sv_globals.total_monsters,
+            sv_globals.found_secrets,
+            sv_globals.killed_monsters,
+        ];
+        crate::sv_signon::level_stats(|| msg, SVC_UPDATESTAT, stats, |slot| *slot);
     }
     // SAFETY: the current client owns its HUD cache and message.
     unsafe { SV_SpawnQuakeStats(host_client) };
@@ -228,7 +222,7 @@ pub unsafe extern "C" fn Host_Spawn_f() {
         write_angle(msg, (*ent).v.angles[0], js);
         write_angle(msg, (*ent).v.angles[1], js);
         write_angle(msg, 0.0, js);
-        SV_WriteClientdataToMessage(host_client, sv_player, msg);
+        SV_WriteClientdataToMessage(host_client, sv_player.cast(), msg);
         MSG_WriteByte(msg, SVC_SIGNONNUM);
         MSG_WriteByte(msg, 3);
         (*host_client).sendsignon = 1;

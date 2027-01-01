@@ -9,7 +9,7 @@
 
 use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
 use crate::cvar::{Cvar_ConfigWritten, Cvar_WriteVariables};
-use crate::host_frame::{host_initialized, host_parms};
+use crate::host_state::{host_initialized, host_parms};
 use crate::quakestore::PATH_MAX;
 use crate::server_client_h2::{map::MAX_QPATH, PRINT_NORMAL};
 use crate::sys_files::Sys_fopen;

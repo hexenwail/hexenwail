@@ -15,7 +15,7 @@ awk '$1 == "wire" {w += $2} $1 == "select" {s++}
 cargo test --release --offline --manifest-path engine/rust/cl_predict_hw/Cargo.toml \
     --target-dir "$work/replay" | tee "$work/tests"
 for test in wire_grid selection_grid player_and_brush_bounds frame_history split_and_hold correction_and_clamp; do
-    grep -Fxq "test replay::$test ... ok" "$work/tests"
+    grep -Fxq "test predictor::replay::$test ... ok" "$work/tests"
 done
 
 # Exercise the shipping ABI, writer/decoder, frame adapters and PlayerMove

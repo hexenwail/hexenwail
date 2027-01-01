@@ -23,13 +23,14 @@ extra=("$engine/../common/strlcpy.c" "$engine/../common/qsnprint.c")
 export fixture="$here/fixtures/spawn.txt"
 
 rust_replay() {
-	: "${RUST_LIB:?set RUST_LIB to the release archive built with --features sv_spawn_hw}"
+	: "${RUST_LIB:?set RUST_LIB to the release archive built with --features sv_spawn_hw,server_layout}"
+	if [[ ${ENGINE_STORAGE:-0} == 1 ]]; then flags+=(-DENGINE_STORAGE); fi
 	if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
 		flags+=(-DVM_CALLBACKS -I"$engine/rust")
 		VM_HOST_CHECK=$(bash "$engine/../scripts/build-vm-disposition.sh" "$OUT" hwsv)
 		export VM_HOST_CHECK
 	fi
-	cc "${flags[@]}" "${ieee[@]}" -O2 "$here/gen_fixtures.c" "$engine/rust/sv_spawn_hw_target.c" \
+	cc "${flags[@]}" "${ieee[@]}" -O2 "$here/gen_fixtures.c" -DSV_SPAWN_HW_LAYOUT "$engine/rust/tests/server_layout.c" \
 		"${extra[@]}" "$RUST_LIB" "$gc" -lm -o "$OUT/spawn" || return 2
 	export REPLAY_LIMIT=$LIMIT REPLAY_CASES=${1:-3000}
 	local args=(--release --offline --manifest-path "$here/../Cargo.toml" --target-dir "$OUT/replay-target")

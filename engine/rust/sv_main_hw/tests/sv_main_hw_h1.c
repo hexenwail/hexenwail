@@ -1,9 +1,7 @@
 /*
  * sv_main_hw_h1.c -- the C original of HexenWorld's scoreboard and userinfo
  * functions, moved verbatim out of engine/hexenworld/server/sv_main.c:
- * SV_CalcPing, SV_FullClientUpdate and SV_ExtractFromUserinfo.  The two
- * unused globals that sat between SV_FullClientUpdate's comment and its body,
- * defLosses and attLosses, stay in sv_main.c.  The differential harness
+ * SV_CalcPing, SV_FullClientUpdate and SV_ExtractFromUserinfo. The differential harness
  * beside this file includes it; no engine target compiles it.  The engine's
  * implementation is engine/rust/src/sv_main_hw.rs (#469 slice H1).
  *

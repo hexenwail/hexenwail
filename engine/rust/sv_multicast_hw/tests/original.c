@@ -31,6 +31,7 @@
 #define	CHAN_ITEM	3
 #define	CHAN_BODY	4
 #define	PHS_OVERRIDE_R	8
+extern unsigned int clients_multicast;
 extern	cvar_t	sv_phs;
 
 /*

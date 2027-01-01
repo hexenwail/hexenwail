@@ -13,24 +13,20 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::{ffi::c_int, marker::PhantomData, ptr};
+use core::{ffi::c_int, marker::PhantomData};
 
 use super::facts;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 
 pub(super) use crate::Vec3;
+pub(super) use crate::sv_effect_pool::{Effect, Table};
 
 /// sv_effect_target.h's sv_effect_runtime_t, shared by both server adapters.
 #[repr(C)]
 pub(super) struct Runtime {
-    effects: *mut u8,
-    effect_size: usize,
     pub(super) time: *const f64,
-    pub(super) globals: *const *mut f32,
-    pub(super) ce_scale: *const f32,
     pub(super) edict_origin: usize,
-    start_effect: c_int,
 }
 
 /// Only the target's const offsetof table supplies fields. The marker retains
@@ -42,7 +38,6 @@ pub(super) struct Field<T>(usize, PhantomData<T>);
 /// Offsets supplied by each target's sv_effect_fields_t, in declaration order.
 #[repr(C)]
 pub(super) struct Fields {
-    pub(super) kind: Field<c_int>,
     pub(super) expire_time: Field<f32>,
     pub(super) rain_min_org: Field<Vec3>,
     pub(super) rain_max_org: Field<Vec3>,
@@ -82,14 +77,9 @@ impl<T, const N: usize> Field<[T; N]> {
     }
 }
 
-/// Raw handles, not references into server storage: a message write can
-/// reenter C. Reads copy individual values at their original use sites.
-#[derive(Clone, Copy)]
-pub(super) struct Effect(*mut u8);
-
 impl Effect {
     pub(super) fn ptr<T>(self, field: Field<T>) -> *mut T {
-        self.0.wrapping_add(field.0).cast()
+        self.base().wrapping_add(field.0).cast()
     }
 
     pub(super) fn get<T: Copy>(self, field: Field<T>) -> T {
@@ -101,62 +91,6 @@ impl Effect {
     pub(super) fn set<T: Copy>(self, field: Field<T>, value: T) {
         // SAFETY: the live slot is writable and Field identifies a T within it.
         unsafe { self.ptr(field).write(value) }
-    }
-
-    pub(super) fn clear(self) {
-        // SAFETY: slot() covers one complete EffectT, including the union.
-        unsafe { ptr::write_bytes(self.0, 0, facts().runtime.effect_size) }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Table(*mut u8);
-
-impl Table {
-    // Both adapters check MAX_EFFECTS against the full byte index range.
-    pub(super) const CAPACITY: c_int = u8::MAX as c_int + 1;
-
-    /// # Safety
-    /// The server thread serializes access to the initialized, writable
-    /// MAX_EFFECTS table for the lifetime of this handle and its slots.
-    pub(super) unsafe fn new() -> Self {
-        Self(facts().runtime.effects)
-    }
-
-    pub(super) fn clear(self) {
-        let stride = facts().runtime.effect_size;
-        // SAFETY: the target exports the slot stride and checks the array bound.
-        unsafe { ptr::write_bytes(self.0, 0, Self::CAPACITY as usize * stride) }
-    }
-
-    /// # Safety
-    /// idx is in 0..MAX_EFFECTS.
-    pub(super) unsafe fn slot(self, idx: c_int) -> Effect {
-        let offset = idx as usize * facts().runtime.effect_size;
-        // SAFETY: the checked index and target stride select one whole slot.
-        Effect(unsafe { self.0.add(offset) })
-    }
-
-    pub(super) fn get(self, idx: c_int) -> Option<Effect> {
-        if !(0..Self::CAPACITY).contains(&idx) {
-            return None;
-        }
-        // SAFETY: both bounds checked above, including for savegame indices.
-        Some(unsafe { self.slot(idx) })
-    }
-
-    pub(super) fn iter(self) -> impl Iterator<Item = (c_int, Effect)> {
-        // SAFETY: the range enumerates exactly the target table.
-        (0..Self::CAPACITY).map(move |idx| (idx, unsafe { self.slot(idx) }))
-    }
-
-    /// Saves and client updates include expired slots until they are reused.
-    /// Read each kind lazily: an earlier send can reenter the server.
-    pub(super) fn occupied(self) -> impl Iterator<Item = (c_int, Effect, c_int)> {
-        self.iter().filter_map(|(idx, e)| {
-            let kind = e.get(facts().fields.kind);
-            (kind != 0).then_some((idx, e, kind))
-        })
     }
 }
 
@@ -225,7 +159,7 @@ mod encode {
                 CE_QUAKE => origin(f.quake_origin, 700.0),
                 smoke!() | explosion!() | flash!() => origin(f.smoke_origin, 250.0),
                 CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => origin(f.teleporter_origin, 350.0),
-                spinning_missile!() => origin(f.missile_origin, 600.0),
+                missile!() => origin(f.missile_origin, 600.0),
                 _ => return Err(EffectStatus::BadSend),
             })
         }
@@ -246,14 +180,14 @@ mod encode {
 
         pub(in super::super) fn encode(self, idx: c_int, e: Effect) -> EffectStatus {
             let f = &facts().fields;
-            let kind = e.get(f.kind);
-            self.byte(facts().runtime.start_effect);
+            let kind = e.kind();
+            self.byte(START_EFFECT);
             self.byte(idx);
             self.byte(kind);
 
             // H2 rereads the slot after the header; HW keeps the original kind.
             #[cfg(feature = "sv_effect_h2")]
-            let kind = e.get(f.kind);
+            let kind = e.kind();
             match kind {
                 CE_RAIN => self.rain(e),
                 CE_FOUNTAIN => self.fountain(e),
@@ -263,7 +197,13 @@ mod encode {
                     self.motion(e, f.teleporter_origin, f.teleporter_velocity);
                     self.float(e.get(f.teleporter_skinnum));
                 }
-                spinning_missile!() => self.spinning_missile(e),
+                missile!() => {
+                    self.motion(e, f.missile_origin, f.missile_velocity);
+                    if matches!(kind, spinning_missile!()) {
+                        self.floats(e.get(f.missile_angle));
+                        self.floats(e.get(f.missile_avelocity));
+                    }
+                }
                 _ => match f.point_origin(kind) {
                     Some(origin) => self.coords(e.get(origin)),
                     None => return logic::variant_payload(self, e, kind),
@@ -317,16 +257,10 @@ mod encode {
             self.motion(e, f.smoke_origin, f.smoke_velocity);
             self.float(e.get(f.smoke_framelength));
             #[cfg(feature = "sv_effect_h2")]
-            if protocol() > facts().raven_111 {
+            if protocol() > PROTOCOL_RAVEN_111 {
                 self.float(e.get(f.smoke_frame));
             }
         }
 
-        fn spinning_missile(self, e: Effect) {
-            let f = &facts().fields;
-            self.motion(e, f.missile_origin, f.missile_velocity);
-            self.floats(e.get(f.missile_angle));
-            self.floats(e.get(f.missile_avelocity));
-        }
     }
 }

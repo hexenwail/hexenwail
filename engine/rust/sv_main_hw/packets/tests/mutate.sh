@@ -43,6 +43,8 @@ for n in "${sel[@]}"; do
 	name=${rest%%|*}; sub=${rest#*|}
 	file=sv_main_hw.rs
 	if [[ $kind == CAST:* ]]; then file=c_cast.rs; kind=${kind#CAST:}; fi
+	if [[ $kind == SCORE:* ]]; then file=lib.rs; kind=${kind#SCORE:}; fi
+	if [[ $kind == PING:* ]]; then file=ping.rs; kind=${kind#PING:}; fi
 	perl -0pe "$sub" "$rust/src/$file" >"$crate/src/$file"
 	if cmp -s "$rust/src/$file" "$crate/src/$file"; then
 		echo "BROKEN MUTANT #$n (no change): $name" >&2

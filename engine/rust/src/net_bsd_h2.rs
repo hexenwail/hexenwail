@@ -65,7 +65,42 @@ pub extern "C" fn H2NetLandriver_sizeof() -> usize { core::mem::size_of::<NetLan
 #[no_mangle]
 pub extern "C" fn H2NetLandriver_read_offset() -> usize { core::mem::offset_of!(NetLandriver, read) }
 
-// The control path and its harness also need the layout without the tables.
+// Without a native transport the C host supplies the tables. Declare only
+// their first entries: isolated hosts use different extents, and data-only
+// hosts need not provide a count for indexed LAN access.
+#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
+extern "C" {
+    #[cfg(feature = "net_dispatch_h2")]
+    static mut net_drivers: NetDriver;
+    #[cfg(feature = "net_dispatch_h2")]
+    pub(crate) static net_numdrivers: c_int;
+    static mut net_landrivers: NetLandriver;
+    #[cfg(feature = "net_dgrm_control")]
+    static net_numlandrivers: c_int;
+}
+
+// Form addresses without borrowing the table. Only dereference live indices
+// on the engine thread; callbacks can change the selected driver.
+#[cfg(feature = "net_dispatch_h2")]
+pub(crate) fn driver(index: c_int) -> *mut NetDriver {
+    (&raw mut net_drivers).cast::<NetDriver>().wrapping_add(index as usize)
+}
+
+#[cfg(feature = "net_dgrm_h2")]
+pub(crate) fn lan_driver(index: c_int) -> *mut NetLandriver {
+    (&raw mut net_landrivers).cast::<NetLandriver>().wrapping_add(index as usize)
+}
+
+#[cfg(feature = "net_dgrm_control")]
+pub(crate) fn lan_drivers() -> impl Iterator<Item = (c_int, *mut NetLandriver)> {
+    #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
+    let count = net_numlandrivers;
+    #[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
+    // SAFETY: the C host supplies an immutable count alongside its LAN table.
+    let count = unsafe { net_numlandrivers };
+    (0..count).map(|index| (index, lan_driver(index)))
+}
+
 #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
 pub use imp::*;
 #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]

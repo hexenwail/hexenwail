@@ -42,7 +42,8 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 use crate::shared_consts::MAX_QPATH;
-use crate::libc_ffi::{atoi, fclose, fread, free, fseek, ftell, fwrite, host_parms, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
+use crate::cvar::host::developer;
+use crate::libc_ffi::{atoi, fclose, fread, free, fs_fopen, fseek, ftell, fwrite, host_initialized, host_parms, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
@@ -71,15 +72,14 @@ const IDPAKHEADER: u32 = (b'K' as u32) << 24 | (b'C' as u32) << 16 | (b'A' as u3
 /// borrowed from the cvar port, which gates its own copy on its feature.
 const CVAR_ROM: c_uint = 1 << 6;
 
+use crate::shared_consts::{GAME_PORTALS, GAME_REGISTERED};
 /// The game-data flags from engine/h2shared/quakefs.h.
 const GAME_DEMO: c_uint = 1 << 0;
 const GAME_OEM: c_uint = 1 << 1;
 const GAME_OEM0: c_uint = 1 << 2;
 const GAME_OEM2: c_uint = 1 << 3;
-const GAME_REGISTERED: c_uint = 1 << 4;
 const GAME_REGISTERED0: c_uint = 1 << 5;
 const GAME_REGISTERED1: c_uint = 1 << 6;
-pub(crate) const GAME_PORTALS: c_uint = 1 << 7;
 const GAME_HEXENWORLD: c_uint = 1 << 8;
 const GAME_OLD_CDROM0: c_uint = 1 << 9;
 const GAME_OLD_CDROM1: c_uint = 1 << 10;
@@ -90,10 +90,7 @@ const GAME_OLD_OEM0: c_uint = 1 << 14;
 const GAME_OLD_OEM2: c_uint = 1 << 15;
 const GAME_MODIFIED: c_uint = 1 << 16;
 
-/// `FS_ENT_*` from quakefs.h.
-const FS_ENT_NONE: c_int = 0;
-pub(crate) const FS_ENT_FILE: c_int = 1 << 0;
-const FS_ENT_DIRECTORY: c_int = 1 << 1;
+use crate::file_kind::{FS_ENT_DIRECTORY, FS_ENT_FILE};
 
 /// `LOADFILE_*` from quakefs.c:1912-1917: how a loaded file's buffer is
 /// allocated.  Each variant names its own lifetime, and the port keeps them
@@ -785,10 +782,6 @@ use crate::strlcpy::q_strlcpy;
 use crate::libc_ffi::q_strlcpy;
 
 extern "C" {
-    // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
-    #[cfg_attr(windows, link_name = "Sys_fopen")]
-    fn fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile;
-
     /// printsys.h: `Sys_Printf(fmt, ...)` is `CON_Printf(_PRINT_TERMONLY, ...)`.
     /// common.h, FUNC_NORETURN: the fatal paths never return.
 
@@ -1082,13 +1075,6 @@ const fn do_userdirs() -> bool {
 use crate::sys_win::{Sys_FileType, Sys_filesize};
 #[cfg(not(feature = "sys_win"))]
 use crate::libc_ffi::{Sys_filesize, Sys_FileType};
-
-extern "C" {
-
-    /// engine/hexen2/host.h:55 -- the `developer` cvar, read as an address so
-    /// nothing here assumes Rust exclusivity over a C-owned global.
-    static mut developer: CvarC;
-}
 
 use lookup::{Scope, Source};
 type LookupSource = Source<*mut PackC, *mut ZipPackC, *const c_char>;
@@ -2167,11 +2153,6 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
 }
 
 use crate::zone::Cache_Flush;
-
-extern "C" {
-    /// engine/hexen2/host.h -- `qboolean host_initialized`.
-    static host_initialized: c_int;
-}
 
 /// `_PRINT_NORMAL` -- what the C's `Con_Printf (fmt, ...)` macro passes.
 use crate::print_flags::PRINT_NORMAL;
@@ -6817,9 +6798,8 @@ unsafe fn old_protocol_requested() -> bool {
     // hwsv has no Hexen II protocol selector. Standalone filesystem
     // replays supply the same global as the original C session.
     #[cfg(feature = "sv_main_init")]
-    use crate::server_client_h2::{sv_protocol, PROTOCOL_RAVEN_111};
-    #[cfg(not(feature = "sv_main_init"))]
-    use crate::shared_consts::PROTOCOL_RAVEN_111;
+    use crate::server_client_h2::sv_protocol;
+    use crate::h2_protocol::PROTOCOL_RAVEN_111;
     #[cfg(not(feature = "sv_main_init"))]
     extern "C" { static sv_protocol: c_int; }
     // SAFETY: HWSV short-circuits before accessing the Hexen II server global.
@@ -7295,16 +7275,6 @@ pub unsafe extern "C" fn FS_PrintStartupNotice() {
 //============================================================================
 // the loader group
 //============================================================================
-
-/// `FS_FOpen` -- `Sys_fopen`: on Windows the path is UTF-8 and the CRT wants
-/// UTF-16, which the `fopen` extern above resolves to (quakefs.c:38).
-///
-/// # Safety
-/// Both strings must be readable through their NUL and `mode` a valid fopen mode.
-unsafe fn fs_fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile {
-    // SAFETY: the caller supplies the two CRT strings.
-    unsafe { fopen(path, mode) }
-}
 
 /// `FS_CompareZipNames` -- the `qsort` comparator the pk3 scan sorts names
 /// with.  Reproduced here with the hashinlines because it belongs to the

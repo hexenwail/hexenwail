@@ -14,6 +14,7 @@ use crate::pr_exec::{pr_argc, pr_trace, pr_xfunction, pr_xstatement, Function, P
 use core::ffi::{c_char, CStr};
 use core::{mem, ptr, slice};
 
+use crate::fs_api::fs_filesize;
 use crate::libc_ffi::q_snprintf;
 
 // Do not form a Program reference until the whole container is admitted.
@@ -287,7 +288,6 @@ pub unsafe extern "C" fn VM_TryLoadCSQC(
 ) -> i32 {
     use crate::libc_ffi::{Host_TryPacketDebug, Host_TryPacketPrint};
     extern "C" {
-        static mut fs_filesize: core::ffi::c_long;
         fn Host_TryCSQCFile(name: *const c_char, data: *mut *mut u8, found: *mut i32) -> i32;
         fn CRC_Block(data: *mut u8, len: i32) -> u16;
     }
@@ -517,7 +517,7 @@ pub unsafe extern "C" fn VM_CSQCPlayer(
 #[no_mangle]
 pub unsafe extern "C" fn VM_CSQCBuiltin(
     id: i32, step: i32, args: &[f32; 24], result: &mut [f32; 3], argc: i32,
-    height: i32, stats: *const i32, stat_count: i32, clients: i32, extensions: f32,
+    height: i32, stats: *const i32, stat_count: i32, clients: i32,
     cmd: &mut Command,
 ) -> Action {
     match id {
@@ -528,6 +528,17 @@ pub unsafe extern "C" fn VM_CSQCBuiltin(
         27 => {
             // SAFETY: this poll owns the vector output buffer.
             cmd.text = unsafe { vector(args) };
+        }
+        99 => {
+            // Record queries when enabled but advertise no extensions.
+            cmd.word = args[0].to_bits() as i32;
+            cmd.value = 0.0;
+            // SAFETY: only the VM thread accesses the extension policy here.
+            return if unsafe { crate::cvar::game::pr_checkextension.value } != 0.0 {
+                Action::RecordExtension
+            } else {
+                Action::Extension
+            };
         }
         114 | 327 if step != 0 => {
             // SAFETY: C completed the preceding Fetch action.
@@ -549,7 +560,7 @@ pub unsafe extern "C" fn VM_CSQCBuiltin(
             result[0] = rules::stat(id, stats, cvt_c(args[0]));
             return Action::Done;
         }
-        _ => return rules::dispatch(id, step, args, result, argc, height, clients, extensions, cmd),
+        _ => return rules::dispatch(id, step, args, result, argc, height, clients, cmd),
     }
     Action::SetString
 }
@@ -655,7 +666,7 @@ mod rules {
 
     pub(super) fn dispatch(
         id: i32, step: i32, args: &[f32; 24], result: &mut [f32; 3], argc: i32,
-        height: i32, clients: i32, extensions: f32, cmd: &mut Command,
+        height: i32, clients: i32, cmd: &mut Command,
     ) -> Action {
         use Action::*;
         let word = |index: usize| args[3 * index].to_bits() as i32;
@@ -670,16 +681,9 @@ mod rules {
                 cmd.text = c"".as_ptr();
                 return SetString;
             }
-            45 | 46 | 99 => {
+            45 | 46 => {
                 cmd.word = word(0);
-                // #99 records queries when enabled but advertises no extensions.
-                cmd.value = 0.0;
-                return match id {
-                    45 => Cvar,
-                    46 => LocalCmd,
-                    99 if extensions != 0.0 => RecordExtension,
-                    _ => Extension,
-                };
+                return if id == 45 { Cvar } else { LocalCmd };
             }
             114..=116 | 327 | 348 if step == 0 => {
                 cmd.word = word((id == 348) as usize);

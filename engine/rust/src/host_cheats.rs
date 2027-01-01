@@ -8,21 +8,17 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
-use crate::host_rules::skill;
+use crate::cvar::game::skill;
 use crate::player_h2::sv_player;
 use crate::server_client_h2::sv_globals;
-use crate::player_commands::cheats::{self, Give};
+use crate::player_commands::cheats;
 use core::ffi::CStr;
 
-const WALK: f32 = 3.0;
-const FLY: f32 = 5.0;
-const NOCLIP: f32 = 8.0;
-const GODMODE: i32 = 64;
-const NOTARGET: i32 = 128;
+use crate::world_consts::FL_NOTARGET;
 
 #[forbid(unsafe_code)]
 mod rules {
-    use super::{FLY, WALK};
+    use crate::movetypes::qc::{FLY, WALK};
 
     pub(super) fn allowed(allow_coop: bool, coop: impl FnOnce() -> f32, skill: i32) -> bool {
         (allow_coop || coop() == 0.0) && skill <= 2
@@ -36,10 +32,6 @@ mod rules {
         };
         *movetype = if on { FLY } else { WALK };
         on
-    }
-
-    pub(super) fn add_item(items: &mut f32, mask: i32) {
-        *items = (*items as i32 | mask) as f32;
     }
 }
 
@@ -73,20 +65,10 @@ pub(crate) unsafe fn allowed(allow_coop: bool) -> bool {
 }
 
 /// # Safety
-/// The current client must be live and `fmt` take exactly one string.
-unsafe fn report(fmt: &CStr, on: bool) {
-    let state = if on { c"ON" } else { c"OFF" };
-    // SAFETY: the format and selected state are terminated for the call.
-    unsafe { SV_ClientPrintf(0, fmt.as_ptr(), state.as_ptr()) };
-}
-
-/// # Safety
-/// Dispatch must own the player's edict. `fmt` must meet `report`'s contract.
-unsafe fn toggle_flag(mask: i32, fmt: &CStr) {
-    // SAFETY: no engine calls while the player's flag word is borrowed.
-    let on = cheats::toggle_flag(unsafe { &mut (*sv_player).v.flags }, mask, |v| v as i32);
-    // SAFETY: the caller supplied the format for this client.
-    unsafe { report(fmt, on) };
+/// The current client must be live and `message` must contain no conversions.
+unsafe fn report(message: &CStr) {
+    // SAFETY: the caller supplies a terminated, plain message for this client.
+    unsafe { SV_ClientPrintf(0, message.as_ptr()) };
 }
 
 /// # Safety
@@ -94,9 +76,10 @@ unsafe fn toggle_flag(mask: i32, fmt: &CStr) {
 /// for peer commands, or supply a live console command for forwarding.
 #[no_mangle]
 pub unsafe extern "C" fn Host_God_f() {
-    // SAFETY: the command gate admits only a bound peer; one %s for its state.
+    // SAFETY: only the admitted peer owns the field, released before printing.
     if unsafe { allowed(false) } {
-        unsafe { toggle_flag(GODMODE, c"godmode %s\n") };
+        let msg = cheats::god(unsafe { &mut (*sv_player).v.flags }, |v| v as i32);
+        unsafe { report(msg) };
     }
 }
 
@@ -104,9 +87,10 @@ pub unsafe extern "C" fn Host_God_f() {
 /// Requires the same host dispatch context as `Host_God_f`.
 #[no_mangle]
 pub unsafe extern "C" fn Host_Notarget_f() {
-    // SAFETY: the command gate admits only a bound peer; one %s for its state.
+    // SAFETY: only the admitted peer owns the field, released before printing.
     if unsafe { allowed(true) } {
-        unsafe { toggle_flag(NOTARGET, c"notarget %s\n") };
+        let on = cheats::toggle_flag(unsafe { &mut (*sv_player).v.flags }, FL_NOTARGET, |v| v as i32);
+        unsafe { report(if on { c"notarget ON\n" } else { c"notarget OFF\n" }) };
     }
 }
 
@@ -117,8 +101,8 @@ pub unsafe extern "C" fn Host_Noclip_f() {
     // SAFETY: dispatch owns the player only on the accepted path.
     if unsafe { allowed(false) } {
         // SAFETY: the borrow ends before the client print callback.
-        let on = cheats::noclip(unsafe { &mut (*sv_player).v.movetype }, NOCLIP, WALK);
-        unsafe { report(c"noclip %s\n", on) };
+        let msg = cheats::noclip(unsafe { &mut (*sv_player).v.movetype });
+        unsafe { report(msg) };
     }
 }
 
@@ -136,18 +120,13 @@ pub unsafe extern "C" fn Host_Fly_f() {
         2 => Some(unsafe { atof(Cmd_Argv(1)) }),
         _ => {
             // SAFETY: literal format with no conversions for the current peer.
-            unsafe {
-                SV_ClientPrintf(
-                    0,
-                    c"fly [value] : toggle fly mode. values: 0 = off, 1 = on\n".as_ptr(),
-                );
-            }
+            unsafe { report(c"fly [value] : toggle fly mode. values: 0 = off, 1 = on\n") };
             return;
         }
     };
     // SAFETY: finish the exclusive movetype edit before printing to the peer.
     let on = rules::fly(unsafe { &mut (*sv_player).v.movetype }, setting);
-    unsafe { report(c"flymode %s\n", on) };
+    unsafe { report(if on { c"flymode ON\n" } else { c"flymode OFF\n" }) };
 }
 
 /// # Safety
@@ -159,10 +138,13 @@ pub unsafe extern "C" fn Host_Give_f() {
         return;
     }
     // SAFETY: Cmd_Argv returns a terminated empty string for missing arguments.
-    match cheats::give(unsafe { *Cmd_Argv(1) } as u8, 1) {
-        // SAFETY: these edits don't reenter the engine while borrowing the player.
-        Give::Item(mask) => rules::add_item(unsafe { &mut (*sv_player).v.items }, mask),
-        Give::Health => unsafe { (*sv_player).v.health = atoi(Cmd_Argv(2)) as f32 },
-        Give::Ignore => {}
-    }
+    let key = unsafe { *Cmd_Argv(1) as u8 };
+    cheats::give(
+        key,
+        |v| v as i32,
+        // SAFETY: only the non-reentrant weapon update borrows the items field.
+        || unsafe { &mut (*sv_player).v.items },
+        // SAFETY: parse the terminated amount before accessing the current player.
+        || unsafe { (*sv_player).v.health = atoi(Cmd_Argv(2)) as f32 },
+    );
 }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-: "${RUST_LIB:?set RUST_LIB to the release archive built with --features sv_ucmd_hw}"
+: "${RUST_LIB:?set RUST_LIB to the release archive built with --features sv_ucmd_hw,server_layout}"
 [[ ${VARIANT:-} == hwsv ]] || { echo 'set VARIANT=hwsv' >&2; exit 2; }
 if [[ -z ${OUT:-} ]]; then trap 'rm -rf "$OUT"' EXIT; fi
 OUT=${OUT:-$(mktemp -d)}

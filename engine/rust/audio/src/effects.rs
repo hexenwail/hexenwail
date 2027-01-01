@@ -10,8 +10,7 @@ use super::CON_Printf;
 use engine_rs::{
     cvar::CvarC,
     quakefs::{fs_filesize, FS_LoadStackFile, FS_OpenPakFileFromPathID},
-    snd_mix::Cache,
-    snd_types::{Dma, Effect},
+    snd_types::{dma::shm, Cache, Effect, Sfx},
     zone::{Cache_Alloc, Cache_Check, Hunk_TempAlloc},
 };
 use std::{
@@ -21,7 +20,6 @@ use std::{
 };
 
 extern "C" {
-    static shm: *const Dma;
     static loadas8bit: CvarC;
     static snd_resample: CvarC;
     static snd_filterquality: CvarC;
@@ -33,8 +31,8 @@ type Result<T> = std::result::Result<T, &'static CStr>;
 
 #[forbid(unsafe_code)]
 mod resample {
-    use super::Result;
-    use engine_rs::{snd_mix::Cache, zone::CacheSystemC};
+    use super::{Cache, Result};
+    use engine_rs::zone::CacheSystemC;
     use std::{f64::consts::PI, ffi::CStr, io::Cursor, mem::size_of};
 
     pub(super) struct Sample<'a> {
@@ -492,7 +490,8 @@ unsafe fn load(s: *mut Effect, name: &CStr) -> Result<*mut Cache> {
 /// and initialized cache slot, with exclusive use of the VFS and temp hunk.
 /// The returned cache pointer expires on eviction or relocation.
 #[no_mangle]
-unsafe extern "C-unwind" fn S_LoadSound(s: *mut Effect) -> *mut Cache {
+unsafe extern "C-unwind" fn S_LoadSound(s: *mut Sfx) -> *mut Cache {
+    let s = s.cast::<Effect>();
     // SAFETY: the effect's cache slot is live and the host owns the LRU.
     let cached = unsafe { Cache_Check(&raw mut (*s).cache) };
     if !cached.is_null() {

@@ -12,6 +12,28 @@ use core::ffi::c_int;
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 
+use crate::c_cast::cvt_c;
+use crate::sv_appearance::{light_byte, percent_byte};
+
+/// World and player baselines exist even without a model. Only players
+/// get a nonzero colormap, which also selects the host's player model.
+pub(super) fn colormap(number: c_int, max_clients: c_int, model: impl FnOnce() -> f32) -> Option<c_int> {
+    if number > max_clients && model() == 0.0 {
+        return None;
+    }
+    Some(if number <= max_clients { number } else { 0 })
+}
+
+// HW keeps full ints until the write; H2 narrows them when storing the
+// baseline. HW also reads appearance only after model resolution succeeds.
+pub(super) fn frame_skin(frame: f32, skin: f32) -> [c_int; 2] {
+    [cvt_c(frame), cvt_c(skin)]
+}
+
+pub(super) fn appearance(scale: f32, flags: f32, light: f32) -> [c_int; 3] {
+    [percent_byte(scale), cvt_c(flags), light_byte(light)]
+}
+
 /// Read back the stored fields after the host reserves or flushes signon space.
 ///
 /// # Safety
@@ -20,7 +42,6 @@ use crate::sizebuf::SizeBufC;
 /// `write_angle`, which must preserve the buffer and edict allocation.
 pub(super) unsafe fn write(
     msg: *mut SizeBufC,
-    opcode: c_int,
     number: c_int,
     model: c_int,
     fields: [c_int; 6],
@@ -30,7 +51,7 @@ pub(super) unsafe fn write(
 ) {
     // SAFETY: The caller supplies the live signon buffer for this record.
     unsafe {
-        MSG_WriteByte(msg, opcode);
+        MSG_WriteByte(msg, crate::svc_ops::SVC_SPAWNBASELINE);
         MSG_WriteShort(msg, number);
         MSG_WriteShort(msg, model);
     }

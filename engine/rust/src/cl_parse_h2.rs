@@ -11,6 +11,12 @@
 // and precaches can all change while an action runs.
 
 use crate::cl_colors::color_components;
+use crate::clientdata_bits::*;
+use crate::h2_protocol::{
+    is_js19, PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
+};
+use crate::inventory_bits::*;
+use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use core::ffi::{c_char, CStr};
 use core::ptr;
 use crate::msg_io::{read_precache_path, PrecacheEntry};
@@ -28,31 +34,36 @@ const SIGNONS: i32 = 4;
 const QHUD_QUAKE: i32 = 1;
 const QUAKEMAPS: i32 = 1;
 const STAT_QUAKEHUD: usize = 31;
-const RAVEN_111: i32 = 18;
-const RAVEN_112: i32 = 19;
-const UH2: i32 = 21;
-const HEXENWAIL: i32 = 100;
 
-mod svc { pub const NOP: i32 = 1; pub const DISCONNECT: i32 = 2;
-    pub const UPDATE_STAT: i32 = 3; pub const VERSION: i32 = 4; pub const SET_VIEW: i32 = 5;
-    pub const SOUND: i32 = 6; pub const TIME: i32 = 7; pub const PRINT: i32 = 8;
-    pub const STUFF_TEXT: i32 = 9; pub const SET_ANGLE: i32 = 10; pub const SERVER_INFO: i32 = 11;
-    pub const LIGHT_STYLE: i32 = 12; pub const UPDATE_NAME: i32 = 13; pub const UPDATE_FRAGS: i32 = 14;
-    pub const CLIENT_DATA: i32 = 15; pub const STOP_SOUND: i32 = 16; pub const UPDATE_COLORS: i32 = 17;
-    pub const PARTICLE: i32 = 18; pub const DAMAGE: i32 = 19; pub const SPAWN_STATIC: i32 = 20;
-    pub const RAIN_EFFECT: i32 = 21; pub const SPAWN_BASELINE: i32 = 22; pub const TEMP_ENTITY: i32 = 23;
-    pub const SET_PAUSE: i32 = 24; pub const SIGNON_NUM: i32 = 25; pub const CENTER_PRINT: i32 = 26;
-    pub const KILLED_MONSTER: i32 = 27; pub const FOUND_SECRET: i32 = 28; pub const SPAWN_STATIC_SOUND: i32 = 29;
-    pub const INTERMISSION: i32 = 30; pub const FINALE: i32 = 31; pub const CD_TRACK: i32 = 32;
-    pub const SELL_SCREEN: i32 = 33; pub const PARTICLE2: i32 = 34;
-    pub const MIDI_NAME: i32 = 36; pub const UPDATE_CLASS: i32 = 37; pub const PARTICLE3: i32 = 38;
-    pub const PARTICLE4: i32 = 39; pub const SET_VIEW_FLAGS: i32 = 40; pub const CLEAR_VIEW_FLAGS: i32 = 41;
-    pub const START_EFFECT: i32 = 42; pub const END_EFFECT: i32 = 43; pub const PLAQUE: i32 = 44;
-    pub const EXPLOSION: i32 = 45; pub const SET_VIEW_TINT: i32 = 46; pub const REFERENCE: i32 = 47;
-    pub const CLEAR_EDICTS: i32 = 48; pub const UPDATE_INV: i32 = 49; pub const INTERPOLATE: i32 = 50;
-    pub const KING_OF_HILL: i32 = 51; pub const TOGGLE_STATBAR: i32 = 52; pub const UPDATE_SOUND: i32 = 53;
-    pub const MOD_NAME: i32 = 54; pub const SKY_BOX: i32 = 55; pub const FOG: i32 = 56;
-    pub const STOP_LARGE: i32 = 57; pub const UPDATE_LARGE: i32 = 58;
+#[cfg(any(feature = "cl_entities_hw", feature = "cl_hw_serverdata"))]
+use crate::svc_ops::*;
+
+mod svc {
+    pub(super) use crate::svc_ops::{
+        SVC_NOP as NOP, SVC_UPDATESTAT as UPDATE_STAT, SVC_TIME as TIME, SVC_PRINT as PRINT,
+        SVC_STUFFTEXT as STUFF_TEXT, SVC_SETANGLE as SET_ANGLE, SVC_LIGHTSTYLE as LIGHT_STYLE,
+        SVC_UPDATENAME as UPDATE_NAME, SVC_UPDATEFRAGS as UPDATE_FRAGS, SVC_UPDATECOLORS as UPDATE_COLORS,
+        SVC_DAMAGE as DAMAGE, SVC_SIGNONNUM as SIGNON_NUM, SVC_UPDATECLASS as UPDATE_CLASS,
+        SVC_SETVIEW as SET_VIEW, SVC_SERVERINFO as SERVER_INFO, SVC_CLIENTDATA as CLIENT_DATA,
+        SVC_SPAWNBASELINE as SPAWN_BASELINE, SVC_SETPAUSE as SET_PAUSE, SVC_CDTRACK as CD_TRACK,
+        SVC_MIDI_NAME as MIDI_NAME, SVC_REFERENCE as REFERENCE, SVC_CLEAR_EDICTS as CLEAR_EDICTS,
+        SVC_UPDATE_INV as UPDATE_INV, SVC_MOD_NAME as MOD_NAME, SVC_SKYBOX as SKY_BOX,
+        SVC_DISCONNECT as DISCONNECT, SVC_SOUND as SOUND, SVC_STOPSOUND as STOP_SOUND,
+        SVC_PARTICLE as PARTICLE, SVC_PARTICLE2 as PARTICLE2, SVC_PARTICLE3 as PARTICLE3,
+        SVC_PARTICLE4 as PARTICLE4, SVC_SOUND_UPDATE_POS as UPDATE_SOUND,
+        SVC_STOPSOUND_LARGE as STOP_LARGE, SVC_SOUND_UPDATE_POS_LARGE as UPDATE_LARGE,
+        SVC_VERSION as VERSION, SVC_SPAWNSTATIC as SPAWN_STATIC,
+        SVC_RAINEFFECT as RAIN_EFFECT, SVC_TEMP_ENTITY as TEMP_ENTITY,
+        SVC_CENTERPRINT as CENTER_PRINT, SVC_KILLEDMONSTER as KILLED_MONSTER,
+        SVC_FOUNDSECRET as FOUND_SECRET, SVC_SPAWNSTATICSOUND as SPAWN_STATIC_SOUND,
+        SVC_INTERMISSION as INTERMISSION, SVC_FINALE as FINALE,
+        SVC_SELLSCREEN as SELL_SCREEN, SVC_SET_VIEW_FLAGS as SET_VIEW_FLAGS,
+        SVC_CLEAR_VIEW_FLAGS as CLEAR_VIEW_FLAGS, SVC_START_EFFECT as START_EFFECT,
+        SVC_END_EFFECT as END_EFFECT, SVC_PLAQUE as PLAQUE,
+        SVC_PARTICLE_EXPLOSION as EXPLOSION, SVC_SET_VIEW_TINT as SET_VIEW_TINT,
+        SVC_SETANGLE_INTERPOLATE as INTERPOLATE, SVC_UPDATE_KINGOFHILL as KING_OF_HILL,
+        SVC_TOGGLE_STATBAR as TOGGLE_STATBAR, SVC_FOG as FOG,
+    };
 }
 
 #[repr(u8)]
@@ -462,7 +473,7 @@ pub(crate) unsafe fn hw_identity(
     // SAFETY: The caller supplies the live scoreboard.
     let score = unsafe { score_slot(slot) };
     let (player, score) = match service {
-        40 => { // HW_SVC_UPDATEUSERINFO
+        HW_SVC_UPDATEUSERINFO => {
             wire.long(); // userid
             let info = wire.string();
             let (Some(p), Some(score)) = (player, score) else { return 0; };
@@ -470,7 +481,7 @@ pub(crate) unsafe fn hw_identity(
             unsafe { p.userinfo(&mut *score, info); }
             (p as *mut Presentation, score)
         }
-        74 => { // HW_SVC_UPDATEPCLASS
+        HW_SVC_UPDATEPCLASS => {
             let packed = wire.byte();
             let (Some(p), Some(score)) = (player, score) else { return 0; };
             p.set_class((packed >> 5) & 7);
@@ -582,7 +593,7 @@ struct Packet {
     entities: i32, bytes: i32,
     bits: i32, num: i32, oldframe: i32, force: i32, removed: i32,
     oldmodel: Model, state: Option<usize>, values: Values,
-    sc1: i32, sc2: i32, sc3: i32, bit: i32,
+    sc1: i32, sc2: i32, sc3: i32, bit: usize,
     models: i32, sounds: i32, index: i32, loading_sounds: i32,
     x: i32, y: i32, z: i32,
     sound: SoundMessage,
@@ -647,17 +658,15 @@ pub(crate) struct Page {
     item: [i32; 32], count: [i32; 32], order: [i32; 32], time: [f32; 32], next: *mut Page,
 }
 
-#[cfg(feature = "quakefs")]
-use crate::quakefs::FS_QuakeMode;
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::FS_QuakeMode;
+use crate::fs_api::{fs_gamedir_nopath, FS_QuakeMode};
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
 use crate::libc_ffi::{current_loading_size, loading_stage, total_loading_size};
-use crate::libc_ffi::{fs_gamedir_nopath, net_message, realtime, sv_kingofhill};
+use crate::libc_ffi::{host_string_count, intro_playing, net_message, realtime, sv_kingofhill};
 pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
+use crate::libc_ffi::{CL_PrecacheTEntSounds, D_ShowLoadingSize, Sys_DoubleTime};
 use crate::libc_ffi::{CL_DemoKeys_Clear, Cmd_TryInvoke, COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, Host_TryPrecacheSound, SCR_BeginLoadingPlaque, SCR_LoadingTick};
 
 // As in cl_inlude, project addresses and layout constants without giving
@@ -790,7 +799,7 @@ const F: Fields = unsafe {
 };
 
 #[no_mangle]
-static mut cl_protocol: i32 = 0;
+pub(crate) static mut cl_protocol: i32 = 0;
 #[no_mangle]
 static mut LastServerMessageSize: i32 = 0;
 #[no_mangle]
@@ -826,8 +835,6 @@ extern "C" {
     fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
     fn SCR_CenterPrint(text: *const c_char);
     static mut v_punchangles: [Vec3; 2];
-    static mut intro_playing: i32;
-    static mut host_string_count: i32;
     static H2_ParseRenderer: Renderer;
     #[cfg(feature = "engine_storage")]
     static mut bgmtype: crate::cvar::CvarC;
@@ -1059,18 +1066,10 @@ pub(crate) unsafe fn renderer_colormap() -> *mut u8 {
 
 /// # Safety
 /// Read protocol state only on the engine thread.
-unsafe fn js() -> bool {
+pub(crate) unsafe fn wire_protocol() -> (i32, bool) {
     // SAFETY: The client thread owns both protocol selectors.
     let (protocol, enabled) = unsafe { (cl_protocol, *F.js) };
-    protocol == RAVEN_112 && enabled != 0
-}
-/// # Safety
-/// Read protocol state only on the engine thread.
-#[cfg(feature = "engine_storage")]
-pub(crate) unsafe fn effect_protocol() -> (i32, i32) {
-    // SAFETY: No callback separates these client-thread reads.
-    let (protocol, js19) = unsafe { (cl_protocol, js()) };
-    (protocol, js19 as i32)
+    (protocol, is_js19(protocol, enabled))
 }
 
 const SERVICES: [&CStr; 59] = [
@@ -1101,8 +1100,8 @@ fn service_name(cmd: i32) -> &'static CStr {
 /// Read protocol state only on the engine thread.
 unsafe fn protocol_hint() -> &'static [u8] {
     // SAFETY: Protocol and angle format belong to the active connection.
-    if unsafe { cl_protocol } != RAVEN_112 { b"" }
-    else if unsafe { js() } { b"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
+    if unsafe { cl_protocol } != PROTOCOL_RAVEN_112 { b"" }
+    else if unsafe { wire_protocol().1 } { b"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
     else { b"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
 }
 
@@ -1147,7 +1146,7 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
         (PacketStart, 2) => emit!(c"------------------\n"),
         (Show | End, 2) => {
             let label = if matches!(p.resume, End) { c"END OF MESSAGE" }
-                else if p.cmd & 128 != 0 { c"fast update" }
+                else if p.cmd & U_SIGNAL != 0 { c"fast update" }
                 else if let Some(name) = SERVICES.get(p.cmd as usize) { *name }
                 else { return Ok(()); };
             // SAFETY: the packet thread owns the current read cursor.
@@ -1172,7 +1171,8 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
             let version = unsafe { cl_protocol };
             let mut text = [0; 128];
             fragment!(numeric_report(&mut text, &[(b"Server returned version ", version),
-                (b", not ", RAVEN_112), (b", ", 20), (b", ", UH2), (b" or ", HEXENWAIL)], b"\n", b""));
+                (b", not ", PROTOCOL_RAVEN_112), (b", ", PROTOCOL_UQE_113),
+                (b", ", PROTOCOL_UH2_114), (b" or ", PROTOCOL_HEXENWAIL_1)], b"\n", b""));
         }
         (BadClients, _) => {
             // SAFETY: the rejected count remains live until the print.
@@ -1329,18 +1329,18 @@ pub(crate) unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap)
         let particle = match command {
             svc::DAMAGE => return try_damage(),
             svc::SPAWN_STATIC => return hw_static(),
-            svc::PRINT | 68 | 70 => return hw_print(command),
+            svc::PRINT | HW_SVC_INDEXED_PRINT | HW_SVC_NAME_PRINT => return hw_print(command),
             // HW finale is a centerprint without a print level, not H2's finale.
             svc::CENTER_PRINT | svc::FINALE => return display(svc::CENTER_PRINT, true),
-            51 => return display(svc::PLAQUE, true),
-            svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND | 73 => return hw_sound(command),
-            71 => return hw_sound(svc::UPDATE_SOUND),
+            HW_SVC_PLAQUE => return display(svc::PLAQUE, true),
+            svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND | HW_SVC_PLAYER_SOUND => return hw_sound(command),
+            HW_SVC_SOUND_UPDATE_POS => return hw_sound(svc::UPDATE_SOUND),
             svc::PARTICLE => svc::PARTICLE,
-            52 => svc::EXPLOSION,
-            59 => svc::PARTICLE2,
-            60 => svc::PARTICLE3,
-            61 => svc::PARTICLE4,
-            66 => svc::RAIN_EFFECT,
+            HW_SVC_PARTICLE_EXPLOSION => svc::EXPLOSION,
+            HW_SVC_PARTICLE2 => svc::PARTICLE2,
+            HW_SVC_PARTICLE3 => svc::PARTICLE3,
+            HW_SVC_PARTICLE4 => svc::PARTICLE4,
+            HW_SVC_RAINEFFECT => svc::RAIN_EFFECT,
             _ => return unknown_hw_service(command),
         };
         particles(particle, Some(map))
@@ -1402,7 +1402,7 @@ unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
         svc::RAIN_EFFECT => {
             let mut size = wire.coords();
             // SAFETY: Only H2 uses the client-thread protocol selector.
-            let js19 = hw.is_none() && unsafe { js() };
+            let js19 = hw.is_none() && unsafe { wire_protocol().1 };
             let x = wire.angle(js19) as i32;
             let y = wire.angle(js19) as i32;
             let (color, count) = (wire.short(), wire.short());
@@ -1413,13 +1413,18 @@ unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
     }
 }
 
-fn packed_sound_key(word: i32) -> (i32, i32) {
-    (word >> 3, word & 7)
-}
+use crate::sound_bits::{
+    h2_index_base, unpack_channel, OptionBits, CHANNEL_MASK, DEFAULT_ATTENUATION, DEFAULT_VOLUME,
+    H2, HW, HW_START_KEY, SND_LARGEENTITY,
+};
 
-fn sound_options(wire: &reader::Wire, volume: bool, attenuation: bool, units: f32) -> (i32, f32) {
-    let volume = if volume { wire.byte() } else { 255 };
-    let attenuation = if attenuation { wire.byte() as f32 / units } else { 1.0 };
+fn sound_options(wire: &reader::Wire, field: i32, bits: &OptionBits) -> (i32, f32) {
+    let volume = if field & bits.volume != 0 { wire.byte() } else { DEFAULT_VOLUME };
+    let attenuation = if field & bits.attenuation != 0 {
+        wire.byte() as f32 / bits.units
+    } else {
+        DEFAULT_ATTENUATION
+    };
     (volume, attenuation)
 }
 
@@ -1442,7 +1447,7 @@ impl SoundMessage {
         if cmd == svc::SPAWN_STATIC_SOUND {
             self.origin = wire.coords();
             // SAFETY: Only H2 consults the live protocol for this width.
-            self.index = if hw || unsafe { cl_protocol } == RAVEN_111 { wire.byte() } else { wire.short() };
+            self.index = if hw || unsafe { cl_protocol } == PROTOCOL_RAVEN_111 { wire.byte() } else { wire.short() };
             // Ambient volume and attenuation arrive in mixer units (255 and 64).
             self.volume = wire.byte() as f32;
             self.attenuation = wire.byte() as f32;
@@ -1455,31 +1460,31 @@ impl SoundMessage {
             // Only HW starts embed flags. Stops and moves use the signed short.
             let mut word = wire.short();
             if starting {
-                let (volume, attenuation) = sound_options(&wire, word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
+                let (volume, attenuation) = sound_options(&wire, word, &HW);
                 self.volume = volume as f32 / 255.0;
                 self.attenuation = attenuation;
-                word &= 0x3fff;
+                word &= HW_START_KEY;
             }
-            (self.entity, self.channel) = packed_sound_key(word);
+            (self.entity, self.channel) = unpack_channel(word);
         } else {
             let mask = if starting { wire.byte() } else { 0 };
             if starting {
-                let (volume, attenuation) = sound_options(&wire, mask & 1 != 0, mask & 2 != 0, 64.0);
+                let (volume, attenuation) = sound_options(&wire, mask, &H2);
                 self.volume = (volume as f64 / 255.0) as f32;
                 self.attenuation = attenuation;
-                index_base = (mask & 12) << 6;
+                index_base = h2_index_base(mask);
             }
             // H2 packed channels use all 16 bits (edict numbers 4096..8191).
-            let word = wire.short() as u16 as i32;
-            if mask & 16 != 0 || matches!(cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
-                self.entity = word;
+            let key = wire.short() as u16 as i32;
+            if mask & SND_LARGEENTITY != 0 || matches!(cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
+                self.entity = key;
                 self.channel = wire.byte();
             } else {
-                (self.entity, self.channel) = packed_sound_key(word);
+                (self.entity, self.channel) = unpack_channel(key);
             }
         }
         if matches!(cmd, svc::STOP_SOUND | svc::STOP_LARGE) {
-            self.channel &= 7;
+            self.channel &= CHANNEL_MASK;
             return StopSound;
         }
         if starting {
@@ -1499,8 +1504,8 @@ impl SoundMessage {
     /// Dispatch a decoded sound action on the client thread with a live sample
     /// table. The mixer must consume origin synchronously and not retain it.
     unsafe fn play(&mut self, action: Action, hw: bool) -> i32 {
+        use crate::libc_ffi::Host_TrySound;
         extern "C" {
-            fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
             fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
             fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
             fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
@@ -1533,8 +1538,7 @@ impl SoundMessage {
 /// synchronous mixer callbacks installed.
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn hw_sound(cmd: i32) -> i32 {
-    const PLAYER_SOUND: i32 = 73;
-    if cmd == PLAYER_SOUND {
+    if cmd == HW_SVC_PLAYER_SOUND {
         // An unseen player can still be heard. Unlike svc_sound, the slot
         // precedes the origin and a signed sample short ends the record.
         // SAFETY: The caller owns the selected MSG reader on this thread.
@@ -1602,21 +1606,23 @@ unsafe fn display(service: i32, hw: bool) -> i32 {
 /// only supported print opcodes, with synchronous host text consumption.
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn hw_print(service: i32) -> i32 {
+    use crate::hw_print_levels::PRINT_CHAT;
+
     extern "C" {
-        fn Host_TryHWPrint(level: i32, text: *const c_char, index: i32) -> i32;
+        fn Host_TryHWPrint(chat: i32, text: *const c_char, index: i32) -> i32;
     }
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
-    let level = wire.byte();
+    let chat = wire.byte() == PRINT_CHAT;
     let (text, index) = match service {
         svc::PRINT => (wire.string() as *const c_char, -1),
-        68 => { // HW_SVC_INDEXED_PRINT
+        HW_SVC_INDEXED_PRINT => {
             // SAFETY: The active host string count belongs to the client thread.
             let id = string_index(&wire, unsafe { host_string_count });
             if id < 0 { return 0; }
             (ptr::null(), id)
         }
-        70 => { // HW_SVC_NAME_PRINT
+        HW_SVC_NAME_PRINT => {
             // SAFETY: Resolve the live scoreboard before projecting a terminated name.
             let Some(score) = (unsafe { score_slot(wire.byte()) }) else { return 0; };
             (unsafe { (&raw const (*score).name).cast() }, -1)
@@ -1625,7 +1631,7 @@ unsafe fn hw_print(service: i32) -> i32 {
     };
     if wire.failed() { return 0; }
     // SAFETY: The chosen text or string ID remains valid through synchronous printing.
-    unsafe { Host_TryHWPrint(level, text, index) }
+    unsafe { Host_TryHWPrint(chat as i32, text, index) }
 }
 
 // The full byte range names valid styles. H2 treats a missing index as
@@ -1686,7 +1692,7 @@ unsafe fn read_view(cmd: i32, entity: *mut i32, flags: *mut i32, hw: bool) -> Ac
         }
         SET_ANGLE | INTERPOLATE => {
             // SAFETY: The angles are disjoint from protocol state and the MSG reader.
-            let (angles, js19) = unsafe { (&mut *F.viewangles, !hw && js()) };
+            let (angles, js19) = unsafe { (&mut *F.viewangles, !hw && wire_protocol().1) };
             set_angles(&wire, angles, cmd == INTERPOLATE, js19);
             return Latch;
         }
@@ -1716,18 +1722,18 @@ pub(crate) unsafe fn latch_fixangle() -> i32 {
 pub(super) unsafe fn hw_view(service: i32, entity: &mut i32, flags: &mut i32) -> bool {
     let cmd = match service {
         svc::SET_VIEW | svc::SET_ANGLE => service,
-        34 | 35 => {
+        HW_SVC_SMALLKICK | HW_SVC_BIGKICK => {
             // HW small/big kicks carry no payload and are not fixangles.
             // SAFETY: the client owns disjoint fields and history; no callbacks run here.
             let (history, punch, changed, now) = unsafe {
                 (&mut *(&raw mut v_punchangles), &mut *F.punch, &mut *F.punchtime, *F.time)
             };
-            crate::cl_clock::set_pitch(history, punch, changed, now, if service == 34 { -2.0 } else { -4.0 });
+            crate::cl_clock::set_pitch(history, punch, changed, now, if service == HW_SVC_SMALLKICK { -2.0 } else { -4.0 });
             return false;
         }
-        53 => svc::SET_VIEW_TINT,
-        56 => svc::SET_VIEW_FLAGS,
-        57 => svc::CLEAR_VIEW_FLAGS,
+        HW_SVC_SET_VIEW_TINT => svc::SET_VIEW_TINT,
+        HW_SVC_SET_VIEW_FLAGS => svc::SET_VIEW_FLAGS,
+        HW_SVC_CLEAR_VIEW_FLAGS => svc::CLEAR_VIEW_FLAGS,
         _ => unreachable!(),
     };
     // SAFETY: Forward the validated opcode and its corresponding output.
@@ -1744,16 +1750,17 @@ fn set_angles(wire: &reader::Wire, dest: &mut Vec3, interpolate: bool, js19: boo
     }
 }
 
-const STAT_WEAPON: usize = 2;
+use crate::shared_consts::STAT_WEAPON;
+const STAT_ARMOR: usize = 4;
 const STAT_WEAPONFRAME: usize = 5;
 
 /// # Safety
-/// Own the selected MSG reader and disjoint client view, motion and punch fields.
+/// Own the selected MSG reader and disjoint client view, motion, punch and stat fields.
 unsafe fn client_data() {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let bits = wire.short();
-    if bits & 1 != 0 {
+    if bits & SU_VIEWHEIGHT != 0 {
         // SAFETY: Height and crouch are live scalar fields; signed reads cannot reenter.
         unsafe {
             let old = *F.viewheight;
@@ -1763,16 +1770,16 @@ unsafe fn client_data() {
     }
     // SAFETY: Each bit selects one disjoint pitch or roll output.
     unsafe {
-        if bits & 2 != 0 { *F.pitch = wire.signed() as f32; }
-        if bits & 256 != 0 { *F.roll = wire.signed() as f32; }
+        if bits & SU_IDEALPITCH != 0 { *F.pitch = wire.signed() as f32; }
+        if bits & SU_IDEALROLL != 0 { *F.roll = wire.signed() as f32; }
     }
     // SAFETY: The velocity history is separate from punch and reader storage.
     let velocity = unsafe { &mut *F.velocity };
     velocity[1] = velocity[0];
-    for i in 0..3 {
+    for (i, (punch, speed)) in MOTION_BITS.into_iter().enumerate() {
         // SAFETY: The three-axis loop stays inside the current punch vector.
-        if bits & (4 << i) != 0 { unsafe { (*F.punch)[i] = wire.signed() as f32; } }
-        if bits & (32 << i) != 0 { velocity[0][i] = (wire.signed() * 16) as f32; }
+        if bits & punch != 0 { unsafe { (*F.punch)[i] = wire.signed() as f32; } }
+        if bits & speed != 0 { velocity[0][i] = (wire.signed() * VELOCITY_SCALE) as f32; }
     }
     // SAFETY: Separate history and timestamp outputs, with clock and punch by value.
     unsafe {
@@ -1782,22 +1789,18 @@ unsafe fn client_data() {
     }
     // SAFETY: The motion bits update only the corresponding client scalars.
     unsafe {
-        *F.ground = (bits & 1024 != 0) as i32;
-        *F.water = (bits & 2048 != 0) as i32;
+        *F.ground = (bits & SU_ONGROUND != 0) as i32;
+        *F.water = (bits & SU_INWATER != 0) as i32;
     }
     // SAFETY: The fixed stats array is exclusive during these scalar reads.
     let stats = unsafe { &mut *F.stats };
-    if bits & 4096 != 0 { stats[STAT_WEAPONFRAME] = wire.byte(); }
-    if bits & 8192 != 0 { stats[4] = wire.byte(); }
-    if bits & 16384 != 0 { stats[STAT_WEAPON] = wire.short(); }
+    if bits & SU_WEAPONFRAME != 0 { stats[STAT_WEAPONFRAME] = wire.byte(); }
+    if bits & SU_ARMOR != 0 { stats[STAT_ARMOR] = wire.byte(); }
+    if bits & SU_WEAPON != 0 { stats[STAT_WEAPON] = wire.short(); }
 }
 
 // Entity updates. Model changes can enter the renderer before the frame
 // byte; preserve the half-applied state there and on short reads.
-const U_MODEL: i32 = 1 << 10;
-const U_CLEAR_ENT: i32 = 1 << 11;
-const U_SCALE: i32 = 1 << 18;
-const BIT20: i32 = 1 << 20;
 const MOVESTEP: i32 = 1;
 const RESETMOVE: i32 = 2;
 const RESETANIM: i32 = 4;
@@ -1981,32 +1984,68 @@ unsafe fn ensure(n: i32) -> *mut u8 {
     // SAFETY: The caller checked n before growing the pool.
     unsafe { entity(n) }
 }
-// HW packet baselines keep -1 in their int fields on truncation. Narrow
-// only at the destination; the two clients also validate model at different
-// points, so the shared portion starts just after it.
-/// # Safety
-/// Own the selected MSG reader; outputs must be disjoint from reader storage.
-pub(crate) unsafe fn baseline_fields(origin: &mut [f32; 3], angles: &mut [f32; 3], js19: bool) -> [i32; 6] {
-    // SAFETY: The caller owns the selected MSG reader on this thread.
-    let wire = unsafe { reader::Wire::current() };
-    let fields = core::array::from_fn(|_| wire.byte());
-    for i in 0..3 {
-        origin[i] = wire.coord();
-        angles[i] = wire.angle(js19);
+// Keep MSG_ReadByte's -1 until the destination is known: HW packet
+// baselines store ints, renderer baselines store bytes.
+pub(crate) struct Baseline {
+    pub model: i32,
+    pub fields: [i32; 6],
+    pub origin: Vec3, pub angles: Vec3,
+}
+
+impl reader::Wire {
+    // H2 can reject the model before consuming any of the remaining fields.
+    // HW always drains the record, even for an invalid slot or model.
+    #[forbid(unsafe_code)]
+    fn baseline<E>(&self, js19: bool, check: impl FnOnce(i32) -> Result<(), E>) -> Result<Baseline, E> {
+        let model = self.short();
+        check(model)?;
+        let mut b = Baseline {
+            model, fields: core::array::from_fn(|_| self.byte()),
+            origin: [0.0; 3], angles: [0.0; 3],
+        };
+        for i in 0..3 {
+            b.origin[i] = self.coord();
+            b.angles[i] = self.angle(js19);
+        }
+        Ok(b)
     }
-    fields
+}
+
+impl Values {
+    fn set_baseline_fields(&mut self, model: i32, fields: [i32; 6]) {
+        self.model = model as i16;
+        [self.frame, self.colormap, self.skin, self.scale, self.drawflags, self.abslight] =
+            fields.map(|v| v as u8);
+    }
+
+    fn set_baseline(&mut self, b: &Baseline) {
+        self.set_baseline_fields(b.model, b.fields);
+        self.origin = b.origin;
+        self.angles = b.angles;
+    }
+}
+
+/// # Safety
+/// Own the selected HW message for the entire record.
+pub(crate) unsafe fn hw_baseline() -> Baseline {
+    // SAFETY: The packet thread owns this reader; HW always uses byte angles.
+    let wire = unsafe { reader::Wire::current() };
+    let Ok(b) = wire.baseline(false, |_| Ok::<_, core::convert::Infallible>(()));
+    b
 }
 
 /// # Safety
 /// Own the active MSG reader and protocol fields, disjoint from the baseline.
 unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
-    // SAFETY: Read the model first from the active message.
-    let index = unsafe { short() };
-    base.model = index as i16;
-    if !(0..MODELS).contains(&index) { return Err(index); }
-    // SAFETY: Outputs are separate fields, and protocol selection does not reenter.
-    [base.frame, base.colormap, base.skin, base.scale, base.drawflags, base.abslight] =
-        unsafe { baseline_fields(&mut base.origin, &mut base.angles, js()) }.map(|v| v as u8);
+    // SAFETY: The client owns the reader and protocol selectors without reentry.
+    let (wire, js19) = unsafe { (reader::Wire::current(), wire_protocol().1) };
+    let b = wire.baseline(js19, |model| {
+        if (0..MODELS).contains(&model) { return Ok(()); }
+        // Keep the rejected model, but leave the rest of the old baseline alone.
+        base.model = model as i16;
+        Err(model)
+    })?;
+    base.set_baseline(&b);
     Ok(())
 }
 
@@ -2220,9 +2259,9 @@ impl Packet {
     /// # Safety
     /// Own the H2 message, client pools and protocol state for this command.
     unsafe fn fast(&mut self) -> Action {
-        self.bits = self.cmd & 127;
+        self.bits = self.cmd & !U_SIGNAL;
         self.cmd = -2;
-        for (flag, shift) in [(1, 8), (1 << 15, 16)] {
+        for (flag, shift) in [(U_MOREBITS, 8), (U_MOREBITS2, 16)] {
             if self.bits & flag != 0 {
                 // SAFETY: Each extension consumes at most one more byte of this reader.
                 let b = unsafe { byte() };
@@ -2231,8 +2270,8 @@ impl Packet {
             }
         }
         // SAFETY: The client owns both dialect selectors.
-        let (protocol, js19) = unsafe { (cl_protocol, js()) };
-        if self.bits & BIT20 != 0 && protocol != HEXENWAIL && !js19 { return Unsupported; }
+        let (protocol, js19) = unsafe { wire_protocol() };
+        if self.bits & BIT20 != 0 && protocol != PROTOCOL_HEXENWAIL_1 && !js19 { return Unsupported; }
         // SAFETY: Signon is exclusively accessible until the next action.
         let signon = unsafe { &mut *F.signon };
         if *signon == SIGNONS - 1 {
@@ -2249,7 +2288,7 @@ impl Packet {
     unsafe fn update(&mut self) -> Action {
         // SAFETY: The caller owns the selected MSG reader on this thread.
         let wire = unsafe { reader::Wire::current() };
-        let n = if self.bits & (1 << 14) != 0 { wire.short() } else { wire.byte() };
+        let n = if self.bits & U_LONGENTITY != 0 { wire.short() } else { wire.byte() };
         self.num = n;
         if !(0..EDICTS).contains(&n) { return BadEntity; }
         // SAFETY: n is in the live client pool. Save fields by value; the
@@ -2336,10 +2375,10 @@ impl Packet {
                 } else { v.$member as i32 }
             };
         }
-        let frame = read!(64, frame);
+        let frame = read!(U_FRAME, frame);
         // SAFETY: The renderer frame is the int field of this checked record.
         unsafe { field!(e, frame, i32) = frame; }
-        let mut shade = read!(1 << 19, colormap);
+        let mut shade = read!(U_COLORMAP, colormap);
         // SAFETY: Non-null model slots use the renderer's path_id offset.
         let world = !model.is_null() && unsafe { *model.add(H2_ParseRenderer.path).cast::<u32>() == 0 };
         if world { shade = 0; }
@@ -2358,25 +2397,25 @@ impl Packet {
         unsafe {
             field!(e, colorshade, u8) = shade as u8;
             bind_palette(e, colors, if shade == 0 { colors } else { H2_ParseRenderer.global });
-            field!(e, skinnum, i32) = read!(1 << 16, skin);
-            field!(e, drawflags, i32) = read!(1 << 16, drawflags);
-            field!(e, effects, i32) = read!(1 << 17, effects);
+            field!(e, skinnum, i32) = read!(U_SKIN, skin);
+            field!(e, drawflags, i32) = read!(U_SKIN, drawflags);
+            field!(e, effects, i32) = read!(U_EFFECTS, effects);
         }
         // SAFETY: The two pose histories are distinct pairs in this entity.
         let (origins, angles) = unsafe {
             (&mut field!(e, msg_origins, [Vec3; 2]), &mut field!(e, msg_angles, [Vec3; 2]))
         };
         // SAFETY: No host call can change the dialect within this pose.
-        let (protocol, js19) = unsafe { (cl_protocol, js()) };
-        for (i, mask) in [256, 16, 512].into_iter().enumerate() {
-            if bits & (2 << i) != 0 { v.origin[i] = wire.coord(); }
-            if bits & mask != 0 { v.angles[i] = wire.angle(js19); }
+        let (protocol, js19) = unsafe { wire_protocol() };
+        for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
+            if bits & origin != 0 { v.origin[i] = wire.coord(); }
+            if bits & angle != 0 { v.angles[i] = wire.angle(js19); }
         }
         crate::cl_clock::push_pose(origins, angles, v.origin, v.angles, true, self.force != 0);
         // SAFETY: Lerp flags and message time do not overlap the histories.
         let (flags, time) = unsafe { (&mut field!(e, lerpflags, i32), field!(e, msgtime, f64)) };
         // jsHexen2's deadline precedes scale. 100's alpha follows it.
-        if bits & BIT20 != 0 && js19 {
+        if bits & U_LERPFINISH != 0 && js19 {
             // SAFETY: Only the separate deadline field is updated here.
             unsafe { field!(e, lerpfinish, f64) = time + wire.byte() as f64 / 255.0; }
             *flags |= FINISH;
@@ -2386,7 +2425,7 @@ impl Packet {
             field!(e, scale, i32) = read!(U_SCALE, scale);
             field!(e, abslight, i32) = read!(U_SCALE, abslight);
         }
-        if bits & BIT20 != 0 && protocol == HEXENWAIL { v.alpha = wire.byte() as u8; }
+        if bits & U_ALPHA != 0 && protocol == PROTOCOL_HEXENWAIL_1 { v.alpha = wire.byte() as u8; }
         // SAFETY: The renderer stores alpha as a byte.
         unsafe { field!(e, alpha, u8) = v.alpha; }
         if let Some(slot) = self.state {
@@ -2399,7 +2438,7 @@ impl Packet {
                 state.values = *v;
             }
         }
-        if bits & 32 != 0 {
+        if bits & U_NOLERP != 0 {
             // SAFETY: The step clock is separate from flags and pose history.
             let last = unsafe { &mut field!(e, movethinktime, f64) };
             if *flags & MOVESTEP == 0 { *flags |= RESETMOVE; *last = 0.0; }
@@ -2517,8 +2556,8 @@ unsafe fn inventory_prefix() -> (i32, i32) {
     // SAFETY: Decode both masks before consuming scalar fields.
     let (sc1, sc2) = unsafe { inventory_masks() };
     // SAFETY: The health slot and five attributes are live float fields.
-    if sc1 & 1 != 0 { unsafe { *F.vars[0] = wire.short() as f32; } }
-    for i in 1..=5 {
+    if sc1 & SC1_HEALTH != 0 { unsafe { *F.vars[0] = wire.short() as f32; } }
+    for i in sc_index(SC1_LEVEL)..=sc_index(SC1_DEXTERITY) {
         if sc1 & (1 << i) != 0 { unsafe { *F.vars[i] = wire.byte() as f32; } }
     }
     (sc1, sc2)
@@ -2527,17 +2566,17 @@ unsafe fn inventory_prefix() -> (i32, i32) {
 /// # Safety
 /// Own the MSG reader and QC fields. Start bit at 7 and resume it only
 /// from the previous return value for this inventory.
-unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
+unsafe fn mana_and_artifacts(sc1: i32, bit: &mut usize) -> Option<(i32, i32)> {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
-    while *bit <= 24 {
+    while *bit <= sc_index(SC1_CNT_INVINCIBILITY) {
         let i = *bit;
         *bit += 1;
         if sc1 & (1 << i) == 0 { continue; }
-        let value = if i == 9 { wire.long() } else { wire.byte() };
+        let value = if i == sc_index(SC1_EXPERIENCE) { wire.long() } else { wire.byte() };
         // SAFETY: Bits 7 through 24 all map to writable QC floats.
-        unsafe { *F.vars[i as usize] = value as f32; }
-        if i >= 10 { return Some((i - 9, value)); }
+        unsafe { *F.vars[i] = value as f32; }
+        if i >= sc_index(SC1_CNT_TORCH) { return Some((artifact_id(i), value)); }
     }
     None
 }
@@ -2563,18 +2602,18 @@ unsafe fn read_hw_inventory(
 ) {
     // SAFETY: Read the shared inventory prefix on this thread.
     let (sc1, sc2) = unsafe { inventory_prefix() };
-    let mut bit = 7;
+    let mut bit = sc_index(SC1_BLUEMANA);
     // SAFETY: The local bit index only advances from seven through 24.
     while unsafe { mana_and_artifacts(sc1, &mut bit) }.is_some() {}
     // SAFETY: HW sends no page chain or puzzle storage.
     unsafe { inventory_tail(sc1, sc2, true); }
     // Missing fields must not replace prediction with unrelated view state.
     // SAFETY: The selected QC float slots are live and separate from prediction.
-    if sc1 & (1 << 27) != 0 { *movetype = (unsafe { *F.vars[27] }) as i32; }
-    if sc1 & (1 << 29) != 0 { *hasted = unsafe { *F.vars[29] }; }
+    if sc1 & SC1_MOVETYPE != 0 { *movetype = (unsafe { *F.vars[sc_index(SC1_MOVETYPE)] }) as i32; }
+    if sc1 & SC1_HASTED != 0 { *hasted = unsafe { *F.vars[sc_index(SC1_HASTED)] }; }
     // SC1_TELEPORT_TIME carries no duration. Raven's client holds the
     // movement lock for two seconds unless the next reliable update ends it.
-    if sc1 & (1 << 6) != 0 { *teleport_until = now + 2.0; }
+    if sc1 & SC1_TELEPORT_TIME != 0 { *teleport_until = now + 2.0; }
 }
 
 // H2 resumes here after the last item-count callback. HW has no pages.
@@ -2584,41 +2623,42 @@ unsafe fn read_hw_inventory(
 unsafe fn inventory_tail(sc1: i32, sc2: i32, hw: bool) {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
-    for i in 25..32 {
-        if sc1 & (1 << i) == 0 { continue; }
+    for i in sc_index(SC1_ARTIFACT_ACTIVE)..=sc_index(SC1_RINGS_ACTIVE) {
+        let bit = 1 << i;
+        if sc1 & bit == 0 { continue; }
         // SAFETY: The camera is the only integer field; slot 28 is never dereferenced.
-        if i == 28 { unsafe { *F.camera = wire.byte(); } continue; }
-        let value = match i {
-            29 => wire.float(),
-            25 | 26 | 31 if !hw => wire.float(),
+        if bit == SC1_CAMERAMODE { unsafe { *F.camera = wire.byte(); } continue; }
+        let value = match bit {
+            SC1_HASTED => wire.float(),
+            SC1_ARTIFACT_ACTIVE | SC1_ARTIFACT_LOW | SC1_RINGS_ACTIVE if !hw => wire.float(),
             _ => wire.byte() as f32,
         };
         // SAFETY: All remaining slots in 25..32 point to float fields.
         unsafe { *F.vars[i] = value; }
     }
     // SAFETY: The rings and eight armor/ring fields occupy QC slots 32..=40.
-    if sc2 & 1 != 0 { unsafe { *F.vars[32] = if hw { wire.byte() as f32 } else { wire.float() }; } }
-    for i in 1..=8 {
+    if sc2 & SC2_RINGS_LOW != 0 { unsafe { *F.vars[32] = if hw { wire.byte() as f32 } else { wire.float() }; } }
+    for i in sc_index(SC2_AMULET)..=sc_index(SC2_REGEN_T) {
         if sc2 & (1 << i) != 0 { unsafe { *F.vars[32 + i] = wire.byte() as f32; } }
     }
     // HW defines bits 9 and 10 but sends no values for them.
     if !hw {
-        for i in 9..=10 {
+        for i in sc_index(SC2_HASTE_T)..=sc_index(SC2_TOME_T) {
             // SAFETY: H2 stores these two time fields in slots 41 and 42.
             if sc2 & (1 << i) != 0 { unsafe { *F.vars[32 + i] = wire.float(); } }
         }
     }
-    for i in 11..=18 {
+    for i in sc_index(SC2_PUZZLE1)..=sc_index(SC2_PUZZLE8) {
         if sc2 & (1 << i) == 0 { continue; }
         let puzzle = wire.string();
         // SAFETY: Bits 11..=18 select eight fixed puzzle names; MSG supplies a disjoint C string.
-        if !hw { unsafe { q_strlcpy(F.puzzles.add(i - 11).cast(), puzzle, 10); } }
+        if !hw { unsafe { q_strlcpy(F.puzzles.add(i - sc_index(SC2_PUZZLE1)).cast(), puzzle, 10); } }
     }
     // SAFETY: The last three bits name the final three writable QC slots.
     unsafe {
-        if sc2 & (1 << 19) != 0 { *F.vars[43] = wire.short() as f32; }
-        if sc2 & (1 << 20) != 0 { *F.vars[44] = wire.byte() as f32; }
-        if sc2 & (1 << 21) != 0 { *F.vars[45] = wire.float(); }
+        if sc2 & SC2_MAXHEALTH != 0 { *F.vars[43] = wire.short() as f32; }
+        if sc2 & SC2_MAXMANA != 0 { *F.vars[44] = wire.byte() as f32; }
+        if sc2 & SC2_FLAGS != 0 { *F.vars[45] = wire.float(); }
     }
 }
 
@@ -2651,8 +2691,8 @@ impl Packet {
             // SAFETY: The caller supplies a fresh inventory reader and live QC fields.
             (self.sc1, self.sc2) = unsafe { inventory_prefix() };
             // SAFETY: Slot six points to the H2 weapon float.
-            if self.sc1 & (1 << 6) != 0 { unsafe { *F.vars[6] = byte() as f32; } }
-            self.bit = 7;
+            if self.sc1 & SC1_WEAPON != 0 { unsafe { *F.vars[sc_index(SC1_WEAPON)] = byte() as f32; } }
+            self.bit = sc_index(SC1_BLUEMANA);
         }
         // SAFETY: bit is initialized above and advanced only by this decoder.
         if let Some((id, count)) = unsafe { mana_and_artifacts(self.sc1, &mut self.bit) } {
@@ -2663,11 +2703,11 @@ impl Packet {
         // SAFETY: Every artifact callback has returned before the tail is read.
         unsafe { inventory_tail(self.sc1, self.sc2, false); }
         // SAFETY: The current protocol determines whether objectives follow.
-        if unsafe { cl_protocol } > RAVEN_111 {
+        if unsafe { cl_protocol } > PROTOCOL_RAVEN_111 {
             // SAFETY: The two objective outputs are distinct client-owned words.
             unsafe {
-                if self.sc2 & (1 << 22) != 0 { *F.objectives = long() as u32; }
-                if self.sc2 & (1 << 23) != 0 { *F.objectives2 = long() as u32; }
+                if self.sc2 & SC2_OBJ != 0 { *F.objectives = long() as u32; }
+                if self.sc2 & SC2_OBJ2 != 0 { *F.objectives2 = long() as u32; }
             }
         }
         // SAFETY: Only server info updates the inventory stream format.
@@ -2699,8 +2739,8 @@ impl Packet {
                 if !more { break; }
             }
         }
-        self.x = (self.sc1 & 0x01ff_ffff != 0 || self.sc2 & 0x1e != 0) as i32;
-        self.y = (self.sc1 & 0x01ff_fc00 != 0 || self.sc3 != 0) as i32;
+        self.x = (self.sc1 & SC1_STAT_BAR != 0 || self.sc2 & SC2_STAT_BAR != 0) as i32;
+        self.y = (self.sc1 & SC1_INV != 0 || self.sc3 != 0) as i32;
         InventoryChanged
     }
 }
@@ -2714,7 +2754,7 @@ unsafe fn level_name() {
     let old = !matches!(game, 0 | 1);
     // SAFETY: Only the client thread writes these protocol fields.
     unsafe {
-        EXTENDED = protocol >= UH2 && !old;
+        EXTENDED = protocol >= PROTOCOL_UH2_114 && !old;
         *F.gametype = if old { 0 } else { game };
     }
     if old && game >= 0 {
@@ -2736,7 +2776,7 @@ unsafe fn level_name() {
         }
         // SAFETY: Without a path, replay the peek as the start of a string.
         unsafe { msg_readcount = start; }
-    } else if game == 1 && protocol > RAVEN_111 {
+    } else if game == 1 && protocol > PROTOCOL_RAVEN_111 {
         // SAFETY: Only this reader updates the active king-of-hill index.
         unsafe { sv_kingofhill = short(); }
     }
@@ -2751,7 +2791,7 @@ impl Packet {
         // SAFETY: Decode once and publish on the packet thread.
         let version = unsafe { long() };
         unsafe { cl_protocol = version; }
-        if matches!(version, 18..=21 | HEXENWAIL) { Protocol }
+        if matches!(version, PROTOCOL_RAVEN_111..=PROTOCOL_UH2_114 | PROTOCOL_HEXENWAIL_1) { Protocol }
         else if self.cmd == svc::SERVER_INFO { WrongProtocol }
         else { BadVersion }
     }
@@ -2780,7 +2820,11 @@ impl Packet {
             PrecacheEntry::Full => { self.s = c"sound precaches".as_ptr(); TooMany }
             PrecacheEntry::End => {
                 // SAFETY: the packet thread owns the protocol used for reporting.
-                self.x = match unsafe { cl_protocol } { 18 => 256, 19 | 20 => 512, _ => SOUNDS };
+                self.x = match unsafe { cl_protocol } {
+                    PROTOCOL_RAVEN_111 => 256,
+                    PROTOCOL_RAVEN_112 | PROTOCOL_UQE_113 => 512,
+                    _ => SOUNDS,
+                };
                 Report
             }
         }
@@ -2794,7 +2838,7 @@ impl Packet {
         // SAFETY: The caller owns the selected MSG reader on this thread.
         let wire = unsafe { reader::Wire::current() };
         // SAFETY: The live protocol determines the extension format.
-        if unsafe { cl_protocol } >= UH2 {
+        if unsafe { cl_protocol } >= PROTOCOL_UH2_114 {
             let mut effects = 1;
             loop {
                 // SAFETY: The current string remains terminated until the next outer iteration.
@@ -3015,17 +3059,16 @@ unsafe fn read_frags(score: Option<*mut Score>) {
 /// Only scoreboard records depend on the allocated player slots.
 #[cfg(feature = "cl_hw_serverdata")]
 pub(super) unsafe fn hw_hud(service: i32, stats: &mut [i32; 32]) {
-    const UPDATE_STAT_LONG: i32 = 38;
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let slot = wire.byte();
     match service {
-        svc::UPDATE_STAT | UPDATE_STAT_LONG => {
+        svc::UPDATE_STAT | HW_SVC_UPDATESTATLONG => {
             read_stat(&wire, stats, slot, service == svc::UPDATE_STAT);
         }
         // SAFETY: Resolve the checked slot immediately before the non-reentrant read.
         svc::UPDATE_FRAGS => unsafe { read_frags(score_slot(slot)) },
-        37 => { // HW_SVC_UPDATEENTERTIME, not H2's updateclass
+        HW_SVC_UPDATEENTERTIME => {
             let time = wire.float();
             // SAFETY: Only a checked live score is updated; no callback intervenes.
             unsafe { if let Some(score) = score_slot(slot) { (*score).enter_time = time; } }
@@ -3044,18 +3087,18 @@ pub(super) unsafe fn hw_skip_presentation(service: i32) -> bool {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     match service {
-        27 | 28 | 33 => {} // killedmonster, foundsecret, sellscreen
-        30 => {
+        svc::KILLED_MONSTER | svc::FOUND_SECRET | svc::SELL_SCREEN => {}
+        svc::INTERMISSION => {
             // HW intermission carries a camera pose, not H2's episode
             // number. Angles are always bytes, independent of H2 protocol.
             wire.coords();
             for _ in 0..3 { wire.angle_byte(); }
         }
-        36 => { wire.byte(); wire.short(); }          // updateping: slot, ping
-        69 => { wire.byte(); wire.byte(); wire.byte(); }   // targetupdate: angle, pitch, distance
-        75 => { wire.byte(); wire.short(); wire.byte(); }  // updatedminfo
-        76..=82 => { wire.byte(); wire.byte(); }      // siege info/team/losses, key and doc flags
-        83 => { wire.byte(); }                   // playerskipped
+        HW_SVC_UPDATEPING => { wire.byte(); wire.short(); }
+        HW_SVC_TARGETUPDATE => { wire.byte(); wire.byte(); wire.byte(); }
+        HW_SVC_UPDATEDMINFO => { wire.byte(); wire.short(); wire.byte(); }
+        HW_SVC_UPDATESIEGEINFO..=HW_SVC_NODOC => { wire.byte(); wire.byte(); }
+        HW_SVC_PLAYERSKIPPED => { wire.byte(); }
         _ => return false,
     }
     true
@@ -3098,7 +3141,7 @@ impl Packet {
         let wire = unsafe { reader::Wire::current() };
         match self.cmd {
             // SAFETY: The command byte contained a fast-update header.
-            128..=255 => return unsafe { self.fast() },
+            U_SIGNAL..=255 => return unsafe { self.fast() },
             NOP | TOGGLE_STATBAR => (),
             TIME => {
                 // SAFETY: The two-sample history is independent of MSG.
@@ -3338,7 +3381,8 @@ unsafe fn packet_error(p: &Packet) -> i32 {
         // SAFETY: protocol and signon are live on the packet thread.
         BadVersion => numeric_report(&mut text, &[
             (b"CL_ParseServerMessage: Server is protocol ", unsafe { cl_protocol }),
-            (b" instead of ", RAVEN_112), (b", ", 20), (b", ", UH2), (b" or ", HEXENWAIL),
+            (b" instead of ", PROTOCOL_RAVEN_112), (b", ", PROTOCOL_UQE_113),
+            (b", ", PROTOCOL_UH2_114), (b" or ", PROTOCOL_HEXENWAIL_1),
         ], b"", hint),
         BadSignon => numeric_report(&mut text, &[
             (b"Received signon ", p.x), (b" when at ", unsafe { *F.signon }),
@@ -3392,7 +3436,6 @@ extern "C" {
     fn CL_ClassModel(index: i32) -> *const c_char;
     fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
     fn R_NewMap();
-    fn CL_PrecacheTEntSounds();
     #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_ClearPrecache")]
     fn S_ClearPrecache();
     #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_BeginPrecaching")]
@@ -3427,9 +3470,8 @@ pub(crate) unsafe fn try_server_signon(
     players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC,
 ) -> i32 {
     use crate::cl_hw_serverdata::{ServerData, HWCL_TryReadServerData};
+    use crate::libc_ffi::{Host_TryHWCancelDownload, Host_TryHWDisconnect};
     extern "C" {
-        fn Host_TryHWCancelDownload() -> i32;
-        fn Host_TryHWDisconnect() -> i32;
         fn Host_TryHWLevel(data: *const ServerData, requested_class: *mut i32) -> i32;
     }
     // A new level invalidates the previous download walk, even if the
@@ -3702,17 +3744,6 @@ unsafe extern "C" fn finish_signon(message: *mut crate::sizebuf::SizeBufC, serve
 }
 
 #[cfg(feature = "cl_entities_hw")]
-fn hw_baseline_fields(b: &mut Values, state: &crate::cl_entities_hw::Entity) {
-    b.model = state.model as i16;
-    b.frame = state.frame as u8;
-    b.colormap = state.colormap as u8;
-    b.skin = state.skin as u8;
-    b.scale = state.scale as u8;
-    b.drawflags = state.drawflags as u8;
-    b.abslight = state.abslight as u8;
-}
-
-#[cfg(feature = "cl_entities_hw")]
 const BE_ON: u8 = 1;
 
 #[cfg(feature = "cl_entities_hw")]
@@ -3810,7 +3841,9 @@ unsafe extern "C" fn try_project_packet(
         let base = &mut field!(ent, baseline, Base);
         let reset = base.flags & BE_ON == 0 || model_changed;
         base.flags = BE_ON;
-        hw_baseline_fields(&mut base.values, state);
+        base.values.set_baseline_fields(state.model, [
+            state.frame, state.colormap, state.skin, state.scale, state.drawflags, state.abslight,
+        ]);
         base.values.effects = state.effects as u8;
         base.values.alpha = state.alpha as u8;
         let origins = &mut field!(ent, msg_origins, [Vec3; 2]);
@@ -3857,7 +3890,7 @@ unsafe fn hw_static() -> i32 {
     // Drain the unnumbered prespawn record even on overflow or a bad model:
     // the reliable stream can carry "cmd spawn" immediately after it.
     // SAFETY: the packet thread owns the selected HW cursor.
-    let state = unsafe { crate::cl_entities_hw::read_baseline() };
+    let state = unsafe { hw_baseline() };
     // SAFETY: the packet thread owns the live static pool.
     let Some((slot, e)) = (unsafe { reserve_static() }) else {
         // SAFETY: The host consumes a terminated literal.
@@ -3866,20 +3899,16 @@ unsafe fn hw_static() -> i32 {
     // SAFETY: Zero is the renderer reset representation for a complete record.
     unsafe { ptr::write_bytes(e, 0, F.stride); }
     // SAFETY: The baseline offset selects a writable field of this reset record.
-    unsafe {
-        let b = &mut field!(e, baseline, Base).values;
-        hw_baseline_fields(b, &state);
-        b.origin = state.origin;
-        b.angles = state.angles;
-    }
+    unsafe { field!(e, baseline, Base).values.set_baseline(&state); }
     // SAFETY: Only this reader can have raised the sticky error.
     if unsafe { msg_badread } != 0 { return 0; }
     if !(0..MODELS).contains(&state.model) {
         numbers!(Host_TryPacketPrint, (b"HexenWorld static has bad model index ", state.model); b"\n");
         return 0;
     }
+    let [frame, _, _, scale, _, _] = state.fields;
     numbers!(Host_TryPacketDebug, (b"HexenWorld static ", slot + 1), (b": model ", state.model),
-        (b" frame ", state.frame), (b" scale ", state.scale); b"\n");
+        (b" frame ", frame), (b" scale ", scale); b"\n");
     // SAFETY: The fixed pool survives the diagnostic. Activation rechecks the
     // model index in the live record before dispatching to the renderer.
     unsafe { activate_static(e, true) }
@@ -4107,7 +4136,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn GL_PostProcess_ResetWaterwarpPreview();
         fn Host_TryPollMessage(result: *mut i32) -> i32;
         fn Host_TrySendNop() -> i32;
-        fn Sys_DoubleTime() -> f64;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
         fn Cbuf_AddText(text: *const c_char);
         fn SbarQ_Finale(text: *const c_char);
@@ -4131,7 +4159,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn CL_ParseEffect();
         fn CL_EndEffect();
         fn Fog_ParseServerMessage();
-        fn D_ShowLoadingSize();
         fn CL_StopPlayback();
         fn CL_NextDemo();
         fn CL_ClearState();
@@ -4263,7 +4290,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             }
             Protocol => {
                 // SAFETY: The protocol action selects the live client dialect.
-                let (protocol, is_js) = unsafe { (cl_protocol, js()) };
+                let (protocol, is_js) = unsafe { wire_protocol() };
                 let tail: &[u8] = if is_js { b" (jsHexen2)\n" } else { b"\n" };
                 numbers!(Host_TryPacketMap, (b"Server protocol: ", protocol); tail);
             }

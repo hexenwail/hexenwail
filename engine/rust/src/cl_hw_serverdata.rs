@@ -9,6 +9,10 @@
 use core::ffi::{c_char, c_int};
 
 use crate::cl_colors::color_components;
+use crate::fs_api::{fs_gamedir_nopath, FS_GetBasedir, FS_GetUserbase};
+use crate::hw_protocol::{
+    self, A2C_PRINT, OLD_PROTOCOL_VERSION, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT, S2C_CONNECTION,
+};
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
@@ -16,15 +20,16 @@ use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_Pac
 
 #[path = "info_pair.rs"]
 mod info_pair;
-use crate::libc_ffi::{Cmd_TryInvoke, Host_TryLoadingStatus, Host_TryPacketPrint};
+use crate::libc_ffi::{
+    Cmd_TryInvoke, Host_TryHWDisconnect, Host_TryLoadingStatus, Host_TryPacketPrint,
+    Host_TryWaitingForServer,
+};
 
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
-    fn Host_TryHWDisconnect() -> c_int;
     fn Host_TryHWRequestNextDownload(list: DownloadList) -> c_int;
     fn Host_TrySendConnect(send: unsafe extern "C" fn(c_int, *mut c_char),
                            length: c_int, data: *mut c_char) -> c_int;
-    fn Host_TryWaitingForServer() -> c_int;
     fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
 }
@@ -888,6 +893,7 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
         fn Host_TryHWRestartHandshake() -> c_int;
     }
     use crate::libc_ffi::HWCL_Active;
+    use crate::svc_ops::*;
     loop {
         let mut command = -1;
         // SAFETY: only the address table survives checked calls. A handler
@@ -896,11 +902,11 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
             let result = HWCL_TryNextCommand(packet_size, fields, &mut command);
             if result != 0 || command < 0 { return result; }
             let result = match command {
-                2 => return Host_TryHWDisconnect(),
-                11 => crate::cl_parse_h2::try_server_signon(
+                SVC_DISCONNECT => return Host_TryHWDisconnect(),
+                HW_SVC_SERVERDATA => crate::cl_parse_h2::try_server_signon(
                     fields.protocol, fields.servercount, fields.presentation, fields.entity, fields.reliable,
                 ),
-                41 => HWCL_TryDownloadBlock(fields.transfer, packet_size, fields.download_limit,
+                HW_SVC_DOWNLOAD => HWCL_TryDownloadBlock(fields.transfer, packet_size, fields.download_limit,
                                             fields.reliable, Some(fields.cleanup)),
                 action if action == SignonAction::Reconnect as c_int => {
                     // Recheck after the transition notice. A live channel keeps
@@ -914,8 +920,8 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
                     if result != 0 { return result; }
                     Host_TryHWRestartHandshake()
                 }
-                45 => Host_TryHWRequestNextDownload(DownloadList::Model),
-                46 => Host_TryHWRequestNextDownload(DownloadList::Sound),
+                HW_SVC_MODELLIST => Host_TryHWRequestNextDownload(DownloadList::Model),
+                HW_SVC_SOUNDLIST => Host_TryHWRequestNextDownload(DownloadList::Sound),
                 action if action == SignonAction::Skins as c_int =>
                     Host_TryHWRequestNextDownload(DownloadList::Skin),
                 _ => unreachable!("unhandled HW packet action"),
@@ -939,6 +945,8 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
 ) -> c_int {
     use crate::cl_parse_h2::{self as parse, EffectReport};
     use crate::cl_packed_hw::{HWCL_ReadPackedMissiles, HWCL_ReadPackedRavens};
+    use crate::libc_ffi::Host_TryHWCancelDownload;
+    use crate::svc_ops::*;
     let settings = fields.settings;
     // SAFETY: the packet thread owns the cursor and disjoint live fields.
     // Borrow only for each decoder, never across the latch callback.
@@ -946,17 +954,17 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
         *next = -1;
         while msg_badread == 0 && msg_readcount < packet_size {
             match MSG_ReadByte() {
-                1 => {} // svc_nop
-                command @ 2 => {
+                SVC_NOP => {}
+                command @ SVC_DISCONNECT => {
                     // Only hand the disconnect to C after the announcement.
                     let status = Host_TryPacketPrint(c"HexenWorld server disconnected.\n".as_ptr());
                     if status != 0 { return status; }
                     *next = command;
                     return 0;
                 }
-                command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, &mut *fields.stats),
-                7 => crate::cl_clock::read_server_time(&mut *fields.clock, *fields.now),
-                9 => {
+                command @ (SVC_UPDATESTAT | SVC_UPDATEFRAGS | HW_SVC_UPDATEENTERTIME | HW_SVC_UPDATESTATLONG) => parse::hw_hud(command, &mut *fields.stats),
+                SVC_TIME => crate::cl_clock::read_server_time(&mut *fields.clock, *fields.now),
+                SVC_STUFFTEXT => {
                     let mut action = SignonAction::Ignore;
                     let status = HWCL_TrySignonCommand(fields.reliable, &mut action);
                     if status != 0 { return status; }
@@ -979,21 +987,22 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     *next = action as c_int;
                     return 0;
                 }
-                command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
+                command @ (SVC_SETVIEW | SVC_SETANGLE | HW_SVC_SMALLKICK | HW_SVC_BIGKICK
+                    | HW_SVC_SET_VIEW_TINT | HW_SVC_SET_VIEW_FLAGS | HW_SVC_CLEAR_VIEW_FLAGS) => {
                     if parse::hw_view(command, &mut *fields.entity, &mut *fields.flags) {
                         // Even a partial fixangle is latched before testing badread.
                         let result = parse::latch_fixangle();
                         if result != 0 { return result; }
                     }
                 }
-                12 => { parse::read_lightstyle(true); }
-                22 => crate::cl_entities_hw::HWCL_ReadBaseline(&mut *fields.baselines),
-                32 => (*settings).cdtrack = MSG_ReadByte(),
-                command @ (40 | 74) => {
+                SVC_LIGHTSTYLE => { parse::read_lightstyle(true); }
+                SVC_SPAWNBASELINE => crate::cl_entities_hw::HWCL_ReadBaseline(&mut *fields.baselines),
+                SVC_CDTRACK => (*settings).cdtrack = MSG_ReadByte(),
+                command @ (HW_SVC_UPDATEUSERINFO | HW_SVC_UPDATEPCLASS) => {
                     let result = parse::hw_identity(command, fields.presentation, fields.levels);
                     if result != 0 { return result; }
                 }
-                42 => {
+                HW_SVC_PLAYERINFO => {
                     let result = crate::cl_entities_hw::HWCL_TryPlayerInfo(
                         fields.players, *fields.local, fields.movement, fields.predictor,
                         *fields.ack, *fields.oldbuttons, *fields.realtime, *fields.teleport_until,
@@ -1001,11 +1010,10 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     );
                     if result != 0 { return result; }
                 }
-                43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
-                44 => (*settings).chokecount = MSG_ReadByte(),
-                command @ (45 | 46) => {
-                    extern "C" { fn Host_TryHWCancelDownload() -> c_int; }
-                    let models = command == 45;
+                HW_SVC_NAILS => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
+                HW_SVC_CHOKECOUNT => (*settings).chokecount = MSG_ReadByte(),
+                command @ (HW_SVC_MODELLIST | HW_SVC_SOUNDLIST) => {
+                    let models = command == HW_SVC_MODELLIST;
                     let mut end = 0;
                     let status = HWCL_TryPrecacheList(
                         &*fields.lists, models as c_int, *fields.protocol,
@@ -1013,7 +1021,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     );
                     if status != 0 { return status; }
                     if end < 0 {
-                        *next = 2; // Disconnect without a second announcement.
+                        *next = SVC_DISCONNECT; // Disconnect without a second announcement.
                         return 0;
                     }
                     // Continuations are already queued. The old walk owns its
@@ -1026,26 +1034,26 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                         return 0;
                     }
                 }
-                command @ (47 | 48) => crate::cl_entities_hw::HWCL_ReadPacketEntities(
+                command @ (HW_SVC_PACKETENTITIES | HW_SVC_DELTAPACKETENTITIES) => crate::cl_entities_hw::HWCL_ReadPacketEntities(
                     &mut *fields.entities, &*fields.baselines, &mut *fields.entity_sequence,
-                    *fields.incoming_sequence, (command == 48) as c_int, &mut *fields.clock, *fields.now,
+                    *fields.incoming_sequence, (command == HW_SVC_DELTAPACKETENTITIES) as c_int, &mut *fields.clock, *fields.now,
                 ),
-                command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
-                58 => {
+                command @ (HW_SVC_MAXSPEED | HW_SVC_ENTGRAVITY) => crate::pmove::HWCL_ReadMoveVar(command),
+                HW_SVC_UPDATE_INV => {
                     let result = parse::hw_inventory(
                         &raw mut (*fields.movement).movetype, &raw mut (*fields.movement).hasted,
                         fields.teleport_until,
                     );
                     if result != 0 { return result; }
                 }
-                65 => { read_name(&raw mut (*settings).midi_name); }
-                67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
-                72 => (*settings).piv = MSG_ReadLong(),
+                HW_SVC_MIDI_NAME => { read_name(&raw mut (*settings).midi_name); }
+                HW_SVC_PACKMISSILE => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
+                HW_SVC_UPDATE_PIV => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                39 => crate::cl_entities_hw::HWCL_ParseMuzzleFlash(fields.players, fields.entities),
-                55 => if parse::CL_EndHWEffect() == 0 { return 0; },
-                62 => if parse::CL_TurnHWEffect() == 0 { return 0; },
-                63 => {
+                HW_SVC_MUZZLEFLASH => crate::cl_entities_hw::HWCL_ParseMuzzleFlash(fields.players, fields.entities),
+                HW_SVC_END_EFFECT => if parse::CL_EndHWEffect() == 0 { return 0; },
+                HW_SVC_TURN_EFFECT => if parse::CL_TurnHWEffect() == 0 { return 0; },
+                HW_SVC_UPDATE_EFFECT => {
                     let wire = parse::CL_UpdateHWEffect();
                     if msg_badread != 0 { return 0; }
                     if wire >= 0 {
@@ -1053,13 +1061,13 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                         if status != 0 { return status; }
                     }
                 }
-                64 => {
+                HW_SVC_MULTIEFFECT => {
                     let mut unknown = -1;
                     let status = parse::CL_TryMultiHWEffect(&mut unknown);
                     if status != 0 || msg_badread != 0 { return status; }
                     if unknown >= 0 { return parse::report_effect(EffectReport::Volley, unknown as u8); }
                 }
-                54 => {
+                HW_SVC_START_EFFECT => {
                     let packet = crate::msg_io::packet_data();
                     let Ok(result) = crate::cl_effect::parse_hw_effect(packet, packet_size) else { return 1; };
                     if msg_badread != 0 { return 0; }
@@ -1069,12 +1077,12 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                         if status != 0 || !known { return status; }
                     }
                 }
-                23 => match crate::cl_tent::hw_temp_entity(*fields.now) {
+                SVC_TEMP_ENTITY => match crate::cl_tent::hw_temp_entity(*fields.now) {
                     0 => {}
                     -1 => return 0, // Missing or unknown type: no payload boundary.
                     status => return status,
                 },
-                command @ (11 | 41) => {
+                command @ (HW_SVC_SERVERDATA | HW_SVC_DOWNLOAD) => {
                     *next = command;
                     return 0;
                 }
@@ -1103,9 +1111,6 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
 pub unsafe extern "C" fn HWCL_TryReply(
     connecting: c_int, accept_channel: unsafe extern "C" fn(), remember: unsafe extern "C" fn(),
 ) -> c_int {
-    const S2C_CONNECTION: c_int = b'j' as c_int;
-    const A2C_PRINT: c_int = b'n' as c_int;
-
     // SAFETY: HWCL_ProcessPacket selected the reader at the checked marker.
     let reply = unsafe { MSG_ReadLong(); MSG_ReadByte() };
     match reply {
@@ -1315,11 +1320,6 @@ pub(crate) unsafe fn announce_skins(cursor: c_int) -> c_int {
 /// live on the precache thread. The checked sink copies the stack text.
 #[cold]
 pub(crate) unsafe fn missing_asset<const WORLD: bool>(name: *const c_char) -> c_int {
-    extern "C" {
-        static mut fs_gamedir_nopath: [c_char; 64];
-        fn FS_GetBasedir() -> *const c_char;
-        fn FS_GetUserbase() -> *const c_char;
-    }
     // SAFETY: consume the installed paths on the precache thread before
     // invoking either checked sink. No filesystem storage is retained.
     let (asset, game, base, user) = unsafe {
@@ -1412,7 +1412,8 @@ pub unsafe extern "C" fn HWCL_TryPrecacheList(
     let dirty = if models { models_dirty } else { core::ptr::null_mut() };
     // SAFETY: the selected capacity and count belong to the same table.
     let end = unsafe {
-        read_precache_list(list.names, list.limit, protocol >= 26, *list.count, dirty, server, message)
+        read_precache_list(list.names, list.limit, protocol >= PROTOCOL_VERSION_EXT,
+            *list.count, dirty, server, message)
     };
     if end < 0 {
         let text = if models { c"HexenWorld model list offset out of range.\n" }
@@ -1481,7 +1482,7 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     // SAFETY: signon owns the cursor and the protocol output.
     let version = unsafe { MSG_ReadLong() };
     unsafe { *protocol = version };
-    if !matches!(version, 24 | 25 | 26 | 100) {
+    if version != OLD_PROTOCOL_VERSION && !hw_protocol::supported(version) {
         let mut line = [0; 80];
         let mut out = ByteWriter { buf: &mut line, len: 0 };
         out.put(b"HexenWorld server returned unsupported protocol ");
@@ -1540,7 +1541,7 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     unsafe { read_name(&raw mut (*data).levelname) };
     // Even on badread the original finishes the state reset / partial reads.
     // SAFETY: signon owns both the active reader and the prediction settings.
-    unsafe { crate::pmove::read_movevars(version >= 25) };
+    unsafe { crate::pmove::read_movevars(version >= PROTOCOL_VERSION) };
     // SAFETY: this is the same reader's error flag after all ordered reads.
     if unsafe { msg_badread != 0 } {
         return 0;

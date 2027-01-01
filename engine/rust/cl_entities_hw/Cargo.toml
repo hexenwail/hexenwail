@@ -10,6 +10,5 @@ build = "../msg_io/build.rs"
 [dependencies]
 msg-io-rs = { path = "../msg_io" }
 
-# Only baseline_fields is needed from the production H2 parser.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("quakefs", "strlcpy", "cl_predict_hw"))'] }

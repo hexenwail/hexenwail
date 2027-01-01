@@ -49,7 +49,7 @@ pub(crate) fn bare_name(name: &[u8]) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn hw_gl_open(name: Str, local: *mut c_char, size: usize) -> Str {
     const FS_BASEDIR: c_int = 0;
-    const FS_ENT_FILE: c_int = 1;
+    use crate::file_kind::FS_ENT_FILE;
     use crate::print_flags::PRINT_SAFE;
     // SAFETY: SDL accepts null to select the default library.
     if unsafe { SDL_GL_LoadLibrary(name) } {

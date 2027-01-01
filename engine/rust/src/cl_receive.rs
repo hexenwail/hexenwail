@@ -37,7 +37,7 @@ extern "C" {
 pub unsafe extern "C" fn HWCL_TryPacketArrival(last: *mut f64, good_count: i32, bytes: i32) -> i32 {
     // SAFETY: sample once for both clocks, retaining full timeout precision.
     unsafe {
-        let now = crate::host_frame::realtime;
+        let now = crate::host_state::realtime;
         *last = now;
         crate::cl_demo::CL_MessageReceived(now);
     }
@@ -78,7 +78,7 @@ pub(crate) unsafe fn frame() -> DemoResult<()> {
             // SAFETY: the active channel, muzzle ring, cvar and clock all
             // belong to this frame. Read the ack before advancing time.
             unsafe {
-                crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);
+                crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_state::realtime);
             }
             // SAFETY: no client references span the clock or state callbacks.
             unsafe { advance_time()? };

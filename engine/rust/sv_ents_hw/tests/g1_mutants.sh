@@ -29,8 +29,8 @@ mutants=(
 	'CONTROL|a comment changes|s/the inclusive OR/the bitwise OR/'
 	# the fat PVS walk
 	'WALK|a node with contents 0 is a leaf|s/if contents < 0 \{/if contents <= 0 {/'
-	'WALK|solid leaves read too|s/if contents != solid \{/if true {/'
-	'WALK|only solid leaves read|s/if contents != solid \{/if contents == solid {/'
+	'WALK|solid leaves read too|s/if contents != CONTENTS_SOLID \{/if true {/'
+	'WALK|only solid leaves read|s/if contents != CONTENTS_SOLID \{/if contents == CONTENTS_SOLID {/'
 	'WALK|PVS asked of another model|s/Mod_LeafPVS\(node, world\)/Mod_LeafPVS(node, core::ptr::null_mut())/'
 	'WALK|first row mixed with stale bits|s/if !filled \{/if false {/'
 	'WALK|last byte not ORed|s/zip\(row\)/zip(\&row[..row.len() - 1])/'
@@ -40,7 +40,7 @@ mutants=(
 	'WALK|a 16-unit window|s/if d > 8.0 \{/if d > 16.0 {/'
 	'WALK|front goes back|s~\Qnode = unsafe { *children };\E~node = unsafe { *children.add(1) };~'
 	'WALK|back goes front|s~\Qnode = unsafe { *children.add(1) };\E~node = unsafe { *children };~'
-	'WALK|straddling goes back only|s~\Qfilled = unsafe { walk(org, world, solid, *children, fat, filled) };\E~~'
+	'WALK|straddling goes back only|s~\Qfilled = unsafe { walk(org, world, *children, fat, filled) };\E~~'
 	'WALK|plane z ignored|s~\Q + org[2] * plane[2]\E~~'
 	'WALK|distance added|s~\Q- plane[3]\E~+ plane[3]~'
 	'WALK|dot product grouped right|s~\Qorg[0] * plane[0] + org[1] * plane[1] + org[2] * plane[2]\E~org[0] * plane[0] + (org[1] * plane[1] + org[2] * plane[2])~'
@@ -70,7 +70,7 @@ mutants=(
 	'KILL|top nibble shifted 3|s/\(top << 4\)/(top << 3)/'
 	# the missiles
 	'KILL|missile count one short|s/MSG_WriteByte\(msg, n\);/MSG_WriteByte(msg, n - 1);/'
-	'KILL|missiles under svc_nails|s/MSG_WriteByte\(msg, hf\(\).msg_packmissile\);/MSG_WriteByte(msg, hf().msg_nails);/'
+	'KILL|missiles under svc_nails|s/MSG_WriteByte\(msg, HW_SVC_PACKMISSILE\);/MSG_WriteByte(msg, HW_SVC_NAILS);/'
 	'KILL|ice mace test in float|s/\(\(scale as f64\) - 0.1\).abs\(\) < 0.05/(scale - 0.1f32).abs() < 0.05f32/'
 	'KILL|ice mace test without fabs|s/\(\(scale as f64\) - 0.1\).abs\(\) < 0.05/((scale as f64) - 0.1) < 0.05/'
 	'EQUIVALENT|ice mace window closed|s/\(\(scale as f64\) - 0.1\).abs\(\) < 0.05/((scale as f64) - 0.1).abs() <= 0.05/'

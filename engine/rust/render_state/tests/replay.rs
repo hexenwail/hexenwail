@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Renderer matrices from tools/render_state; check native and web decisions.
 // Copyright (C) 2026 Hexenwail contributors.
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 include!("../../src/render_state.rs");
 use std::ffi::CStr;
 use std::mem::MaybeUninit;

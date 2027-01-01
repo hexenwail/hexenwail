@@ -148,6 +148,20 @@ const CM_BUTTONS: c_int = 1 << 5;
 const CM_IMPULSE: c_int = 1 << 6;
 const CM_MSEC: c_int = 1 << 7;
 
+// Both prediction and SV_RunCmd replay equal leaves. Truncate at every
+// split (101 ms becomes two 50 ms steps), not just at the end of a frame.
+// Only the first step carries the impulse; callers own their replay cursors.
+pub(crate) fn command_steps(mut msec: c_int) -> (c_int, c_int) {
+    let mut count = 1;
+    while msec > 50 {
+        msec /= 2;
+        count *= 2;
+    }
+    (msec, count)
+}
+
+const MOVE_UNIT: c_int = 4;
+
 //============================================================================
 // writing
 //============================================================================
@@ -214,7 +228,21 @@ pub(crate) mod wire {
         quantize(angle * (65536.0 / 360.0) + bias) & 65535
     }
 
-    // Presence precedes rounding, clamping and narrowing. Even a move of -1
+    // Raw server commands narrow without clamping. Client commands arrive
+    // clamped but not scaled: a nonzero move of -1 still sets its flag.
+    fn move_byte(value: c_int) -> c_int {
+        value / MOVE_UNIT
+    }
+
+    pub(crate) fn predicted_move(value: c_int) -> c_int {
+        move_byte(value) * MOVE_UNIT
+    }
+
+    pub(crate) fn predicted_angle(angle: c_float) -> c_float {
+        scalar::angle16(angle16(angle) as i16 as c_int)
+    }
+
+    // Presence precedes rounding, scaling and narrowing. Even a move of -1
     // or a client impulse of 256 needs its zero byte on the wire. Emit each
     // field separately: combining reservations changes overflow behaviour.
     pub(crate) fn command(
@@ -222,7 +250,6 @@ pub(crate) mod wire {
         [forward, side, up]: [c_int; 3],
         [buttons, impulse, msec]: [c_int; 3],
         light: Option<c_int>,
-        move_byte: impl Fn(c_int) -> c_int,
         mut emit: impl FnMut(&[u8]),
     ) {
         let mut bits: c_int = 0;
@@ -283,7 +310,7 @@ pub(crate) mod wire {
     }
 }
 
-pub(crate) use wire::angle16;
+use wire::angle16;
 
 /// # Safety
 /// Uphold `MSG_WriteChar`'s contract for the field width. `bytes` must be
@@ -358,9 +385,6 @@ pub unsafe extern "C" fn MSG_WriteString(sb: *mut SizeBufC, s: *const c_char) {
     unsafe { SZ_Write(sb, src.cast(), len) };
 }
 
-#[cfg(not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target")))]
-pub(crate) const CLC_STRINGCMD: u8 = 4;
-
 /// Both client protocols frame a reliable command as clc_stringcmd and
 /// one NUL-terminated string. Keep the reservations separate: overflow
 /// on the text must restart the buffer exactly as the two writes did.
@@ -373,7 +397,7 @@ pub(crate) const CLC_STRINGCMD: u8 = 4;
 pub unsafe extern "C" fn MSG_WriteStringCmd(sb: *mut SizeBufC, command: *const c_char) {
     // SAFETY: the caller supplies the live buffer and disjoint command.
     unsafe {
-        MSG_WriteByte(sb, CLC_STRINGCMD.into());
+        MSG_WriteByte(sb, crate::clc_ops::CLC_STRINGCMD.into());
         MSG_WriteString(sb, command);
     }
 }
@@ -432,8 +456,7 @@ pub unsafe extern "C" fn MSG_WriteUsercmd(
             (long_msg != 0).then(|| (*cmd).light_level.into()),
         )
     };
-    // The server doesn't clamp. Signed division by four truncates toward zero.
-    wire::command(angles, movement, controls, light, |value| value / 4, |field| {
+    wire::command(angles, movement, controls, light, |field| {
         // SAFETY: the encoder emits disjoint local fields of one or two bytes.
         unsafe { put(buf, field) };
     });
@@ -574,13 +597,13 @@ mod scalar {
                 cmd.angles[2] = self.angle16();
             }
             if bits & CM_FORWARD != 0 {
-                cmd.forwardmove = (signed_byte(self.next()) * 4) as i16;
+                cmd.forwardmove = (signed_byte(self.next()) * MOVE_UNIT) as i16;
             }
             if bits & CM_SIDE != 0 {
-                cmd.sidemove = (signed_byte(self.next()) * 4) as i16;
+                cmd.sidemove = (signed_byte(self.next()) * MOVE_UNIT) as i16;
             }
             if bits & CM_UP != 0 {
-                cmd.upmove = (signed_byte(self.next()) * 4) as i16;
+                cmd.upmove = (signed_byte(self.next()) * MOVE_UNIT) as i16;
             }
             if bits & CM_BUTTONS != 0 {
                 cmd.buttons = byte(self.next()) as u8;

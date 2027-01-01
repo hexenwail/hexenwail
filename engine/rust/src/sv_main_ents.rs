@@ -29,7 +29,7 @@
 //
 // The harness checks the shared frame and baseline records directly against
 // the Hexen II headers. The packet writer reads the live map and settings,
-// and uses world_hull.rs for visibility limits and monster flags.
+// and uses world_hull.rs for the visibility limit.
 //
 // C SEMANTICS KEPT
 //
@@ -74,12 +74,13 @@ use crate::sv_settings_h2::{sv_netsort, sv_update_misc, sv_update_missiles, sv_u
 use crate::server_client_h2::{sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_int, c_long};
 
+use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sv_main_sound::js_protocol19;
 use crate::server_client_h2::write_angle;
 use crate::sizebuf::SizeBufC;
 use crate::c_cast::{cvt_c, cvt_c_long};
-use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
+use crate::sv_appearance::{class_model_name, entalpha_encode, light_byte, percent_byte, FL_CLASS_DEPENDENT};
 use crate::edict_h2::Edict;
 use crate::world_hull::facts;
 
@@ -113,37 +114,15 @@ const ZERO_STATE2: EntityState2 = EntityState2 {
 };
 
 // Hexen II protocol.h, server.h and model.h.
-const EF_NODRAW: c_int = 0x80;
-const EF_MUZZLEFLASH: c_int = 2;
 const FL_CLIENT: c_int = 8;
-const FL_CLASS_DEPENDENT: c_int = 1 << 21;
 use crate::movetypes::{MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLYMISSILE, MOVETYPE_STEP};
-use crate::world_consts::CONTENTS_SOLID;
-use crate::libc_ffi::strlen;
-use crate::server_client_h2::map::MAX_QPATH;
+use crate::world_consts::{EF_NODRAW, FL_MONSTER};
+use crate::shared_consts::MAX_QPATH;
 const CLEAR_LIMIT: c_int = 2;
 const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;
 const ENT_CLEARED: c_int = 2;
 const ENTALPHA_DEFAULT: c_int = 0;
-const SVC_REFERENCE: c_int = 47;
-const SVC_CLEAR_EDICTS: c_int = 48;
-const U_MOREBITS: c_int = 1 << 0;
-const U_ORIGIN1: c_int = 1 << 1;
-const U_ANGLE1: c_int = 1 << 8;
-const U_ANGLE2: c_int = 1 << 4;
-const U_ANGLE3: c_int = 1 << 9;
-const U_NOLERP: c_int = 1 << 5;
-const U_FRAME: c_int = 1 << 6;
-const U_SIGNAL: c_int = 1 << 7;
-const U_MODEL: c_int = 1 << 10;
-const U_CLEAR_ENT: c_int = 1 << 11;
-const U_LONGENTITY: c_int = 1 << 14;
-const U_MOREBITS2: c_int = 1 << 15;
-const U_SKIN: c_int = 1 << 16;
-const U_EFFECTS: c_int = 1 << 17;
-const U_SCALE: c_int = 1 << 18;
-const U_COLORMAP: c_int = 1 << 19;
-const U_ALPHA: c_int = 1 << 20;
+use crate::svc_ops::{SVC_CLEAR_EDICTS, SVC_REFERENCE};
 
 // Opcode, count byte and at most one short per cleared entity.
 const TRAILER_RESERVE: c_int = 2 + 2 * MAX_CLEAR_EDICTS_PER_MSG;
@@ -199,10 +178,8 @@ static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
 unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
     // SAFETY: The active map provides a world model in this target's layout.
     let world = unsafe { sv.map.worldmodel.cast::<u8>() };
-    // SAFETY: Read the leaf count from that model before walking its BSP.
-    let numleafs = unsafe { crate::sv_model_h2::numleafs(world) };
     // SAFETY: This snapshot owns the scratch row; org is one complete vec3.
-    unsafe { visibility::build(org.as_ptr(), world, numleafs, CONTENTS_SOLID, Host_Error) }
+    unsafe { visibility::build(org.as_ptr(), world, Host_Error) }
 }
 
 // --- sizes and priorities ---------------------------------------------------
@@ -240,12 +217,12 @@ mod update {
             (U_EFFECTS, 1),
             (U_ORIGIN1, 2),
             (U_ANGLE1, angle_bytes),
-            (U_ORIGIN1 << 1, 2), // U_ORIGIN2
+            (U_ORIGIN2, 2),
             (U_ANGLE2, angle_bytes),
-            (U_ORIGIN1 << 2, 2), // U_ORIGIN3
+            (U_ORIGIN3, 2),
             (U_ANGLE3, angle_bytes),
             (U_SCALE, 2), // scale + abslight
-            (U_ALPHA, 1), // bit 20: either alpha or jsHexen2's deadline
+            (BIT20, 1), // either alpha or jsHexen2's deadline
         ];
         for (bit, n) in fields {
             if bits & bit != 0 {
@@ -340,10 +317,10 @@ mod update {
             Self { player, monsters, missiles, misc }
         }
 
-        pub(super) fn due(&self, flags: c_long, monster: c_int, mt: f32) -> bool {
+        pub(super) fn due(&self, flags: c_long, mt: f32) -> bool {
             if flags & FL_CLIENT as c_long != 0 {
                 self.player
-            } else if flags & monster as c_long != 0 {
+            } else if flags & FL_MONSTER as c_long != 0 {
                 self.monsters
             } else if mt == MOVETYPE_FLYMISSILE as f32 || mt == MOVETYPE_BOUNCEMISSILE as f32
                 || mt == MOVETYPE_BOUNCE as f32
@@ -367,27 +344,16 @@ mod update {
     // `state` starts as the reference (possibly reset for ENT_CLEARED).
     pub(super) fn delta(v: &EntVars, state: &mut EntityState2) -> c_int {
         let mut bits = 0;
-        let origin = &v.origin;
-        for i in 0..3 {
-            let miss = origin[i] - state.origin[i];
-            if (miss as f64) < -0.1 || miss as f64 > 0.1 {
-                bits |= U_ORIGIN1 << i;
-                state.origin[i] = origin[i];
+        for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
+            let miss = v.origin[i] - state.origin[i];
+            if crate::entity_update::origin_changed(miss) {
+                bits |= origin;
+                state.origin[i] = v.origin[i];
             }
-        }
-
-        let angles = &v.angles;
-        if angles[0] != state.angles[0] {
-            bits |= U_ANGLE1;
-            state.angles[0] = angles[0];
-        }
-        if angles[1] != state.angles[1] {
-            bits |= U_ANGLE2;
-            state.angles[1] = angles[1];
-        }
-        if angles[2] != state.angles[2] {
-            bits |= U_ANGLE3;
-            state.angles[2] = angles[2];
+            if v.angles[i] != state.angles[i] {
+                bits |= angle;
+                state.angles[i] = v.angles[i];
+            }
         }
 
         if v.movetype == MOVETYPE_STEP as f32 {
@@ -663,7 +629,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             // SAFETY: These fields are in the engine-visible edict prefix.
             let flagtest = cvt_c_long(unsafe { (*ent).v.flags });
             // SAFETY: The edict remains live; only visible entries need scheduling.
-            let mut ignore_ent = !do_remove && !schedule.due(flagtest, w.fl_monster, unsafe { (*ent).v.movetype });
+            let mut ignore_ent = !do_remove && !schedule.due(flagtest, unsafe { (*ent).v.movetype });
 
             // SAFETY: The sorted reference is initialized up to count. Do not
             // retain a frame borrow across any engine calls below.
@@ -751,17 +717,12 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             if flags & FL_CLASS_DEPENDENT != 0 && model != 0 {
                 // SAFETY: The VM supplies a terminated model name for this id.
                 let name = unsafe { PR_GetString(model) };
-                let cap = new_name.len() - 1;
-                // SAFETY: The name is readable through its NUL terminator.
-                let len = unsafe { strlen(name) }.min(cap);
-                // SAFETY: len fits the disjoint stack buffer, leaving space for NUL.
-                unsafe { core::ptr::copy_nonoverlapping(name.cast::<u8>(), new_name.as_mut_ptr(), len) };
-                new_name[len] = 0;
-                if len >= 5 {
+                class_model_name(&mut new_name,
+                    // SAFETY: The bounded walk stops at the first NUL.
+                    |i| unsafe { *name.cast::<u8>().add(i) },
                     // SAFETY: The client's class is a float in the H2 layout.
-                    let pc = unsafe { (*client).playerclass };
-                    new_name[len - 5] = cvt_c(pc + 48.0) as u8;
-                }
+                    || cvt_c(unsafe { (*client).playerclass } + 48.0) as u8,
+                );
                 // SAFETY: new_name is terminated and live through model lookup.
                 temp_index = unsafe { SV_ModelIndex(new_name.as_ptr().cast()) };
             }
@@ -775,8 +736,8 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             // per update, not part of the reference frame's alpha state.
             // SAFETY: Both the interval flag and protocol are server-owned.
             if js && unsafe { (*ent).sendinterval } != 0 {
-                bits |= U_ALPHA;
-            } else if unsafe { sv_protocol } >= crate::server_client_h2::PROTOCOL_HEXENWAIL_1 {
+                bits |= U_LERPFINISH;
+            } else if unsafe { sv_protocol } >= crate::h2_protocol::PROTOCOL_HEXENWAIL_1 {
                 // SAFETY: The VM resolves this static field name on the active edict.
                 let val = unsafe { GetEdictFieldValue(ent.cast(), c"alpha".as_ptr()) };
                 let newalpha = if val.is_null() {
@@ -894,28 +855,14 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             }
             // SAFETY: Read one component per write, without borrowing a vector across writes.
             unsafe {
-                if bits & U_ORIGIN1 != 0 {
-                    MSG_WriteCoord(msg, (*ent).v.origin[0]);
-                }
-                if bits & U_ANGLE1 != 0 {
-                    write_angle(msg, (*ent).v.angles[0], js);
-                }
-                if bits & (U_ORIGIN1 << 1) != 0 {
-                    MSG_WriteCoord(msg, (*ent).v.origin[1]);
-                }
-                if bits & U_ANGLE2 != 0 {
-                    write_angle(msg, (*ent).v.angles[1], js);
-                }
-                if bits & (U_ORIGIN1 << 2) != 0 {
-                    MSG_WriteCoord(msg, (*ent).v.origin[2]);
-                }
-                if bits & U_ANGLE3 != 0 {
-                    write_angle(msg, (*ent).v.angles[2], js);
-                }
+                crate::entity_update::write_pose(bits, POSE_BITS,
+                    |i| MSG_WriteCoord(msg, (*ent).v.origin[i]),
+                    |i| write_angle(msg, (*ent).v.angles[i], js),
+                );
             }
             // SAFETY: The checked tail uses the live edict or the initialized build slot.
             unsafe {
-                if js && bits & U_ALPHA != 0 {
+                if js && bits & U_LERPFINISH != 0 {
                     // Round the remaining server time, saturating rather than
                     // wrapping an expired or rescheduled think around a byte.
                     let remaining = (*ent).v.nextthink as f64 - now;
@@ -1034,14 +981,13 @@ unsafe fn clear_count_now(ent: *mut Edict, client_num: usize) -> c_int {
 /// slots, at the active VM byte stride.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CleanupEnts() {
-    // SAFETY: The active VM supplies the stride for every slot, including free ones.
-    let (edicts, count, stride) = unsafe {
-        (sv.map.edicts, sv.map.num_edicts, pr_edict_size as usize)
-    };
-    // SAFETY: Every H2 slot has this writable effects field and no weapon sound.
+    // SAFETY: Every live or free slot has the H2 prefix and no weapon sound.
     unsafe {
-        crate::sv_cleanup::clear_transients(edicts, count, stride, EF_MUZZLEFLASH, |ent| {
-            (&raw mut (*ent).v.effects, None)
-        })
+        crate::sv_cleanup::clear_transients(
+            sv.map.edicts.cast(),
+            sv.map.num_edicts,
+            core::mem::offset_of!(Edict, v.effects),
+            None,
+        )
     }
 }

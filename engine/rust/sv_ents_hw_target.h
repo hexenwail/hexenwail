@@ -3,9 +3,9 @@
  * sv_ents.c (#469 slice G).
  *
  * hwsv alone compiles this, through engine/rust/sv_ents_hw_target.c, with
- * HexenWorld's headers: entvars_t is hexenworld/shared/progdefs.h's and the
- * svc_* numbers hexenworld/shared/protocol.h's.  The edict, node and world
- * model members the port shares with world.c come from world_target.h.
+ * HexenWorld's headers: entvars_t is hexenworld/shared/progdefs.h's.
+ * The edict, node and world model members the port shares with world.c
+ * come from world_target.h.
  *
  * Field order is the contract with sv_ents_hw.rs's SvEntsHwFacts, and
  * engine/rust/tests/abi_layout.c checks it either side of the size_t/int
@@ -22,8 +22,9 @@
 
 typedef struct sv_ents_hw_facts_s
 {
-	/* qmodel_t: the world model's visible leaf count */
-	size_t	model_numleafs;
+	/* G4: fixed addresses of the client array and live edict count. */
+	unsigned char *clients;
+	const int *num_edicts;
 	/* entvars_t members, relative to v */
 	size_t	v_frame, v_scale;
 	/* G2: entvars_t's model, relative to v; edict_t's baseline */
@@ -61,58 +62,11 @@ typedef struct sv_ents_hw_facts_s
 	 * model and health above) */
 	size_t	v_velocity, v_skin, v_effects, v_drawflags, v_abslight;
 	size_t	v_weaponframe, v_playerclass, v_colormap, v_wpn_sound;
-	/* header constants: CONTENTS_SOLID, svc_nails and svc_packmissile (the
-	 * svc_ names are protocol.h macros, so the members cannot be) */
-	int	contents_solid, msg_nails, msg_packmissile;
-	/* G2: svc_packetentities, svc_deltapacketentities, UPDATE_MASK,
-	 * FL_CLASS_DEPENDENT, MAX_PLAYER_CLASS, MAX_QPATH,
-	 * PROTOCOL_VERSION_HEXENWAIL_1 */
-	int	msg_packetentities, msg_deltapacketentities, update_mask;
-	int	fl_class_dependent, max_player_class, max_qpath, protocol_hexenwail_1;
-	/* G2: the U_ bits, protocol.h */
-	int	u_origin1, u_origin2, u_origin3, u_angle1, u_angle2, u_angle3;
-	int	u_frame, u_remove, u_morebits, u_morebits2, u_scale, u_colormap;
-	int	u_skin, u_effects, u_model16, u_model, u_sound, u_drawflags;
-	int	u_abslight, u_alpha;
-	/* G3: svc_update_inv and the SC1_ and SC2_ bits SV_WriteInventory sets,
-	 * protocol.h */
-	int	msg_update_inv;
-	int	sc1_health, sc1_level, sc1_intelligence, sc1_wisdom, sc1_strength;
-	int	sc1_dexterity, sc1_teleport_time, sc1_bluemana, sc1_greenmana;
-	int	sc1_experience, sc1_cnt_torch, sc1_cnt_h_boost, sc1_cnt_sh_boost;
-	int	sc1_cnt_mana_boost, sc1_cnt_teleport, sc1_cnt_tome, sc1_cnt_summon;
-	int	sc1_cnt_invisibility, sc1_cnt_glyph, sc1_cnt_haste, sc1_cnt_blast;
-	int	sc1_cnt_polymorph, sc1_cnt_flight, sc1_cnt_cubeofforce;
-	int	sc1_cnt_invincibility, sc1_artifact_active, sc1_artifact_low;
-	int	sc1_movetype, sc1_cameramode, sc1_hasted, sc1_inventory;
-	int	sc1_rings_active;
-	int	sc2_rings_low, sc2_amulet, sc2_bracer, sc2_breastplate, sc2_helmet;
-	int	sc2_flight_t, sc2_water_t, sc2_turning_t, sc2_regen_t;
-	int	sc2_puzzle1, sc2_puzzle2, sc2_puzzle3, sc2_puzzle4;
-	int	sc2_puzzle5, sc2_puzzle6, sc2_puzzle7, sc2_puzzle8;
-	int	sc2_maxhealth, sc2_maxmana, sc2_flags;
-	/* G4: cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
-	 * MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT, svc_playerinfo,
-	 * svc_player_sound and the PF_ bits, protocol.h */
-	int	cs_spawned, ef_nodraw, dm_siege, class_dwarf, hull_crouch;
-	int	max_clients, max_packet_entities, entalpha_default;
-	int	msg_playerinfo, msg_player_sound;
-	int	pf_msec, pf_command, pf_velocity1, pf_velocity2, pf_velocity3;
-	int	pf_model, pf_skinnum, pf_effects, pf_weaponframe, pf_dead;
-	int	pf_crouch, pf_effects2, pf_drawflags, pf_scale, pf_abslight;
-	int	pf_sound;
+	/* G4: ENTALPHA_DEFAULT */
+	int	entalpha_default;
+	float **def_losses;
 } sv_ents_hw_facts_t;
 
 extern const sv_ents_hw_facts_t	SvEntsHw_TargetFacts;
-
-/* G4: what SV_WriteEntitiesToClient and SV_WritePlayersToClient read from
- * the server's own globals, at call time: svs.clients, sv.num_edicts,
- * pr_edict_size, dmMode.integer, and SV_PROGS_HAVE_SIEGE (whether
- * sv_globals.defLosses is set) as 0 or 1. */
-unsigned char	*SvEntsHw_Clients (void);
-int		SvEntsHw_NumEdicts (void);
-int		SvEntsHw_EdictSize (void);
-int		SvEntsHw_DmMode (void);
-int		SvEntsHw_ProgsHaveSiege (void);
 
 #endif	/* SV_ENTS_HW_TARGET_H */

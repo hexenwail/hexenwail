@@ -4,8 +4,8 @@
 # engine/hexen2/sv_main.c (#469, step 6 of #455).  Slice A: the sound and
 # particle messages and the per-protocol limits (SV_StartParticle..4,
 # SV_StopSound, SV_UpdateSoundPos, SV_StartSound, SV_MaxSounds,
-# SV_MaxDatagram, SV_MaxReliableMessage; sv_main_sound.rs).  Slice B: the
-# entity updates (the fat PVS, SV_EntityUpdateSize, SV_EntityPriority,
+# SV_MaxDatagram, SV_MaxReliableMessage; sv_main_sound.rs and sv_event_wire.rs).
+# Slice B: the entity updates (the fat PVS, SV_EntityUpdateSize, SV_EntityPriority,
 # SV_PrepareClientEntities, SV_CleanupEnts; sv_main_ents.rs).  Slice C: the
 # client data and datagrams (SV_ClearDatagram, SV_WriteClientdataToMessage,
 # SV_SendClientDatagram, SV_UpdateToReliableMessages, SV_SendNop,
@@ -23,8 +23,8 @@
 # once per way the engine compiles sv_main.c.  Slice F: the init and console
 # commands (SV_Init, SV_Protocol_f, Max_Edicts_f, SV_Edicts, Sv_Edicts_f;
 # sv_main_init.rs).  Those are Hexen II's:
-# HexenWorld's server uses sv_multicast_hw.rs for the message functions
-# of the same names; it has no SV_Max*.
+# HexenWorld shares the event entry points but uses sv_multicast_hw.rs
+# for delivery and has no SV_Max*.
 # Slice G is HexenWorld's server entity updates, its sv_ents.c, hwsv only.
 # G1: the fat PVS and the packed missile and raven updates (SV_FatPVS,
 # SV_AddMissileUpdate, SV_EmitPackedEntities, SV_ClearPackedEntities;
@@ -57,7 +57,7 @@
 # and feature, its own harness), part hwmaster.  I2: the server init
 # (SV_Init, SV_InitLocal, SV_Callback_Serverinfo; the same module and
 # feature, its own harness), part hwinit, after which hwsv's sv_main.c keeps
-# only its globals, its cvars and SV_Error.
+# only its globals and SV_Error.
 #
 # Each slice audits its original C fixture and independently replays the
 # Rust archive. Check the datagram the call writes, byte for byte, with its
@@ -148,8 +148,7 @@ hwinv_symbols=(SV_WriteInventory)
 # SV_WritePlayersToClient is private to sv_ents_hw.rs, and the MGNET arm's
 # cardioid_rating is gone.
 hwplayers_symbols=(SV_WriteEntitiesToClient)
-# Slice H1: HexenWorld's alone, for its sv_main.c, sv_send.c, sv_user.c and
-# sv_ccmds.c.
+# Slice H1: HexenWorld's alone, for its server, send loop and commands.
 hwuserinfo_symbols=(SV_CalcPing SV_FullClientUpdate SV_ExtractFromUserinfo)
 # Slice H2: HexenWorld's alone, static in its sv_main.c before and exported
 # now for SV_InitLocal (the four commands) and SV_ReadPackets.  StringToFilter
@@ -181,7 +180,7 @@ hwframe_symbols=(SV_Frame)
 hwframe_private=(SV_ReadPackets)
 hwframe_private_rs=(sv_read_packets)
 # Slice I1: Master_Heartbeat, SV_FinalMessage and SV_Shutdown keep their
-# server.h prototypes (SV_Frame, SV_Error, sv_ccmds.c and the platform's
+# server.h prototypes (SV_Frame, SV_Error, operator commands and the platform's
 # Sys_Quit and Sys_Error call them); SV_InitNet, static in sv_main.c before,
 # is exported for SV_Init; Master_Shutdown, static there too, is private to
 # sv_main_hw.rs.
@@ -194,6 +193,9 @@ hwmaster_private_rs=(master_shutdown)
 # private to sv_main_hw.rs.
 hwinit_private=(SV_InitLocal SV_Callback_Serverinfo)
 hwinit_private_rs=(sv_init_local sv_callback_serverinfo)
+hwpolicy_cvars=(allow_download allow_download_skins allow_download_models
+	allow_download_sounds allow_download_maps sv_phs sv_namedistance sv_highchars maxclients maxspectators)
+hwtick_cvars=(sv_mintic sv_maxtic)
 
 for port in "${parts[@]}"; do
 	variant=h2
@@ -406,9 +408,9 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
-	# slice H4a: the four cvars likewise; SV_DropClient once in every binary
+	# The H4a, policy and tick cvars likewise; SV_DropClient once in every binary
 	# (the listen host propagates checked failure through its C entry point)
-	for sym in "${hwdrop_cvars[@]}"; do
+	for sym in "${hwdrop_cvars[@]}" "${hwpolicy_cvars[@]}" "${hwtick_cvars[@]}"; do
 		n=$(grep -cE " [BbDd] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
@@ -464,7 +466,7 @@ echo "  hwsv: the frame updates and send loop are sv_send_hw.rs's alone"
 # #1153/#1674: the Rust operations return a status to the C adapters.
 # No sv_effect.c object is built; SV_ClearEffects stays private.
 hweffect_symbols=(SvEffect_Send SvEffect_Parse SvEffect_ParseMulti SV_GetMultiEffectId SV_setseed
-	SV_seedrand SvEffect_Save SvEffect_Load)
+	SV_seedrand SvEffect_Save SvEffect_Load SvEffect_Diagnostic)
 for sym in "${hweffect_symbols[@]}"; do
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
@@ -483,8 +485,7 @@ stray=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_effe
 [ -z "$stray" ] || { echo "FAIL: ${stray#"$engine_build"/} is built; sv_effect.c is sv_effect_hw.rs (#1153)" >&2; exit 1; }
 echo "  hwsv: the effect slots and encoders are sv_effect_hw.rs's alone"
 # #1151: the client commands and message execution are hwsv's archive's
-# (sv_ucmd_hw.rs), and the HexenWorld sv_user.c object, which keeps
-# sv_player, its cvars and the pmove area walk, defines none of them.  The
+# (sv_ucmd_hw.rs). The former HexenWorld sv_user.c is retired. The
 # commands were static there and are private to the Rust, so the binary has
 # no symbol of those names either, in their C or their Rust spelling.
 hwucmd_symbols=(SV_ExecuteUserCommand SV_ExecuteClientMessage SV_UserInit)
@@ -498,25 +499,13 @@ for sym in "${hwucmd_symbols[@]}"; do
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
 done
-objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_user.c.o' -o -name 'sv_user.c.obj' \) | sort)
-[ -n "$objects" ] || { echo "FAIL: no HexenWorld sv_user.c object in the build" >&2; exit 1; }
-while IFS= read -r obj; do
-	osyms=$(nm "$obj")
-	for sym in "${hwucmd_symbols[@]}" "${hwucmd_private[@]}"; do
-		n=$(grep -cE " [Tt] $sym\$" <<<"$osyms" || true)
-		[ "$n" -eq 0 ] || { echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2; exit 1; }
-	done
-done <<<"$objects"
 for sym in "${hwucmd_private[@]}"; do
 	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
 	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_ucmd_hw.rs" >&2; exit 1; }
 done
 echo "  hwsv: the client commands and message execution are sv_ucmd_hw.rs's alone"
-# #1171: the operator commands are hwsv's archive's (sv_ccmds_hw.rs), and the
-# HexenWorld sv_ccmds.c object, which keeps the cheats flag and the flood
-# protection settings, defines none of them.  The commands were static
-# there and are private to the Rust, so the binary has no symbol of those
-# names either, in their C or their Rust spelling.
+# #1171: the operator commands and their settings are private to Rust,
+# apart from the startup entry point in hwsv's archive.
 hwccmds_symbols=(SV_InitOperatorCommands)
 hwccmds_private=(SV_SetMaster_f SV_Quit_f SV_Logfile_f SV_Fraglogfile_f SV_SetPlayer SV_God_f
 	SV_Noclip_f SV_Give_f SV_Map_f SV_Kick_f SV_Smite_f SV_Status_f SV_ConSay_f SV_Heartbeat_f
@@ -528,15 +517,10 @@ for sym in "${hwccmds_symbols[@]}"; do
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
 done
-objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_ccmds.c.o' -o -name 'sv_ccmds.c.obj' \) | sort)
-[ -n "$objects" ] || { echo "FAIL: no HexenWorld sv_ccmds.c object in the build" >&2; exit 1; }
-while IFS= read -r obj; do
-	osyms=$(nm "$obj")
-	for sym in "${hwccmds_symbols[@]}" "${hwccmds_private[@]}"; do
-		n=$(grep -cE " [Tt] $sym\$" <<<"$osyms" || true)
-		[ "$n" -eq 0 ] || { echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2; exit 1; }
-	done
-done <<<"$objects"
+for sym in sv_allow_cheats fp_messages fp_persecond fp_secondsdead fp_msg; do
+	n=$(grep -cE " [BbDd] $sym\$" <<<"$bsyms" || true)
+	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to Rust" >&2; exit 1; }
+done
 for sym in "${hwccmds_private[@]}"; do
 	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
 	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_ccmds_hw.rs" >&2; exit 1; }
@@ -580,19 +564,14 @@ echo "  HexenWorld's sv_ents.c: no object in the build, none of its private func
 # Slices H1 to I2: hwsv's own sv_main.c object (the one under
 # hexenworld/server; it defines SV_Error, which is how it is told apart) must
 # define none of the moved functions, nor StringToFilter, the filter list, or
-# the filterban, rcon_password and H4a cvars (static there before, so local
-# symbols are looked for too); since slice I2 it registers nothing, so it
-# must reference none of the four H2 commands, filterban, rcon_password, the
-# H4a cvars or SV_InitNet, and nothing SV_Init called; it must still
+# filterban, rcon_password, the H4a cvars or policy settings (look for
+# local symbols too); since slice I2 it registers nothing, so it must not
+# reference those cvars, the four H2 commands, SV_InitNet or anything SV_Init
+# called; it must still
 # reference SV_FinalMessage and SV_Shutdown (SV_Error calls them); must not
 # reference what only the moved SV_ReadPackets and SV_Frame called
 # (SV_SendBan, SV_FilterPacket, the H3 two, the H4a three, Master_Heartbeat),
-# nor SV_DropClient or SVC_DirectConnect; and must define as global data
-# sv_protocol (SV_Init sets it, SVC_DirectConnect reads it), master_adr,
-# sv_logfile and sv_fraglogfile (the Rust slice I1 reads them), and
-# host_hunklevel, host_initialized and the cvars sv_main_hw_target.c's I2
-# table hands SV_InitLocal (uninitialised ones are common symbols under
-# -fcommon).
+# nor SV_DropClient or SVC_DirectConnect. Master and log state live in Rust.
 objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_main.c.o' -o -name 'sv_main.c.obj' \) | sort)
 nobj=$(printf '%s\n' "$objects" | grep -c . || true)
 if [ "$nobj" -ne 1 ]; then
@@ -609,9 +588,9 @@ for sym in "${hwuserinfo_symbols[@]}" "${hwfilter_symbols[@]}" StringToFilter \
 	filterban ipfilters numipfilters "${hwconnless_symbols[@]}" "${hwconnless_private[@]}" \
 	rcon_password "${hwdrop_symbols[@]}" SV_DropClient "${hwdrop_cvars[@]}" SVC_DirectConnect \
 	"${hwframe_symbols[@]}" "${hwframe_private[@]}" "${hwmaster_symbols[@]}" "${hwmaster_private[@]}" \
-	SV_Init "${hwinit_private[@]}"; do
+	SV_Init master_adr sv_logfile sv_fraglogfile sv_protocol host_hunklevel "${hwinit_private[@]}" "${hwpolicy_cvars[@]}" "${hwtick_cvars[@]}"; do
 	if grep -qE " [A-Za-z] $sym\$" <<<"$defined"; then
-		echo "FAIL: ${objects#"$engine_build"/} still defines $sym, which is sv_main_hw.rs's" >&2
+		echo "FAIL: ${objects#"$engine_build"/} still defines $sym, which belongs to Rust" >&2
 		exit 1
 	fi
 done
@@ -624,6 +603,7 @@ done
 for sym in SV_SendBan SV_FilterPacket "${hwconnless_symbols[@]}" "${hwdrop_symbols[@]}" \
 	SV_DropClient SVC_DirectConnect Master_Heartbeat \
 	SV_AddIP_f SV_RemoveIP_f SV_ListIP_f SV_WriteIP_f filterban rcon_password "${hwdrop_cvars[@]}" \
+	"${hwpolicy_cvars[@]}" "${hwtick_cvars[@]}" \
 	SV_InitNet SV_BroadcastCommand Cvar_RegisterVariable Cvar_SetCallback Cmd_AddCommand \
 	Memory_Init HuffInit Pmove_Init Cbuf_InsertText Cmd_StuffCmds_f Info_SetValueForStarKey; do
 	if grep -qE " U $sym\$" <<<"$syms"; then
@@ -631,23 +611,7 @@ for sym in SV_SendBan SV_FilterPacket "${hwconnless_symbols[@]}" "${hwdrop_symbo
 		exit 1
 	fi
 done
-grep -qE " [BD] sv_protocol\$" <<<"$syms" || {
-	echo "FAIL: ${objects#"$engine_build"/} does not define sv_protocol as global data, which the Rust SV_Init sets and SVC_DirectConnect reads" >&2
-	exit 1
-}
-for sym in master_adr sv_logfile sv_fraglogfile host_hunklevel host_initialized \
-	developer sv_mintic sv_maxtic sv_highchars sv_phs sv_namedistance \
-	allow_download allow_download_skins allow_download_models allow_download_sounds \
-	allow_download_maps fraglimit timelimit teamplay samelevel maxclients maxspectators \
-	skill coop deathmatch randomclass damageScale shyRespawn spartanPrint meleeDamScale \
-	manaScale tomeMode tomeRespawn w2Respawn altRespawn fixedLevel autoItems dmMode \
-	easyFourth patternRunner spawn hostname sv_ce_scale sv_ce_max_size noexit; do
-	grep -qE " [BCD] $sym\$" <<<"$syms" || {
-		echo "FAIL: ${objects#"$engine_build"/} does not define $sym as global data, which the Rust slices I1 and I2 read" >&2
-		exit 1
-	}
-done
-echo "  HexenWorld's sv_main.c object: none of the slice H1 to I2 functions or storage; it references SV_FinalMessage and SV_Shutdown and nothing the moved init registered or called, nor what only the moved frame called, neither SV_DropClient nor SVC_DirectConnect, and defines sv_protocol, master_adr, sv_logfile, sv_fraglogfile, host_hunklevel, host_initialized and its cvars"
+echo "  HexenWorld sv_main.c: SV_Error retains shutdown calls; initialization and server logs belong to Rust"
 stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'sv_main_init_*.c.o' -o -name 'c_ref_init.c.o' -o -name 'init_harness.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' -o -name 'sv_ents_hw_g[0-9]*.c.o' -o -name 'c_ref_g[0-9]*.c.o' -o -name 'g[0-9]_harness.c.o' -o -name 'sv_main_hw_h[0-9]*.c.o' -o -name 'c_ref_h[0-9]*.c.o' -o -name 'h[0-9]*_harness.c.o' -o -name 'sv_main_hw_i[0-9]*.c.o' -o -name 'c_ref_i[0-9]*.c.o' -o -name 'i[0-9]*_harness.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2

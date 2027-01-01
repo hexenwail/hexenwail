@@ -23,35 +23,6 @@
 #include "quakedef.h"
 #include "huffman.h"
 
-/* Not static: SVC_DirectConnect, engine/rust/src/sv_main_hw.rs (#469 slice
- * H4b), reads it through engine/rust/sv_main_hw_target.c; SV_Init sets it. */
-int	sv_protocol = 0;
-
-quakeparms_t	*host_parms;
-
-qboolean	host_initialized;		// true if into command execution (compatability)
-
-/* The shared progs code (h2shared/pr_edict.c) allocates edicts against a
- * RUNTIME limit now, not the compile-time MAX_EDICTS it used to -- Hexen II
- * grew a max_edicts cvar and ED_Alloc follows it.  HexenWorld has no such
- * cvar, so give it the same variable pinned to its own ceiling; that keeps
- * the shared file free of #ifdefs and leaves the obvious place to hang a
- * cvar on if HexenWorld ever wants one. */
-int		sv_max_edicts = MAX_EDICTS;
-
-double		host_frametime;
-double		realtime;			// without any filtering or bounding
-
-int			host_hunklevel;
-
-netadr_t	master_adr[MAX_MASTERS];	// address of group servers
-
-client_t	*host_client;			// current client
-
-cvar_t	sv_mintic = {"sv_mintic", "0.03", CVAR_NONE};	// bound the size of the
-cvar_t	sv_maxtic = {"sv_maxtic", "0.1", CVAR_NONE};	// physics time tic
-
-cvar_t	developer = {"developer", "0", CVAR_NONE};	// show extra messages
 
 /* The timeout, zombietime, password and spectator_password cvars are
  * engine/rust/src/sv_main_hw.rs (#469 slice H4a), as are SV_DropClient,
@@ -60,64 +31,6 @@ cvar_t	developer = {"developer", "0", CVAR_NONE};	// show extra messages
  * too since slice I2) registers the cvars, SVC_DirectConnect (since slice
  * H4b) reads the two passwords and SV_Frame (since slice H4c) calls the
  * three.  SV_DropClient keeps its server.h prototype. */
-
-cvar_t	sv_highchars = {"sv_highchars", "1", CVAR_NONE};
-
-cvar_t	sv_phs = {"sv_phs", "1", CVAR_NONE};
-cvar_t	sv_namedistance = {"sv_namedistance", "600", CVAR_NONE};
-
-cvar_t	allow_download = {"allow_download", "1", CVAR_NONE};
-cvar_t	allow_download_skins = {"allow_download_skins", "1", CVAR_NONE};
-cvar_t	allow_download_models = {"allow_download_models", "1", CVAR_NONE};
-cvar_t	allow_download_sounds = {"allow_download_sounds", "1", CVAR_NONE};
-cvar_t	allow_download_maps = {"allow_download_maps", "1", CVAR_NONE};
-
-//
-// game rules mirrored in svs.info
-//
-cvar_t	fraglimit = {"fraglimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	timelimit = {"timelimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	teamplay = {"teamplay", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	samelevel = {"samelevel", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	maxclients = {"maxclients","8", CVAR_SERVERINFO};
-cvar_t	maxspectators = {"maxspectators","8", CVAR_SERVERINFO};
-cvar_t	skill = {"skill","1", CVAR_NONE};		// 0 - 3
-cvar_t	coop = {"coop", "0", CVAR_SERVERINFO};			// 0 or 1
-cvar_t	deathmatch = {"deathmatch", "1", CVAR_SERVERINFO};	// 0, 1, or 2
-cvar_t	randomclass = {"randomclass", "0", CVAR_SERVERINFO};	
-cvar_t	damageScale = {"damagescale", "1.0", CVAR_SERVERINFO};
-cvar_t	shyRespawn = {"shyRespawn", "0", CVAR_SERVERINFO};
-cvar_t	spartanPrint = {"spartanPrint", "1.0", CVAR_SERVERINFO};
-cvar_t	meleeDamScale = {"meleeDamScale", "0.66666", CVAR_SERVERINFO};
-cvar_t	manaScale = {"manascale", "1.0", CVAR_SERVERINFO};
-cvar_t	tomeMode = {"tomemode", "0", CVAR_SERVERINFO};
-cvar_t	tomeRespawn = {"tomerespawn", "0", CVAR_SERVERINFO};
-cvar_t	w2Respawn = {"w2respawn", "0", CVAR_SERVERINFO};
-cvar_t	altRespawn = {"altrespawn", "0", CVAR_SERVERINFO};
-cvar_t	fixedLevel = {"fixedlevel", "0", CVAR_SERVERINFO};
-cvar_t	autoItems = {"autoitems", "0", CVAR_SERVERINFO};
-cvar_t	dmMode = {"dmmode", "0", CVAR_SERVERINFO};
-cvar_t	easyFourth = {"easyfourth", "0", CVAR_SERVERINFO};
-cvar_t	patternRunner= {"patternrunner", "0", CVAR_SERVERINFO};
-cvar_t	spawn = {"spawn", "0", CVAR_SERVERINFO};
-
-cvar_t	hostname = {"hostname", "unnamed", CVAR_SERVERINFO};
-
-cvar_t	sv_ce_scale = {"sv_ce_scale", "1", CVAR_ARCHIVE};
-cvar_t	sv_ce_max_size = {"sv_ce_max_size", "0", CVAR_ARCHIVE};
-
-cvar_t	noexit = {"noexit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-
-FILE	*sv_logfile;
-FILE	*sv_fraglogfile;
-
-/* The cvars above stay here, C objects as before: SV_InitLocal, which is
- * engine/rust/src/sv_main_hw.rs's since #469 slice I2, registers them by the
- * addresses engine/rust/sv_main_hw_target.c hands it.  The external cvars
- * declared here for it (sv_phys.c's, h2shared/pr_cmds.c's sv_aim and
- * sv_move.c's sv_debugmovestep) are declared there now, and sv_move.c's
- * SV_DebugMoveStep_Changed in sv_main_hw.rs. */
-
 
 //============================================================================
 
@@ -159,7 +72,7 @@ void SV_Error (const char *error, ...)
 
 
 /* SV_FinalMessage is engine/rust/src/sv_main_hw.rs (#469 slice I1); it
- * keeps its server.h prototype, and SV_Error above and sv_ccmds.c's quit
+ * keeps its server.h prototype, and SV_Error above and the operator quit
  * command call it. */
 
 
@@ -170,12 +83,7 @@ void SV_Error (const char *error, ...)
 //====================================================================
 
 /* SV_CalcPing and SV_FullClientUpdate are engine/rust/src/sv_main_hw.rs
- * (#469 slice H1); their prototypes stay in server.h.  These two globals,
- * which sat between them, are declared in server.h and read nowhere: the
- * siege loss counts are the progs' (sv_globals.defLosses, attLosses). */
-unsigned int	defLosses;	// Defenders losses in Siege
-unsigned int	attLosses;	// Attackers Losses in Siege
-
+ * (#469 slice H1); their prototypes stay in server.h. */
 
 /*
 ==============================================================================
@@ -254,8 +162,8 @@ two.
 
 /* SV_Init is engine/rust/src/sv_main_hw.rs (#469 slice I2), and keeps its
  * host.h prototype: sys_unix.c and sys_win.c call it.  It sets sv_protocol
- * from -protocol, and host_hunklevel and host_initialized, which stay
- * here.  Its "Exe:" line prints sv_main_hw_target.c's __TIME__ and
+ * from -protocol and host_hunklevel, then publishes host_initialized
+ * in shared host storage. Its "Exe:" line prints sv_main_hw_target.c's __TIME__ and
  * __DATE__, the build stamp of that file rather than of this one.  The C
  * original moved verbatim into engine/rust/sv_main_hw/tests/sv_main_hw_i2.c.
  * SV_Error, above, stays C: it is variadic, and the Rust SV_Init calls it. */

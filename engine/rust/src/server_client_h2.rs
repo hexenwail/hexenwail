@@ -23,6 +23,7 @@ pub struct UserCommand {
     pub up: f32,
     pub lightlevel: u8,
 }
+use crate::shared_consts::NUM_SPAWN_PARMS;
 pub use crate::shared_consts::H2_MAX_CLIENTS as MAX_CLIENTS;
 pub const INVENTORY_SLOTS: usize = u32::BITS as usize;
 pub const INVENTORY_PAGES: i32 = 8;
@@ -64,7 +65,7 @@ pub struct ServerClient {
     pub playerclass: f32,
     pub ping_times: [f32; 16],
     pub num_pings: i32,
-    pub spawn_parms: [f32; 16],
+    pub spawn_parms: [f32; NUM_SPAWN_PARMS],
     pub old_frags: i32,
     pub old_v: EntVars,
     pub send_all_v: i32,
@@ -193,11 +194,8 @@ pub use crate::print_flags::{PRINT_DEVEL, PRINT_NONOTIFY, PRINT_NORMAL, PRINT_SA
 const CON_REPORT_SYS: u32 = 1;
 pub const PRINT_DIAG_SYS: u32 = PRINT_SAFE | PRINT_NONOTIFY | PRINT_DEVEL | (CON_REPORT_SYS << 8);
 
-pub use crate::shared_consts::PROTOCOL_RAVEN_111;
-pub const PROTOCOL_RAVEN_112: i32 = 19;
-pub const PROTOCOL_UQE_113: i32 = 20;
-pub const PROTOCOL_UH2_114: i32 = 21;
-pub const PROTOCOL_HEXENWAIL_1: i32 = 100;
+#[cfg(feature = "engine_storage")]
+use crate::h2_protocol::PROTOCOL_RAVEN_112;
 #[cfg(feature = "engine_storage")]
 pub use map::{current_skill, localmodels, sv_max_edicts};
 #[cfg(not(feature = "engine_storage"))]
@@ -227,7 +225,7 @@ extern "C" {
 /// Read only on the host thread while the server's protocol settings are live.
 pub unsafe fn is_js19(protocol: i32) -> bool {
     // SAFETY: The host serializes access to the selected protocol dialect.
-    protocol == PROTOCOL_RAVEN_112 && unsafe { svs.js_protocol19 != 0 }
+    crate::h2_protocol::is_js19(protocol, unsafe { svs.js_protocol19 })
 }
 
 /// # Safety

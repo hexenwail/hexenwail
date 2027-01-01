@@ -16,6 +16,7 @@ mod canvas;
 #[cfg(feature = "platform_web_soft")]
 mod soft;
 
+use crate::libc_ffi::VID_MenuGetVSync;
 use core::ffi::{c_char, c_ulong};
 
 const SDL_INIT_VIDEO: u32 = 0x20;
@@ -29,7 +30,6 @@ extern "C" {
     fn SDL_SetAppMetadata(name: *const c_char, version: *const c_char, id: *const c_char) -> bool;
     fn SDL_Init(flags: u32) -> bool;
     fn SDL_Quit();
-    fn VID_MenuGetVSync() -> i32;
     fn Sys_LocalTimeString(buf: *mut c_char, size: usize, format: *const c_char);
 }
 

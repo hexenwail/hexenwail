@@ -7,23 +7,30 @@
 //
 // A spawned client's clc_move holds three commands. All steps, including
 // recovery and subdivision, share one touch set and one post-think. QuakeC
-// can change the player during any callback: keep raw pointers to the C
-// storage and read the movement inputs *after* pre-think and RunThink.
+// can change the player during any callback: reload the active cursors
+// and read the movement inputs *after* pre-think and RunThink.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_int};
 
 use crate::c_cast::cvt_c;
+use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
+use crate::libc_ffi::host_frametime;
 use crate::mathlib::Vec3;
-use crate::movement::{model_roll, set_model_facing};
+use crate::movement::{hw::movevars, model_roll, set_model_facing};
 use crate::msg_io::UsercmdC;
-use crate::pmove::{movevars, onground, pmove, realtime, waterlevel, watertype, PlayerMove, MAX_PHYSENTS};
+use crate::player_class::CLASS_DWARF;
+use crate::player_hw::{host_client, sv_player};
+use crate::pmove::{onground, pmove, realtime, waterlevel, watertype, PlayerMove, MAX_PHYSENTS};
 use crate::pmovetst::player_mins;
 use crate::sv_buttons::Buttons;
 use crate::vm_callback::{execute, VmResult};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, tree::Bounds, AreaNode};
-use crate::world_hull::{facts, v};
+use crate::world_consts::{
+    FL2_CROUCHED, FL_ONGROUND, HULL_CROUCH, SOLID_BBOX, SOLID_BSP, SOLID_SLIDEBOX,
+};
+use crate::world_hull::{brush_model, edict_to_prog, facts, v};
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
 type TouchSet = [u8; 768 / 8];
@@ -57,13 +64,9 @@ struct TargetFacts {
     flags: usize,
     groundentity: usize,
     touch: usize,
-    class_dwarf: c_int,
-    fl2_crouched: c_int,
-    hull_crouch: c_int,
-    fl_onground: c_int,
-    solid_bbox: c_int,
-    solid_slidebox: c_int,
     frame_time: f64,
+    player_pre_think: *const *const c_int,
+    player_post_think: *const *const c_int,
 }
 
 crate::vm_import!(feature = "world_link", world_link::link_edict,
@@ -75,17 +78,11 @@ crate::vm_import!(feature = "sv_phys", sv_phys::run_think,
 
 extern "C" {
     static SvUserHw_TargetFacts: TargetFacts;
-    static SvUserHw_RollSpeed: *const f32;
-    static SvUserHw_RollAngle: *const f32;
-    fn SvUserHw_PlayerPreThink() -> c_int;
-    fn SvUserHw_PlayerPostThink() -> c_int;
 
     static mut net_drop: c_int;
-    static mut host_client: *mut u8;
     static mut SpectatorThink: c_int;
 }
-use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT, Phys_FrameTimeGlobal, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvModels, World_SvTime, World_SvWorldModel};
-use crate::libc_ffi::{host_frametime, sv_player};
+use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT, Phys_FrameTimeGlobal, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime, World_SvWorldModel};
 
 #[forbid(unsafe_code)]
 mod replay {
@@ -117,14 +114,10 @@ mod replay {
         run(Command::New)
     }
 
-    // Both branches of each recursive split use the truncated half. Only
-    // the first leaf receives the impulse. Never shorten the saved command.
+    // Never shorten the saved command or repeat the impulse on later steps.
     pub(super) fn split(mut part: UsercmdC, mut step: impl FnMut(&UsercmdC) -> VmResult<()>) -> VmResult<()> {
-        let mut count = 1;
-        while part.msec > 50 {
-            part.msec /= 2;
-            count *= 2;
-        }
+        let (msec, count) = crate::msg_io::command_steps(part.msec.into());
+        part.msec = msec as u8;
         for _ in 0..count {
             step(&part)?;
             part.impulse = 0;
@@ -157,16 +150,6 @@ mod replay {
 fn target() -> &'static TargetFacts {
     // SAFETY: sv_user_hw_target.c exports a constant repr(C) layout table.
     unsafe { &SvUserHw_TargetFacts }
-}
-
-/// # Safety
-/// The server thread has the current edict base installed; `ent` is one
-/// of this level's edicts. QuakeC offsets are bytes, not edict numbers.
-#[inline]
-unsafe fn prog(ent: *mut u8) -> c_int {
-    // SAFETY: the accessor reads the current server's edict base.
-    let base = unsafe { World_SvEdicts() };
-    crate::edict_offset(base, ent)
 }
 
 /// # Safety
@@ -210,20 +193,20 @@ unsafe fn apply_input(cmd: &UsercmdC) {
         *scalar(f.button0) = buttons.attack();
         *scalar(f.button2) = buttons.jump();
         let flags = cvt_c(*scalar(f.flags2));
-        let dwarf = *scalar(f.playerclass) == f.class_dwarf as f32;
-        *scalar(f.flags2) = buttons.flags2(flags, f.fl2_crouched, dwarf);
+        let dwarf = *scalar(f.playerclass) == CLASS_DWARF as f32;
+        *scalar(f.flags2) = buttons.flags2(flags, FL2_CROUCHED, dwarf);
     }
     if cmd.impulse != 0 {
         // SAFETY: preserve the existing player impulse on a zero input.
         unsafe { *scalar(f.impulse) = cmd.impulse as f32 };
     }
-    // SAFETY: the player owns separate angle and velocity vectors; the
-    // target's cvar pointers remain readable during this calculation.
+    // SAFETY: the player owns separate angle and velocity vectors. The
+    // server thread samples both roll cvars after the think callbacks.
     if unsafe { *scalar(f.health) > 0.0 } {
         unsafe {
             replay::facing(
                 &mut *vector(f.angles), cmd, fixed, *vector(f.velocity),
-                *SvUserHw_RollAngle, *SvUserHw_RollSpeed,
+                cl_rollangle.value, cl_rollspeed.value,
             );
         }
     }
@@ -238,7 +221,7 @@ unsafe fn think(function: c_int, name: *const c_char) -> VmResult<()> {
     // SAFETY: the VM exposes writable time/self slots for this invocation.
     unsafe {
         *World_GlobalTime() = World_SvTime() as f32;
-        *World_GlobalSelf() = prog(sv_player);
+        *World_GlobalSelf() = edict_to_prog(sv_player);
     }
     // SAFETY: transfer control without retaining any VM or edict borrows.
     unsafe { execute(function, name) }
@@ -269,10 +252,8 @@ unsafe fn add_links_to_pmove(node: *mut AreaNode, bounds: &Bounds, player: c_int
             }
             // SAFETY: the world layout supplies the solid float offset.
             let solid = unsafe { *v(ent, f.v_solid) };
-            let bsp = solid == f.solid_bsp as f32;
-            if !bsp && solid != target().solid_bbox as f32
-                && solid != target().solid_slidebox as f32
-            {
+            let bsp = solid == SOLID_BSP;
+            if !bsp && solid != SOLID_BBOX && solid != SOLID_SLIDEBOX {
                 continue;
             }
             // SAFETY: the linked edict has initialized absolute bounds.
@@ -291,8 +272,7 @@ unsafe fn add_links_to_pmove(node: *mut AreaNode, bounds: &Bounds, player: c_int
             }
             if bsp {
                 // SAFETY: a linked BSP edict names a live model table entry.
-                let index = unsafe { cvt_c(*v(ent, f.v_modelindex)) };
-                unsafe { (*pe).model = *World_SvModels().wrapping_offset(index as isize) };
+                unsafe { (*pe).model = brush_model(ent) };
             } else {
                 // SAFETY: copy the box vectors into the reserved pmove slot.
                 unsafe {
@@ -346,7 +326,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
         pmove.oldbuttons = *host_client.add(f.oldbuttons).cast::<c_int>();
         pmove.hasted = *scalar(f.hasted);
         pmove.movetype = cvt_c(*scalar(f.movetype));
-        pmove.crouched = (*scalar(f.hull) == f.hull_crouch as f32) as c_int;
+        pmove.crouched = (*scalar(f.hull) == HULL_CROUCH as f32) as c_int;
         pmove.teleport_time = (realtime + (*scalar(f.teleport_time) as f64 - World_SvTime())) as f32;
         movevars.entgravity = *scalar(f.gravity);
         movevars.maxspeed = *host_client.add(f.maxspeed).cast::<f32>();
@@ -358,7 +338,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
     };
     // SAFETY: only slot zero is occupied. Traverse the live tree and hand
     // the completed pmove buffer to physics without borrowing it.
-    unsafe { add_links_to_pmove(areanodes(), &bounds, prog(sv_player)) };
+    unsafe { add_links_to_pmove(areanodes(), &bounds, edict_to_prog(sv_player)) };
     unsafe { PlayerMove() };
 
     // SAFETY: reacquire live client/player fields after movement. Copy
@@ -374,13 +354,13 @@ unsafe fn move_player(cmd: *const UsercmdC) {
         // SAFETY: PlayerMove selected a collected slot containing a live
         // edict number. Store its VM byte offset, not the number.
         unsafe {
-            *scalar(f.flags) = (flags | f.fl_onground) as f32;
+            *scalar(f.flags) = (flags | FL_ONGROUND) as f32;
             let ent = EDICT_NUM(pmove.physents[ground as usize].info);
-            *sv_player.add(f.groundentity).cast::<c_int>() = prog(ent);
+            *sv_player.add(f.groundentity).cast::<c_int>() = edict_to_prog(ent);
         }
     } else {
         // SAFETY: the player owns this flag word; leave groundentity alone.
-        unsafe { *scalar(f.flags) = (flags & !f.fl_onground) as f32 };
+        unsafe { *scalar(f.flags) = (flags & !FL_ONGROUND) as f32 };
     }
     // SAFETY: copy the movement results into the player's distinct vectors.
     unsafe {
@@ -396,8 +376,8 @@ unsafe fn move_player(cmd: *const UsercmdC) {
 unsafe fn touch(function: c_int, this: *mut u8, other: *mut u8) -> VmResult<()> {
     // SAFETY: the active VM owns writable self/other slots.
     unsafe {
-        *World_GlobalSelf() = prog(this);
-        *World_GlobalOther() = prog(other);
+        *World_GlobalSelf() = edict_to_prog(this);
+        *World_GlobalOther() = edict_to_prog(other);
     }
     // SAFETY: the VM may reenter the engine; propagate cancellation directly.
     unsafe { execute(function, c"touch".as_ptr()) }
@@ -444,9 +424,12 @@ unsafe fn step(cmd: *const UsercmdC, touched: &mut TouchSet) -> VmResult<()> {
     // SAFETY: the command borrow ends before any QuakeC invocation.
     unsafe { apply_input(&*cmd) };
     if unsafe { spectator() == 0 } {
-        // SAFETY: the live VM exposes the frame-time slot and entry point.
-        unsafe { *Phys_FrameTimeGlobal() = host_frametime as f32 };
-        unsafe { think(SvUserHw_PlayerPreThink(), c"PlayerPreThink".as_ptr())? };
+        // SAFETY: resolve the current VM's entry point on every substep;
+        // earlier callbacks may have changed the binding or its value.
+        unsafe {
+            *Phys_FrameTimeGlobal() = host_frametime as f32;
+            think(**target().player_pre_think, c"PlayerPreThink".as_ptr())?;
+        }
         // Replay ignores RunThink's survival result, not VM cancellation.
         // SAFETY: reload the player after pre-think.
         unsafe { run_think(sv_player)? };
@@ -517,10 +500,12 @@ pub(crate) unsafe fn replay_commands(client: *mut u8,
 
     // SAFETY: check the current client again after all replay callbacks.
     if unsafe { spectator() == 0 } {
-        // SAFETY: the VM and world are live; finish both calls before
-        // committing lastcmd. Either can cancel the packet.
-        unsafe { think(SvUserHw_PlayerPostThink(), c"PlayerPostThink".as_ptr())? };
-        unsafe { run_newmis()?; }
+        // SAFETY: resolve post-think after the last movement callback.
+        // Both calls may cancel before lastcmd is committed.
+        unsafe {
+            think(**target().player_post_think, c"PlayerPostThink".as_ptr())?;
+            run_newmis()?;
+        }
     } else {
         // SAFETY: read the installed spectator function on the server thread.
         let function = unsafe { SpectatorThink };

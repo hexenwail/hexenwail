@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cmd::{Cbuf_Init, Cbuf_InsertText, Cmd_Init, Cmd_StuffCmds_f};
-use crate::host_frame::{host_initialized, host_parms};
+use crate::host_state::{host_initialized, host_parms};
 use crate::server_client_h2::sv;
 #[cfg(not(feature = "h2ded_target"))]
 use client::*;
@@ -161,6 +161,10 @@ pub unsafe extern "C" fn Host_Shutdown() {
 }
 
 #[cfg(not(feature = "h2ded_target"))]
+#[no_mangle]
+pub(crate) static mut host_basepal: *mut u8 = core::ptr::null_mut();
+
+#[cfg(not(feature = "h2ded_target"))]
 mod client {
     use super::*;
     #[cfg(not(feature = "silent_client"))]
@@ -178,8 +182,6 @@ mod client {
     static mut host_init_end: f64 = -1.0;
     #[no_mangle]
     static mut host_startup_script: i32 = 0;
-    #[no_mangle]
-    static mut host_basepal: *mut u8 = null_mut();
     #[no_mangle]
     static mut host_colormap: *mut u8 = null_mut();
     #[no_mangle]

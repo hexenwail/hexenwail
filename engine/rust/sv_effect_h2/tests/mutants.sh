@@ -8,10 +8,11 @@ source_dir=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 crate=$work/engine/rust
-mkdir -p "$crate/sv_effect_h2"
+mkdir -p "$crate/sv_effect_h2" "$crate/tests"
+cp "$source_dir/tests/server_layout.c" "$crate/tests/"
 cp -R "$source_dir"/{src,Cargo.toml,build.rs,sv_effect_h2_target.c} "$crate/"
 cp -R "$source_dir"/sv_effect_h2/{Cargo.toml,tests} "$crate/sv_effect_h2/"
-ln -s "$source_dir/sv_effect_target.h" "$crate/"
+ln -s "$source_dir"/{sv_effect_target.h,sv_effect_adapter.inc} "$crate/"
 ln -s "$source_dir"/../{h2shared,hexen2,hexenworld} "$work/engine/"
 ln -s "$source_dir/../../common" "$work/"
 here=$crate/sv_effect_h2/tests
@@ -31,22 +32,22 @@ restore() {
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
 	'CONTROL|a comment changes|s/only an immediate line break/only an immediate newline/'
-	'KILL|range test at a zero sv_ce_scale|s/unsafe \{ \*f\.runtime\.ce_scale \} > 0\.0;/unsafe { *f.runtime.ce_scale } >= 0.0;/'
+	'KILL|range test at a zero sv_ce_scale|s/unsafe \{ sv_ce_scale\.value \} > 0\.0;/unsafe { sv_ce_scale.value } >= 0.0;/'
 	'WIRE|earthquake range 701|s/origin\(f\.quake_origin, 700\.0\)/origin(f.quake_origin, 701.0)/'
 	'WIRE|teleporter puffs range 300|s/CE_TELEPORTERPUFFS \| CE_TELEPORTERBODY =>/CE_TELEPORTERPUFFS => origin(f.teleporter_origin, 300.0),\n                CE_TELEPORTERBODY =>/'
 	'KILL|range not squared|s/test_distance \*= test_distance;//'
 	'KILL|a client exactly at the range gets it|s/size > test_distance/size >= test_distance/'
 	'KILL|sv_ce_max_size inclusive|s/as c_float > limit/as c_float >= limit/'
 	'KILL|inactive clients tested|s/if active == 0 \{/if active == 2 {/'
-	'WIRE|smoke frame sent at protocol 18|s/if protocol\(\) > facts\(\)\.raven_111 \{/if protocol() >= facts().raven_111 {/'
-	'KILL|fountain float angles for any js client|s/js != 0 && protocol\(\) == f\.raven_112/js != 0/'
+	'WIRE|smoke frame sent at protocol 18|s/if protocol\(\) > PROTOCOL_RAVEN_111 \{/if protocol() >= PROTOCOL_RAVEN_111 {/'
+	'KILL|fountain float angles for any js client|s/crate::h2_protocol::is_js19\(protocol\(\), enabled\)/enabled != 0/'
 	'KILL|snow flags as a short|s/msg\.byte\(e\.get\(f\.rain_flags\)\)/msg.short(e.get(f.rain_flags))/'
 	'INIT|a slot expiring now is not free|s/expire as c_double <= now\(\)/(expire as c_double) < now()/'
 	'CAST|NaN to int is not INT_MIN|s/if f\.is_nan\(\) \|\| f >= 2147483648\.0/if f >= 2147483648.0/'
 	'INIT|bone avelocity from PARM4 again (#1201)|s/e\.set\(f\.missile_avelocity, p\.vector\(2\)\)/e.set(f.missile_avelocity, p.vector(4))/'
 	'INIT|bones expire after 1|s/expire_in\(e, 10\.0\);/expire_in(e, 1.0);/'
 	'SAVE|loaded chunk type masked to 7 bits|s/\(self\.u & 0xff\) as u8/(self.u & 0x7f) as u8/'
-	'SAVE|smoke saved 1.12 style at protocol 18|s/protocol\(\) > facts\(\)\.raven_111/protocol() >= facts().raven_111/'
+	'SAVE|smoke saved 1.12 style at protocol 18|s/protocol\(\) > PROTOCOL_RAVEN_111/protocol() >= PROTOCOL_RAVEN_111/'
 	'SAVE|protocol-18 save drops the smoke frame again (#1158)|s/if required \|\| fields\.iter/if required || !matches!(tail, Tail::Smoke) \&\& fields.iter/'
 	'SAVE|-0 counts as set (#1158)|s/\.to_bits\(\) & 0x7fff_ffff != 0/.to_bits() != 0/'
 	'SAVE|body saved origin only again (#1158)|s/if required \|\| fields\.iter/if required || !matches!(tail, Tail::Body) \&\& fields.iter/'
@@ -58,7 +59,7 @@ mutants=(
 	'SAVE|body skin scan unchecked (#1158)|s/err \+= input\.tail\(e, o, i \+ 1 == n\);/let failed = input.tail(e, o, i + 1 == n); if i != 3 { err += failed; }/'
 	'SAVE|1.11 smoke load does not push back|s/if !input\.eof\(\) \{\s+input\.unget\(c\);\s+\}//'
 	'SAVE|effect count doubled|s/table\.occupied\(\)\.count\(\)/2 * table.occupied().count()/'
-	'KILL|jsHexen2 layout named at 63|s/if i == 64 \{/if i == 63 {/'
+	'SAVE|jsHexen2 layout named at 63|s/if i == JS_MAX_LIGHTSTYLES as c_int \{/if i == 63 {/'
 	'REPLAY|truncated lightstyles leave the file open|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_MISSING_STYLE)/'
 	'SAVE|a chunk forgets the last u|s/let mut err = \(header/input.u = 0;\n            let mut err = (header/'
 	'INIT|QC gets the slot plus one|s/p\.result\(idx as c_float\);/p.result((idx + 1) as c_float);/'
@@ -66,7 +67,7 @@ mutants=(
 	'INIT|effect type saturates|s/cvt_c\(self\.float\(0\)\) as u8/self.float(0) as u8/'
 	'SAVE|load does not clear the table|s/table\.clear\(\);//'
 	'WIRE|teleporter body skin not sent|s/self\.float\(e\.get\(f\.teleporter_skinnum\)\);//'
-	'INIT|bad starteffect type claims its slot (#1158)|s/if !fill\(/e.set(facts().fields.kind, kind);\n        if !fill(/'
+	'INIT|bad starteffect type claims its slot (#1158)|s/if !fill\(/e.set_kind(kind);\n        if !fill(/'
 	'INIT|bad starteffect type sets the return (#1158)|s/if !fill\(/p.result(idx as c_float);\n        if !fill(/'
 	'SAVE|a repeated load index keeps the old slot (#1158)|s/\be\.clear\(\);//'
 	'REPLAY|bad load index leaves the file open (#1158)|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_BAD_INDEX && result.status != SV_EFFECT_MISSING_INDEX)/'
@@ -98,7 +99,7 @@ for i in "${!mutants[@]}"; do
 	fi
 	target="$work/target"
 	cargo build -q --release --offline --manifest-path "$crate/Cargo.toml" --target-dir "$target" \
-		--features sv_effect_h2 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
+		--features sv_effect_h2,server_layout 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
 	status=0
     VARIANT=h2ded MUTANT_RUN=1 HARNESS_SKIP_BENCH=1 OUT="$work/out" \
         MUTANT_SEEDS=${MUTANT_SEEDS:-300} RUST_LIB="$target/release/libengine_rs.a" \

@@ -43,8 +43,7 @@ enum side { PRIMARY, FAST_SIDE };
 #else
 enum side { PRIMARY };
 #define CALL(f, ...) f (__VA_ARGS__)
-size_t SvUcmdHw_TargetFactsSize (void);
-size_t SvUcmdHw_RustFactsSize (void);
+int ServerLayoutMatches (void);
 #endif
 
 /* Children leave through _exit, which skips libgcov's exit hook, so the
@@ -62,6 +61,9 @@ __attribute__((noreturn)) static void leave (int code)
 
 /* ---- the engine's storage ---- */
 server_t	sv;
+#ifndef GENERATOR
+#include "sv_effect_pool.inc"
+#endif
 server_static_t	svs;
 client_t	*host_client;
 edict_t		*sv_player;
@@ -77,8 +79,12 @@ char		fp_msg[255];
 CVAR(dmMode, "0"); CVAR(sv_maxspeed, "360"); CVAR(allow_download, "1");
 CVAR(allow_download_skins, "1"); CVAR(allow_download_models, "1");
 CVAR(allow_download_sounds, "1"); CVAR(allow_download_maps, "1");
+#ifdef GENERATOR
 CVAR(cl_rollspeed, "200"); CVAR(cl_rollangle, "2.0"); CVAR(sv_spectalk, "1");
 CVAR(sv_allowtaunts, "1");
+#else
+extern cvar_t sv_spectalk, sv_allowtaunts;
+#endif
 
 /* ---- fixture storage ---- */
 enum { NEDICTS = 80, NPROGS = 96, LOGMAX = 1 << 19, MSGMAX = 4096, NFILES = 8 };
@@ -1549,7 +1555,7 @@ int main (int argc, char **argv)
 		fastmath = 0;
 #else
 	phase = "facts layout";
-	CHECK (SvUcmdHw_TargetFactsSize () == SvUcmdHw_RustFactsSize ());
+	CHECK (ServerLayoutMatches ());
 	if (argc > 1 && !strcmp (argv[1], "--properties")) {
 		properties ();
 		return 0;

@@ -26,7 +26,7 @@ extern "C" {
 }
 
 // sv_effect_target.h: failed loads leave the stream at the failed record.
-// Only the C owner closes it and delivers the target's diagnostic.
+// The caller owns the stream and delivers the diagnostic after Rust returns.
 #[repr(C)]
 pub enum FileStatus {
     Ok,
@@ -55,6 +55,57 @@ impl FileStatus {
     }
 }
 
+/// # Safety
+/// H2 supplies 128 writable bytes for formatted errors and consumes the
+/// result before releasing that buffer. HW uses only static messages.
+#[cfg_attr(not(feature = "host_save"), no_mangle)]
+pub(crate) unsafe extern "C" fn effect_file_error(
+    result: FileResult, writing: c_int, _text: *mut [c_char; 128],
+) -> *const c_char {
+    use FileStatus::*;
+    #[cfg(feature = "sv_effect_h2")]
+    use crate::libc_ffi::q_snprintf;
+    #[cfg(feature = "sv_effect_h2")]
+    let (buf, i) = (_text.cast::<c_char>(), result.index);
+    match result.status {
+        Ok => return ptr::null(),
+        BadType if writing != 0 => return c"SV_SaveEffects: bad type".as_ptr(),
+        BadType => return c"SV_LoadEffects: bad type".as_ptr(),
+        BadIndex => return c"SV_LoadEffects: bad index".as_ptr(),
+        #[cfg(feature = "sv_effect_hw")]
+        BadCount => return c"SV_LoadEffects: bad numeffects".as_ptr(),
+        #[cfg(feature = "sv_effect_hw")]
+        MissingCount | MissingIndex | Malformed => return c"Error while loading effects.".as_ptr(),
+        #[cfg(feature = "sv_effect_h2")]
+        MissingCount | BadCount => return c"SV_LoadEffects: missing or invalid effect count".as_ptr(),
+        #[cfg(feature = "sv_effect_h2")]
+        MissingIndex => return c"SV_LoadEffects: bad index".as_ptr(),
+        #[cfg(feature = "sv_effect_h2")]
+        MissingStyle => {
+            // SAFETY: the caller provides 128 bytes and i matches %d.
+            unsafe { q_snprintf(buf, 128, c"Truncated savefile: missing light style %d".as_ptr(), i) }
+        }
+        #[cfg(feature = "sv_effect_h2")]
+        EarlyHeader => {
+            use crate::shared_consts::JS_MAX_LIGHTSTYLES;
+            let suffix = if i == JS_MAX_LIGHTSTYLES as c_int { c" (jsHexen2 layout)" } else { c"" };
+            // SAFETY: two C ints and a static NUL-terminated suffix match
+            // %d%d%s; q_snprintf is bounded by the caller's storage.
+            unsafe {
+                q_snprintf(buf, 128, c"Incompatible version-5 save: %d light styles, expected %d%s".as_ptr(),
+                           i, H2_MAX_LIGHTSTYLES as c_int, suffix.as_ptr())
+            }
+        }
+        #[cfg(feature = "sv_effect_h2")]
+        Malformed => {
+            // SAFETY: the caller provides 128 bytes and i matches %d.
+            unsafe { q_snprintf(buf, 128, c"SV_LoadEffects: truncated or malformed effect %d".as_ptr(), i) }
+        }
+    };
+    #[cfg(feature = "sv_effect_h2")]
+    buf
+}
+
 pub(super) use codec::*;
 
 /// # Safety
@@ -65,7 +116,7 @@ pub unsafe extern "C" fn SvEffect_Save(fh: *mut File) -> FileResult {
     // SAFETY: the caller owns the writable stream and the live table.
     let (output, table) = unsafe { (Output::new(fh), Table::new()) };
     #[cfg(feature = "sv_effect_h2")]
-    let require_frame = protocol() > facts().raven_111;
+    let require_frame = protocol() > PROTOCOL_RAVEN_111;
     #[cfg(feature = "sv_effect_hw")]
     let require_frame = false;
     codec::write(output, table, require_frame)
@@ -214,7 +265,7 @@ impl Input {
         let f = &facts().fields;
         // SAFETY: the slot provides distinct writable int and float fields
         // matching %d and %f. A short scan must leave partial writes in place.
-        unsafe { fscanf(self.fh, c"%d %f: ".as_ptr(), e.ptr(f.kind), e.ptr(f.expire_time)) }
+        unsafe { fscanf(self.fh, c"%d %f: ".as_ptr(), e.kind_ptr(), e.ptr(f.expire_time)) }
     }
 
     fn tail(&self, e: Effect, field: Field<c_float>, newline: bool) -> c_int {
@@ -334,11 +385,13 @@ mod codec {
                 visit(Saved::Float(tele_origin.element(1)));
                 visit(Saved::End(tele_origin.element(2), Tail::Body));
             }
-            spinning_missile!() => {
+            missile!() => {
                 floats(visit, f.missile_origin);
                 floats(visit, f.missile_velocity);
-                floats(visit, f.missile_angle);
-                floats(visit, f.missile_avelocity);
+                if matches!(kind, spinning_missile!()) {
+                    floats(visit, f.missile_angle);
+                    floats(visit, f.missile_avelocity);
+                }
             }
             _ => {
                 let Some(origin) = f.point_origin(kind) else {
@@ -434,7 +487,6 @@ mod codec {
     }
 
     pub(super) fn read(mut input: Input, table: Table) -> FileResult {
-        let f = &facts().fields;
         // Clear any effects started by the freshly loaded map's spawn functions.
         table.clear();
         let Some(total) = input.count() else {
@@ -455,7 +507,7 @@ mod codec {
             let header = input.header(e);
             // Finish all scans even after a failure. Unknown type takes precedence.
             let mut err = (header != 2) as c_int;
-            let known = saved_fields(e.get(f.kind), |field| {
+            let known = saved_fields(e.kind(), |field| {
                 err += input.field(e, field);
                 if let Saved::End(_, tail) = field {
                     err += load_line_tail(&input, e, tail);

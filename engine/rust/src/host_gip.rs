@@ -33,7 +33,7 @@ use crate::quakefs::FS_MakePath_BUF;
 #[cfg(feature = "sv_main_connect")]
 use crate::sv_main_connect::SV_ModelIndex;
 #[cfg(feature = "engine_storage")]
-use crate::{host_restart::old_svtime, host_rules::skill};
+use crate::host_restart::old_svtime;
 
 const LISTEN: i32 = (!cfg!(feature = "h2ded_target")) as i32;
 const FL_ARCHIVE_OVERRIDE: i32 = 1 << 20;
@@ -43,23 +43,19 @@ use crate::libc_ffi::{com_token, CON_Printf, EDICT_NUM, fflush, PR_SetEngineStri
 use crate::libc_ffi::PR_GetString;
 #[cfg(not(feature = "h2ded_target"))]
 use crate::libc_ffi::SCR_EndLoadingPlaque;
-#[cfg(not(feature = "engine_storage"))]
-use crate::libc_ffi::skill;
+use crate::cvar::game::skill;
 #[cfg(not(feature = "cvar"))]
 use crate::libc_ffi::Cvar_SetValue;
 #[cfg(not(feature = "sv_main_connect"))]
 use crate::libc_ffi::SV_ModelIndex;
 #[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::FS_MakePath_BUF;
+use crate::libc_ffi::COM_Parse;
 extern "C" {
     #[cfg(not(feature = "sv_main_spawn"))]
     fn SV_SpawnServer(name: *const c_char, spot: *const c_char);
-    #[cfg(not(feature = "world_link"))]
-    fn SV_LinkEdict(ent: *mut Edict, touch: i32);
     #[cfg(not(feature = "engine_storage"))]
     static old_svtime: f64;
-    #[cfg_attr(not(feature = "engine_storage"), link_name = "save_token")]
-    fn COM_Parse(text: *const c_char) -> *const c_char;
 }
 
 #[cfg(not(feature = "h2ded_target"))]
@@ -440,13 +436,9 @@ pub(crate) unsafe fn load_level(
                 }
             }
             Phase::Link => {
-                #[cfg(feature = "world_link")]
                 // SAFETY: link the parsed non-free slot without trigger touches;
                 // no arena reference survives this call or cancellation.
-                unsafe { crate::world_link::link_edict(ent.cast(), 0) }?;
-                #[cfg(not(feature = "world_link"))]
-                // SAFETY: the direct fixture links the same validated slot.
-                unsafe { SV_LinkEdict(ent, 0) };
+                unsafe { crate::vm_callback::link_without_touch(ent.cast()) }?;
                 // SAFETY: linking without touches preserves the arena slot.
                 (g.model, g.value) = unsafe { ((*ent).v.model, (*ent).v.modelindex) };
             }

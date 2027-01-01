@@ -84,3 +84,4 @@ and ran the five fault routes; measured CPU was 0.140 s vs 0.137 s IEEE.
 - 48–53: track eleven, duplicate usage, shorter flood message, always enable
   cheats, reverse registration order, bypass cheat guard.
 - 54–57: missing restart, noisy restart, map reload, renamed restart.
+- 58: operator chat sent at high priority instead of the chat level.

@@ -84,6 +84,8 @@ for target in hexenwail h2ded hwsv; do
         done
         check_count "$file" W_LoadWadFile "$wad"
         check_count "$file" Info_ValueForKey "$info"
+        check_count "$file" VM_InfoKey "$info"
+        check_count "$file" localinfo 0
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; hwspawn=1; else h2=1; hwspawn=0; fi
         check_count "$file" net_message 1
@@ -113,7 +115,7 @@ for target in hexenwail h2ded hwsv; do
                    CL_ClearStrings CL_LoadGameStrings CL_LoadPuzzleStrings CL_FindPuzzleString CL_LoadInfoStrings CL_GetInfoString; do
             check_count "$file" "$sym" "$wad"
         done
-        for sym in sv_areanodes sv_maxvelocity sv_stopspeed sv_flypitch sv_walkpitch sv_gravity sv_friction \
+        for sym in sv_areanodes sv_physics_walk sv_debugmovestep sv_maxvelocity sv_stopspeed sv_flypitch sv_walkpitch sv_gravity sv_friction \
                    host_byteorder host_bigendian ByteOrder_Init DetectByteorder; do
             check_count "$file" "$sym" 1
         done
@@ -124,7 +126,7 @@ for target in hexenwail h2ded hwsv; do
         for sym in sv_maxspeed sv_accelerate; do
             check_count "$file" "$sym" 1
         done
-        for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction; do
+        for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction sv_mintic sv_maxtic; do
             check_count "$file" "$sym" "$((1-h2))"
         done
         for sym in pmove movevars onground waterlevel watertype player_mins player_maxs player_maxs_crouch beast_mins beast_maxs; do
@@ -262,19 +264,32 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Host_NextTick 0
         check_count "$file" Host_DriveTicks 0
         check_count "$file" Host_TryRenderFrame "$wad"
-        check_count "$archive" cl_rollspeed "$h2"
-        check_count "$archive" cl_rollangle "$h2"
+        check_count "$archive" cl_rollspeed 1
+        check_count "$archive" cl_rollangle 1
         for sym in Host_Frame serverprofile host_framerate host_timescale Host_FilterTime; do
             check_count "$file" "$sym" "$h2"
         done
         check_count "$file" net_landrivers "$h2"
         check_count "$file" UDP_Init "$h2"
         check_count "$file" sv_protocol_userset "$h2"
+        check_count "$file" sv_protocol "$h2"
+        check_count "$file" sv_max_edicts 1
+        check_count "$file" max_edicts "$h2"
+        check_count "$file" localmodels "$h2"
+        check_count "$file" SvMainHw_LocalModels 0
+        check_count "$file" host_hunklevel 0
+        check_count "$file" master_adr 0
+        check_count "$file" sv_logfile "$hwspawn"
+        check_count "$file" sv_fraglogfile "$hwspawn"
+        for sym in PR_RegisterGameCvars sv_gamecode nomonsters gamecfg savedgamecfg \
+                   scratch1 scratch2 scratch3 scratch4 saved1 saved2 saved3 saved4; do
+            check_count "$file" "$sym" "$h2"
+        done
         if [[ $h2 == 1 ]]; then
-            for sym in sv svs localmodels current_skill sv_max_edicts sv_protocol sv_kingofhill sv_datagram_dropped info_mask info_mask2 \
+            for sym in sv svs current_skill sv_kingofhill sv_datagram_dropped info_mask info_mask2 \
                        sv_sound_distance sv_update_player sv_update_monsters sv_update_missiles \
-                       sv_update_misc sv_netsort hexenwail_version max_edicts sv_maxdatagram \
-                       sv_cheats sv_ce_scale sv_ce_max_size; do
+                       sv_update_misc sv_netsort hexenwail_version sv_maxdatagram \
+                       sv_cheats; do
                 check_count "$file" "$sym" 1
             done
         fi
@@ -432,7 +447,9 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" 0
         check_count "$binary" "$sym" "$hwspawn"
     done
-    for sym in SvEffect_Parse SvEffect_Save SvEffect_Load; do
+    check_count "$archive" SvEffectPool 0
+    check_count "$binary" SvEffectPool 1
+    for sym in SvEffect_Parse SvEffect_Save SvEffect_Load SvEffect_Diagnostic; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1
     done
@@ -473,13 +490,19 @@ for target in hexenwail h2ded hwsv; do
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
     check_count "$archive" Host_CopyFiles 0
+    for sym in host_client sv_player host_parms host_initialized realtime host_frametime developer hostname \
+               fraglimit timelimit teamplay samelevel noexit skill coop deathmatch randomclass sv_aim sv_ce_scale sv_ce_max_size \
+               max_temp_edicts sv_gameplayfix_random pr_checkextension; do
+        check_count "$archive" "$sym" 1
+        check_count "$binary" "$sym" 1
+    done
     if [[ $h2 == 1 ]]; then
-        for sym in host_parms host_initialized host_client realtime host_frametime Host_PrintClient Host_PrintAll Host_StuffClient \
+        for sym in Host_PrintClient Host_PrintAll Host_StuffClient \
                    Host_God_f Host_Notarget_f Host_Noclip_f Host_Fly_f Host_Give_f Host_Pause_f \
                    Host_Say_f Host_Say_Team_f Host_Tell_f Host_Kick_f Host_Kill_f Host_Map_f Host_PreSpawn_f Host_Spawn_f Host_Begin_f \
                    Host_Restart_f Host_Changelevel_f Host_Changelevel2_f \
                    Host_Name_f Host_Class_f Host_Color_f \
-                   Host_Status_f Host_Ping_f Host_DeleteSave Host_RemoveGIPFiles Host_InitLocal sys_ticrate map_checks developer campaign horde randomclass pausable; do
+                   Host_Status_f Host_Ping_f Host_DeleteSave Host_RemoveGIPFiles Host_InitLocal sys_ticrate map_checks campaign horde pausable; do
             check_count "$archive" "$sym" 1
             check_count "$binary" "$sym" 1
         done
@@ -491,11 +514,16 @@ for target in hexenwail h2ded hwsv; do
     if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi
     check_count "$archive" SV_ReplayCommands "$hwents"
     check_count "$binary" SV_ReplayCommands "$hwents"
+    # HW delivery publishes its mask inside Rust; Siege counts belong to QC.
+    for sym in clients_multicast defLosses attLosses; do
+        check_count "$binary" "$sym" 0
+    done
     # Slice G2 owns packet entities and the per-map alpha field offset.
     # Slice G3 likewise: the inventory update.  Slice G4 likewise: the player
     # and entity frame, which hwsv's own C defined before (sv_ents.c, gone).
     for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect \
             SV_FindModelNumbers SV_SendMessagesToAll \
+            sv_playermodel sv_magicmissmodel sv_ravenmodel sv_raven2model \
             SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities \
             SV_ResolveAlphaField SV_EmitPacketEntities SV_WriteInventory \
             SV_WriteEntitiesToClient; do
@@ -504,11 +532,6 @@ for target in hexenwail h2ded hwsv; do
     done
     check_count "$archive" sv_alpha_field_ofs "$hwents"
     check_count "$binary" sv_alpha_field_ofs "$hwents"
-    # The model numbers SV_FindModelNumbers sets are sv_send_hw_target.c's.
-    for sym in sv_playermodel sv_magicmissmodel sv_ravenmodel sv_raven2model; do
-        check_count "$archive" "$sym" 0
-        check_count "$binary" "$sym" "$hwents"
-    done
     # Slice H1 likewise: HexenWorld's sv_main.c scoreboard and userinfo
     # functions, which hwsv's own C defined before.  Hexen II has none.
     for sym in SV_CalcPing SV_FullClientUpdate SV_ExtractFromUserinfo; do
@@ -552,20 +575,36 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" "$hwents"
     done
     check_count "$binary" Master_Shutdown 0
+    for sym in damageScale shyRespawn spartanPrint meleeDamScale manaScale \
+        tomeMode tomeRespawn w2Respawn altRespawn fixedLevel autoItems dmMode \
+        easyFourth patternRunner spawn; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
+    # Only hwsv registers the download and visibility settings.
+    for sym in allow_download allow_download_skins allow_download_models \
+        allow_download_sounds allow_download_maps sv_phs sv_namedistance sv_highchars maxclients maxspectators; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
     # Slice I2: SV_Init is counted with slice F's above; SV_InitLocal and
     # SV_Callback_Serverinfo, static in hwsv's sv_main.c before, are private
-    # to the Rust in every binary.  SvMainHw_InitFacts is
-    # sv_main_hw_target.c's, so hwsv's binary has it and no archive does.
+    # to the Rust in every binary. The C adapter supplies the shared facts.
     check_count "$binary" SV_InitLocal 0
     check_count "$binary" SV_Callback_Serverinfo 0
-    check_count "$archive" SvMainHw_InitFacts 0
-    check_count "$binary" SvMainHw_InitFacts "$hwents"
+    check_count "$archive" SvMainHw_TargetFacts 0
+    check_count "$binary" SvMainHw_TargetFacts "$hwents"
     # #1152: Hexen II's effect update and light styles are H2-only.
     check_count "$archive" SV_LoadLightstyles 0
     check_count "$binary" SV_LoadLightstyles 0
-    for sym in SvEffect_Update SvEffect_LoadLightstyles SvEffectH2_RustFactsSize; do
+    for sym in SvEffect_Update SvEffect_LoadLightstyles; do
         check_count "$archive" "$sym" "$h2"
         check_count "$binary" "$sym" "$h2"
+    done
+    # Test-only C/Rust layout probes must not ship in engine builds.
+    for sym in '(SvEffectH2|SvCcmdsHw|SvUcmdHw|SvSpawnHw)_(RustLayout|RustFactsSize|TargetFactsSize)' ServerLayoutMatches; do
+        check_count "$archive" "$sym" 0
+        check_count "$binary" "$sym" 0
     done
     check_count "$archive" SvEffectH2_TargetFacts 0
     check_count "$binary" SvEffectH2_TargetFacts "$h2"

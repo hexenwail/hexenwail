@@ -43,7 +43,7 @@
 // own static list, which behaves the same: none of these is re-entered
 // (QuakeC runs inside them, but no builtin reaches the physics), and each
 // list is written before it is read.  Its size is the target's MAX_EDICTS,
-// checked against phys_target.c's on every call.
+// checked against the C headers at compile time in phys_target.c.
 //
 // FLOAT ARITHMETIC
 //
@@ -60,10 +60,10 @@ use crate::mathlib::Vec3;
 #[cfg(feature = "world_trace_hw")]
 use crate::movement::length_f32;
 use crate::movement::rotation;
-use crate::sv_phys::{copy3, free, pf, push_entity, vi, PhysTargetFacts};
+use crate::sv_phys::{copy3, free, pf, push_entity, slot::Slot, vi, PhysTargetFacts};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::Phys_MaxClients;
-use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, World_SvEdicts};
+use crate::world_hull::{edict_to_prog, facts, prog_to_edict, v, WorldTargetFacts, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_TestEntityPosition;
 
@@ -79,17 +79,11 @@ use crate::shared_consts::YAW;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::shared_consts::DIST_EPSILON;
 
-extern "C" {
-    fn Phys_EdictSize() -> c_int;
-}
-use crate::libc_ffi::{abort, host_frametime, CON_Printf, NUM_FOR_EDICT, PR_GetString};
+use crate::libc_ffi::{pr_edict_size, CON_Printf, NUM_FOR_EDICT, PR_GetString};
 
-use crate::libc_ffi::{Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
-extern "C" {
-    fn Phys_MapChecks() -> c_int;
-    fn Phys_Elevators() -> f32;
-}
+use crate::cvar::{host::map_checks, movement::h2::sv_gameplayfix_elevators};
 
 /// A moved list: who was moved, and where from.
 struct Moved {
@@ -117,10 +111,9 @@ static mut PUSH_MOVED: Moved = Moved::new();
 /// target stride must advance within it or to its one-past address.
 #[inline(always)]
 pub(crate) unsafe fn next_edict(e: *mut u8) -> *mut u8 {
-    // SAFETY: the server exports its current edict stride.
-    let stride = unsafe { Phys_EdictSize() } as usize;
-    // SAFETY: the caller guarantees space for this stride.
-    unsafe { e.add(stride) }
+    // SAFETY: the server thread owns the current VM stride and the caller
+    // guarantees space for this step.
+    unsafe { e.add(pr_edict_size as usize) }
 }
 
 // Edicts are handles to slots, not references to their contents. The server
@@ -173,10 +166,6 @@ mod engine {
         }
 
         pub(super) fn journal(self, rotating: bool) -> Journal {
-            if self.layout().1.max_edicts as usize != MAX_EDICTS {
-                // SAFETY: the target and moved-list capacities must match.
-                unsafe { abort() }
-            }
             let storage = if rotating {
                 &raw mut PUSHROTATE_MOVED
             } else {
@@ -211,9 +200,10 @@ mod engine {
             unsafe { free(self.0) }
         }
 
-        pub(super) fn frame_time(self) -> f64 {
-            // SAFETY: the server owns the current frame.
-            unsafe { host_frametime }
+        pub(super) fn slot(self) -> Slot {
+            // SAFETY: pusher, candidates and journal entries all name
+            // persistent slots in the server-owned arena.
+            unsafe { Slot::new(self.0) }
         }
 
         pub(super) fn time(self) -> f32 {
@@ -231,24 +221,9 @@ mod engine {
             unsafe { *v(self.0, pf().v_nextthink) }
         }
 
-        pub(super) fn velocity(self) -> Vec3 {
-            // SAFETY: velocity is an aligned vector at this target offset.
-            unsafe { *v(self.0, pf().v_velocity).cast::<Vec3>() }
-        }
-
         pub(super) fn angular_velocity(self) -> Vec3 {
             // SAFETY: avelocity is an aligned vector at this target offset.
             unsafe { *v(self.0, pf().v_avelocity).cast::<Vec3>() }
-        }
-
-        pub(super) fn origin(self) -> Vec3 {
-            // SAFETY: the slot contains an aligned origin vector.
-            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() }
-        }
-
-        pub(super) fn set_origin(self, origin: Vec3) {
-            // SAFETY: the origin vector is writable on the server thread.
-            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() = origin }
         }
 
         pub(super) fn angles(self) -> Vec3 {
@@ -298,29 +273,9 @@ mod engine {
             }
         }
 
-        pub(super) fn movetype(self) -> f32 {
-            // SAFETY: the slot's movetype is a target float.
-            unsafe { *v(self.0, facts().v_movetype) }
-        }
-
-        pub(super) fn solid(self) -> f32 {
-            // SAFETY: solid is an initialized float in the slot.
-            unsafe { *v(self.0, facts().v_solid) }
-        }
-
         pub(super) fn set_solid(self, solid: f32) {
             // SAFETY: only the server thread updates the slot's solidity.
             unsafe { *v(self.0, facts().v_solid) = solid }
-        }
-
-        pub(super) fn flags(self) -> c_int {
-            // SAFETY: flags is read through the target's float conversion.
-            unsafe { flags(self.0) }
-        }
-
-        pub(super) fn set_flags(self, flags: c_int) {
-            // SAFETY: the target stores flags in a writable float.
-            unsafe { *v(self.0, facts().v_flags) = flags as f32 }
         }
 
         pub(super) fn on(self, pusher: Self) -> bool {
@@ -378,7 +333,7 @@ mod engine {
                 *v(self.0, p.v_nextthink) = 0.0;
                 *World_GlobalTime() = World_SvTime() as f32;
                 *World_GlobalSelf() = edict_to_prog(self.0);
-                *World_GlobalOther() = edict_to_prog(World_SvEdicts());
+                *World_GlobalOther() = PROG_WORLD;
                 *vi(self.0, p.v_think)
             };
             // SAFETY: the label is terminated and no slot is borrowed.
@@ -394,7 +349,7 @@ mod engine {
         #[cfg(not(feature = "world_trace_hw"))]
         pub(super) fn elevators(self) -> f32 {
             // SAFETY: server cvars are initialized for this frame.
-            unsafe { Phys_Elevators() }
+            unsafe { sv_gameplayfix_elevators.value }
         }
 
         #[cfg(not(feature = "world_trace_hw"))]
@@ -407,7 +362,7 @@ mod engine {
         pub(super) fn report_lift(self, rider: Self) {
             let (f, _) = self.layout();
             // SAFETY: the server supplies its current map diagnostics flag.
-            let flags = if unsafe { Phys_MapChecks() } != 0 { 0 } else { 2 };
+            let flags = if unsafe { map_checks.integer } != 0 { 0 } else { 2 };
             // SAFETY: the two class strings are VM strings and both edict
             // numbers are valid for this arena; types match %s and %d.
             unsafe {
@@ -430,6 +385,10 @@ mod motion {
     #![forbid(unsafe_code)]
 
     use super::*;
+    use crate::movetypes::qc;
+    #[cfg(feature = "world_trace_hw")]
+    use crate::world_consts::SOLID_BSP;
+    use crate::world_consts::{FL_ONGROUND, SOLID_NOT, SOLID_TRIGGER};
 
     fn add(a: Vec3, b: Vec3) -> Vec3 {
         core::array::from_fn(|i| a[i] + b[i])
@@ -460,26 +419,24 @@ mod motion {
 
     impl Edict {
         fn candidates(self, rotating: bool) -> impl Iterator<Item = (c_int, Self)> {
-            let (f, p) = self.layout();
             self.entities().filter(move |&(_, check)| {
                 if check.free() {
                     return false;
                 }
-                let mt = check.movetype();
-                mt != f.movetype_push as f32 && mt != p.movetype_none as f32
-                    && (!rotating || mt != p.movetype_follow as f32)
-                    && mt != p.movetype_noclip as f32
+                let mt = check.slot().movetype();
+                mt != qc::PUSH && mt != qc::NONE && (!rotating || mt != qc::FOLLOW)
+                    && mt != qc::NOCLIP
             })
         }
 
         fn riding(self, pusher: Self) -> bool {
-            self.flags() & self.layout().0.fl_onground != 0 && self.on(pusher)
+            self.slot().flags() & FL_ONGROUND != 0 && self.on(pusher)
         }
 
         fn unground_nonplayer(self) {
-            let (f, p) = self.layout();
-            if self.movetype() != p.movetype_walk as f32 {
-                self.set_flags(self.flags() & !f.fl_onground);
+            let slot = self.slot();
+            if slot.movetype() != qc::WALK {
+                slot.clear_ground();
             }
         }
 
@@ -488,9 +445,8 @@ mod motion {
             if min == max {
                 return true;
             }
-            let (f, _) = self.layout();
-            let solid = self.solid();
-            if solid == f.solid_not as f32 || solid == f.solid_trigger as f32 {
+            let solid = self.slot().solid();
+            if solid == SOLID_NOT || solid == SOLID_TRIGGER {
                 self.flatten();
                 return true;
             }
@@ -498,13 +454,12 @@ mod motion {
         }
 
         fn carry(self, check: Self, delta: Vec3, turn: Option<Vec3>) -> VmResult<()> {
-            let (f, _) = self.layout();
             // Hexen II restores the pusher's own solid (uhexen2-3aus).
             #[cfg(not(feature = "world_trace_hw"))]
-            let restore = self.solid();
+            let restore = self.slot().solid();
             #[cfg(feature = "world_trace_hw")]
-            let restore = f.solid_bsp as f32;
-            self.set_solid(f.solid_not as f32);
+            let restore = SOLID_BSP;
+            self.set_solid(SOLID_NOT);
             check.push_entity(delta)?;
             if let Some(amove) = turn {
                 check.turn(amove);
@@ -516,7 +471,7 @@ mod motion {
         fn rollback(
             self, check: Self, origin: Vec3, turn: Option<(Vec3, f32)>, time: Option<f32>, moved: Journal,
         ) -> VmResult<()> {
-            self.set_origin(origin);
+            self.slot().set_origin(origin);
             if let Some((angles, _)) = turn {
                 self.set_angles(angles);
             }
@@ -528,7 +483,7 @@ mod motion {
             // Restore in encounter order, after the blocked callback. Even
             // the blocker can be in this list, requiring a second relink.
             for (ent, from) in moved.entries() {
-                ent.set_origin(from);
+                ent.slot().set_origin(from);
                 if let Some((_, yaw)) = turn {
                     ent.undo_yaw(yaw);
                 }
@@ -540,7 +495,8 @@ mod motion {
         #[cfg(not(feature = "world_trace_hw"))]
         pub(super) fn push_move(self, movetime: f32, update_time: bool) -> VmResult<()> {
             let mut moved = self.journal(false);
-            let velocity = self.velocity();
+            let slot = self.slot();
+            let velocity = slot.velocity();
             if velocity == [0.0; 3] {
                 if update_time {
                     self.set_time(self.time() + movetime);
@@ -549,8 +505,8 @@ mod motion {
             }
             let delta = velocity.map(|v| v * movetime);
             let bounds = Bounds::destination(self, delta);
-            let origin = self.origin();
-            self.set_origin(add(origin, delta));
+            let origin = slot.origin();
+            slot.set_origin(add(origin, delta));
             if update_time {
                 self.set_time(self.time() + movetime);
             }
@@ -565,7 +521,8 @@ mod motion {
                     continue;
                 }
                 check.unground_nonplayer();
-                let from = check.origin();
+                let rider = check.slot();
+                let from = rider.origin();
                 moved.record(check, from);
                 self.carry(check, delta, None)?;
                 let Some(block) = check.blocker() else { continue };
@@ -577,15 +534,15 @@ mod motion {
                 if riding && block == self
                     && (elevators >= 2.0 || (elevators != 0.0 && e <= self.max_clients()))
                 {
-                    let mut lifted = check.origin();
+                    let mut lifted = rider.origin();
                     lifted[2] = (lifted[2] as f64 + DIST_EPSILON) as f32;
-                    check.set_origin(lifted);
+                    rider.set_origin(lifted);
                     if check.blocker().is_none() {
                         self.report_lift(check);
                         continue;
                     }
                 }
-                check.set_origin(from);
+                rider.set_origin(from);
                 check.link(true)?;
                 return self.rollback(check, origin, None, update_time.then_some(movetime), moved);
             }
@@ -595,23 +552,24 @@ mod motion {
         #[cfg(feature = "world_trace_hw")]
         pub(super) fn push(self, delta: impl Fn() -> Vec3) -> VmResult<c_int> {
             let mut moved = self.journal(false);
-            let (f, _) = self.layout();
             let bounds = Bounds::destination(self, delta());
-            let origin = self.origin();
-            self.set_origin(add(origin, delta()));
+            let slot = self.slot();
+            let origin = slot.origin();
+            slot.set_origin(add(origin, delta()));
             self.link(false)?;
             for (_, check) in self.candidates(false) {
-                self.set_solid(f.solid_not as f32);
+                self.set_solid(SOLID_NOT);
                 let block = check.blocker();
-                self.set_solid(f.solid_bsp as f32);
+                self.set_solid(SOLID_BSP);
                 if block.is_some() {
                     continue;
                 }
                 if !check.riding(self) && (!bounds.overlaps(check) || check.blocker().is_none()) {
                     continue;
                 }
-                let from = check.origin();
-                check.set_origin(add(from, delta()));
+                let rider = check.slot();
+                let from = rider.origin();
+                rider.set_origin(add(from, delta()));
                 if check.blocker().is_none() {
                     moved.record(check, from);
                     check.link(false)?;
@@ -619,7 +577,7 @@ mod motion {
                 }
                 // Subtract, don't assign `from`: the float round trip is
                 // observable even when leaving the entity in its old spot.
-                check.set_origin(sub(check.origin(), delta()));
+                rider.set_origin(sub(rider.origin(), delta()));
                 if check.blocker().is_none() {
                     continue;
                 }
@@ -636,7 +594,7 @@ mod motion {
 
         #[cfg(feature = "world_trace_hw")]
         pub(super) fn push_move(self, movetime: f32, update_time: bool) -> VmResult<()> {
-            let velocity = self.velocity();
+            let velocity = self.slot().velocity();
             if velocity != [0.0; 3] {
                 let delta = velocity.map(|v| v * movetime);
                 if self.push(|| delta)? == 0 {
@@ -657,7 +615,8 @@ mod motion {
                 // The C skips undo after "try none". Every actual push uses
                 // move3, not testmove: the latter only affects the next undo.
                 if t != 0 && t != 4 {
-                    check.set_origin(sub(check.origin(), testmove));
+                    let slot = check.slot();
+                    slot.set_origin(sub(slot.origin(), testmove));
                 }
                 testmove = match t {
                     0 => move3,
@@ -690,12 +649,13 @@ mod motion {
         pub(super) fn push_rotate(self, movetime: f32) -> VmResult<()> {
             let mut moved = self.journal(true);
             let amove = self.angular_velocity().map(|v| v * movetime);
-            let delta = self.velocity().map(|v| v * movetime);
+            let slot = self.slot();
+            let delta = slot.velocity().map(|v| v * movetime);
             let bounds = Bounds::destination(self, delta);
             let rotate = rotation(amove.map(|angle| -angle));
-            let origin = self.origin();
+            let origin = slot.origin();
             let angles = self.angles();
-            self.set_origin(add(origin, delta));
+            slot.set_origin(add(origin, delta));
             self.set_angles(add(angles, amove));
             self.set_time(self.time() + movetime);
             self.link(false)?;
@@ -705,20 +665,21 @@ mod motion {
                     continue;
                 }
                 check.unground_nonplayer();
-                let from = check.origin();
+                let rider = check.slot();
+                let from = rider.origin();
                 moved.record(check, from);
-                check.set_origin(add(from, delta));
+                rider.set_origin(add(from, delta));
                 // Models have their origin at the bottom. Rotate about the
                 // absolute bounds' midpoint and the pusher's live origin.
                 let (mins, maxs) = check.bounds();
                 let center = add(mins, maxs).map(|v| v / 2.0);
-                let org = sub(center, self.origin());
-                check.set_origin(sub(check.origin(), delta));
+                let org = sub(center, slot.origin());
+                rider.set_origin(sub(rider.origin(), delta));
                 let move3 = add(delta, sub(rotate(org), org));
                 if self.try_turn(check, move3, org, amove, movetime)? || check.passable() {
                     continue;
                 }
-                check.set_origin(from);
+                rider.set_origin(from);
                 check.link(true)?;
                 return self.rollback(check, origin, Some((angles, amove[YAW])), Some(movetime), moved);
             }
@@ -728,7 +689,8 @@ mod motion {
         pub(super) fn physics(self) -> VmResult<()> {
             let oldltime = self.time();
             let thinktime = self.next_think();
-            let frame = self.frame_time();
+            let slot = self.slot();
+            let frame = slot.frame_time();
             let movetime = if (thinktime as f64) < oldltime as f64 + frame {
                 let m = thinktime - oldltime;
                 if m < 0.0 { 0.0 } else { m }
@@ -745,16 +707,16 @@ mod motion {
             // A blocked move may have unwound ltime.
             if thinktime > oldltime && thinktime <= self.time() {
                 #[cfg(feature = "world_trace_hw")]
-                let oldorg = self.origin();
+                let oldorg = slot.origin();
                 self.think()?;
                 if self.free() {
                     return Ok(());
                 }
                 #[cfg(feature = "world_trace_hw")]
                 {
-                    let delta = sub(self.origin(), oldorg);
+                    let delta = sub(slot.origin(), oldorg);
                     if length_f32(delta) as f64 > 1.0 / 64.0 {
-                        self.set_origin(oldorg);
+                        slot.set_origin(oldorg);
                         self.push(|| delta)?;
                     }
                 }

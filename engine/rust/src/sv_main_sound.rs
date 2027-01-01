@@ -16,8 +16,8 @@
 // case the event is dropped.  The C originals moved verbatim into
 // engine/rust/sv_main/tests/sv_main_sound_h2.c.
 //
-// Hexen II only. HexenWorld's same-named exports send through SV_Multicast
-// in sv_multicast_hw.rs instead of appending to sv.datagram.
+// sv_event_wire.rs owns the shared particle and sound entry points. Hexen II
+// appends to sv.datagram; HexenWorld dispatches via SV_Multicast.
 //
 // C SEMANTICS KEPT
 //
@@ -34,9 +34,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::server_client_h2::{
-    map::MAX_SOUNDS, sv, sv_protocol, PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_UH2_114,
-};
+use crate::h2_protocol::{PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
+use crate::server_client_h2::{map::MAX_SOUNDS, sv, sv_protocol};
 use crate::net_loop_h2::{MAX_DATAGRAM, MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 
 const MAX_SOUNDS_OLD: c_int = 256;
@@ -46,36 +45,22 @@ const MAX_MSGLEN_OLD: c_int = 16384;
 
 use core::ffi::{c_char, c_int};
 
-use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
+use crate::msg_io::MSG_WriteByte;
 use crate::sizebuf::SizeBufC;
 use crate::sv_event_wire as wire;
-use wire::SoundResult;
+use wire::{Particle, SoundControl, SoundResult, SV_StopSound};
 use crate::edict_h2::Edict;
 
-// Hexen II protocol.h. Protocol 100 adds separate entity and channel fields.
-const SVC_SOUND: c_int = 6;
-const SVC_STOPSOUND: c_int = 16;
-const SVC_PARTICLE: c_int = 18;
-const SVC_PARTICLE2: c_int = 34;
-const SVC_PARTICLE3: c_int = 38;
-const SVC_PARTICLE4: c_int = 39;
-const SVC_SOUND_UPDATE_POS: c_int = 53;
-const SVC_STOPSOUND_LARGE: c_int = 57;
-const SVC_SOUND_UPDATE_POS_LARGE: c_int = 58;
+use crate::svc_ops::{
+    SVC_PARTICLE, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_SOUND,
+    SVC_SOUND_UPDATE_POS, SVC_SOUND_UPDATE_POS_LARGE, SVC_STOPSOUND, SVC_STOPSOUND_LARGE,
+};
 
-const SND_VOLUME: c_int = 1 << 0;
-const SND_ATTENUATION: c_int = 1 << 1;
-const SND_OVERFLOW: c_int = 1 << 2;
-const SND_OVERFLOW2: c_int = 1 << 3;
-const SND_LARGEENTITY: c_int = 1 << 4;
-const SND_MAX_PACKED_ENTITY: c_int = 1 << 13;
-const DEFAULT_SOUND_PACKET_VOLUME: c_int = 255;
-const DEFAULT_SOUND_PACKET_ATTENUATION: f64 = 1.0;
+use crate::sound_bits::{h2_index_flags, CHANNEL_MASK, H2, SND_LARGEENTITY, SND_MAX_PACKED_ENTITY};
 
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
-use crate::libc_ffi::{q_strcasecmp, strcmp};
-use crate::libc_ffi::{CON_Printf, NUM_FOR_EDICT};
+use crate::libc_ffi::{q_strcasecmp, CON_Printf, NUM_FOR_EDICT};
 
 mod packet {
     #![forbid(unsafe_code)]
@@ -116,28 +101,6 @@ mod packet {
     pub(super) fn max_reliable(protocol: c_int) -> c_int {
         if protocol < PROTOCOL_UH2_114 { MAX_MSGLEN_OLD } else { NET_MAXMESSAGE as c_int }
     }
-
-    pub(super) fn fields(
-        large: bool, volume: c_int, attenuation: f32, mut sound_num: c_int,
-    ) -> (c_int, c_int) {
-        let mut field_mask = if large { SND_LARGEENTITY } else { 0 };
-        if volume != DEFAULT_SOUND_PACKET_VOLUME {
-            field_mask |= SND_VOLUME;
-        }
-        if attenuation as f64 != DEFAULT_SOUND_PACKET_ATTENUATION {
-            field_mask |= SND_ATTENUATION;
-        }
-        // Both overflow bits may be set at once on protocol 21 (=> +768).
-        if sound_num >= MAX_SOUNDS_H2MP {
-            field_mask |= SND_OVERFLOW2;
-            sound_num -= MAX_SOUNDS_H2MP;
-        }
-        if sound_num >= MAX_SOUNDS_OLD {
-            field_mask |= SND_OVERFLOW;
-            sound_num -= MAX_SOUNDS_OLD;
-        }
-        (field_mask, sound_num)
-    }
 }
 use packet::sound_entity_fits;
 
@@ -173,96 +136,38 @@ unsafe fn write_sound_origin(msg: *mut SizeBufC, entity: *mut u8) {
     unsafe { wire::coords(msg, center.as_ptr()) };
 }
 
-/// SV_StartParticle: svc_particle with the direction packed into chars.
-///
 /// # Safety
-/// The server owns the live datagram. `org` and `dir` each supply three floats.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, color: c_int, count: c_int) {
-    // SAFETY: inspect the server thread's datagram before writing.
-    if unsafe { datagram_full(16) } {
-        return;
-    }
-    // SAFETY: the supplied vectors stay readable across the message writes.
-    unsafe {
-        wire::particle(&raw mut sv.map.datagram, SVC_PARTICLE, org, dir, color, count);
-    }
-}
-
-/// SV_StartParticle2: svc_particle2, a box of velocities as floats.
-///
-/// # Safety
-/// The server owns the live datagram. Each vector supplies three floats.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle2(
-    org: *const f32,
-    dmin: *const f32,
-    dmax: *const f32,
-    color: c_int,
-    effect: c_int,
-    count: c_int,
+/// The server thread owns the initialized datagram. `org` covers three
+/// readable floats and `payload` must leave the buffer live across writes.
+pub(crate) unsafe fn dispatch_particle(
+    org: *const f32, kind: Particle, payload: impl FnOnce(*mut SizeBufC),
 ) {
-    // SAFETY: inspect the server thread's datagram before writing.
-    if unsafe { datagram_full(36) } {
-        return;
-    }
-    // SAFETY: the three vectors stay readable across the message writes.
+    // The historical admission margins are larger than the encoded lengths.
+    let (opcode, room) = match kind {
+        Particle::Direction => (SVC_PARTICLE, 16),
+        Particle::Bounds => (SVC_PARTICLE2, 36),
+        Particle::Box => (SVC_PARTICLE3, 15),
+        Particle::Radius => (SVC_PARTICLE4, 13),
+    };
+    // SAFETY: the server owns the datagram throughout. Check admission
+    // before reading any vector components, and keep no borrow across writes.
     unsafe {
-        wire::particle2(&raw mut sv.map.datagram, SVC_PARTICLE2, org, [dmin, dmax], color, effect, count);
+        if datagram_full(room) {
+            return;
+        }
+        let msg = &raw mut sv.map.datagram;
+        wire::effect_begin(msg, opcode, org);
+        payload(msg);
     }
 }
 
-/// SV_StartParticle3: svc_particle3, the box's size in bytes.
-///
-/// # Safety
-/// The server owns the live datagram. `org` and `bx` each supply three floats.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle3(
-    org: *const f32,
-    bx: *const f32,
-    color: c_int,
-    effect: c_int,
-    count: c_int,
-) {
-    // SAFETY: inspect the server thread's datagram before writing.
-    if unsafe { datagram_full(15) } {
-        return;
-    }
-    // SAFETY: both vectors stay readable across the message writes.
-    unsafe {
-        wire::particle3(&raw mut sv.map.datagram, SVC_PARTICLE3, org, bx, color, effect, count);
-    }
-}
-
-/// SV_StartParticle4: svc_particle4, a radius in a byte.
-///
-/// # Safety
-/// The server owns the live datagram. `org` supplies three floats.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle4(
-    org: *const f32,
-    radius: f32,
-    color: c_int,
-    effect: c_int,
-    count: c_int,
-) {
-    // SAFETY: inspect the server thread's datagram before writing.
-    if unsafe { datagram_full(13) } {
-        return;
-    }
-    // SAFETY: the origin stays readable across the message writes.
-    unsafe {
-        wire::particle4(&raw mut sv.map.datagram, SVC_PARTICLE4, org, radius, color, effect, count);
-    }
-}
-
-/// SV_StopSound.
+/// Stops and position updates share the four-byte admission check, even
+/// when coordinates follow. The sizebuf enforces actual capacity.
 ///
 /// # Safety
 /// `entity` is in the current edict arena. The server thread owns the datagram.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
-    // SAFETY: the server thread owns this map's message and edict table.
+pub(crate) unsafe fn dispatch_sound_control(entity: *mut u8, channel: c_int, kind: SoundControl) {
+    // SAFETY: inspect the server's datagram before looking up the edict.
     if unsafe { datagram_full(4) } {
         return;
     }
@@ -272,49 +177,18 @@ pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
     if !sound_entity_fits(ent, &mut large, protocol) {
         return;
     }
-    // SAFETY: append the selected record to the server-owned buffer.
+    let opcode = match (kind, large) {
+        (SoundControl::Stop, false) => SVC_STOPSOUND,
+        (SoundControl::Stop, true) => SVC_STOPSOUND_LARGE,
+        (SoundControl::Update, false) => SVC_SOUND_UPDATE_POS,
+        (SoundControl::Update, true) => SVC_SOUND_UPDATE_POS_LARGE,
+    };
+    // SAFETY: the datagram and edict remain live through the header and
+    // subsequent centre read, including on sizebuf overflow.
     unsafe {
-        let msg = &raw mut sv.map.datagram;
-        if large {
-            MSG_WriteByte(msg, SVC_STOPSOUND_LARGE);
-            MSG_WriteShort(msg, ent);
-            MSG_WriteByte(msg, channel);
-        } else {
-            MSG_WriteByte(msg, SVC_STOPSOUND);
-            MSG_WriteShort(msg, wire::packed_channel(ent, channel));
-        }
-    }
-}
-
-/// SV_UpdateSoundPos: a playing sound follows its entity's centre.
-///
-/// # Safety
-/// The server owns the datagram and `entity` stays live in its edict arena.
-#[no_mangle]
-pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
-    // SAFETY: preserve the server's four-byte admission check even though
-    // coordinates follow the header; the sizebuf enforces actual capacity.
-    if unsafe { datagram_full(4) } {
-        return;
-    }
-    // SAFETY: the entity belongs to this map. Read the protocol after lookup.
-    let (ent, protocol) = unsafe { (NUM_FOR_EDICT(entity), sv_protocol) };
-    let mut large = false;
-    if !sound_entity_fits(ent, &mut large, protocol) {
-        return;
-    }
-    // SAFETY: the datagram is initialized and the edict outlives the writes.
-    unsafe {
-        let msg = &raw mut sv.map.datagram;
-        if large {
-            MSG_WriteByte(msg, SVC_SOUND_UPDATE_POS_LARGE);
-            MSG_WriteShort(msg, ent);
-            MSG_WriteByte(msg, channel);
-        } else {
-            MSG_WriteByte(msg, SVC_SOUND_UPDATE_POS);
-            MSG_WriteShort(msg, wire::packed_channel(ent, channel));
-        }
-        write_sound_origin(msg, entity);
+        wire::sound_control(&raw mut sv.map.datagram, kind, opcode, ent, channel, large, |msg| {
+            write_sound_origin(msg, entity);
+        });
     }
 }
 
@@ -370,7 +244,7 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
         unsafe { SV_StopSound(entity, channel) };
         return SoundResult::Ok;
     }
-    if let Err(status) = wire::validate_sound(channel, volume, attenuation, 7) {
+    if let Err(status) = wire::validate_sound(channel, volume, attenuation, CHANNEL_MASK) {
         return status;
     }
     // SAFETY: inspect the server thread's datagram before precache lookup.
@@ -378,15 +252,11 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
         return SoundResult::Ok;
     }
 
-    let sound = (1..MAX_SOUNDS).map_while(|i| {
-        // SAFETY: these are the fixed precache bounds. Stop at its first hole.
-        let name = unsafe { sv.map.sound_precache[i] };
-        (!name.is_null()).then_some((i, name))
-    }).find(|&(_, name)| {
-        // SAFETY: both names are live C strings.
-        unsafe { strcmp(sample, name) == 0 }
-    });
-    let Some((index, _)) = sound else {
+    // SAFETY: the map owns MAX_SOUNDS slots and live names up to the first hole.
+    let sound = unsafe {
+        crate::sv_precache_index::lookup(sample, (&raw const sv.map.sound_precache).cast(), 1..MAX_SOUNDS as c_int)
+    };
+    let Some(sound_num) = sound else {
         // SAFETY: the two %s arguments are terminated strings.
         unsafe {
             CON_Printf(
@@ -405,7 +275,6 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
     if !sound_entity_fits(ent, &mut large, protocol) {
         return SoundResult::Ok;
     }
-    let sound_num = index as c_int;
     let limit = packet::max_sounds(protocol);
     if sound_num >= limit {
         // The protocol changed after precaching.
@@ -423,21 +292,17 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
         }
         return SoundResult::Ok;
     }
-    let (field_mask, low) = packet::fields(large, volume, attenuation, sound_num);
+    let mut field_mask = H2.flags(volume, attenuation) | h2_index_flags(sound_num);
+    if large { field_mask |= SND_LARGEENTITY; }
     // SAFETY: each writer uses the initialized server datagram, retaining
     // no borrow of it or the edict while the sizebuf handles overflow.
     unsafe {
         let msg = &raw mut sv.map.datagram;
         MSG_WriteByte(msg, SVC_SOUND);
         MSG_WriteByte(msg, field_mask);
-        wire::sound_options(msg, field_mask, SND_VOLUME, SND_ATTENUATION, volume, attenuation, 64.0);
-        if field_mask & SND_LARGEENTITY != 0 {
-            MSG_WriteShort(msg, ent);
-            MSG_WriteByte(msg, channel);
-        } else {
-            MSG_WriteShort(msg, wire::packed_channel(ent, channel));
-        }
-        MSG_WriteByte(msg, low);
+        wire::sound_options(msg, field_mask, &H2, volume, attenuation);
+        wire::sound_channel(msg, ent, channel, large);
+        MSG_WriteByte(msg, sound_num & 0xff);
         write_sound_origin(msg, entity);
     }
     SoundResult::Ok

@@ -64,24 +64,12 @@ cvar_t		sv_maxvelocity = { "sv_maxvelocity", "2000", CVAR_NONE };
 movevars_t	movevars;
 #else
 cvar_t		sv_gravity = { "sv_gravity", "800", CVAR_NONE };
-/* phys_target.c's pusher accessors read these; nothing here calls them */
-cvar_t		sv_gameplayfix_elevators = { "sv_gameplayfix_elevators", "1", CVAR_NONE };
-cvar_t		map_checks = { "map_checks", "0", CVAR_NONE };
-cvar_t		sv_nostep = { "sv_nostep", "0", CVAR_NONE };	/* phys_target.c's */
 #endif
 server_static_t	svs;
 int		pr_edict_size = sizeof (edict_t);
-/* phys_target.c's movetype-dispatch accessors read these; nothing here calls them */
 double		realtime;
-int		sv_physics_walk;
-#ifdef SV_HW
-cvar_t		sv_mintic = { "sv_mintic", "0.03", CVAR_NONE };
-cvar_t		sv_maxtic = { "sv_maxtic", "0.1", CVAR_NONE };
-#else
-cvar_t		sv_freezenonclients = { "sv_freezenonclients", "0", CVAR_NONE };
 #ifndef H2W
 dprograms_t	*progs;		/* phys_target.c's Phys_WaterSound reads its crc */
-#endif
 #endif
 
 static struct
@@ -1058,7 +1046,6 @@ int main (void)
 	int	iw, k;
 
 	if (Phys_TargetFacts.v_hoverz != offsetof (entvars_t, hoverz) ||
-	    Phys_TargetFacts.movetype_swim != MOVETYPE_SWIM ||
 	    World_TargetFacts.v_classname != offsetof (entvars_t, classname))
 	{
 		fprintf (stderr, "harness bug: the target shims are not this build's\n");

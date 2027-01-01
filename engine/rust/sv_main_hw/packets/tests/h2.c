@@ -934,19 +934,16 @@ int main (int argc, char **argv)
 		SV_FilterPacket, SvMainHw_TestIpFilters (), SvMainHw_TestNumIpFilters (), &filterban };
 #endif
 
-	if (SvMainHw_TargetFacts.netadr_ip != offsetof (netadr_t, ip)
-	 || SvMainHw_TargetFacts.print_normal != _PRINT_NORMAL
-	 || SvMainHw_TargetFacts.fs_userdir != FS_USERDIR
-	 || SvMainHw_TargetFacts.a2c_print != A2C_PRINT
+	if (
 #ifdef ORACLE
-	 || c_MaxIpFilters () != NFILT || f_MaxIpFilters () != NFILT
+	    c_MaxIpFilters () != NFILT || f_MaxIpFilters () != NFILT
 	 || c_IpFilterSize () != sizeof (filt_t) || f_IpFilterSize () != sizeof (filt_t)
 #else
-	 || SvMainHw_TestMaxIpFilters () != NFILT
+	    SvMainHw_TestMaxIpFilters () != NFILT
 #endif
 	 )
 	{
-		printf ("sv_main_hw (h2): FAIL, the facts table or the list does not match the headers and the C\n");
+		printf ("sv_main_hw (h2): FAIL, the filter list does not match the headers and the C\n");
 		return 1;
 	}
 	const cvar_t *ban = sides[PRIMARY].ban;

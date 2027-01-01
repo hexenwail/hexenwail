@@ -4,6 +4,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // Test-only host. Include at crate scope to initialize the private C call fields
 // without a second copy of print_call_t or any changes to the engine module.
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 include!("../../src/sv_redirect_hw.rs");
 
 impl Print {

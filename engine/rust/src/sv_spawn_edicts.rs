@@ -9,9 +9,11 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use super::{EDICT_NUM, PR_SetEngineString};
+use super::{host_frametime, pr_edict_size, EDICT_NUM, Hunk_AllocName, PR_SetEngineString};
 #[cfg(not(feature = "vm_callbacks"))]
 use crate::libc_ffi::ED_LoadFromFile;
+use crate::movetypes::qc;
+use crate::world_consts::SOLID_BSP;
 use core::ffi::{c_char, c_float, c_int};
 
 #[cfg(feature = "vm_callbacks")]
@@ -35,6 +37,16 @@ mod rules {
         }
         Ok(())
     }
+}
+
+/// H2 latches a per-map ceiling; HW always allocates its full fixed arena.
+///
+/// # Safety
+/// The new program must have established its edict stride. The server
+/// thread owns the hunk and supplies this map's supported slot count.
+pub(super) unsafe fn allocate(limit: c_int) -> *mut u8 {
+    // SAFETY: read the current VM stride at allocation, in C int arithmetic.
+    unsafe { Hunk_AllocName(limit.wrapping_mul(pr_edict_size), c"edicts".as_ptr()).cast() }
 }
 
 /// Reserve world, player and temporary slots before looking up any edict.
@@ -73,8 +85,6 @@ pub(super) unsafe fn init_world(
     movetype: *mut c_float,
     model_name: *const c_char,
 ) {
-    const SOLID_BSP: c_float = 4.0;
-    const MOVETYPE_PUSH: c_float = crate::movetypes::MOVETYPE_PUSH as c_float;
     // SAFETY: the world is allocated and must be live before registration.
     unsafe { *free = 0 };
     // SAFETY: the loader owns this string throughout the map.
@@ -84,40 +94,35 @@ pub(super) unsafe fn init_world(
         *model = index;
         *modelindex = 1.0;
         *solid = SOLID_BSP;
-        *movetype = MOVETYPE_PUSH;
+        *movetype = qc::PUSH;
     }
 }
 
-/// Spawn the current map's entities while precaching is open. Propagate
-/// cancellation before either server can activate the level.
+/// Spawn entities with precaching open. Only on success may H2 mark the
+/// server active or HW resolve model numbers. Close precaching before the
+/// first physics frame, advancing HW realtime for each frame's physics gate.
 ///
 /// # Safety
-/// The server thread must own the initialized world edict and VM globals.
-/// The model's entity text must remain readable through all spawn callbacks.
-pub(super) unsafe fn load_entities(data: *const c_char) -> crate::vm_callback::VmResult<()> {
-    // SAFETY: both loaders parse the same map-owned text and may reenter the VM.
-    unsafe { crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, data) }
-}
-
-/// Close precaching before physics. Set the frame duration once, but advance
-/// HW realtime before each call or its physics gate can skip the frame.
-/// A VM failure stops here, before the next clock advance or any baselines.
-///
-/// # Safety
-/// The server thread owns the state and clock fields. The optional clock
-/// must stay writable across physics calls, which may change its value.
-pub(super) unsafe fn activate_and_settle(
+/// The server thread owns the initialized world, VM, state and clocks.
+/// Entity text must remain readable through spawn callbacks. The clocks
+/// must remain writable across physics calls, which may change their values.
+pub(super) unsafe fn spawn_and_settle(
+    data: *const c_char,
+    finish_loading: impl FnOnce(),
     state: *mut c_int,
     active: c_int,
-    frametime: *mut f64,
     step: f64,
     realtime: Option<*mut f64>,
     mut physics: impl FnMut() -> crate::vm_callback::VmResult<()>,
 ) -> crate::vm_callback::VmResult<()> {
-    // SAFETY: publish the two caller-owned fields before the first callback.
+    // SAFETY: the live model owns the text. A VM error stops before any
+    // completion callback, state change, physics frame or baseline.
+    unsafe { crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, data)?; }
+    finish_loading();
+    // SAFETY: the server owns both fields throughout the transition.
     unsafe {
         *state = active;
-        *frametime = step;
+        host_frametime = step;
     }
     rules::settle(|| {
         if let Some(clock) = realtime {

@@ -6,19 +6,17 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::{cvar::CvarC, edict_h2::Edict};
+use crate::edict_h2::Edict;
 
 #[no_mangle]
 pub static mut sv_player: *mut Edict = core::ptr::null_mut();
 
-#[cfg(not(feature = "h2ded_target"))]
+#[cfg(any(feature = "h2ded_target", all(feature = "engine_storage", feature = "sv_main_init")))]
+pub use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
+
+// Standalone H2 client replays provide the view cvars in C.
+#[cfg(not(any(feature = "h2ded_target", all(feature = "engine_storage", feature = "sv_main_init"))))]
 extern "C" {
-    pub static mut cl_rollspeed: CvarC;
-    pub static mut cl_rollangle: CvarC;
+    pub static mut cl_rollspeed: crate::cvar::CvarC;
+    pub static mut cl_rollangle: crate::cvar::CvarC;
 }
-#[cfg(feature = "h2ded_target")]
-#[no_mangle]
-pub static mut cl_rollspeed: CvarC = CvarC::new(c"cl_rollspeed", c"200", 0);
-#[cfg(feature = "h2ded_target")]
-#[no_mangle]
-pub static mut cl_rollangle: CvarC = CvarC::new(c"cl_rollangle", c"2.0", 0);

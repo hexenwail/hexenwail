@@ -1037,12 +1037,8 @@ int main (int argc, char **argv)
 	 || h->client_netchan_last_received != offsetof (client_t, netchan.last_received)
 	 || h->client_download != offsetof (client_t, download)
 	 || h->v_frags != offsetof (entvars_t, frags) || h->v_puzzle_inv1 != offsetof (entvars_t, puzzle_inv1)
-	 || h->cs_free != cs_free || h->cs_zombie != cs_zombie || h->msg_disconnect != svc_disconnect
-	 || h->print_high != PRINT_HIGH || h->cvar_changed != (int) CVAR_CHANGED
-	 || h->max_serverinfo_string != MAX_SERVERINFO_STRING
-	 || h->userinfo_size != sizeof (svs.clients[0].userinfo)
-	 || SvMainHw_ReliableDatagram () != &sv.reliable_datagram || SvMainHw_GlobalSelf () != sv_globals.self
-	 || SvMainHw_Svs () != (unsigned char *) &svs)
+	 || h->reliable_datagram != &sv.reliable_datagram || *h->global_self != sv_globals.self
+	 || h->svs != (unsigned char *) &svs)
 	{
 		fprintf (stderr, "sv_main_hw driver (h4a): FAIL, the facts table does not match the headers\n");
 		return 1;

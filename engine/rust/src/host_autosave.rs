@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::client_static::cls;
-use crate::host_frame::host_frametime;
+use crate::host_state::host_frametime;
 use crate::host_rules::{sv_autosave, sv_autosave_interval};
 use crate::player_h2::sv_player;
 use crate::quakestore::PATH_MAX;
@@ -26,6 +26,7 @@ fn speed_squared_root(value: f64) -> f32 {
 mod scoring {
     use crate::edict_h2::EntVars;
     use crate::server_client_h2::map::Autosave;
+    use crate::world_consts::{CONTENTS_LAVA, CONTENTS_SLIME, FL_GODMODE, FL_NOTARGET};
 
     // Record damage, attacks and pickups even on frames that won't qualify.
     pub(super) fn score(
@@ -47,14 +48,17 @@ mod scoring {
         let change = if state.prev_health == 0.0 { 0.0 } else { v.health - state.prev_health };
         state.prev_health = v.health;
         if change < 0.0
-            && (change < -3.0 || v.health < 100.0 || v.watertype == -4.0 || v.watertype == -5.0)
+            && (change < -3.0 || v.health < 100.0
+                || v.watertype == CONTENTS_SLIME as f32 || v.watertype == CONTENTS_LAVA as f32)
         {
             state.hurt_time = now;
         }
         if v.button0 != 0.0 {
             state.shoot_time = now;
         }
-        if v.movetype == 8.0 || crate::c_cast::cvt_c(v.flags) & (64 | 128) != 0 {
+        if v.movetype == crate::movetypes::qc::NOCLIP
+            || crate::c_cast::cvt_c(v.flags) & (FL_GODMODE | FL_NOTARGET) != 0
+        {
             state.cheat += frame;
             return None;
         }
@@ -62,7 +66,7 @@ mod scoring {
         if now - state.hurt_time < 3.0
             || now - state.shoot_time < 3.0
             || elapsed < 3.0
-            || crate::c_cast::cvt_c(v.movetype) == 0
+            || crate::c_cast::cvt_c(v.movetype) == crate::movetypes::MOVETYPE_NONE
         {
             return None;
         }

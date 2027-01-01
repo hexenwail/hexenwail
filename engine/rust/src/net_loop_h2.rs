@@ -130,13 +130,21 @@ extern "C" {
 }
 #[cfg(feature = "net_dispatch_h2")]
 pub(crate) use crate::net_dispatch_h2::NET_Close;
+#[cfg(feature = "net_dispatch_h2")]
+#[cfg(any(feature = "sv_main_connect", all(feature = "sv_main_init", any(feature = "net_loop_h2", feature = "h2ded_target"))))]
+pub(crate) use crate::net_dispatch_h2::NET_SendToAll;
 #[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
     #[cfg(any(feature = "net_dgrm_control", all(feature = "sv_main_init", not(feature = "sv_main_hw"))))]
     pub(crate) fn NET_Close(sock: *mut QSocket);
+    #[cfg(any(feature = "sv_main_connect", all(feature = "sv_main_init", any(feature = "net_loop_h2", feature = "h2ded_target"))))]
+    pub(crate) fn NET_SendToAll(data: *mut crate::sizebuf::SizeBufC, blocktime: f64) -> c_int;
 }
 
 // net_state_h2 or the replay host owns these lists and discovery records.
+#[cfg(feature = "net_dispatch_h2")]
+pub(crate) use crate::net_state_h2::{net_activeSockets, net_freeSockets};
+#[cfg(not(feature = "net_dispatch_h2"))]
 #[cfg(any(feature = "net_main_h2", feature = "net_dgrm_control"))]
 extern "C" {
     pub(crate) static mut net_activeSockets: *mut QSocket;
@@ -145,6 +153,9 @@ extern "C" {
 
 #[cfg(any(feature = "net_loop_h2", all(feature = "net_dgrm_control", not(feature = "h2ded_target"))))]
 pub(crate) const HOST_CACHE_SIZE: usize = 8;
+#[cfg(all(feature = "net_dispatch_h2", not(feature = "h2ded_target")))]
+pub(crate) use crate::net_state_h2::{hostCacheCount, hostcache};
+#[cfg(not(feature = "net_dispatch_h2"))]
 #[cfg(any(feature = "net_loop_h2", all(feature = "net_dgrm_control", not(feature = "h2ded_target"))))]
 extern "C" {
     pub(crate) static mut hostCacheCount: c_int;
@@ -161,7 +172,8 @@ use core::ffi::{c_char, c_int, CStr};
 use core::ptr;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 
-use crate::libc_ffi::{hostname, net_activeconnections, net_driverlevel, net_message, CON_Printf, Sys_Error};
+use crate::cvar::host::hostname;
+use crate::libc_ffi::{net_activeconnections, net_driverlevel, net_message, CON_Printf, Sys_Error};
 static mut LOCAL_CONNECT_PENDING: bool = false;
 static mut LOOP_CLIENT: *mut QSocket = ptr::null_mut();
 static mut LOOP_SERVER: *mut QSocket = ptr::null_mut();

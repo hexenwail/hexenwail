@@ -21,6 +21,16 @@ pub struct Effect {
     pub cache: crate::zone::CacheUserC,
 }
 
+// q_sound.h sfxcache_t up to the variable-length, native-endian PCM payload.
+#[repr(C)]
+pub struct Cache {
+    pub length: i32,
+    pub loopstart: i32,
+    pub speed: i32,
+    pub width: i32,
+    pub stereo: i32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct SamplePair {
@@ -39,6 +49,20 @@ pub struct Dma {
     pub signed8: i32,
     pub speed: i32,
     pub buffer: *mut u8,
+}
+
+// The device publishes one descriptor; the engine thread owns both frame
+// cursors. Standalone mixer, driver and codec hosts provide the same slots.
+pub mod dma {
+    #[cfg(feature = "playback_client")]
+    pub use crate::snd_playback::dma_client::{paintedtime, s_rawend, shm};
+
+    #[cfg(not(feature = "playback_client"))]
+    extern "C" {
+        pub static mut shm: *mut super::Dma;
+        pub static mut paintedtime: i32;
+        pub static mut s_rawend: i32;
+    }
 }
 
 #[repr(C)]

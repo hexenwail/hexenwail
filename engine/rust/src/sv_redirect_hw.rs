@@ -12,13 +12,14 @@
 use core::ffi::{c_char, c_int, c_uint, CStr};
 use core::ptr;
 
-const RD_NONE: c_int = 0;
-const RD_CLIENT: c_int = 1;
-const RD_PACKET: c_int = 2;
+use crate::hw_client_state::CS_FREE;
+use crate::hw_server_state::SS_DEAD;
+use crate::hw_protocol::A2C_PRINT;
+use crate::hw_redirect::{RD_CLIENT, RD_NONE, RD_PACKET};
+use crate::hw_print_levels::PRINT_HIGH;
 use crate::print_flags::{PRINT_DEVEL as DEVEL, PRINT_TERMONLY as TERM_ONLY};
-const PRINT_HIGH: c_int = 2;
 use crate::svc_ops::{SVC_PRINT, SVC_STUFFTEXT};
-const PACKET_HEADER: [u8; 5] = [0xff, 0xff, 0xff, 0xff, b'n']; // A2C_PRINT
+const PACKET_HEADER: [u8; 5] = [0xff, 0xff, 0xff, 0xff, A2C_PRINT as u8];
 const CAPACITY: usize = 8000;
 
 struct Output {
@@ -134,7 +135,7 @@ mod routing {
                 Start => match self.source {
                     Source::Console if self.suppressed() && self.full_log == 0 => Done,
                     Source::Client if self.level < self.threshold => Done,
-                    Source::Command if self.state == 0 => Done,
+                    Source::Command if self.state == SS_DEAD => Done,
                     Source::End => self.flush(mode, out, &[]),
                     _ => Format,
                 },
@@ -154,7 +155,7 @@ mod routing {
                 },
                 BroadcastEcho => self.next_client(),
                 Echo => Log,
-                Lookup if self.level < self.threshold || self.state == 0 => self.next_client(),
+                Lookup if self.level < self.threshold || self.state == CS_FREE => self.next_client(),
                 Lookup => self.opcode(),
                 // Keep the three independent sizebuf reservations: a recoverable
                 // overflow may discard the opcode or both bytes before the text.

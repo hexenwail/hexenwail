@@ -11,11 +11,7 @@
 #include <stddef.h>
 
 #if defined(PLATFORM_WINDOWS)
-/* Native storage remains opaque to Rust. H2 and HexenWorld acquire and
- * release their own Winsock references, even in the integrated client. */
-WSADATA winsockdata;
 const int H2UDP_MSG_PEEK = MSG_PEEK;
-int H2UDP_Startup(void) { return WSAStartup(MAKEWORD(1, 1), &winsockdata); }
 
 #if !defined(_USE_WINSOCK2)
 extern INT_PTR PASCAL H2UDP_BlockingHook(void);

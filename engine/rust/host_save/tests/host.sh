@@ -10,6 +10,7 @@ mkdir -p "$work"
 flags=(-std=gnu11 -O2 -ffunction-sections -fdata-sections -Wall -Werror -Wno-comment
        -Wno-unused-function -Iengine/hexen2 -Iengine/h2shared -Iengine/rust -Icommon -I"$work")
 {
+    echo '#define COM_Parse engine_parse'
     echo '#include "quakedef.h"'
     awk '/^char[ \t]+com_token\[1024\];$/ {p = 1} p {print} p && /^}$/ {exit}' engine/h2shared/common.c
 } > "$work/token.c"

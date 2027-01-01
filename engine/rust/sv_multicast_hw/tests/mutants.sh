@@ -29,19 +29,25 @@ check() {
     fi
 }
 mutate() {
-    local src=src/sv_multicast_hw.rs
+    local src=src/${3:-sv_multicast_hw}.rs
     sed "$2" "$rust/$src" > "$work/rust/$src"
     if cmp -s "$rust/$src" "$work/rust/$src"; then echo "missed: $1" >&2; exit 2; fi
     check "$1"
+    cp "$rust/$src" "$work/rust/$src"
 }
 check baseline
-mutate spectator 's/for i in 0..32/for i in 0..31/'
+mutate spectator '/^pub(crate) fn hw_client_slots(/,/^}/s/0\.\.shared_consts::HW_MAX_CLIENTS/& - 1/' lib
 mutate height 's/point\[2\] += 16.0/point[2] += 15.0/'
 mutate terminal 's/n <= count/n < count/g'
 mutate visibility 's/PVS_R => (false, leaf)/PVS_R => (true, leaf)/'
 mutate specific 's/clients \& bit != 0/clients \& bit == 0/'
 mutate reliability 's/to >= ALL_R/to > ALL_R/'
-mutate attenuation 's/attenuation, 32.0/attenuation, 64.0/'
-mutate precache 's/0..f.max_sounds/0..f.max_sounds - 1/'
+mutate attenuation 's/units: 32.0/units: 64.0/' lib
+mutate precache 's/0\.\.MAX_SOUNDS as c_int/0..MAX_SOUNDS as c_int - 1/'
 mutate brush 's/if brush { center }/if brush { origin }/'
+mutate stop-route 's/(SVC_STOPSOUND, ALL_R)/(SVC_STOPSOUND, ALL)/'
+mutate update-route 's/(HW_SVC_SOUND_UPDATE_POS, PHS)/(HW_SVC_SOUND_UPDATE_POS, PVS)/'
+mutate update-center 's/wire::coords(msg, center.as_ptr())/wire::coords(msg, origin.as_ptr())/'
+mutate particle-opcode 's/Particle::Box => HW_SVC_PARTICLE3/Particle::Box => HW_SVC_PARTICLE4/'
+mutate particle-route '/fn dispatch_particle(/,/^}/s/SV_Multicast(org, PVS)/SV_Multicast(org, PHS)/'
 mutate rain 's/y_dir as f32/x_dir as f32/'

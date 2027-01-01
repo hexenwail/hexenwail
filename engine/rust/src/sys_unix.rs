@@ -11,20 +11,10 @@
 
 use crate::fs_unix::{dir::Directory, HW_UnixStat};
 use crate::quakestore::{Path, PATH_MAX};
-#[cfg(feature = "sys_unix_hw")]
-use crate::sys_start::devlog;
-#[cfg(not(feature = "sys_unix_server"))]
-use crate::sys_start::isDedicated;
-use crate::sys_start::{self, Action};
+use crate::sys_start;
 use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
-use crate::libc_ffi::{host_parms, COM_CheckParm, COM_ValidateByteorder, CON_Printf, exit, Host_Init, q_snprintf, q_strlcpy, Sys_CheckSDL, Sys_Error, Sys_fopen, va};
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
-#[cfg(not(feature = "sv_main_hw"))]
-use crate::libc_ffi::{SV_Frame, SV_Init};
-#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
-use crate::libc_ffi::NET_CheckReadTimeout;
+use crate::libc_ffi::{host_parms, COM_CheckParm, CON_Printf, exit, q_snprintf, q_strlcpy, Sys_Error, Sys_fopen, va};
 #[cfg(not(feature = "sys_unix_hw"))]
 use core::ffi::c_ulong;
 use core::mem::{size_of, MaybeUninit};
@@ -33,8 +23,8 @@ use core::ptr::{null, null_mut};
 use crate::{Buf, Text as Str};
 use crate::Handle;
 use crate::libc_ffi::{fclose, fflush, fread, free, fwrite, getenv, malloc};
-const FILE: c_int = 1;
-const DIRECTORY: c_int = 2;
+use crate::file_kind::{FS_ENT_DIRECTORY as DIRECTORY, FS_ENT_FILE as FILE};
+#[cfg(feature = "sys_unix_hw")]
 use crate::print_flags::PRINT_TERMONLY as TERM;
 
 extern "C" {
@@ -61,23 +51,11 @@ extern "C" {
 
 }
 
-#[cfg(not(feature = "sys_unix_hw"))]
-extern "C" {
-    fn LOG_Init(parms: *mut QuakeParmsC);
-}
-
 #[cfg(not(feature = "sys_unix_server"))]
 extern "C" {
     static HW_UnixWebFatal: Option<unsafe extern "C" fn(Str)>;
     static HW_UnixWebQuit: Option<unsafe extern "C" fn()>;
 }
-
-#[cfg(all(feature = "sys_unix_hw", feature = "quakefs"))]
-use crate::quakefs::{FS_GetGamedir, FS_GetUserdir};
-#[cfg(all(feature = "sys_unix_hw", feature = "net_udp_hw", any(unix, windows)))]
-use crate::net_udp_hw::HWNET_CheckReadTimeout as NET_CheckReadTimeout;
-#[cfg(all(feature = "sys_unix_hw", feature = "sv_main_hw"))]
-use crate::sv_main_hw::{SV_Frame, SV_Init};
 
 #[cfg(feature = "sys_unix_hw")]
 extern "C" {
@@ -199,9 +177,7 @@ pub unsafe extern "C" fn Sys_CopyFile(from: Str, to: Str) -> c_int {
     0
 }
 
-// fsfind_t lives in the caller. The save worker must not touch zone storage
-// or va's shared ring, even when the foreground is scanning the same folder.
-use crate::quakestore::FSFindC as Find;
+pub(crate) use crate::quakestore::FSFindC as Find;
 
 struct Search {
     dir: Directory,
@@ -210,15 +186,9 @@ struct Search {
 }
 
 /// # Safety
-/// Supply an exclusive, unopened fsfind_t and separate readable C strings.
-/// Close the context even if the first search result is null.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: Str) -> Str {
-    // SAFETY: initialize a closable caller record without reading any of it.
-    unsafe {
-        (*ctx).priv_ = null_mut();
-        (*ctx).name[0] = 0;
-    }
+/// Supply C strings, an empty handle slot and PATH_MAX writable bytes,
+/// all disjoint. Close any published handle even if no name matches.
+pub(crate) unsafe fn find_first(path: Str, pattern: Str, slot: &mut Handle, name: Buf) -> Str {
     // SAFETY: malloc supplies suitably aligned private search storage.
     let state = unsafe { malloc(size_of::<Search>()) }.cast::<Search>();
     if state.is_null() {
@@ -226,7 +196,7 @@ pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: S
     }
     // SAFETY: path is a terminated input.
     let Some(dir) = Directory::open(unsafe { CStr::from_ptr(path) }) else {
-        // SAFETY: ownership has not been transferred to ctx yet.
+        // SAFETY: ownership has not been transferred to the caller yet.
         unsafe { free(state.cast()); }
         return null();
     };
@@ -236,22 +206,17 @@ pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: S
         (&raw mut (*state).dir).write(dir);
         q_strlcpy((&raw mut (*state).path).cast(), path, PATH_MAX);
         q_strlcpy((&raw mut (*state).pattern).cast(), pattern, PATH_MAX);
-        (*ctx).priv_ = state.cast();
+        *slot = state.cast();
     }
-    // SAFETY: ctx now owns a live search.
-    unsafe { Sys_FindNextFile(ctx) }
+    // SAFETY: the new search owns its directory and both copied strings.
+    unsafe { find_next(*slot, name) }
 }
 
 /// # Safety
-/// Pass the exclusive context initialized by FindFirst. Consume the
-/// borrowed result before advancing or closing it.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
-    // SAFETY: FindFirst initialized state on every path.
-    let state = unsafe { (*ctx).priv_.cast::<Search>() };
-    if state.is_null() {
-        return null();
-    }
+/// Supply an exclusively owned live search and PATH_MAX separate writable
+/// bytes. Never use zone storage or va's shared ring on the save worker.
+pub(crate) unsafe fn find_next(handle: Handle, result: Buf) -> Str {
+    let state = handle.cast::<Search>();
     let mut full = MaybeUninit::<Path>::uninit();
     // SAFETY: the initialized directory is owned exclusively by this search.
     let dir = unsafe { &mut (*state).dir };
@@ -270,7 +235,6 @@ pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
             && unsafe { Sys_FileType(dst) } == FILE
         {
             // SAFETY: copy into caller storage before readdir can reuse name.
-            let result = unsafe { (&raw mut (*ctx).name).cast() };
             unsafe { q_strlcpy(result, name, PATH_MAX); }
             return result;
         }
@@ -279,18 +243,13 @@ pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
 }
 
 /// # Safety
-/// Pass an exclusive context previously initialized by FindFirst.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
-    // SAFETY: the context owns the search or has a null state.
-    let state = unsafe { (*ctx).priv_.cast::<Search>() };
-    if !state.is_null() {
-        // SAFETY: release the directory and allocation once, then disarm ctx.
-        unsafe {
-            (&raw mut (*state).dir).drop_in_place();
-            free(state.cast());
-            (*ctx).priv_ = null_mut();
-        }
+/// Transfer sole ownership of the live search returned by find_first.
+pub(crate) unsafe fn find_close(handle: Handle) {
+    // SAFETY: only the directory needs dropping; the path buffers may have
+    // uninitialized tails. Release the backing allocation after closedir.
+    unsafe {
+        (&raw mut (*handle.cast::<Search>()).dir).drop_in_place();
+        free(handle);
     }
 }
 
@@ -502,11 +461,8 @@ mod server {
     /// Enter once on the server thread with published parameters and hunk.
     #[cfg(not(feature = "sys_unix_hw"))]
     pub unsafe fn run() -> ! {
-        use crate::libc_ffi::Host_Frame;
-        // SAFETY: host owns initialization and frame recovery. Callbacks
-        // remain available for the lifetime of the server loop.
-        unsafe { Host_Init(); }
-        unsafe { sys_start::h2ded_loop(Sys_DoubleTime, Sys_Sleep, Host_Frame) }
+        // SAFETY: timing callbacks stay live throughout host initialization and frames.
+        unsafe { sys_start::h2ded_loop(Sys_DoubleTime, Sys_Sleep) }
     }
 
     /// # Safety
@@ -524,14 +480,8 @@ mod server {
             // SAFETY: static terminal message.
             unsafe { CON_Printf(TERM, c"Terminal input not available.\n".as_ptr()); }
         }
-        // SAFETY: SV_Init publishes the filesystem's terminated directory names.
-        unsafe { SV_Init(); }
-        unsafe {
-            CON_Printf(TERM, c"gamedir is: %s\n".as_ptr(), FS_GetGamedir());
-            CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), FS_GetUserdir());
-        }
-        // SAFETY: initialized server callbacks stay live for the frame loop.
-        unsafe { sys_start::hwsv_loop(Sys_DoubleTime, NET_CheckReadTimeout, SV_Frame) }
+        // SAFETY: the clock and input policy are ready before server initialization.
+        unsafe { sys_start::hwsv_loop(Sys_DoubleTime) }
     }
 }
 
@@ -671,16 +621,9 @@ static mut CWD: Path = [0; PATH_MAX];
 #[cfg_attr(not(target_family = "wasm"), export_name = "main")]
 pub unsafe extern "C" fn unix_main(argc: c_int, argv: *mut Buf) -> c_int {
     // SAFETY: startup terminal and CRT argv are ready before host publication.
-    unsafe { sys_start::version(); }
-    match unsafe { sys_start::action(argc, argv) } {
+    if unsafe { sys_start::early_exit(argc, argv, HW_UnixHome.is_some()) } {
         // SAFETY: use CRT exit before starting the host.
-        Action::Version => unsafe { exit(0) },
-        Action::Help => {
-            // SAFETY: argv[0] is live, and the target's home callback is static.
-            unsafe { sys_start::help(argv, HW_UnixHome.is_some()); }
-            unsafe { exit(0); }
-        }
-        Action::Run => {}
+        unsafe { exit(0); }
     }
     let cwd = (&raw mut CWD).cast::<c_char>();
     let p = (&raw mut PARMS).cast::<QuakeParmsC>();
@@ -707,28 +650,8 @@ pub unsafe extern "C" fn unix_main(argc: c_int, argv: *mut Buf) -> c_int {
         let dir = unsafe { userdir(home) };
         unsafe { (*p).userdir = dir; }
     }
-    // SAFETY: host argv and directories are now published; only startup
-    // writes these target flags and initializes the log.
-    #[cfg(feature = "sys_unix_hw")]
-    unsafe { devlog = COM_CheckParm(c"-devlog".as_ptr()); }
-    #[cfg(not(feature = "sys_unix_hw"))]
-    unsafe { LOG_Init(p); }
-    #[cfg(not(feature = "sys_unix_server"))]
-    unsafe { isDedicated = (COM_CheckParm(c"-dedicated".as_ptr()) != 0) as c_int; }
-    #[cfg(feature = "sys_unix_server")]
-    // SAFETY: both directories are live C strings matching %s.
-    unsafe {
-        CON_Printf(TERM, c"basedir is: %s\n".as_ptr(), (*p).basedir);
-        CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), (*p).userdir);
-    }
-    // SAFETY: validate platform prerequisites before allocating the host hunk.
-    unsafe { COM_ValidateByteorder(); }
-    #[cfg(not(feature = "sys_unix_server"))]
-    unsafe { Sys_CheckSDL(); }
-    if let Err(error) = unsafe { sys_start::allocate(p) } {
-        // SAFETY: allocate returns a static C diagnostic.
-        unsafe { Sys_Error(c"%s".as_ptr(), error.as_ptr()); }
-    }
+    // SAFETY: startup owns the published parameters and both directory strings.
+    unsafe { sys_start::prepare(p); }
     // SAFETY: published parameters, directories and hunk outlive the host loop.
     #[cfg(feature = "sys_unix_server")]
     unsafe { server::run() }

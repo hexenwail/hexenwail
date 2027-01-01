@@ -8,10 +8,9 @@
 
 use crate::mathlib::Vec3;
 use crate::movement::{
-    accelerate, air_target, apply_friction, basis, dot, length, length_f32, model_roll, normalize,
-    set_model_facing, wish_velocity,
+    accelerate, accelerate_along, advance, apply_friction, basis, friction_speed, length,
+    length_f32, model_roll, normalize, set_model_facing, swim_lift, wish_velocity,
 };
-use core::array::from_fn;
 use core::ffi::c_int;
 
 use crate::cvar::CvarC;
@@ -36,14 +35,11 @@ pub static mut sv_idealpitchscale: CvarC = CvarC::new(c"sv_idealpitchscale", c"0
 #[no_mangle]
 pub static mut sv_idealrollscale: CvarC = CvarC::new(c"sv_idealrollscale", c"0.8", 0);
 
-use crate::world_consts::FL_ONGROUND;
-const FL_WATERJUMP: i32 = 2048;
+use crate::world_consts::{FL_ONGROUND, FL_WATERJUMP, MOVE_NOMONSTERS};
 use crate::movetypes::MOVETYPE_WALK;
 const MOVETYPE_NONE: f32 = crate::movetypes::MOVETYPE_NONE as f32;
-const MOVETYPE_FLY: f32 = crate::movetypes::MOVETYPE_FLY as f32;
-const MOVETYPE_NOCLIP: f32 = crate::movetypes::MOVETYPE_NOCLIP as f32;
-const CLASS_PALADIN: f32 = 1.0;
-const CLASS_DEMON: f32 = 5.0;
+use crate::movetypes::qc::{FLY as MOVETYPE_FLY, NOCLIP as MOVETYPE_NOCLIP};
+use crate::player_class::{CLASS_DEMON, CLASS_PALADIN};
 const PROGS_V112_CRC: i32 = 26905;
 
 extern "C" {
@@ -76,7 +72,7 @@ pub unsafe extern "C" fn SV_SetIdealPitch() {
             allsolid: solid,
             fraction,
             ..
-        } = unsafe { trace_point(&top, &bottom, 1, sv_player.cast()) };
+        } = unsafe { trace_point(&top, &bottom, MOVE_NOMONSTERS, sv_player.cast()) };
         if solid != 0 || fraction == 1.0 {
             // SAFETY: restore the same player's hull on early exit, too.
             unsafe { (*p).hull = hull };
@@ -165,7 +161,7 @@ mod motion {
             }
             factor * p.friction
         };
-        let control = if speed < stop { stop } else { speed };
+        let control = friction_speed(speed, stop);
         slow(&mut p.velocity, speed, control, friction, dt);
     }
 
@@ -180,9 +176,9 @@ mod motion {
     }
 
     fn water_scale(p: &EntVars) -> f64 {
-        if p.playerclass == CLASS_DEMON {
+        if p.playerclass == CLASS_DEMON as f32 {
             0.5
-        } else if p.playerclass != CLASS_PALADIN {
+        } else if p.playerclass != CLASS_PALADIN as f32 {
             0.7
         } else {
             match p.level {
@@ -257,9 +253,9 @@ mod motion {
             return;
         }
         if water {
-            wish[2] += if cmd == [0.0; 3] { -60.0 } else { cmd[2] };
+            wish[2] += swim_lift(cmd == [0.0; 3], false, cmd[2]);
         } else {
-            wish = from_fn(|i| wish[i] + up[i] * cmd[2]);
+            wish = advance(wish, cmd[2], up);
         }
         let speed = length_f32(wish);
         let mut target = cap(&mut wish, speed, max);
@@ -309,9 +305,9 @@ mod motion {
         } else {
             dir = wish;
             let speed = normalize(&mut dir);
-            (air_target(speed), (accel * target) as f64 * dt)
+            (speed, (accel * target) as f64 * dt)
         };
-        accelerate(v, dir, limit - dot(*v, dir), amount as f32);
+        accelerate_along(v, dir, limit, !grounded, amount as f32);
     }
 }
 
@@ -329,7 +325,7 @@ unsafe fn ground_friction(p: *mut EntVars) {
     // hull on return, before reading any post-trace friction settings.
     let (start, stop) = motion::edge_probe(unsafe { &*p }, v, speed);
     let hull = unsafe { core::mem::replace(&mut (*p).hull, 0.0) };
-    let fraction = unsafe { trace_point(&start, &stop, 1, sv_player.cast()) }.fraction;
+    let fraction = unsafe { trace_point(&start, &stop, MOVE_NOMONSTERS, sv_player.cast()) }.fraction;
     unsafe { (*p).hull = hull };
     // SAFETY: progs and cvars belong to this server frame. The calculation
     // only borrows the player's fields until it returns, without callbacks.

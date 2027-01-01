@@ -6,23 +6,23 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
+use core::ffi::{c_char, c_int, c_uint, CStr};
 use core::ptr::{self, null_mut};
 
 #[forbid(unsafe_code)]
 mod tables;
 
-pub(super) use crate::print_flags::PRINT_DEVEL;
+use crate::print_flags::PRINT_DEVEL;
 const STRINGS: &CStr = c"strings.txt";
 
 extern "C" {
-    fn FS_GetGamedirPathID() -> c_uint;
     fn PR_BundleDir() -> *const c_char;
 }
-use crate::libc_ffi::{fs_gamedir_nopath, FS_GetPortalsPathID, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, malloc, q_snprintf};
-pub(super) use crate::libc_ffi::{FS_FileExists, Hunk_AllocName};
-pub(super) use crate::libc_ffi::CON_Printf;
-pub(super) use crate::libc_ffi::q_strcasecmp;
+use crate::libc_ffi::{malloc, q_snprintf, q_strcasecmp, CON_Printf, Hunk_AllocName};
+use crate::fs_api::{
+    fs_gamedir_nopath, FS_FileExists, FS_GetGamedirPathID, FS_GetPortalsPathID,
+    FS_LoadHunkFile, FS_LoadHunkFileFromOSPath,
+};
 
 #[forbid(unsafe_code)]
 mod lines {
@@ -198,17 +198,10 @@ unsafe fn copy_table(src: &'static [u8], name: *const c_char, use_malloc: bool) 
 mod h2 {
     use super::*;
     use core::ffi::c_long;
+    use crate::shared_consts::{GAME_PORTALS, GAME_REGISTERED};
 
-    const GAME_REGISTERED: c_uint = 1 << 4;
-    const GAME_PORTALS: c_uint = 1 << 7;
-
-    extern "C" {
-        static mut gameflags: c_uint;
-        fn FS_QuakeModeForGame(dir: *const c_char) -> c_int;
-        pub(crate) static mut fs_filesize: c_long;
-        pub(crate) fn FS_LoadMallocFile(name: *const c_char, path: *mut c_uint) -> *mut u8;
-    }
-    pub(crate) use crate::libc_ffi::Host_Error;
+    use crate::fs_api::{fs_filesize, gameflags, FS_LoadMallocFile, FS_QuakeModeForGame};
+    use crate::libc_ffi::Host_Error;
 
     /// # Safety
     /// The host thread must own the filesystem and hunk. `name` is a live
@@ -303,8 +296,6 @@ mod h2 {
 
 #[cfg(not(any(feature = "hwsv_target", feature = "sys_unix_hw")))]
 pub use h2::{Host_LoadGameTable, Host_LoadStrings};
-#[cfg(feature = "cl_string")]
-pub(super) use h2::{fs_filesize, FS_LoadMallocFile, Host_Error};
 
 /// HW's indexed prints use a different table from H2, and Siege differs
 /// again. Prefer the current gamedir (installed, then bundled), then HW
@@ -325,29 +316,23 @@ pub unsafe extern "C" fn Host_LoadHWStrings() -> c_int {
             && id != 1 && id != FS_GetPortalsPathID()
     };
     let mut data = null_mut();
-    // SAFETY: a matching installed file loads into this map's hunk.
-    if hw_family && id == unsafe { FS_GetGamedirPathID() } {
-        data = unsafe { FS_LoadHunkFile(STRINGS.as_ptr(), null_mut()) };
-    }
-    let mut path = [0; crate::quakestore::PATH_MAX];
-    if data.is_null() && !bundle.is_null() {
-        // SAFETY: both names are terminated; q_snprintf bounds and terminates
-        // the local path before the OS loader reads it.
-        unsafe {
-            q_snprintf(path.as_mut_ptr(), path.len(), c"%s/%s/strings.txt".as_ptr(), bundle, dir);
-            data = FS_LoadHunkFileFromOSPath(path.as_ptr());
+    // SAFETY: the probe and current gamedir refer to the same mounted filesystem.
+    let current = hw_family && id == unsafe { FS_GetGamedirPathID() };
+    for (game, installed) in [(dir, current), (c"hw".as_ptr(), hw_family)] {
+        if installed {
+            // SAFETY: the probe excluded data1 and portals; load into the map hunk.
+            data = unsafe { FS_LoadHunkFile(STRINGS.as_ptr(), null_mut()) };
+            if !data.is_null() { break; }
         }
-    }
-    if data.is_null() && hw_family {
-        // SAFETY: the probe excluded both unrelated game families.
-        data = unsafe { FS_LoadHunkFile(STRINGS.as_ptr(), null_mut()) };
-    }
-    if data.is_null() && !bundle.is_null() {
-        // SAFETY: the single %s consumes the live bundle path; the loader
-        // consumes the bounded local output synchronously.
-        unsafe {
-            q_snprintf(path.as_mut_ptr(), path.len(), c"%s/hw/strings.txt".as_ptr(), bundle);
-            data = FS_LoadHunkFileFromOSPath(path.as_ptr());
+        if !bundle.is_null() {
+            let mut path = [0; crate::quakestore::PATH_MAX];
+            // SAFETY: both names stay terminated through formatting, and the
+            // loader consumes the bounded local output synchronously.
+            unsafe {
+                q_snprintf(path.as_mut_ptr(), path.len(), c"%s/%s/strings.txt".as_ptr(), bundle, game);
+                data = FS_LoadHunkFileFromOSPath(path.as_ptr());
+            }
+            if !data.is_null() { break; }
         }
     }
     // SAFETY: a successful hunk load supplies exclusive, NUL-terminated text.

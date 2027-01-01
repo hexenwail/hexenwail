@@ -9,6 +9,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::clc_ops::{CLC_FRAME, CLC_MOVE};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::server_client_h2::{is_js19, write_angle, UserCommand};
 use crate::sizebuf::{SizeBufC, SZ_Init};
@@ -27,7 +28,7 @@ extern "C" {
     fn CL_BuildMove(cmd: *mut UserCommand);
 }
 
-use crate::libc_ffi::{CON_Printf, NET_CanSendMessage, NET_SendMessage, NET_SendUnreliableMessage};
+use crate::libc_ffi::{cl_protocol, CON_Printf, NET_CanSendMessage, NET_SendMessage, NET_SendUnreliableMessage};
 #[cfg(not(feature = "engine_storage"))]
 use crate::libc_ffi::CL_Disconnect;
 #[cfg(feature = "cl_entities_hw")]
@@ -35,7 +36,6 @@ use crate::libc_ffi::HWCL_Active;
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static CL_MoveFields: Fields;
-    static cl_protocol: i32;
     #[cfg(feature = "cl_entities_hw")]
     fn Host_TryHWMove(cmd: *const UserCommand, buttons: i32, edges: i32, impulse: i32) -> i32;
 }
@@ -109,10 +109,10 @@ unsafe fn send_move(f: &Fields, cmd: &UserCommand) -> i32 {
     // live through the synchronous send. Each writer advances the same cursor.
     unsafe {
         SZ_Init(msg, data.as_mut_ptr().cast(), MAX_MOVE as i32);
-        MSG_WriteByte(msg, 6); // clc_frame
+        MSG_WriteByte(msg, CLC_FRAME.into());
         MSG_WriteByte(msg, (*f.reference).into());
         MSG_WriteByte(msg, (*f.sequence).into());
-        MSG_WriteByte(msg, 3); // clc_move
+        MSG_WriteByte(msg, CLC_MOVE.into());
         MSG_WriteFloat(msg, *f.timestamp as f32);
     }
     // SAFETY: protocol and view fields belong to this engine tick.

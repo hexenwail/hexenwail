@@ -18,7 +18,7 @@
 
 use crate::libc_ffi::CON_Printf;
 use crate::snd_playback::{flags, sound_disabled, Driver, SND_ChannelLayoutName, SND_NegotiateChannels, SND_ValidChannelRequest};
-use crate::snd_types::Dma;
+use crate::snd_types::{dma::shm, Dma};
 use core::ffi::{c_void, CStr};
 use core::ptr::{self, null, null_mut};
 use core::sync::atomic::{AtomicI32, Ordering};
@@ -26,8 +26,10 @@ use core::sync::atomic::{AtomicI32, Ordering};
 use crate::Text;
 use crate::Handle;
 
+#[cfg(feature = "playback_client")]
+use crate::snd_playback::dma_client::{desired_bits, desired_channels, desired_speed};
+#[cfg(not(feature = "playback_client"))]
 extern "C" {
-    static mut shm: *mut Dma;
     static mut desired_speed: i32;
     static mut desired_bits: i32;
     static mut desired_channels: i32;

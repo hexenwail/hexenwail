@@ -42,6 +42,7 @@
 
 // EXTERNAL DATA DECLARATIONS ----------------------------------------------
 
+extern unsigned int clients_multicast;
 extern cvar_t	sv_ce_scale;
 extern cvar_t	sv_ce_max_size;
 

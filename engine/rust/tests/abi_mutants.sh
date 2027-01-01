@@ -17,7 +17,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 src_dir="$here/../src"
-files=(quakestore.rs)
+files=(lib.rs)
 
 saved="$(mktemp -d)"
 work="$(mktemp -d)"
@@ -47,8 +47,8 @@ if [ "${1:-}" = "--" ]; then shift; kill_cmd=("$@"); else kill_cmd=(gate); fi
 # compile time, which needs no gate to catch it.
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
-	'quakestore.rs|MAX_OSPATH is 256 again (#1205): FSFindC smaller than fsfind_t|s/pub const PATH_MAX: usize = 4096;/pub const PATH_MAX: usize = 256;/'
-	'quakestore.rs|MAX_OSPATH 4092 pads to the same struct size; only the length check sees it|s/pub const PATH_MAX: usize = 4096;/pub const PATH_MAX: usize = 4092;/'
+	'lib.rs|MAX_OSPATH is 256 again (#1205): FSFindC smaller than fsfind_t|s/pub const PATH_MAX: usize = 4096;/pub const PATH_MAX: usize = 256;/'
+	'lib.rs|MAX_OSPATH 4092 pads to the same struct size; only the length check sees it|s/pub const PATH_MAX: usize = 4096;/pub const PATH_MAX: usize = 4092;/'
 )
 
 survived=0

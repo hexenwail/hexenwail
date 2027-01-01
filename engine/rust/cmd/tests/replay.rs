@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
 include!("host.rs");
+use crate::shared_consts::SRC_CLIENT;
 use crate::{cmd::*, cvar::Cvar_FindVarAfter, zone::{Hunk_LowMark, Memory_Init}};
 use std::{cell::{Cell, RefCell}, env, ffi::{c_char, CStr, CString}, process::Command, ptr};
 
@@ -259,7 +260,7 @@ unsafe extern "C" fn mark() {
 }
 unsafe extern "C" fn nest() {
     mark();
-    Cmd_ExecuteString(c"mark nested".as_ptr(), 0);
+    Cmd_ExecuteString(c"mark nested".as_ptr(), SRC_CLIENT);
     Cbuf_InsertText(c"mark inserted".as_ptr());
 }
 
@@ -269,7 +270,7 @@ fn frame_and_reentry_order() {
         Cbuf_Init(); Cmd_Init();
         Cmd_AddCommand(c"mark".as_ptr(), Some(mark));
         Cmd_AddCommand(c"nest".as_ptr(), Some(nest));
-        Cmd_ExecuteString(c"alias run mark expanded".as_ptr(), 1);
+        Cmd_ExecuteString(c"alias run mark expanded".as_ptr(), SRC_COMMAND);
         // Model complete frames, then split the same stream at every byte.
         let stream = "nest first;mark \"a;b\"\nwait;run;wait\nmark last";
         for cut in 0..=stream.len() {
@@ -277,8 +278,11 @@ fn frame_and_reentry_order() {
             for part in [&stream[..cut], &stream[cut..]] {
                 Cbuf_AddText(CString::new(part).unwrap().as_ptr());
             }
-            for frame in [&[(1, "first"), (0, "nested"), (1, "inserted"), (1, "a;b")][..],
-                          &[(1, "expanded")], &[(1, "last")], &[]] {
+            for frame in [
+                &[(SRC_COMMAND, "first"), (SRC_CLIENT, "nested"),
+                  (SRC_COMMAND, "inserted"), (SRC_COMMAND, "a;b")][..],
+                &[(SRC_COMMAND, "expanded")], &[(SRC_COMMAND, "last")], &[],
+            ] {
                 assert_eq!(Cbuf_TryExecute(), 0);
                 EVENTS.with_borrow_mut(|events| {
                     assert!(events.iter().map(|(src, s)| (*src, s.as_str())).eq(frame.iter().copied()),
@@ -294,7 +298,7 @@ fn frame_and_reentry_order() {
             Cbuf_AddText(line.as_ptr()); Cbuf_Execute();
             EVENTS.with_borrow_mut(|events| {
                 if len == 65536 { assert!(events.is_empty()); }
-                else { assert_eq!(*events, [(1, "x".repeat(len.min(1023) - 5))]); }
+                else { assert_eq!(*events, [(SRC_COMMAND, "x".repeat(len.min(1023) - 5))]); }
                 events.clear();
             });
         }
@@ -331,17 +335,17 @@ fn registry_and_alias_rules() {
             let name = CString::new("a".repeat(n)).unwrap();
             let upper = CString::new("A".repeat(n)).unwrap();
             let line = CString::new(format!("alias {} probe0 hit", "a".repeat(n))).unwrap();
-            Cmd_ExecuteString(line.as_ptr(), 1);
+            Cmd_ExecuteString(line.as_ptr(), SRC_COMMAND);
             assert_eq!(Cmd_AliasExists(upper.as_ptr()), i32::from(n < 32));
             assert_eq!(Cmd_CheckCommand(name.as_ptr()), i32::from(n < 32));
             assert_eq!(Cmd_CheckCommand(upper.as_ptr()), 0);
         }
-        Cmd_ExecuteString(c"unalias a".as_ptr(), 1);
+        Cmd_ExecuteString(c"unalias a".as_ptr(), SRC_COMMAND);
         assert_eq!(Cmd_AliasExists(c"A".as_ptr()), 0);
         assert_eq!(Cmd_AliasExists(c"AA".as_ptr()), 1);
-        Cmd_ExecuteString(c"alias probe0 probe1 shadow".as_ptr(), 1);
+        Cmd_ExecuteString(c"alias probe0 probe1 shadow".as_ptr(), SRC_COMMAND);
         Cbuf_AddText(c"PROBE0 direct;AA".as_ptr()); Cbuf_Execute();
-        EVENTS.with_borrow(|events| assert_eq!(*events, [(1, "direct".into()), (1, "hit".into())]));
+        EVENTS.with_borrow(|events| assert_eq!(*events, [(SRC_COMMAND, "direct".into()), (SRC_COMMAND, "hit".into())]));
         Cmd_Unaliasall_f();
         assert_eq!(Cmd_AliasExists(c"AA".as_ptr()), 0);
     });

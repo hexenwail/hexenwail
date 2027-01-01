@@ -6,5 +6,7 @@ include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 
 #[path = "../../src/cvar.rs"]
 pub mod cvar;
+#[path = "../../src/pr_mod_cvars.rs"]
+pub mod pr_mod_cvars;
 #[path = "../../src/strlcpy.rs"]
 pub mod strlcpy;

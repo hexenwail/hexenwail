@@ -251,11 +251,9 @@ typedef struct
 
 #include "server_api.h"
 
-extern	cvar_t	sv_mintic, sv_maxtic;
 extern	cvar_t	sv_maxspeed;
 extern	cvar_t	sv_highchars;
 
-extern	netadr_t	master_adr[MAX_MASTERS];	// address of the master server
 
 extern	cvar_t	spawn;
 extern	cvar_t	maxclients;
@@ -275,16 +273,10 @@ extern	cvar_t	easyFourth;
 extern	cvar_t	patternRunner;
 extern	cvar_t	noexit;
 
-extern	char		localmodels[MAX_MODELS][8];	// inline model names for precache
 
-extern	char		localinfo[MAX_LOCALINFO_STRING+1];
-
-extern	int		host_hunklevel;
 extern	FILE		*sv_logfile;
 extern	FILE		*sv_fraglogfile;
 
-extern	unsigned int	defLosses;	// Defenders losses in Siege
-extern	unsigned int	attLosses;	// Attackers Losses in Siege
 #define	SV_PROGS_HAVE_SIEGE	(sv_globals.defLosses)	/* progs have siege fields: >= v0.14 */
 
 //===========================================================
@@ -337,8 +329,6 @@ void SV_SetMoveVars (void);
 // sv_send.c; multicast and effects in engine/rust/src/sv_multicast_hw.rs,
 // frame updates and the send loop in engine/rust/src/sv_send_hw.rs (#1135)
 //
-extern unsigned int	clients_multicast;
-
 void SV_Multicast (vec3_t origin, int to);
 void SV_MulticastSpecific (unsigned int clients, qboolean reliable);
 void SV_StartRainEffect (vec3_t org, vec3_t e_size, int x_dir, int y_dir, int color, int count);
@@ -349,7 +339,7 @@ void SV_SendMessagesToAll (void);
 void SV_FindModelNumbers (void);
 
 //
-// sv_user.c
+// engine/rust/src/sv_ucmd_hw.rs
 //
 void SV_ExecuteClientMessage (client_t *cl);
 

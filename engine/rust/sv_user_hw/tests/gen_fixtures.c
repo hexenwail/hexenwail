@@ -11,7 +11,7 @@
 extern void SV_ReplayCommands (client_t *, const usercmd_t *, const usercmd_t *, const usercmd_t *);
 #ifdef REPLAY
 #define IMPLEMENTATION "Rust"
-extern float *const SvUserHw_RollSpeed, *const SvUserHw_RollAngle;
+extern cvar_t cl_rollspeed, cl_rollangle;
 #else
 #define IMPLEMENTATION "C"
 extern void c_SetRoll (float, float);
@@ -22,6 +22,7 @@ server_t sv;
 areanode_t sv_areanodes[AREA_NODES];
 #endif
 client_t *host_client;
+edict_t *sv_player;
 sv_globals_t sv_globals;
 double realtime, host_frametime;
 int net_drop;
@@ -37,7 +38,7 @@ static const char *phase;
 static int recording, cursor, packets, mutate;
 
 enum { PRE = 1, THINK, LINK, PLAYER_TOUCH, PLATFORM_TOUCH, POST, MISSILES, SPEC, END,
-       PLATFORM = MAX_EDICTS - 1 };
+       REBOUND_PRE, REBOUND_POST, PLATFORM = MAX_EDICTS - 1 };
 
 void Sys_Error (const char *fmt, ...)
 {
@@ -125,6 +126,15 @@ void PR_ExecuteProgram (func_t function, const char *name)
 	record (function);
 	switch (function) {
 	case PRE:
+		if (mutate) {
+			/* The next substep and final post-think must follow the new
+			 * bindings, not the original pointers or function numbers. */
+			static func_t pre = REBOUND_PRE, post = REBOUND_POST;
+			sv_globals.PlayerPreThink = &pre;
+			sv_globals.PlayerPostThink = &post;
+		}
+		/* fall through */
+	case REBOUND_PRE:
 		CHECK (!strcmp (name, "PlayerPreThink"));
 		sv_player->v.impulse = 0; /* consumed by game code */
 		if (mutate) {
@@ -133,7 +143,8 @@ void PR_ExecuteProgram (func_t function, const char *name)
 			sv_player->v.velocity[1] += 17;
 		}
 		break;
-	case POST: CHECK (!strcmp (name, "PlayerPostThink")); break;
+	case POST:
+	case REBOUND_POST: CHECK (!strcmp (name, "PlayerPostThink")); break;
 	case SPEC: CHECK (!strcmp (name, "SpectatorThink")); break;
 	case PLAYER_TOUCH:
 		if (mutate) {
@@ -198,6 +209,8 @@ static void setup (void)
 	onground = -1; waterlevel = 2; watertype = CONTENTS_SLIME;
 	qc = (globalvars_v015_t){.time = -1, .frametime = -2, .self = -3, .other = -4,
 	                          .PlayerPreThink = PRE, .PlayerPostThink = POST};
+	sv_globals.PlayerPreThink = &qc.PlayerPreThink;
+	sv_globals.PlayerPostThink = &qc.PlayerPostThink;
 	SpectatorThink = SPEC;
 	host_frametime = -5;
 	realtime = 130.25;
@@ -365,6 +378,7 @@ static void changed_by_qc (void)
 	sv_player->v.v_angle[YAW] = -24;
 	sv_player->v.playerclass = CLASS_DWARF;
 	packet (1, (usercmd_t){.msec = 51, .forwardmove = 120});
+	CHECK (count (PRE) == 1 && count (REBOUND_PRE) == 2 && count (REBOUND_POST) == 1);
 	CHECK (pmove.crouched && ((int)sv_player->v.flags2 & FL2_CROUCHED));
 	CHECK (count (PLAYER_TOUCH) && !count (PLATFORM_TOUCH));
 	CHECK (pmove.numphysent == 1);
@@ -591,8 +605,8 @@ int main (int argc, char **argv)
 	phase = "init";
 	Pmove_Init ();
 #ifdef REPLAY
-	*SvUserHw_RollSpeed = 170;
-	*SvUserHw_RollAngle = 2.5f;
+	cl_rollspeed.value = 170;
+	cl_rollangle.value = 2.5f;
 #else
 	c_SetRoll (170, 2.5f);
 #endif
@@ -605,8 +619,6 @@ int main (int argc, char **argv)
 	sv_globals.other = &qc.other;
 	sv_globals.time = &qc.time;
 	sv_globals.frametime = &qc.frametime;
-	sv_globals.PlayerPreThink = &qc.PlayerPreThink;
-	sv_globals.PlayerPostThink = &qc.PlayerPostThink;
 	for (int i = 0; i < TICKS; i++) {
 		tape[i] = input;
 		tape[i].msec = i % 13 == 0 ? 51 : 14;

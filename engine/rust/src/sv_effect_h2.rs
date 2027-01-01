@@ -149,13 +149,16 @@ use self::init::{EffectStatus, Params};
 use self::kinds::*;
 use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
+use crate::svc_ops::SVC_START_EFFECT as START_EFFECT;
+use crate::cvar::game::{sv_ce_max_size, sv_ce_scale};
+use crate::h2_protocol::PROTOCOL_RAVEN_111;
+use crate::shared_consts::H2_MAX_LIGHTSTYLES;
 use crate::sizebuf::SizeBufC;
 
 /// sv_effect_h2_target.c's `sv_effect_h2_facts_t`, field for field.
 #[repr(C)]
 struct TargetFacts {
     runtime: wire::Runtime,
-    max_lightstyles: c_int,
     fields: wire::Fields,
     rain_flags: Field<c_int>,
     rd_color: Field<c_int>,
@@ -174,16 +177,8 @@ struct TargetFacts {
     client_edict: usize,
     protocol: *mut c_int,
     js_protocol19: *mut c_int,
-    ce_max_size: *mut c_float,
-    raven_111: c_int,
-    raven_112: c_int,
 }
 
-/// For the harness: the Rust side of the facts layout check.
-#[no_mangle]
-pub extern "C" fn SvEffectH2_RustFactsSize() -> usize {
-    core::mem::size_of::<TargetFacts>()
-}
 
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::Hunk_Strdup;
@@ -192,16 +187,9 @@ extern "C" {
     fn Hunk_Strdup(s: *const c_char, name: *const c_char) -> *mut c_char;
 }
 
-extern "C" {
-    static SvEffectH2_TargetFacts: TargetFacts;
-}
+server_facts!(SvEffectH2_TargetFacts, SvEffectH2_RustLayout,
+    fields, rain_flags, reliable_datagram, js_protocol19);
 
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: the matching target exports this immutable repr(C) table for
-    // the process lifetime. Its pointers do not borrow any mutable storage.
-    unsafe { &SvEffectH2_TargetFacts }
-}
 
 // H2-only effects; sv_effect_h2_target.c checks the wire numbers.
 const CE_SNOW: c_int = 43;
@@ -222,7 +210,7 @@ mod init;
 #[path = "sv_effect_save.rs"]
 mod save;
 
-pub(crate) use self::save::FileResult;
+pub(crate) use self::save::{effect_file_error, FileResult};
 pub use self::save::{SvEffect_Load, SvEffect_Save};
 use self::save::{floats, FileStatus, Saved};
 use self::logic::variant_fields;
@@ -233,7 +221,7 @@ mod logic {
 
     pub(super) fn range(e: Effect) -> Result<Option<(Vec3, c_float)>, EffectStatus> {
         let f = facts();
-        match e.get(f.fields.kind) {
+        match e.kind() {
             CE_SNOW | CE_GRAVITYWELL => Ok(None),
             CE_CHUNK => Ok(Some((e.get(f.chunk_origin), 600.0))),
             kind => e.common_range(kind),
@@ -333,10 +321,9 @@ fn protocol() -> c_int {
 }
 
 fn js_protocol19() -> bool {
-    let f = facts();
-    // SAFETY: js_protocol19 points at the server's static qboolean (C int).
-    let js = unsafe { *f.js_protocol19 };
-    js != 0 && protocol() == f.raven_112
+    // SAFETY: sample the server's static qboolean before the live protocol.
+    let enabled = unsafe { *facts().js_protocol19 };
+    crate::h2_protocol::is_js19(protocol(), enabled)
 }
 
 /// # Safety
@@ -344,8 +331,8 @@ fn js_protocol19() -> bool {
 /// datagrams. sb is a writable engine sizebuf, disjoint from the effect table.
 unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus {
     let f = facts();
-    // SAFETY: ce_scale is the server cvar's live float value.
-    let do_test = sb == f.reliable_datagram && unsafe { *f.runtime.ce_scale } > 0.0;
+    // SAFETY: the server thread owns the registered effect cvars.
+    let do_test = sb == f.reliable_datagram && unsafe { sv_ce_scale.value } > 0.0;
     let range = match logic::range(e) {
         Ok(range) => range,
         Err(status) => return status,
@@ -355,7 +342,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         return unsafe { Message::new(sb) }.encode(idx, e);
     };
     // SAFETY: read the active scale from the same live cvar.
-    test_distance *= unsafe { *f.runtime.ce_scale };
+    test_distance *= unsafe { sv_ce_scale.value };
     test_distance *= test_distance;
     // SAFETY: maxclients describes the array at *clients on this server.
     let count = unsafe { *f.maxclients };
@@ -377,10 +364,10 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         if logic::outside(at, origin, test_distance) {
             continue;
         }
-        // SAFETY: datagram is the active client's embedded sizebuf; ce_max_size
-        // points to a server cvar, read anew for each recipient.
+        // SAFETY: datagram is the active client's embedded sizebuf. Read
+        // the server cvar anew for each recipient.
         let (sb, limit) = unsafe {
-            (client.add(f.client_datagram).cast::<SizeBufC>(), *f.ce_max_size)
+            (client.add(f.client_datagram).cast::<SizeBufC>(), sv_ce_max_size.value)
         };
         // SAFETY: the embedded datagram is initialized for an active client.
         if limit > 0.0 && unsafe { (*sb).cursize } as c_float > limit {
@@ -414,46 +401,6 @@ pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
     EffectStatus::Ok
 }
 
-// The host owns the FILE, including on cancellation. The isolated replay
-// needs the same diagnostic after the codec has returned to its C caller.
-/// # Safety
-/// For a formatted diagnostic, text points to 128 writable bytes. The returned
-/// pointer is either null, a static string or valid only as long as text.
-#[cfg_attr(not(feature = "host_save"), no_mangle)]
-pub(crate) unsafe extern "C" fn effect_file_error(
-    result: FileResult, writing: c_int, text: *mut [c_char; 128],
-) -> *const c_char {
-    use crate::libc_ffi::q_snprintf;
-    let buf = text.cast::<c_char>();
-    let i = result.index;
-    use FileStatus::*;
-    match result.status {
-        Ok => return ptr::null(),
-        BadType if writing != 0 => return c"SV_SaveEffects: bad type".as_ptr(),
-        BadType => return c"SV_LoadEffects: bad type".as_ptr(),
-        MissingCount | BadCount => return c"SV_LoadEffects: missing or invalid effect count".as_ptr(),
-        MissingIndex | BadIndex => return c"SV_LoadEffects: bad index".as_ptr(),
-        MissingStyle => {
-            // SAFETY: the caller provides 128 bytes and i matches %d.
-            unsafe { q_snprintf(buf, 128, c"Truncated savefile: missing light style %d".as_ptr(), i) }
-        }
-        EarlyHeader => {
-            let suffix = if i == 64 { c" (jsHexen2 layout)" } else { c"" };
-            // SAFETY: two C ints and a static NUL-terminated suffix match
-            // %d%d%s; q_snprintf is bounded by the caller's storage.
-            unsafe {
-                q_snprintf(buf, 128, c"Incompatible version-5 save: %d light styles, expected %d%s".as_ptr(),
-                           i, facts().max_lightstyles, suffix.as_ptr())
-            }
-        }
-        Malformed => {
-            // SAFETY: the caller provides 128 bytes and i matches %d.
-            unsafe { q_snprintf(buf, 128, c"SV_LoadEffects: truncated or malformed effect %d".as_ptr(), i) }
-        }
-    };
-    buf
-}
-
 /// # Safety
 /// s points at the successful, NUL-terminated %32767s scan.
 unsafe fn is_effects_header(s: *const c_char) -> bool {
@@ -473,19 +420,19 @@ unsafe fn is_effects_header(s: *const c_char) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_LoadLightstyles(f_: *mut c_void, str_: *mut c_char) -> FileResult {
     let f = facts();
-    for i in 0..f.max_lightstyles {
+    for i in 0..H2_MAX_LIGHTSTYLES {
         // SAFETY: the field width leaves room for the terminating NUL.
         if unsafe { save::fscanf(f_, c"%32767s\n".as_ptr(), str_) } != 1 {
-            return FileStatus::MissingStyle.at(i);
+            return FileStatus::MissingStyle.at(i as c_int);
         }
         // SAFETY: the scan succeeded, including termination.
         if unsafe { is_effects_header(str_) } {
-            return FileStatus::EarlyHeader.at(i);
+            return FileStatus::EarlyHeader.at(i as c_int);
         }
         // SAFETY: both strings are terminated; no borrow crosses the hunk call.
         let style = unsafe { Hunk_Strdup(str_, c"lightstyles".as_ptr()) };
         // SAFETY: the loop bounds are the target's lightstyle array extent.
-        unsafe { *f.lightstyles.add(i as usize) = style };
+        unsafe { *f.lightstyles.add(i) = style };
     }
     FileStatus::Ok.at(-1)
 }

@@ -13,6 +13,25 @@
 #include "quakedef.h"
 #include "world_target.h"
 
+/* Shared Rust world_consts and movetypes, checked with each target's headers. */
+COMPILE_TIME_ASSERT(world_spawn_parms, NUM_SPAWN_PARMS == 16 &&
+	sizeof (((client_t *) 0)->spawn_parms) == NUM_SPAWN_PARMS * sizeof (float));
+COMPILE_TIME_ASSERT(world_nodraw, EF_NODRAW == 0x80);
+COMPILE_TIME_ASSERT(world_player_classes, CLASS_PALADIN == 1 && CLASS_CLERIC == 2 &&
+	CLASS_NECROMANCER == 3 && CLASS_THIEF == 4 && CLASS_DEMON == 5);
+COMPILE_TIME_ASSERT(world_crouch, HULL_CROUCH == 4 && FL2_CROUCHED == 4096);
+#ifdef H2W
+COMPILE_TIME_ASSERT(world_siege, CLASS_DWARF == 6 && DM_SIEGE == 3);
+#endif
+COMPILE_TIME_ASSERT(world_solid_kinds, SOLID_NOT == 0 && SOLID_TRIGGER == 1 &&
+	SOLID_BBOX == 2 && SOLID_SLIDEBOX == 3 && SOLID_BSP == 4 && SOLID_PHASE == 5);
+COMPILE_TIME_ASSERT(world_entity_flags, FL_FLY == 1 && FL_SWIM == 2 &&
+	FL_MONSTER == 32 && FL_ITEM == 256 && FL_ONGROUND == 512 && FL_PARTIALGROUND == 1024);
+COMPILE_TIME_ASSERT(world_pvs_layout, CONTENTS_SOLID == -2 && MAX_MAP_LEAFS == 65535);
+COMPILE_TIME_ASSERT(world_movetype_push, MOVETYPE_PUSH == 7);
+COMPILE_TIME_ASSERT(world_move_modes, MOVE_NORMAL == 0 && MOVE_NOMONSTERS == 1 &&
+	MOVE_MISSILE == 2 && MOVE_WATER == 3 && MOVE_PHASE == 4);
+
 #define V(member)	offsetof (entvars_t, member)
 
 const world_target_facts_t World_TargetFacts =
@@ -29,17 +48,15 @@ const world_target_facts_t World_TargetFacts =
 	offsetof (mnode_t, children), sizeof (mleaf_t),
 	offsetof (qmodel_t, mins), offsetof (qmodel_t, maxs),
 	offsetof (qmodel_t, nodes), offsetof (qmodel_t, leafs),
+	offsetof (qmodel_t, numleafs),
 	V(size), V(owner), V(classname),
 	V(enemy), V(view_ofs), V(groundentity), V(ideal_yaw), V(goalentity),
-	SOLID_BSP, MOVETYPE_PUSH, mod_brush, FL_MONSTER,
-	SOLID_TRIGGER, SOLID_NOT, FL_ITEM, MAX_ENT_LEAFS, AREA_DEPTH, AREA_NODES,
-	MOVE_NOMONSTERS, MOVE_MISSILE, MOVE_WATER, MOVE_PHASE,
+	mod_brush, MAX_ENT_LEAFS, AREA_DEPTH, AREA_NODES,
 #ifdef SOLID_GHOST
 	SOLID_GHOST,
 #else
 	-1,
 #endif
-	FL_SWIM, FL_FLY, FL_ONGROUND, FL_PARTIALGROUND,
 #ifdef FL_HUNTFACE
 	FL_HUNTFACE, FL_NOZ, FL_SET_TRACE
 #else

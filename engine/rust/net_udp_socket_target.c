@@ -39,6 +39,15 @@ const int NetUDP_ECONNREFUSED = NET_ECONNREFUSED;
 #ifdef PLATFORM_WINDOWS
 const int NetUDP_EMSGSIZE = WSAEMSGSIZE;
 const int NetUDP_ECONNRESET = WSAECONNRESET;
+
+/* WSAStartup writes version information synchronously. Neither driver
+ * reads it later; the serialized host can reuse the native output buffer
+ * without sharing the two drivers' startup references. */
+WSADATA winsockdata;
+int NetUDP_Startup (void)
+{
+	return WSAStartup(MAKEWORD(1, 1), &winsockdata);
+}
 #endif
 
 int NetUDP_LastError (void) { return SOCKETERRNO; }
@@ -66,12 +75,4 @@ int NetUDP_WaitReadable (sys_socket_t fd, long sec, long usec)
 	timeout.tv_usec = usec;
 	return selectsocket(nfds, &readfds, NULL, NULL, &timeout);
 }
-
-#ifdef PLATFORM_WINDOWS
-int NetUDP_Startup (void)
-{
-	WSADATA data;
-	return WSAStartup(MAKEWORD(1, 1), &data);
-}
-#endif
 #endif

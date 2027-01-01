@@ -60,17 +60,7 @@
 
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
-/// `MAX_OSPATH` from common/q_stdinc.h, which is the C library's PATH_MAX:
-/// 4096 on glibc and emscripten's musl, 260 on mingw-w64, 1024 on Apple
-/// and the BSDs. The Win32 replay also targets the Windows ABI.
-#[cfg(any(windows, feature = "sys_win"))]
-pub const PATH_MAX: usize = crate::shared_consts::WIN_MAX_PATH;
-#[cfg(all(not(feature = "sys_win"), any(target_vendor = "apple", target_os = "freebsd",
-          target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
-pub const PATH_MAX: usize = 1024;
-#[cfg(not(any(windows, feature = "sys_win", target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
-              target_os = "openbsd", target_os = "dragonfly")))]
-pub const PATH_MAX: usize = 4096;
+pub use crate::shared_consts::PATH_MAX;
 pub type Path = [c_char; PATH_MAX];
 pub type FSFindC = crate::FileSearch<PATH_MAX>;
 
@@ -124,9 +114,7 @@ pub const FOUND_RERELEASE: u32 = 2;
 /// folder, Steam's original and rerelease, GOG's two, Epic's one.
 pub const MAX_CANDIDATES: usize = 8;
 
-/// `FS_ENT_*` from quakefs.h.
-const FS_ENT_FILE: c_int = 1 << 0;
-const FS_ENT_DIRECTORY: c_int = 1 << 1;
+use crate::file_kind::{FS_ENT_DIRECTORY, FS_ENT_FILE};
 
 /// `MAX_FILES_IN_PACK` and `PAK_PATH_LENGTH`, as fs_load_pack_file uses them.
 const MAX_FILES_IN_PACK: i64 = crate::shared_consts::MAX_FILES_IN_PACK as i64;
@@ -142,9 +130,9 @@ const SEEK_END: c_int = 2;
 
 
 #[cfg(feature = "sys_win")]
-use crate::sys_win::{Sys_FileType, Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
-#[cfg(feature = "sys_unix")]
-use crate::sys_unix::{Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
+use crate::sys_win::Sys_FileType;
+#[cfg(any(feature = "sys_win", feature = "sys_unix"))]
+use crate::sys_start::{Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
 #[cfg(not(any(feature = "sys_win", feature = "sys_unix")))]
 extern "C" {
     fn Sys_FindClose(ctx: *mut FSFindC);
@@ -154,12 +142,7 @@ extern "C" {
 #[cfg(not(feature = "sys_win"))]
 use crate::libc_ffi::Sys_FileType;
 
-use crate::libc_ffi::{fclose, fread, free, fseek, ftell, malloc};
-extern "C" {
-    // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
-    #[cfg_attr(windows, link_name = "Sys_fopen")]
-    fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-}
+use crate::libc_ffi::{fclose, fread, free, fs_fopen, fseek, ftell, malloc};
 
 struct Search(core::mem::MaybeUninit<FSFindC>);
 
@@ -263,7 +246,7 @@ unsafe fn file_size(f: *mut c_void) -> c_long {
 fn read_file(path: &Path) -> Option<FileBuf> {
     let path = path_cstr(path)?;
     // SAFETY: both strings are terminated and valid for fopen.
-    let f = unsafe { fopen(path.as_ptr(), c"rb".as_ptr()) };
+    let f = unsafe { fs_fopen(path.as_ptr(), c"rb".as_ptr()) };
     if f.is_null() {
         return None;
     }
@@ -318,7 +301,7 @@ pub const PAK_ORIGINAL: c_int = 2;
 /// `path` must point to a readable C string for this call.
 pub unsafe fn pak_quake(path: *const c_char) -> c_int {
     // SAFETY: path is caller-provided and the mode is a literal.
-    let f = unsafe { fopen(path, c"rb".as_ptr()) };
+    let f = unsafe { fs_fopen(path, c"rb".as_ptr()) };
     if f.is_null() {
         return PAK_NOT_QUAKE;
     }

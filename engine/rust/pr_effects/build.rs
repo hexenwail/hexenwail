@@ -6,6 +6,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CC");
     for path in [
         "tests/native.sh", "tests/gen_fixtures.c", "../src", "../../h2shared",
+        "../Cargo.toml", "../build.rs",
         "../../hexen2", "../../hexenworld", "../../../common", "../sv_main/tests/sv_main_inv_h2.c",
     ] {
         println!("cargo:rerun-if-changed={path}");

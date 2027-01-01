@@ -17,6 +17,7 @@ use core::ffi::c_int;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::mathlib::Vec3;
+use crate::movement::hw::{movevars, MoveVars};
 #[cfg(feature = "sv_user_hw")]
 pub(super) use crate::pmovetst::MAX_PHYSENTS;
 pub(super) use crate::pmovetst::pmove;
@@ -24,20 +25,6 @@ use crate::pmovetst::{
     layout, player_mins, PmTrace,
     PM_InitBoxHull, PM_PlayerMove, PM_PointContents, PM_TestPlayerPosition,
 };
-
-#[repr(C)]
-pub(super) struct MoveVars {
-    gravity: f32,
-    stopspeed: f32,
-    pub(super) maxspeed: f32,
-    spectatormaxspeed: f32,
-    accelerate: f32,
-    airaccelerate: f32,
-    wateraccelerate: f32,
-    friction: f32,
-    waterfriction: f32,
-    pub(super) entgravity: f32,
-}
 
 // The isolated collision replay links the original pmove.c instead. Keep the
 // engine's bounds writable: callers change them when switching player hulls.
@@ -71,10 +58,9 @@ pub(super) mod storage {
 }
 
 #[cfg(feature = "engine_storage")]
-pub(super) use storage::{movevars, onground, waterlevel, watertype};
+pub(super) use storage::{onground, waterlevel, watertype};
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    pub(super) static mut movevars: MoveVars;
     pub(super) static mut onground: c_int;
     pub(super) static mut waterlevel: c_int;
     pub(super) static mut watertype: c_int;
@@ -109,8 +95,8 @@ pub unsafe extern "C" fn HWCL_ReadMoveVar(service: c_int) {
     // SAFETY: the caller grants exclusive access to the cursor and movevars.
     unsafe {
         match service {
-            49 => movevars.maxspeed = MSG_ReadFloat(),
-            50 => movevars.entgravity = MSG_ReadFloat(),
+            crate::svc_ops::HW_SVC_MAXSPEED => movevars.maxspeed = MSG_ReadFloat(),
+            crate::svc_ops::HW_SVC_ENTGRAVITY => movevars.entgravity = MSG_ReadFloat(),
             _ => unreachable!(),
         }
     }
@@ -402,7 +388,7 @@ mod prediction {
             }
             let mut drop = 0.0;
             if spectator || *self.onground != -1 || self.movetype == MOVETYPE_FLY {
-                let control = if speed < self.movevars.stopspeed { self.movevars.stopspeed } else { speed };
+                let control = movement::friction_speed(speed, self.movevars.stopspeed);
                 let mut friction = self.movevars.friction;
                 if spectator {
                     friction = (friction as f64 * 1.5) as f32;
@@ -420,8 +406,6 @@ mod prediction {
             if mode != Accel::Spectator && (self.dead != 0 || *self.waterjumptime != 0.0) {
                 return false;
             }
-            let target = if mode == Accel::Air { movement::air_target(speed) } else { speed };
-            let add = target - dot(*self.velocity, dir);
             // PM_AirAccelerate uses accelerate (not airaccelerate), the uncapped
             // speed and a different multiply order from PM_Accelerate.
             let amount = match mode {
@@ -429,7 +413,7 @@ mod prediction {
                 Accel::Water => self.movevars.wateraccelerate * dt * speed,
                 _ => self.movevars.accelerate * dt * speed,
             };
-            movement::accelerate(self.velocity, dir, add, amount)
+            movement::accelerate_along(self.velocity, dir, speed, mode == Accel::Air, amount)
         }
 
         // Clamp each input separately so strafe running works.
@@ -450,13 +434,7 @@ mod prediction {
             let s = self.command_axis(self.cmd.sidemove, limit, divisor);
             let mut dir = wish_velocity(forward, right, f, s);
             let idle = self.cmd.forwardmove == 0 && self.cmd.sidemove == 0 && self.cmd.upmove == 0;
-            if idle && crouched {
-                dir[2] -= 120.0;
-            } else if idle || crouched {
-                dir[2] -= 60.0;
-            } else {
-                dir[2] += self.cmd.upmove as f32;
-            }
+            dir[2] += movement::swim_lift(idle, crouched, self.cmd.upmove as f32);
             let speed = capped(normalize(&mut dir), limit);
             let speed = capped((speed as f64 * 0.7) as f32, limit);
             self.accelerate(dir, speed, dt, Accel::Water);
@@ -512,7 +490,7 @@ mod prediction {
             normalize(&mut right);
             normalize(&mut up);
             let wish = wish_velocity(forward, right, f, s);
-            let mut dir = core::array::from_fn(|i| wish[i] + up[i] * u);
+            let mut dir = advance(wish, u, up);
             let speed = normalize(&mut dir);
             self.accelerate(dir, speed, dt, Accel::Normal);
             self.slide_move(dt);

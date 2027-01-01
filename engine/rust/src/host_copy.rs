@@ -11,16 +11,14 @@ use crate::quakestore::{any_file, join, PATH_MAX};
 use core::ffi::{c_char, c_int, CStr};
 
 #[cfg(feature = "sys_unix")]
-use crate::sys_unix as platform;
+pub(crate) use crate::sys_unix::{Sys_mkdir, Sys_rmdir, Sys_unlink};
 #[cfg(feature = "sys_win")]
-use crate::sys_win as platform;
+pub(crate) use crate::sys_win::{Sys_mkdir, Sys_rmdir, Sys_unlink};
 #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
-mod platform {
-    use super::c_char;
-    extern "C" {
-        pub fn Sys_unlink(path: *const c_char) -> i32;
-        pub fn Sys_rmdir(path: *const c_char) -> i32;
-    }
+pub(crate) use crate::libc_ffi::{Sys_mkdir, Sys_unlink};
+#[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
+extern "C" {
+    fn Sys_rmdir(path: *const c_char) -> c_int;
 }
 
 fn visit(
@@ -38,9 +36,7 @@ fn visit(
 #[cfg(feature = "quakefs")]
 pub(crate) use crate::quakefs::FS_GetUserdir;
 #[cfg(not(feature = "quakefs"))]
-extern "C" {
-    pub(crate) fn FS_GetUserdir() -> *const c_char;
-}
+pub(crate) use crate::libc_ffi::FS_GetUserdir;
 
 #[forbid(unsafe_code)]
 mod paths {
@@ -82,8 +78,8 @@ pub unsafe extern "C" fn Host_DeleteSave(dir: *const c_char) {
     // No directory enumeration remains open when removing the slot itself.
     unsafe {
         Host_RemoveGIPFiles(dir);
-        platform::Sys_unlink(info.as_ptr());
-        platform::Sys_rmdir(dir);
+        Sys_unlink(info.as_ptr());
+        Sys_rmdir(dir);
     }
 }
 
@@ -109,7 +105,7 @@ pub unsafe extern "C" fn Host_RemoveGIPFiles(path: *const c_char) {
         // Never unlink a truncated name: it could identify another file.
         if paths::entry(&mut full, dir.to_bytes(), name) {
             // SAFETY: join succeeded and terminated this entry's local path.
-            unsafe { platform::Sys_unlink(full.as_ptr()) };
+            unsafe { Sys_unlink(full.as_ptr()) };
         }
         0
     });

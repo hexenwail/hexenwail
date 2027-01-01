@@ -24,7 +24,7 @@ if [[ ${1:-} == -- ]]; then
 else
 	mkdir "$work/cvar" "$work/tests"
 	cp -r "$here/../"{Cargo.toml,build.rs,src,tests} "$work/cvar/"
-	cp "$here/../../src/"{lib,strlcpy}.rs "$work/src/"
+	cp "$here/../../src/"{lib,pr_mod_cvars,strlcpy}.rs "$work/src/"
 	cp "$here/../../tests/shared_abi.rs" "$work/tests/"
 	kill_cmd=(replay)
 fi

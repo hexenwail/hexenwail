@@ -12,10 +12,7 @@ ln -s "$rust/../../common" .
 ln -s "$rust"/../{h2shared,hexen2,hexenworld} engine/
 ln -s "$rust/sv_main" engine/rust/
 cp -r "$rust/$port/tests" "engine/rust/$port/"
-mkdir engine/rust/src
-ln -s "$rust"/src/{c_cast,cvar,info_str,msg_io,orientation,sizebuf,pr_builtins,strlcpy}.rs engine/rust/src/
-source_rs=engine/rust/src/$port.rs
-cp "$rust/src/$port.rs" "$source_rs"
+cp -R "$rust"/{src,build.rs,Cargo.toml} engine/rust/
 if [[ ${1:-} == -- ]]; then
     shift
     cp "$rust/../../scripts/check-rust-pr-effects.sh" scripts/
@@ -38,17 +35,19 @@ run_case() {
     echo "killed: $label"
 }
 mutant() {
-    sed "$2" "$rust/src/$port.rs" > "$source_rs"
-    if cmp -s "$rust/src/$port.rs" "$source_rs"; then echo "missed $1" >&2; exit 2; fi
+    local file=${3:-$port.rs}
+    sed "$2" "$rust/src/$file" > "engine/rust/src/$file"
+    if cmp -s "$rust/src/$file" "engine/rust/src/$file"; then echo "missed $1" >&2; exit 2; fi
     run_case "$1"
+    cp "$rust/src/$file" "engine/rust/src/$file"
 }
 run_case baseline
 mutant siege-threshold 's/class > 5.0/class >= 5.0/'
-mutant class-pack 's/class << 5/class << 4/'
-mutant team-opcode 's/MSG_WriteByte(msg, 77)/MSG_WriteByte(msg, 78)/'
+mutant class-pack 's/class.wrapping_shl(5)/class.wrapping_shl(4)/' lib.rs
+mutant team-opcode 's/write_pair(msg, crate::svc_ops::HW_SVC_UPDATESIEGETEAM,/write_pair(msg, 78,/'
 mutant connected 's/< connected/<= connected/'
 mutant negative-slot 's/raw >= 0.0/raw >= -0.5/'
-mutant clear-slot 's/\*slot_type = 0;/*slot_type = 1;/'
+mutant clear-slot 's/slot.set_kind(0)/slot.set_kind(1)/'
 mutant turn-time 's/MSG_WriteFloat(msg, time)/MSG_WriteFloat(msg, -time)/'
 mutant scarab-owner 's/packed \& 0x0fff/packed \& 0x07ff/'
 mutant active-bolt 's/active) \&=/active) |=/'

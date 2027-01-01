@@ -8,22 +8,15 @@ sed -n '/^int VM_ClientIndex (/p; /^#ifdef PR_EXEC_LIVE .* network /,/^#endif .*
 
 # The C original already used Rust wire writers and info lookups. Do not
 # compile the network port into the fixture generator, even as dead code.
-modules=(cvar info_str msg_io sizebuf)
+features=cvar,info_str,msg_io,sizebuf
 flags=(-DSERVERONLY -DGLQUAKE)
 case $mode in
     audit) ;;
-    replay) modules+=(c_cast orientation pr_builtins pr_network); flags+=(-DPR_EXEC_LIVE) ;;
+    replay) features+=,pr_exec_live; flags+=(-DPR_EXEC_LIVE) ;;
     *) exit 2 ;;
 esac
-{
-    echo '#![no_std]'
-    for module in "${modules[@]}"; do
-        printf '#[path = "%s/engine/rust/src/%s.rs"] pub mod %s;\n' "$PWD" "$module" "$module"
-    done
-} > "$out/modules.rs"
-rustc --edition=2021 --crate-type=lib --emit=obj -C panic=abort -O -D warnings \
-    --cfg 'feature="pr_exec_live"' --cfg 'feature="sizebuf"' --cfg 'feature="info_str"' \
-    "$out/modules.rs" -o "$out/network.o"
+cargo build --offline --quiet --release --manifest-path engine/rust/Cargo.toml \
+    --target-dir "$out/target" --features "$features"
 
 for target in h2 hw; do
     includes=(-Iengine/hexen2/server -Iengine/hexen2)
@@ -32,5 +25,6 @@ for target in h2 hw; do
     fi
     "${CC:-cc}" -std=gnu11 -O2 -fno-strict-aliasing -ffunction-sections -fdata-sections \
         -Wall -Wextra -Werror "${flags[@]}" "${includes[@]}" -Iengine/h2shared -Icommon -I"$out" \
-        engine/rust/pr_network/tests/gen_fixtures.c "$out/network.o" -Wl,--gc-sections -lm -o "$out/$target"
+        engine/rust/pr_network/tests/gen_fixtures.c "$out/target/release/libengine_rs.a" \
+        -Wl,--gc-sections -lm -o "$out/$target"
 done

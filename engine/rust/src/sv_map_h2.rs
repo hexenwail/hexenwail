@@ -56,8 +56,7 @@ pub struct ClientState2 {
     pub frames: [ClientFrames; MAX_FRAMES + 2],
 }
 
-pub type LocalModel = [c_char; 8];
-pub type LocalModels = [LocalModel; MAX_MODELS];
+pub type LocalModels = [crate::sv_localmodels::LocalModel; MAX_MODELS];
 
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
@@ -79,6 +78,19 @@ pub use crate::sv_main_inv::SV_ClientInventoryPage;
 ))]
 extern "C" {
     pub(crate) fn SV_ClientInventoryPage(clientnum: i32) -> *mut super::InventoryPage;
+}
+
+// Command and spawn replays record the save instead of writing a GIP.
+#[cfg(all(not(feature = "engine_storage"), any(feature = "sv_main_spawn", feature = "host_spawn_replay")))]
+/// # Safety
+/// Run on the isolated host thread with a synchronous save recorder that
+/// returns normally without jumping over Rust frames.
+pub(crate) unsafe fn save_level(clients: i32) -> crate::vm_callback::VmResult<bool> {
+    extern "C" {
+        fn SaveGamestate(clients: i32) -> i32;
+    }
+    // SAFETY: the recorder accepts the integer clients-only selector.
+    Ok(unsafe { SaveGamestate(clients) } == 0)
 }
 
 #[path = "effect_types.rs"]
@@ -133,7 +145,7 @@ pub struct Map {
     pub model_precache: [*const c_char; MAX_MODELS],
     pub models: [*mut c_void; MAX_MODELS],
     pub sound_precache: [*const c_char; MAX_SOUNDS],
-    pub lightstyles: [*const c_char; 256],
+    pub lightstyles: [*const c_char; crate::shared_consts::H2_MAX_LIGHTSTYLES],
     effects: [Effect; 256],
     pub states: *mut ClientState2,
     pub num_edicts: i32,

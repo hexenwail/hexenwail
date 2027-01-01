@@ -15,12 +15,12 @@ use crate::{
     cfgfile::CFG_ReadCvarOverrides,
     cvar::{CvarC, Cvar_FindVar, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetQuick, Cvar_SetValueQuick},
     hashindex::HashIndexC,
-    snd_mix::Cache,
+    snd_mix::S_LoadSound,
     host_args::QuakeParmsC,
-    zone::CacheUserC,
+    zone::{Cache_Check, Cache_Free},
 };
 use core::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{c_char, CStr},
     mem::{size_of, zeroed},
     ptr::{self, null, null_mut},
     slice,
@@ -29,14 +29,12 @@ use core::{
 
 use crate::Text;
 use crate::libc_ffi::{atof, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, CON_Printf, Cvar_LockVar, Cvar_Set, Cvar_SetValue, Hunk_AllocName, Sys_Error};
-use crate::libc_ffi::{host_frametime, host_parms, vec3_origin};
+use crate::libc_ffi::{host_frametime, host_parms, vec3_origin, IN_GPRumble};
 
 extern "C" {
     fn hw_snd_viewentity() -> i32;
     fn Con_ShowReport(category: i32);
     fn Cvar_UnlockVar(name: Text);
-    fn Cache_Check(cache: *mut CacheUserC) -> *mut c_void;
-    fn Cache_Free(cache: *mut CacheUserC);
     fn Hash_Allocate(index: *mut HashIndexC, size: i32);
     fn Hash_Clear(index: *mut HashIndexC);
     fn Hash_Add(index: *mut HashIndexC, key: i32, slot: i32);
@@ -47,11 +45,9 @@ extern "C" {
     fn S_CodecInit();
     fn S_CodecShutdown();
     fn S_SetUnderwaterIntensity(intensity: f32);
-    fn IN_GPRumble(low: f32, high: f32, duration: u32);
 }
 
 extern "C-unwind" {
-    fn S_LoadSound(sfx: *mut Sfx) -> *const Cache;
     fn S_PaintChannels(endtime: i32);
     fn hw_snd_ambient_leaf(
         origin: *mut f32,
@@ -81,8 +77,6 @@ pub static mut shm: *mut Dma = null_mut();
 pub static mut snd_initialized: i32 = 0;
 #[no_mangle]
 pub static mut sound_started: i32 = 0;
-#[no_mangle]
-pub static mut snd_mute_starts: i32 = 0;
 #[no_mangle]
 // SAFETY: zero gains, positions and a null effect are valid for every Channel.
 pub static mut snd_channels: Channels = unsafe { zeroed() };

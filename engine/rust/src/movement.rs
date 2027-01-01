@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Common arithmetic from sv_user.c, sv_phys.c, world.c and HexenWorld's
+// Shared movement state and arithmetic from sv_user.c, sv_phys.c, world.c and HexenWorld's
 // pmove.c / pmovetst.c. Command timing and collision side effects stay with
 // their callers: prediction is not a server running on a smaller world.
 // Copyright (C) 1996-1997  Id Software, Inc.
@@ -8,7 +8,35 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+// The isolated HW command host needs the snapshot but no movement math.
+#[cfg(feature = "world_trace")]
 use crate::mathlib::{AngleVectors, Vec3};
+
+// pmove.h's movevars_t. Physics and command hosts supply the map snapshot
+// without linking player prediction. The pmove layout replay checks every field.
+#[cfg(any(feature = "pmove", feature = "sv_ucmd_hw", all(feature = "sv_phys", feature = "world_trace_hw")))]
+pub(super) mod hw {
+    #[repr(C)]
+    pub(crate) struct MoveVars {
+        pub gravity: f32,
+        pub stopspeed: f32,
+        pub maxspeed: f32,
+        pub spectatormaxspeed: f32,
+        pub accelerate: f32,
+        pub airaccelerate: f32,
+        pub wateraccelerate: f32,
+        pub friction: f32,
+        pub waterfriction: f32,
+        pub entgravity: f32,
+    }
+
+    #[cfg(all(feature = "pmove", feature = "engine_storage"))]
+    pub(crate) use crate::pmove::storage::movevars;
+    #[cfg(not(all(feature = "pmove", feature = "engine_storage")))]
+    extern "C" {
+        pub(crate) static mut movevars: MoveVars;
+    }
+}
 
 #[cfg(any(
     feature = "sv_user_h2",
@@ -18,6 +46,7 @@ use crate::mathlib::{AngleVectors, Vec3};
 ))]
 use crate::libm_math::sqrt as root;
 
+#[cfg(feature = "world_trace")]
 #[inline]
 fn axes(angles: Vec3, up: Option<&mut Vec3>) -> (Vec3, Vec3) {
     let (mut forward, mut right) = ([0.0; 3], [0.0; 3]);
@@ -27,8 +56,10 @@ fn axes(angles: Vec3, up: Option<&mut Vec3>) -> (Vec3, Vec3) {
     (forward, right)
 }
 
+#[cfg(feature = "world_trace")]
 pub(super) use algorithm::*;
 
+#[cfg(feature = "world_trace")]
 #[forbid(unsafe_code)]
 mod algorithm {
     use super::{axes, Vec3};
@@ -119,6 +150,25 @@ mod algorithm {
         core::array::from_fn(|i| forward[i] * front + right[i] * side)
     }
 
+    // An idle swimmer sinks. HW crouch adds a second sink while idle
+    // and overrides vertical input even while moving.
+    #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+    #[inline]
+    pub(crate) fn swim_lift(idle: bool, crouched: bool, up: f32) -> f32 {
+        match (idle, crouched) {
+            (true, true) => -120.0,
+            (false, false) => up,
+            _ => -60.0,
+        }
+    }
+
+    #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+    #[inline]
+    pub(crate) fn friction_speed(speed: f32, stop: f32) -> f32 {
+        // Unlike f32::max, preserve the incoming speed for unordered inputs.
+        if speed < stop { stop } else { speed }
+    }
+
     // The hosts calculate speed loss at different precisions. Both scale by
     // the remaining float speed, preserving a NaN rather than clamping it to zero.
     #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
@@ -132,8 +182,10 @@ mod algorithm {
 
     #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
     #[inline]
-    pub(crate) fn air_target(speed: f32) -> f32 {
-        if speed > 30.0 { 30.0 } else { speed }
+    pub(crate) fn accelerate_along(v: &mut Vec3, dir: Vec3, speed: f32, air: bool, amount: f32) -> bool {
+        // The air cap limits the projected speed, never the acceleration budget.
+        let target = if air && speed > 30.0 { 30.0 } else { speed };
+        accelerate(v, dir, target - dot(*v, dir), amount)
     }
 
     #[cfg(any(feature = "sv_user_h2", feature = "sv_user_hw"))]

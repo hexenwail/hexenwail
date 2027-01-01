@@ -19,8 +19,8 @@
 // checklist.  The C originals moved verbatim into
 // engine/rust/sv_main/tests/sv_main_spawn_h2.c.
 //
-// Hexen II only: hwsv's SV_SpawnServer is in sv_spawn_hw.rs. Both use
-// sv_spawn_edicts.rs. The archive features select the loading UI and model layout.
+// Hexen II only: hwsv's SV_SpawnServer is in sv_spawn_hw.rs. The two share
+// map setup, precaching and entity startup; loading UI and models vary by build.
 //
 // ENGINE SERVICES AND THE ISOLATED SPAWN HARNESS
 //
@@ -81,12 +81,11 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::CvarC;
 use crate::pr_records::{pr_functions, progs};
-use crate::sv_settings_h2::{coop, deathmatch};
+use crate::cvar::game::{coop, deathmatch, max_temp_edicts, randomclass};
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
 use crate::edict_h2::Edict;
-use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
+use crate::h2_protocol::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
 use crate::server_client_h2::{INVENTORY_PAGES, MAX_ITEMS};
 use crate::sv_model_h2::{self as brush, TextureHeader};
 use crate::server_client_h2::map::{MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, SV_ClientInventoryPage};
@@ -96,6 +95,8 @@ use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
 use crate::c_cast::cvt_c;
 
+#[path = "sv_spawn_map.rs"]
+mod map;
 #[path = "sv_spawn_edicts.rs"]
 mod edicts;
 #[path = "sv_spawn_precache.rs"]
@@ -147,10 +148,11 @@ accessor!(
 use crate::cvar::{Cvar_Set, Cvar_SetValue};
 #[cfg(not(feature = "cvar"))]
 use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
-#[cfg(feature = "quakefs")]
-use crate::quakefs::FS_FileExists;
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::FS_FileExists;
+use crate::fs_api::{fs_gamedir_nopath, FS_FileExists};
+#[cfg(feature = "engine_storage")]
+use crate::host_reentry::save_level;
+#[cfg(not(feature = "engine_storage"))]
+use crate::server_client_h2::map::save_level;
 use crate::sizebuf::SZ_Init;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
@@ -178,7 +180,9 @@ use crate::libc_ffi::SV_ClearWorld;
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
 use crate::libc_ffi::Hunk_AllocName;
-use crate::libc_ffi::{developer, fs_gamedir_nopath, host_frametime, hostname, pr_edict_size, randomclass, skill};
+use crate::cvar::host::{developer, hostname, map_checks};
+use crate::sv_physics_walk;
+use crate::libc_ffi::{host_frametime, pr_edict_size};
 
 crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
     SV_Physics, Phys_TryPhysics, ());
@@ -188,11 +192,6 @@ static mut PRECACHE_DUMMY: [c_char; 8] = [0; 8];
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
-    static mut sv_physics_walk: c_int;
-    static mut map_checks: CvarC;
-    static mut max_temp_edicts: CvarC;
-    #[cfg(not(feature = "engine_storage"))]
-    fn SaveGamestate(clients_only: c_int) -> c_int;
     #[cfg(not(feature = "sv_main_connect"))]
     fn SV_SendReconnect();
     fn PR_HasField(name: *const c_char) -> c_int;
@@ -220,9 +219,8 @@ fn facts() -> SvMainSpawnFacts {
     let loading = {
         extern "C" {
             static mut scr_centertime_off: c_float;
-            fn D_ShowLoadingSize();
         }
-        use crate::libc_ffi::{current_loading_size, loading_stage, total_loading_size, SCR_EndLoadingPlaque};
+        use crate::libc_ffi::{current_loading_size, loading_stage, total_loading_size, D_ShowLoadingSize, SCR_EndLoadingPlaque};
         static mut LOADING: Loading = Loading {
             center_time_off: &raw mut scr_centertime_off,
             total: &raw mut total_loading_size,
@@ -812,10 +810,8 @@ pub(crate) unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
     unsafe { CON_Printf(PRINT_DEVEL, c"Clearing memory\n".as_ptr()); }
     #[cfg(not(feature = "h2ded_target"))]
     {
-        extern "C" {
-            fn CL_ShutdownCSProgs();
-            fn D_FlushCaches();
-        }
+        use crate::libc_ffi::CL_ShutdownCSProgs;
+        extern "C" { fn D_FlushCaches(); }
         // Shutdown can run QC. Keep its statements and globals alive until
         // it returns, and never rewind the hunk after a failed callback.
         // SAFETY: the old map is still live for both shutdown callbacks.
@@ -863,16 +859,6 @@ unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
 #[forbid(unsafe_code)]
 mod rules {
     use super::{c_int, cvt_c, MIN_EDICTS, MAX_EDICTS};
-
-    pub(super) fn clamp_skill(current_skill: &mut c_int) {
-        // EQUIVALENT: `< 1` only adds 0, which would be stored as 0 again.
-        if *current_skill < 0 {
-            *current_skill = 0;
-        }
-        if *current_skill > 4 {
-            *current_skill = 4;
-        }
-    }
 
     pub(super) fn extended_builtins(first: impl Iterator<Item = c_int>) -> bool {
         let mut needs_114 = false;
@@ -937,11 +923,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // SAFETY: test the persistent flag before clearing level memory.
     if unsafe { svs.changelevel_issued } != 0 {
         // SAFETY: the previous map is still live; propagate cancellation.
-        #[cfg(feature = "engine_storage")]
-        unsafe { crate::host_reentry::save_level(1)?; }
-        // SAFETY: replay provides the equivalent save callback.
-        #[cfg(not(feature = "engine_storage"))]
-        unsafe { SaveGamestate(1); }
+        unsafe { save_level(1)?; }
     }
 
     // SAFETY: re-read active after saving; the previous clients are still live.
@@ -964,35 +946,30 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         }
     }
 
-    // SAFETY: cvars are registered; any callback runs before the skill read.
-    if unsafe { coop.integer } != 0 {
-        // SAFETY: the setter receives static C strings.
-        unsafe { Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr()); }
-    }
-
-    let current_skill = &raw mut server::current_skill;
-    // SAFETY: the host owns the skill latch. Its short mutable borrow ends
-    // before the setter runs and the setter sees the clamped global value.
+    // SAFETY: the host owns the registered cvars and latch. Resolve coop
+    // before reading skill, and publish both before clearing level memory.
     unsafe {
-        *current_skill = skill.integer;
-        rules::clamp_skill(&mut *current_skill);
-        Cvar_SetValue(c"skill".as_ptr(), *current_skill as c_float);
+        map::resolve_coop();
+        map::latch_skill(&raw mut server::current_skill, 4);
     }
 
     // SAFETY: no old level borrow survives host shutdown.
     unsafe { clear_memory()?; }
 
-    // SAFETY: use the original caller pointers after reset, with each
-    // destination's actual capacity. The name may now be empty.
-    unsafe {
-        q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));
-    }
-    if !startspot.is_null() {
-        // SAFETY: the supplied non-null startspot remains a readable C string.
-        unsafe {
-            q_strlcpy((&raw mut sv.map.startspot).cast::<c_char>(), startspot, array_len(&raw const sv.map.startspot));
-        }
-    }
+    // SAFETY: use the caller's live strings after reset (possibly empty)
+    // and the bounds of the two server-owned arrays. Retain only raw
+    // addresses across the progs and edict callbacks.
+    let name = unsafe {
+        let name = map::MapName {
+            server,
+            name: (&raw mut sv.name).cast(),
+            name_size: array_len(&raw const sv.name),
+        };
+        name.before_progs(
+            startspot, (&raw mut sv.map.startspot).cast(), array_len(&raw const sv.map.startspot),
+        );
+        name
+    };
 
     // SAFETY: the registered cvars control the freshly cleared census.
     unsafe {
@@ -1075,10 +1052,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // states. The loaded progs determine the edict stride.
     unsafe {
         *sv_max_edicts = rules::edict_limit(crate::sv_settings_h2::max_edicts.value, is_js19(sv_protocol));
-        sv.map.edicts = Hunk_AllocName(
-            (*sv_max_edicts).wrapping_mul(pr_edict_size),
-            c"edicts".as_ptr(),
-        ).cast();
+        sv.map.edicts = edicts::allocate(*sv_max_edicts).cast();
     }
 
     // SAFETY: each cleared sizebuf gets its own disjoint embedded array
@@ -1137,13 +1111,8 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     unsafe {
         sv.map.state = SS_LOADING;
         sv.paused = 0;
-        sv.time = 1.0;
-        q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));
-        q_snprintf(
-            (&raw mut sv.map.modelname).cast::<c_char>(),
-            array_len(&raw const sv.map.modelname),
-            c"maps/%s.bsp".as_ptr(),
-            server,
+        name.before_world(
+            &raw mut sv.time, (&raw mut sv.map.modelname).cast(), array_len(&raw const sv.map.modelname),
         );
     }
 
@@ -1316,21 +1285,15 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         *sv_globals.serverflags = svs.serverflags as c_float;
     }
 
-    // SAFETY: UI state is live if present. The current model owns the
-    // entity text; do not proceed to activation if either callback fails.
+    // SAFETY: fetch entity text from the live model after the UI callback.
+    // The host owns both activation flags and the clock through settling.
     unsafe {
         loading_step(5)?;
-        edicts::load_entities(brush::entities(worldmodel()))?;
-    }
-
-    // SAFETY: the host owns the server state and frame clock through both
-    // physics callbacks; activation closes precaching first.
-    unsafe {
-        sv.active = 1;
-        edicts::activate_and_settle(
+        edicts::spawn_and_settle(
+            brush::entities(worldmodel()),
+            || sv.active = 1,
             &raw mut sv.map.state,
             SS_ACTIVE,
-            &raw mut host_frametime,
             0.1,
             None,
             || physics_frame(),

@@ -67,6 +67,10 @@ use core::ffi::{c_int, CStr};
 
 use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
+use crate::movetypes::MOVETYPE_PUSH;
+#[cfg(not(feature = "world_trace_hw"))]
+use crate::world_consts::FL_MONSTER;
+use crate::world_consts::SOLID_BSP;
 use crate::world_trace::{BoxHull, Hull};
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h: Con_Printf's flags.
@@ -104,6 +108,7 @@ pub struct WorldTargetFacts {
     pub model_maxs: usize,
     pub model_nodes: usize,
     pub model_leafs: usize,
+    pub model_numleafs: usize,
     pub v_size: usize,
     pub v_owner: usize,
     pub v_classname: usize,
@@ -112,25 +117,11 @@ pub struct WorldTargetFacts {
     pub v_groundentity: usize,
     pub v_ideal_yaw: usize,
     pub v_goalentity: usize,
-    pub solid_bsp: c_int,
-    pub movetype_push: c_int,
     pub mod_brush: c_int,
-    pub fl_monster: c_int,
-    pub solid_trigger: c_int,
-    pub solid_not: c_int,
-    pub fl_item: c_int,
     pub max_ent_leafs: c_int,
     pub area_depth: c_int,
     pub area_nodes: c_int,
-    pub move_nomonsters: c_int,
-    pub move_missile: c_int,
-    pub move_water: c_int,
-    pub move_phase: c_int,
     pub solid_ghost: c_int,
-    pub fl_swim: c_int,
-    pub fl_fly: c_int,
-    pub fl_onground: c_int,
-    pub fl_partialground: c_int,
     pub fl_huntface: c_int,
     pub fl_noz: c_int,
     pub fl_set_trace: c_int,
@@ -138,11 +129,10 @@ pub struct WorldTargetFacts {
 
 extern "C" {
     static World_TargetFacts: WorldTargetFacts;
-    fn World_SvModels() -> *mut *mut u8;
-    #[cfg(any(not(feature = "world_trace_hw"), feature = "world_link"))]
-    pub(crate) fn World_SvEdicts() -> *mut u8;
 }
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, World_SvModels};
+#[cfg(any(not(feature = "world_trace_hw"), feature = "world_link", feature = "sv_user_hw"))]
+use crate::libc_ffi::World_SvEdicts;
 
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::Sys_Error;
@@ -223,11 +213,25 @@ pub(crate) unsafe fn flags(ent: *mut u8) -> c_int {
     cvt_c(value)
 }
 
+/// # Safety
+/// `ent` must be a live BSP edict whose model index selects a readable
+/// slot in the active server's model table. The slot may contain null.
+#[inline]
+pub(crate) unsafe fn brush_model(ent: *mut u8) -> *mut u8 {
+    // SAFETY: read the target's float field and index the table as C does.
+    let index = cvt_c(unsafe { *v(ent, facts().v_modelindex) });
+    unsafe { *World_SvModels().wrapping_offset(index as isize) }
+}
+
+/// Worldspawn is the first edict, hence byte offset zero in QuakeC.
+#[cfg(any(feature = "sv_move", feature = "sv_phys"))]
+pub(crate) const PROG_WORLD: c_int = 0;
+
 /// QuakeC entity references are signed byte offsets, not edict indices.
 ///
 /// # Safety
 /// Call on the server thread with an installed edict arena.
-#[cfg(feature = "world_link")]
+#[cfg(any(feature = "world_link", feature = "sv_user_hw"))]
 #[inline(always)]
 pub(crate) unsafe fn edict_to_prog(e: *mut u8) -> c_int {
     // SAFETY: World_SvEdicts returns the current arena base.
@@ -335,7 +339,7 @@ pub unsafe extern "C" fn SV_HullForEntity(
     // SAFETY: Both fields belong to the supplied edict's target layout.
     let f = unsafe { facts() };
     let (solid, origin) = unsafe { (*v(ent, f.v_solid), v(ent, f.v_origin)) };
-    if solid != f.solid_bsp as f32 {
+    if solid != SOLID_BSP {
         // SAFETY: All inputs are vec3s; the server thread owns the box.
         unsafe {
             BoxHull::expand(
@@ -352,13 +356,12 @@ pub unsafe extern "C" fn SV_HullForEntity(
     }
 
     // SAFETY: v_movetype and v_modelindex are scalar fields on this edict.
-    if unsafe { *v(ent, f.v_movetype) } != f.movetype_push as f32 {
+    if unsafe { *v(ent, f.v_movetype) } != MOVETYPE_PUSH as f32 {
         // SAFETY: Literal with no conversions.
         unsafe { fatal(c"SOLID_BSP without MOVETYPE_PUSH") };
     }
     // SAFETY: The brush's index selects a slot in the live model table.
-    let index = cvt_c(unsafe { *v(ent, f.v_modelindex) });
-    let model = unsafe { *World_SvModels().wrapping_offset(index as isize) };
+    let model = unsafe { brush_model(ent) };
     // SAFETY: A non-null slot holds a model with the target's type field.
     if model.is_null() || unsafe { *model.add(f.model_type).cast::<c_int>() } != f.mod_brush {
         // SAFETY: Literal with no conversions.
@@ -387,7 +390,7 @@ pub unsafe extern "C" fn SV_HullForEntity(
         |i| unsafe { *offset.add(i) },
         |i, x| unsafe { *offset.add(i) = x },
         #[cfg(not(feature = "world_trace_hw"))]
-        || (unsafe { flags(move_ent) } & f.fl_monster) != 0,
+        || (unsafe { flags(move_ent) } & FL_MONSTER) != 0,
     );
     hull
 }
@@ -403,16 +406,16 @@ pub extern "C" fn WorldTargetFacts_offsetof_hull_size() -> usize {
     core::mem::offset_of!(WorldTargetFacts, hull_size)
 }
 #[no_mangle]
-pub extern "C" fn WorldTargetFacts_offsetof_solid_bsp() -> usize {
-    core::mem::offset_of!(WorldTargetFacts, solid_bsp)
-}
-#[no_mangle]
-pub extern "C" fn WorldTargetFacts_offsetof_fl_monster() -> usize {
-    core::mem::offset_of!(WorldTargetFacts, fl_monster)
+pub extern "C" fn WorldTargetFacts_offsetof_mod_brush() -> usize {
+    core::mem::offset_of!(WorldTargetFacts, mod_brush)
 }
 #[no_mangle]
 pub extern "C" fn WorldTargetFacts_offsetof_model_leafs() -> usize {
     core::mem::offset_of!(WorldTargetFacts, model_leafs)
+}
+#[no_mangle]
+pub extern "C" fn WorldTargetFacts_offsetof_model_numleafs() -> usize {
+    core::mem::offset_of!(WorldTargetFacts, model_numleafs)
 }
 #[no_mangle]
 pub extern "C" fn WorldTargetFacts_offsetof_area_nodes() -> usize {

@@ -1443,17 +1443,9 @@ int main (int argc, char **argv)
 	 || h->client_whensaidhead != offsetof (client_t, whensaidhead)
 	 || h->client_lockedtill != offsetof (client_t, lockedtill)
 	 || h->client_spawn_parms != offsetof (client_t, spawn_parms)
-	 || h->netadr_size != sizeof (netadr_t)
 	 || h->client_size != sizeof (client_t)
-	 || h->client_userinfo != offsetof (client_t, userinfo) || h->userinfo_size != sizeof (svs.clients[0].userinfo)
-	 || h->s2c_connection != S2C_CONNECTION || h->protocol_version != PROTOCOL_VERSION
-	 || h->protocol_version_ext != PROTOCOL_VERSION_EXT
-	 || h->protocol_version_hexenwail_1 != PROTOCOL_VERSION_HEXENWAIL_1
-	 || h->num_spawn_parms != NUM_SPAWN_PARMS
-	 || h->whensaid_count != (int) (sizeof (svs.clients[0].whensaid) / sizeof (svs.clients[0].whensaid[0]))
-	 || h->whensaid_count != 10 || h->a2c_print != A2C_PRINT || h->max_info_string != MAX_INFO_STRING
-	 || SvMainHw_Protocol () != sv_protocol || SvMainHw_MaxClients () != &maxclients
-	 || SvMainHw_MaxSpectators () != &maxspectators)
+	 || h->client_userinfo != offsetof (client_t, userinfo)
+	 || sizeof (svs.clients[0].whensaid) != 10 * sizeof (double))
 	{
 		fprintf (stderr, "sv_main_hw driver (h4b): FAIL, the facts table does not match the headers\n");
 		return 1;

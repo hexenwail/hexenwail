@@ -35,8 +35,8 @@
 // LAYOUTS AND C STATE
 //
 // The entity layout comes through world_target.c, as for the world.c ports,
-// plus engine/rust/phys_target.c for the fields and globals only physics
-// reads: velocity, nextthink, think, hoverz, sv_maxvelocity and gravity.
+// plus engine/rust/phys_target.c for physics fields such as velocity,
+// nextthink, think and hoverz. Read the movement settings by value.
 //
 // FLOAT ARITHMETIC
 //
@@ -49,11 +49,19 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_uint};
+use core::ffi::{c_int, c_uint};
+
+use crate::cvar::movement::sv_maxvelocity;
+#[cfg(not(feature = "world_trace_hw"))]
+use crate::cvar::movement::sv_gravity;
+#[cfg(feature = "world_trace_hw")]
+use crate::movement::hw::movevars;
 
 use crate::mathlib::Vec3;
 use crate::movement::clip_component;
-use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts};
+use crate::movetypes::qc;
+use crate::world_consts::{FL_MONSTER, FL_ONGROUND, MOVE_NORMAL, MOVE_PHASE, SOLID_BSP, SOLID_NOT};
+use crate::world_hull::{edict_to_prog, facts, flags, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_Move;
 use crate::world_trace::Trace;
@@ -64,7 +72,7 @@ use crate::world_trace::Trace;
 pub(crate) mod settings {
     use crate::cvar::CvarC;
 
-    const ADVERTISED: u32 = (1 << 1) | (1 << 2); // CVAR_NOTIFY | CVAR_SERVERINFO
+    use crate::shared_consts::CVAR_ADVERTISED as ADVERTISED;
     const H2_FLAGS: u32 = if cfg!(feature = "world_trace_hw") { 0 } else { ADVERTISED };
 
     macro_rules! setting {
@@ -116,34 +124,17 @@ pub struct PhysTargetFacts {
     pub v_nextthink: usize,
     pub v_think: usize,
     pub v_hoverz: usize,
-    pub solid_phase: c_int,
-    pub movetype_walk: c_int,
-    pub movetype_flymissile: c_int,
-    pub movetype_bounce: c_int,
-    pub movetype_bouncemissile: c_int,
-    pub movetype_swim: c_int,
     pub v_ltime: usize,
     pub v_avelocity: usize,
     pub v_watertype: usize,
     pub v_blocked: usize,
-    pub movetype_none: c_int,
-    pub movetype_noclip: c_int,
-    pub movetype_follow: c_int,
-    pub max_edicts: c_int,
     pub v_oldorigin: usize,
     pub v_waterlevel: usize,
     pub v_v_angle: usize,
-    pub fl_waterjump: c_int,
-    pub movetype_step: c_int,
-    pub movetype_toss: c_int,
-    pub movetype_fly: c_int,
     pub v_movechain: usize,
     pub v_chainmoved: usize,
     pub v_lastruntime: usize,
     pub edict_spawnwalk: usize,
-    pub fl_movechain_angle: c_int,
-    pub movetype_pushpull: c_int,
-    pub max_clients: c_int,
     pub v_frame: usize,
     pub edict_sendinterval: usize,
 }
@@ -157,32 +148,28 @@ pub extern "C" fn PhysTargetFacts_offsetof_v_hoverz() -> usize {
     core::mem::offset_of!(PhysTargetFacts, v_hoverz)
 }
 #[no_mangle]
-pub extern "C" fn PhysTargetFacts_offsetof_movetype_swim() -> usize {
-    core::mem::offset_of!(PhysTargetFacts, movetype_swim)
-}
-#[no_mangle]
 pub extern "C" fn PhysTargetFacts_offsetof_v_blocked() -> usize {
     core::mem::offset_of!(PhysTargetFacts, v_blocked)
 }
 #[no_mangle]
-pub extern "C" fn PhysTargetFacts_offsetof_max_edicts() -> usize {
-    core::mem::offset_of!(PhysTargetFacts, max_edicts)
+pub extern "C" fn PhysTargetFacts_offsetof_v_oldorigin() -> usize {
+    core::mem::offset_of!(PhysTargetFacts, v_oldorigin)
 }
 #[no_mangle]
 pub extern "C" fn PhysTargetFacts_offsetof_v_v_angle() -> usize {
     core::mem::offset_of!(PhysTargetFacts, v_v_angle)
 }
 #[no_mangle]
-pub extern "C" fn PhysTargetFacts_offsetof_movetype_fly() -> usize {
-    core::mem::offset_of!(PhysTargetFacts, movetype_fly)
+pub extern "C" fn PhysTargetFacts_offsetof_v_movechain() -> usize {
+    core::mem::offset_of!(PhysTargetFacts, v_movechain)
 }
 #[no_mangle]
 pub extern "C" fn PhysTargetFacts_offsetof_edict_spawnwalk() -> usize {
     core::mem::offset_of!(PhysTargetFacts, edict_spawnwalk)
 }
 #[no_mangle]
-pub extern "C" fn PhysTargetFacts_offsetof_max_clients() -> usize {
-    core::mem::offset_of!(PhysTargetFacts, max_clients)
+pub extern "C" fn PhysTargetFacts_offsetof_v_frame() -> usize {
+    core::mem::offset_of!(PhysTargetFacts, v_frame)
 }
 
 /// printsys.h: Hexen II's NaN reports are Con_DPrintf (_PRINT_DEVEL),
@@ -198,9 +185,9 @@ const NAN_PRINT: c_uint = 0;
 mod motion {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, PhysTargetFacts, Trace, Vec3, VmResult};
+    use super::{c_int, qc, Trace, Vec3, VmResult};
     use crate::movement::{dot, length_f32, Slide, GROUND_NORMAL_Z};
-    use crate::world_hull::WorldTargetFacts;
+    use crate::world_consts::{MOVE_MISSILE, MOVE_NOMONSTERS, MOVE_NORMAL, MOVE_WATER, SOLID_NOT, SOLID_PHASE, SOLID_TRIGGER};
 
     // mathlib.h's IS_NAN includes infinities.
     pub(super) fn is_nan(x: f32) -> bool {
@@ -341,16 +328,16 @@ mod motion {
     }
 
     pub(super) fn push(
-        f: &WorldTargetFacts, p: &PhysTargetFacts, origin: Vec3, push: Vec3, mt: f32, solid: f32,
+        origin: Vec3, push: Vec3, mt: f32, solid: f32,
     ) -> (Vec3, c_int) {
-        let mode = if mt == p.movetype_flymissile as f32 || mt == p.movetype_bouncemissile as f32 {
-            f.move_missile
-        } else if solid == f.solid_trigger as f32 || solid == f.solid_not as f32 {
-            f.move_nomonsters // only clip against bmodels
-        } else if mt == p.movetype_swim as f32 {
-            f.move_water
+        let mode = if mt == qc::FLYMISSILE || mt == qc::BOUNCEMISSILE {
+            MOVE_MISSILE
+        } else if solid == SOLID_TRIGGER || solid == SOLID_NOT {
+            MOVE_NOMONSTERS // only clip against bmodels
+        } else if mt == qc::SWIM {
+            MOVE_WATER
         } else {
-            0
+            MOVE_NORMAL
         };
         (core::array::from_fn(|i| origin[i] + push[i]), mode)
     }
@@ -358,16 +345,14 @@ mod motion {
     pub(super) enum Push { Stay, Stop, Phase, Move }
 
     pub(super) fn resolve(
-        p: &PhysTargetFacts, trace: &Trace, mt: f32, solid: f32,
+        trace: &Trace, mt: f32, solid: f32,
         monster: impl FnOnce() -> bool, can_phase: impl FnOnce() -> bool,
     ) -> Push {
-        if solid == p.solid_phase as f32 {
+        if solid == SOLID_PHASE {
             if can_phase() { Push::Phase } else { Push::Move }
-        } else if trace.allsolid != 0 && (mt == p.movetype_fly as f32 || mt == p.movetype_swim as f32)
-            && monster()
-        {
+        } else if trace.allsolid != 0 && (mt == qc::FLY || mt == qc::SWIM) && monster() {
             Push::Stay
-        } else if mt == p.movetype_bounce as f32 && (trace.allsolid != 0 || trace.startsolid != 0) {
+        } else if mt == qc::BOUNCE && (trace.allsolid != 0 || trace.startsolid != 0) {
             Push::Stop
         } else {
             Push::Move
@@ -377,7 +362,6 @@ mod motion {
 
 extern "C" {
     static Phys_TargetFacts: PhysTargetFacts;
-    fn Phys_MaxVelocity() -> f32;
     #[cfg(all(feature = "sv_phys_push", not(feature = "world_trace_hw")))]
     pub(crate) fn Phys_MaxClients() -> c_int;
 }
@@ -385,7 +369,7 @@ extern "C" {
 use crate::libc_ffi::{host_frametime, CON_Printf, PR_GetString};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::{sv_player, GetEdictFieldValue, Sys_Error};
-use crate::libc_ffi::{Phys_Gravity, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
 
 #[cfg(feature = "world_trace_hw")]
 use crate::libc_ffi::SV_Error;
@@ -412,6 +396,76 @@ pub(crate) unsafe fn vi(ent: *mut u8, member: usize) -> *mut c_int {
 pub(crate) unsafe fn free(ent: *mut u8) -> bool {
     // SAFETY: edict_free locates the slot's aligned qboolean.
     unsafe { *ent.add(facts().edict_free).cast::<c_int>() != 0 }
+}
+
+// The pusher and client adapters keep their own handles and callback
+// contracts. Share only live, by-value accesses, never a borrow of entvars.
+#[cfg(any(feature = "sv_phys_push", feature = "sv_phys_walk"))]
+pub(crate) mod slot {
+    use super::*;
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct Slot(*mut u8);
+
+    impl Slot {
+        /// # Safety
+        /// The server thread must own this initialized, writable edict and
+        /// keep its slot and target layout valid for every use, including
+        /// after callbacks that can replace the contents.
+        pub(crate) unsafe fn new(ent: *mut u8) -> Self {
+            Self(ent)
+        }
+
+        pub(crate) fn movetype(self) -> f32 {
+            // SAFETY: movetype is an initialized target float in this slot.
+            unsafe { *v(self.0, facts().v_movetype) }
+        }
+
+        pub(crate) fn set_origin(self, origin: Vec3) {
+            // SAFETY: origin is an aligned, writable three-float vector.
+            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() = origin }
+        }
+    }
+
+    // The standalone HW client sweep only needs movetype and set_origin.
+    #[cfg(any(feature = "sv_phys_push", not(feature = "world_trace_hw")))]
+    impl Slot {
+        pub(crate) fn origin(self) -> Vec3 {
+            // SAFETY: the target supplies an aligned origin vector.
+            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() }
+        }
+
+        pub(crate) fn velocity(self) -> Vec3 {
+            // SAFETY: velocity is an initialized vector in the same slot.
+            unsafe { *v(self.0, pf().v_velocity).cast::<Vec3>() }
+        }
+
+        pub(crate) fn solid(self) -> f32 {
+            // SAFETY: solid is a target float, reloaded after any touches.
+            unsafe { *v(self.0, facts().v_solid) }
+        }
+
+        pub(crate) fn flags(self) -> c_int {
+            // SAFETY: read through the target's float-to-int conversion.
+            unsafe { flags(self.0) }
+        }
+
+        pub(crate) fn set_flags(self, bits: c_int) {
+            // SAFETY: the server stores the flags in a writable float.
+            unsafe { *v(self.0, facts().v_flags) = bits as f32 }
+        }
+
+        pub(crate) fn clear_ground(self) -> bool {
+            let bits = self.flags();
+            self.set_flags(bits & !FL_ONGROUND);
+            bits & FL_ONGROUND != 0
+        }
+
+        pub(crate) fn frame_time(self) -> f64 {
+            // SAFETY: the server thread owns the current frame clock.
+            unsafe { host_frametime }
+        }
+    }
 }
 
 /// VectorCopy writes each component before reading the next, even for overlap.
@@ -471,7 +525,7 @@ pub unsafe extern "C" fn SV_CheckVelocity(ent: *mut u8) {
     }
     let velocity = velocity.cast::<Vec3>();
     // SAFETY: read the slot afresh after diagnostics, with the host cvar live.
-    let limited = unsafe { motion::limit(*velocity, Phys_MaxVelocity()) };
+    let limited = unsafe { motion::limit(*velocity, sv_maxvelocity.value) };
     if let Some(value) = limited {
         // SAFETY: this vec3 is writable by the server thread.
         unsafe { *velocity = value };
@@ -508,7 +562,7 @@ pub(crate) unsafe fn run_think(ent: *mut u8) -> VmResult<c_int> {
         *nextthink = 0.0;
         *World_GlobalTime() = thinktime;
         *World_GlobalSelf() = edict_to_prog(ent);
-        *World_GlobalOther() = edict_to_prog(World_SvEdicts());
+        *World_GlobalOther() = PROG_WORLD;
         *vi(ent, p.v_think)
     };
     // SAFETY: the function number and diagnostic name are for this VM.
@@ -523,8 +577,7 @@ pub(crate) unsafe fn run_think(ent: *mut u8) -> VmResult<c_int> {
         // SAFETY: the guarded target offset is present; inspect current fields
         // only when the callback left the slot occupied.
         let send = live && unsafe {
-            let changed = *v(ent, facts().v_movetype) == p.movetype_step as f32
-                || *v(ent, p.v_frame) != frame;
+            let changed = *v(ent, facts().v_movetype) == qc::STEP || *v(ent, p.v_frame) != frame;
             motion::send_interval(thinktime, *nextthink, changed)
         };
         // SAFETY: sendinterval is part of the persistent slot header.
@@ -554,7 +607,7 @@ pub(crate) unsafe fn impact(e1: *mut u8, e2: *mut u8) -> VmResult<()> {
         // remove either entity or replace its touch function.
         let touch = unsafe { *vi(ent, f.v_touch) };
         // SAFETY: solid is a float field in the same persistent slot.
-        if touch != 0 && unsafe { *v(ent, f.v_solid) } != f.solid_not as f32 {
+        if touch != 0 && unsafe { *v(ent, f.v_solid) } != SOLID_NOT {
             // SAFETY: publish this pair's VM offsets without borrowing globals
             // through execution. Cancellation keeps the diagnostic context.
             unsafe {
@@ -633,7 +686,7 @@ pub(crate) unsafe fn fly_move(ent: *mut u8, time: f32, steptrace: *mut Trace) ->
         let end = slide.endpoint(unsafe { *origin }, current);
         // SAFETY: the world and mover are current; end is local to this trace.
         let trace = unsafe {
-            SV_Move(origin.cast(), v(ent, f.v_mins), v(ent, f.v_maxs), end.as_ptr(), 0, ent)
+            SV_Move(origin.cast(), v(ent, f.v_mins), v(ent, f.v_maxs), end.as_ptr(), MOVE_NORMAL, ent)
         };
         if trace.allsolid != 0 {
             return Ok(Bump::Trapped);
@@ -657,10 +710,10 @@ pub(crate) unsafe fn fly_move(ent: *mut u8, time: f32, steptrace: *mut Trace) ->
         let tent = trace.ent.cast::<u8>();
         let normal = trace.plane.normal;
         // SAFETY: a non-null trace hit is a slot in this same world.
-        if motion::floor(normal[2]) && unsafe { *v(tent, f.v_solid) } == f.solid_bsp as f32 {
+        if motion::floor(normal[2]) && unsafe { *v(tent, f.v_solid) } == SOLID_BSP {
             // SAFETY: record the hit's offset in the mover before impact.
             unsafe {
-                *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;
+                *v(ent, f.v_flags) = (flags(ent) | FL_ONGROUND) as f32;
                 *vi(ent, f.v_groundentity) = edict_to_prog(tent);
             }
         }
@@ -695,12 +748,12 @@ pub unsafe extern "C" fn SV_FlyExtras(ent: *mut u8, _time: f32, _steptrace: *mut
     // SAFETY: all three fields belong to this writable player slot.
     let (p, vz, hoverz) = unsafe {
         let (f, p) = (facts(), pf());
-        *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;
+        *v(ent, f.v_flags) = (flags(ent) | FL_ONGROUND) as f32;
         (p, v(ent, p.v_velocity).add(2), v(ent, p.v_hoverz))
     };
     // SAFETY: read the player only on the friction path; it may be ent.
     let updated = motion::hover(unsafe { *vz }, unsafe { *hoverz }, || unsafe {
-        *v(sv_player, p.v_velocity).add(2)
+        *v(sv_player.cast(), p.v_velocity).add(2)
     });
     // SAFETY: vz and hoverz are distinct float fields.
     unsafe { (*vz, *hoverz) = updated };
@@ -733,12 +786,24 @@ pub unsafe extern "C" fn SV_AddGravity(ent: *mut u8, scale: f32) {
 }
 
 /// # Safety
+/// The server thread must have registered H2's cvars or loaded HW's map settings.
+#[inline]
+pub(crate) unsafe fn world_gravity() -> f32 {
+    #[cfg(not(feature = "world_trace_hw"))]
+    // SAFETY: the server owns the live registry node.
+    unsafe { sv_gravity.value }
+    #[cfg(feature = "world_trace_hw")]
+    // SAFETY: SV_SetMoveVars populated this map snapshot before physics.
+    unsafe { movevars.gravity }
+}
+
+/// # Safety
 /// The server must own `ent` and have initialized gravity and frame time.
 unsafe fn add_gravity(ent: *mut u8, scale: f32) {
     // SAFETY: v_velocity spans three writable floats in the current slot.
     let vz = unsafe { v(ent, pf().v_velocity).add(2) };
-    // SAFETY: both host getters read scalars without invoking the VM.
-    unsafe { *vz = motion::gravity(*vz, scale, Phys_Gravity(), host_frametime) };
+    // SAFETY: the server owns the settings and clock throughout this update.
+    unsafe { *vz = motion::gravity(*vz, scale, world_gravity(), host_frametime) };
 }
 
 crate::vm_export!(SV_PushEntity, Phys_TryPushEntity, push_entity(ent: *mut u8, push: *const f32) -> Trace);
@@ -753,26 +818,26 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
     use motion::Push;
 
     // SAFETY: field addresses are from this mover's persistent edict slot.
-    let (f, p, origin, mins, maxs) = unsafe {
+    let (f, origin, mins, maxs) = unsafe {
         let f = facts();
-        (f, pf(), v(ent, f.v_origin), v(ent, f.v_mins), v(ent, f.v_maxs))
+        (f, v(ent, f.v_origin), v(ent, f.v_mins), v(ent, f.v_maxs))
     };
     // SAFETY: both input vectors and the mover's scalar fields are readable.
     let (end, mode) = unsafe {
-        motion::push(f, p, *origin.cast(), *push.cast(), *v(ent, f.v_movetype), *v(ent, f.v_solid))
+        motion::push(*origin.cast(), *push.cast(), *v(ent, f.v_movetype), *v(ent, f.v_solid))
     };
     // SAFETY: bounds and start are in the active world, end is local.
     let mut trace = unsafe { SV_Move(origin, mins, maxs, end.as_ptr(), mode, ent) };
     let tent = trace.ent.cast::<u8>();
     // SAFETY: re-read solid and movetype from the mover after the move.
     let (mt, solid) = unsafe { (*v(ent, f.v_movetype), *v(ent, f.v_solid)) };
-    let action = motion::resolve(p, &trace, mt, solid,
+    let action = motion::resolve(&trace, mt, solid,
         // SAFETY: the mover is still resident.
-        || unsafe { flags(ent) & f.fl_monster != 0 },
+        || unsafe { flags(ent) & FL_MONSTER != 0 },
         // SAFETY: only a non-null hit identifies a slot. Phase through
         // monsters and players, not all FL_CLIENT entities (some rotate).
         || !tent.is_null() && unsafe {
-            flags(tent) & f.fl_monster != 0 || *v(tent, f.v_movetype) == p.movetype_walk as f32
+            flags(tent) & FL_MONSTER != 0 || *v(tent, f.v_movetype) == qc::WALK
         },
     );
     match action {
@@ -791,7 +856,7 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
                 // SAFETY: the first trace hit a monster or player. Retrace
                 // through it, but run touch at the first impact position.
                 unsafe {
-                    trace = SV_Move(origin, mins, maxs, end.as_ptr(), f.move_phase, ent);
+                    trace = SV_Move(origin, mins, maxs, end.as_ptr(), MOVE_PHASE, ent);
                     *origin.cast::<Vec3>() = impact_pos;
                     impact(ent, tent)?;
                 }

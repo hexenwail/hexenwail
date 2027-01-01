@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::{env, process::Command};
 
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
+
 fn main() {
+    shared_abi::generate();
     for path in [
         "tests/build.sh",
         "../src",

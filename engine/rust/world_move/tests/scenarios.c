@@ -722,8 +722,7 @@ int main (void)
 	int	iw, k;
 
 	if (World_TargetFacts.v_owner != offsetof (entvars_t, owner) ||
-	    World_TargetFacts.v_size != offsetof (entvars_t, size) ||
-	    World_TargetFacts.move_water != MOVE_WATER)
+	    World_TargetFacts.v_size != offsetof (entvars_t, size))
 	{
 		fprintf (stderr, "harness bug: world_target.c is not this build's\n");
 		return 2;

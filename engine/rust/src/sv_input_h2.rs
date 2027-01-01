@@ -16,11 +16,12 @@ use crate::sv_buttons::Buttons;
 use crate::vm_callback::VmResult;
 use core::ffi::{c_char, c_int, CStr};
 
-use crate::server_client_h2::{host_client, is_js19, sv, sv_protocol, sv_protocol_userset, svs, PROTOCOL_RAVEN_112};
+use crate::h2_protocol::PROTOCOL_RAVEN_112;
+use crate::server_client_h2::{host_client, is_js19, sv, sv_protocol, sv_protocol_userset, svs};
 
 use crate::player_h2::{cl_rollangle, cl_rollspeed, sv_player};
 
-const FL2_CROUCHED: c_int = 4096;
+use crate::world_consts::FL2_CROUCHED;
 
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::NET_GetMessage;
@@ -45,14 +46,9 @@ use crate::libc_ffi::h2_print::SV_ClientPrintf;
 #[cfg(not(feature = "h2ded_target"))]
 use crate::libc_ffi::Key_GetDest;
 
-const CLC_NOP: u8 = 1;
-const CLC_DISCONNECT: u8 = 2;
-const CLC_MOVE: u8 = 3;
-const CLC_STRINGCMD: u8 = 4;
-const CLC_INV_SELECT: u8 = 5;
-const CLC_FRAME: u8 = 6;
+use crate::clc_ops::{CLC_DISCONNECT, CLC_FRAME, CLC_INV_SELECT, CLC_MOVE, CLC_NOP, CLC_STRINGCMD};
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
-const SRC_CLIENT: c_int = 0;
+use crate::shared_consts::SRC_CLIENT;
 
 // These are ASCII case-insensitive prefixes, not whole command tokens.
 const CLIENT_COMMANDS: &[&[u8]] = &[

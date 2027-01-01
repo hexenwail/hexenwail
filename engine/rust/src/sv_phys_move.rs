@@ -49,15 +49,18 @@ use core::ffi::{c_char, c_int};
 use crate::mathlib::Vec3;
 
 use crate::sv_phys::{
-    fly_move, free, ma_frametime, pf, push_entity, run_think, vi, ClipVelocity,
+    fly_move, free, ma_frametime, pf, push_entity, run_think, vi, world_gravity, ClipVelocity,
     SV_AddGravity, SV_CheckVelocity,
 };
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::Phys_MaxClients;
 use crate::sv_phys_push::{next_edict, physics_pusher};
 use crate::c_cast::cvt_c;
-use crate::sv_phys::PhysTargetFacts;
-use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
+use crate::movetypes::MOVETYPE_WALK;
+#[cfg(feature = "world_trace_hw")]
+use crate::shared_consts::HW_MAX_CLIENTS;
+use crate::world_consts::{FL_MONSTER, FL_MOVECHAIN_ANGLE, FL_ONGROUND, SOLID_PHASE};
+use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_PointContents;
 
@@ -69,9 +72,16 @@ use crate::sv_phys_walk::physics_client;
 mod movement {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, cvt_c, PhysTargetFacts, Vec3, VmResult};
+    use super::{c_int, cvt_c, Vec3, VmResult};
+    use crate::movetypes::{
+        qc, MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLY, MOVETYPE_FLYMISSILE,
+        MOVETYPE_NOCLIP, MOVETYPE_NONE, MOVETYPE_PUSH, MOVETYPE_PUSHPULL, MOVETYPE_STEP,
+        MOVETYPE_SWIM, MOVETYPE_TOSS,
+    };
+    #[cfg(feature = "world_trace_hw")]
+    use crate::movetypes::{MOVETYPE_FOLLOW, MOVETYPE_WALK};
     use crate::movement::GROUND_NORMAL_Z;
-    use crate::world_hull::WorldTargetFacts;
+    use crate::world_consts::{FL_FLY, FL_MONSTER, FL_ONGROUND, FL_SWIM};
     use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_WATER};
 
     pub(super) fn water(previous: f32, cont: c_int) -> (bool, f32, f32) {
@@ -84,40 +94,39 @@ mod movement {
         }
     }
 
-    pub(super) fn falls(p: &PhysTargetFacts, mt: f32) -> bool {
-        mt != p.movetype_fly as f32 && mt != p.movetype_bouncemissile as f32
-            && mt != p.movetype_flymissile as f32 && mt != p.movetype_swim as f32
+    pub(super) fn falls(mt: f32) -> bool {
+        mt != qc::FLY && mt != qc::BOUNCEMISSILE && mt != qc::FLYMISSILE && mt != qc::SWIM
     }
 
     pub(super) fn displacement(velocity: Vec3, dt: f64) -> Vec3 {
         velocity.map(|x| (x as f64 * dt) as f32)
     }
 
-    pub(super) fn backoff(p: &PhysTargetFacts, mt: f32, phases: impl FnOnce() -> bool) -> Option<f32> {
-        if mt == p.movetype_bounce as f32 {
+    pub(super) fn backoff(mt: f32, phases: impl FnOnce() -> bool) -> Option<f32> {
+        if mt == qc::BOUNCE {
             Some(1.5)
-        } else if mt == p.movetype_bouncemissile as f32 {
+        } else if mt == qc::BOUNCEMISSILE {
             if phases() { None } else { Some(2.0) }
         } else {
             Some(1.0)
         }
     }
 
-    pub(super) fn stops(p: &PhysTargetFacts, mt: f32, normal_z: f32, vz: f32) -> bool {
-        normal_z as f64 > GROUND_NORMAL_Z && mt != p.movetype_bouncemissile as f32
-            && (vz < 60.0 || mt != p.movetype_bounce as f32)
+    pub(super) fn stops(mt: f32, normal_z: f32, vz: f32) -> bool {
+        normal_z as f64 > GROUND_NORMAL_Z && mt != qc::BOUNCEMISSILE
+            && (vz < 60.0 || mt != qc::BOUNCE)
     }
 
-    pub(super) fn freefall(f: &WorldTargetFacts, flags: c_int) -> bool {
-        flags & (f.fl_onground | f.fl_fly | f.fl_swim) == 0
+    pub(super) fn freefall(flags: c_int) -> bool {
+        flags & (FL_ONGROUND | FL_FLY | FL_SWIM) == 0
     }
 
     pub(super) fn hard_landing(vz: f32, gravity: f32) -> bool {
         (vz as f64) < gravity as f64 * -0.1
     }
 
-    pub(super) fn landed(f: &WorldTargetFacts, flags: c_int) -> bool {
-        flags & f.fl_onground != 0 && flags & f.fl_monster == 0
+    pub(super) fn landed(flags: c_int) -> bool {
+        flags & FL_ONGROUND != 0 && flags & FL_MONSTER == 0
     }
 
     pub(super) enum Kind {
@@ -130,7 +139,7 @@ mod movement {
     }
 
     // 4.5 is invalid in H2 but a step in HW, which switches on a C int.
-    pub(super) fn classify(p: &PhysTargetFacts, push: c_int, mt: f32) -> Kind {
+    pub(super) fn classify(mt: f32) -> Kind {
         #[cfg(not(feature = "world_trace_hw"))]
         let is = |kind: c_int| mt == kind as f32;
         #[cfg(feature = "world_trace_hw")]
@@ -138,25 +147,25 @@ mod movement {
         #[cfg(feature = "world_trace_hw")]
         let is = |kind: c_int| mt == kind;
 
-        if is(push) {
+        if is(MOVETYPE_PUSH) {
             Kind::Push
-        } else if is(p.movetype_none) {
+        } else if is(MOVETYPE_NONE) {
             Kind::None
-        } else if is(p.movetype_noclip) {
+        } else if is(MOVETYPE_NOCLIP) {
             Kind::Noclip
-        } else if is(p.movetype_step) || is(p.movetype_pushpull) {
+        } else if is(MOVETYPE_STEP) || is(MOVETYPE_PUSHPULL) {
             Kind::Step
-        } else if is(p.movetype_toss) || is(p.movetype_bounce) || is(p.movetype_bouncemissile)
-            || is(p.movetype_fly) || is(p.movetype_flymissile) || is(p.movetype_swim)
+        } else if is(MOVETYPE_TOSS) || is(MOVETYPE_BOUNCE) || is(MOVETYPE_BOUNCEMISSILE)
+            || is(MOVETYPE_FLY) || is(MOVETYPE_FLYMISSILE) || is(MOVETYPE_SWIM)
         {
             Kind::Toss
         } else {
             #[cfg(not(feature = "world_trace_hw"))]
             { Kind::Invalid(cvt_c(mt)) }
             #[cfg(feature = "world_trace_hw")]
-            if is(p.movetype_walk) {
+            if is(MOVETYPE_WALK) {
                 Kind::Walk
-            } else if is(p.movetype_follow) {
+            } else if is(MOVETYPE_FOLLOW) {
                 Kind::Follow
             } else {
                 Kind::Invalid(mt)
@@ -242,13 +251,13 @@ extern "C" {
     fn SV_StartSound(entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32);
 }
 
-use crate::libc_ffi::{host_frametime, Phys_Gravity, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{host_frametime, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime};
 #[cfg(feature = "world_trace_hw")]
 use crate::libc_ffi::{realtime, Phys_FrameTimeGlobal};
 #[cfg(not(feature = "world_trace_hw"))]
+use crate::{cvar::movement::h2::sv_freezenonclients, sv_physics_walk};
+#[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
-    fn Phys_FreezeNonClients() -> c_int;
-    fn Phys_PhysicsWalk() -> *mut c_int;
     fn Phys_SvTimePtr() -> *mut f64;
 }
 use crate::libc_ffi::Sys_Error;
@@ -256,9 +265,9 @@ use crate::libc_ffi::Sys_Error;
 #[cfg(feature = "world_trace_hw")]
 extern "C" {
     fn Phys_Newmis() -> *mut c_int;
-    fn Phys_MinTic() -> f32;
-    fn Phys_MaxTic() -> f32;
 }
+#[cfg(feature = "world_trace_hw")]
+use crate::cvar::tick;
 #[cfg(feature = "world_trace_hw")]
 use crate::libc_ffi::SV_Error;
 
@@ -343,10 +352,10 @@ pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
     // SAFETY: velocity has three components in this slot.
     if unsafe { *velocity.add(2) } > 0.0 {
         // SAFETY: flags is this mover's writable float field.
-        unsafe { *v(ent, f.v_flags) = (flags(ent) & !f.fl_onground) as f32 };
+        unsafe { *v(ent, f.v_flags) = (flags(ent) & !FL_ONGROUND) as f32 };
     }
     // SAFETY: read flags after HW's upward-motion adjustment.
-    if unsafe { flags(ent) } & f.fl_onground != 0 {
+    if unsafe { flags(ent) } & FL_ONGROUND != 0 {
         return Ok(());
     }
     // SAFETY: velocity checks may print, so sample movetype afterwards.
@@ -354,7 +363,7 @@ pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
         SV_CheckVelocity(ent);
         *v(ent, f.v_movetype)
     };
-    if movement::falls(p, mt) {
+    if movement::falls(mt) {
         // SAFETY: gravity operates on the same live server slot.
         unsafe { gravity(ent) };
     }
@@ -372,12 +381,12 @@ pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
     // SAFETY: re-read the surviving slot after any impacts.
     let mt = unsafe { *v(ent, f.v_movetype) };
     let tent = trace.ent.cast::<u8>();
-    let Some(backoff) = movement::backoff(p, mt, || {
+    let Some(backoff) = movement::backoff(mt, || {
         // SAFETY: only phased bouncing missiles inspect the hit, for which
         // the collision contract supplies a resident edict.
         unsafe {
-            *v(ent, f.v_solid) == p.solid_phase as f32
-                && (flags(tent) & f.fl_monster != 0 || cvt_c(*v(tent, f.v_movetype)) == p.movetype_walk)
+            *v(ent, f.v_solid) == SOLID_PHASE
+                && (flags(tent) & FL_MONSTER != 0 || cvt_c(*v(tent, f.v_movetype)) == MOVETYPE_WALK)
         }
     }) else { return Ok(()) };
     // SAFETY: ClipVelocity accepts in-place vec3 output and invokes no VM.
@@ -385,10 +394,10 @@ pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
         ClipVelocity(velocity, trace.plane.normal.as_ptr(), velocity, backoff);
         *velocity.add(2)
     };
-    if movement::stops(p, mt, trace.plane.normal[2], vz) {
+    if movement::stops(mt, trace.plane.normal[2], vz) {
         // SAFETY: commit this slot's landing state and stop both vectors.
         unsafe {
-            *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;
+            *v(ent, f.v_flags) = (flags(ent) | FL_ONGROUND) as f32;
             *vi(ent, f.v_groundentity) = edict_to_prog(tent);
             *velocity.cast::<Vec3>() = [0.0; 3];
             *v(ent, p.v_avelocity).cast::<Vec3>() = [0.0; 3];
@@ -416,13 +425,11 @@ crate::vm_export!(SV_Physics_Step, Phys_TryPhysics_Step, physics_step(ent: *mut 
 /// `ent` must be writable in the active server. Its storage must remain
 /// initialized even if impact, a trigger, or think frees the slot.
 pub(crate) unsafe fn physics_step(ent: *mut u8) -> VmResult<()> {
-    // SAFETY: the table matches the current server's edict layout.
-    let f = unsafe { facts() };
     // SAFETY: the current slot has readable flags on entry.
-    if movement::freefall(f, unsafe { flags(ent) }) {
+    if movement::freefall(unsafe { flags(ent) }) {
         // SAFETY: take the speed threshold before gravity and any callbacks.
         let hitsound = unsafe {
-            movement::hard_landing(*v(ent, pf().v_velocity).add(2), Phys_Gravity())
+            movement::hard_landing(*v(ent, pf().v_velocity).add(2), world_gravity())
         };
         // SAFETY: pass the mover and no steptrace output to the active world.
         unsafe {
@@ -433,7 +440,7 @@ pub(crate) unsafe fn physics_step(ent: *mut u8) -> VmResult<()> {
         // SAFETY: only slot addresses persist through impacts and triggers.
         unsafe { link_edict(ent, 1) }?;
         // SAFETY: re-sample landing state after relinking.
-        if hitsound && movement::landed(f, unsafe { flags(ent) }) {
+        if hitsound && movement::landed(unsafe { flags(ent) }) {
             // SAFETY: the sound name is static and the entity slot persists.
             unsafe { SV_StartSound(ent, 0, c"fx/thngland.wav".as_ptr(), 255, 1.0) };
         }
@@ -473,7 +480,7 @@ unsafe fn run_movechain(ent: *mut u8, first: *mut u8, old: movement::Pose) -> Vm
         let chainmoved = unsafe {
             let origin = v(child, f.v_origin).cast::<Vec3>();
             *origin = movement::translate(delta.origin, *origin);
-            if flags(child) & p.fl_movechain_angle != 0 {
+            if flags(child) & FL_MOVECHAIN_ANGLE != 0 {
                 let angles = v(child, f.v_angles).cast::<Vec3>();
                 *angles = movement::translate(delta.angles, *angles);
             }
@@ -490,7 +497,7 @@ unsafe fn run_movechain(ent: *mut u8, first: *mut u8, old: movement::Pose) -> Vm
         // SAFETY: follow the post-callback offset; zero denotes the world.
         let offset = unsafe { *vi(child, p.v_movechain) };
         // SAFETY: a nonzero link is an offset into this same array.
-        Ok((offset != 0).then(|| unsafe { prog_to_edict(offset) }))
+        Ok((offset != PROG_WORLD).then(|| unsafe { prog_to_edict(offset) }))
     })
 }
 
@@ -499,9 +506,8 @@ unsafe fn run_movechain(ent: *mut u8, first: *mut u8, old: movement::Pose) -> Vm
 unsafe fn start_frame() -> VmResult<()> {
     // SAFETY: initialize VM globals with the running world's entity and time.
     let start = unsafe {
-        let world = edict_to_prog(World_SvEdicts());
-        *World_GlobalSelf() = world;
-        *World_GlobalOther() = world;
+        *World_GlobalSelf() = PROG_WORLD;
+        *World_GlobalOther() = PROG_WORLD;
         *World_GlobalTime() = World_SvTime() as f32;
         Phys_StartFrame()
     };
@@ -528,10 +534,7 @@ unsafe fn dispatch_movetype(ent: *mut u8) -> VmResult<()> {
     use movement::Kind;
 
     // SAFETY: classify the current slot only after any retouch callback.
-    let kind = unsafe {
-        let f = facts();
-        movement::classify(pf(), f.movetype_push, *v(ent, f.v_movetype))
-    };
+    let kind = movement::classify(unsafe { *v(ent, facts().v_movetype) });
     // SAFETY: each arm forwards the same persistent edict to its server
     // handler. Both fatal formats consume a static name and a C int.
     match kind {
@@ -563,7 +566,7 @@ unsafe fn dispatch_movetype(ent: *mut u8) -> VmResult<()> {
 unsafe fn with_movechain(ent: *mut u8, run: impl FnOnce() -> VmResult<()>) -> VmResult<()> {
     // SAFETY: zero is the world sentinel; every other offset names a slot.
     let offset = unsafe { *vi(ent, pf().v_movechain) };
-    if offset == 0 {
+    if offset == PROG_WORLD {
         return run();
     }
     // SAFETY: snapshot only values and the first slot address across `run`.
@@ -589,19 +592,19 @@ pub(crate) unsafe fn physics_frame() -> VmResult<()> {
     // the entire array through the walk, even as its occupants change.
     let (p, first, cap) = unsafe {
         (pf(), World_SvEdicts(),
-         movement::cap(Phys_FreezeNonClients() != 0, Phys_MaxClients(), Phys_NumEdicts()))
+         movement::cap(sv_freezenonclients.integer != 0, Phys_MaxClients(), Phys_NumEdicts()))
     };
     // SAFETY: only the server thread advances this counter. Zero is reserved
     // for allocations outside a walk (#138).
     unsafe {
         WALKS = movement::next_walk(WALKS);
-        *Phys_PhysicsWalk() = WALKS as c_int;
+        sv_physics_walk = WALKS as c_int;
     }
     let result = movement::walk(first, || cap, |ent, i| {
         // SAFETY: the bounded walk reaches only allocated edict headers.
         let skip = unsafe {
             free(ent) || movement::spawned(i, *ent.add(p.edict_spawnwalk).cast::<c_int>(),
-                                          *Phys_PhysicsWalk(), Phys_MaxClients())
+                                          sv_physics_walk, Phys_MaxClients())
         };
         if !skip {
             let run = || {
@@ -628,12 +631,12 @@ pub(crate) unsafe fn physics_frame() -> VmResult<()> {
     });
     // SAFETY: the frame owns the allocation stamp even on VM cancellation.
     // Leave the diagnostic globals and world changes alone on failure.
-    unsafe { *Phys_PhysicsWalk() = 0 };
+    unsafe { sv_physics_walk = 0 };
     result?;
     // SAFETY: still on the owning server thread, with globals live.
     unsafe { finish_retouch() };
     // SAFETY: recheck after callbacks; frozen entities must not age.
-    if unsafe { Phys_FreezeNonClients() } == 0 {
+    if unsafe { sv_freezenonclients.integer } == 0 {
         // SAFETY: the server owns both clocks.
         unsafe { *Phys_SvTimePtr() += host_frametime };
     }
@@ -686,7 +689,7 @@ pub(crate) unsafe fn run_newmis() -> VmResult<()> {
         let newmis = Phys_Newmis();
         (newmis, *newmis)
     };
-    if offset == 0 {
+    if offset == PROG_WORLD {
         return Ok(());
     }
     // SAFETY: the VM owns this missile slot. Consume newmis before dispatch
@@ -694,7 +697,7 @@ pub(crate) unsafe fn run_newmis() -> VmResult<()> {
     let ent = unsafe {
         let ent = prog_to_edict(offset);
         host_frametime = 0.05;
-        *newmis = 0;
+        *newmis = PROG_WORLD;
         ent
     };
     // SAFETY: the current missile is a resident entity of this server.
@@ -711,10 +714,10 @@ crate::vm_export!(SV_Physics, Phys_TryPhysicsHw, physics_frame_hw());
 #[cfg(feature = "world_trace_hw")]
 pub(crate) unsafe fn physics_frame_hw() -> VmResult<()> {
     static mut OLD_TIME: f64 = 0.0;
-    // SAFETY: OLD_TIME and the server clocks are serialized by the HW host.
+    // SAFETY: The HW host serializes OLD_TIME, the clocks and both cvar reads.
     let (now, elapsed, min, max) = unsafe {
         let now = realtime;
-        (now, now - OLD_TIME, Phys_MinTic(), Phys_MaxTic())
+        (now, now - OLD_TIME, tick::sv_mintic.value, tick::sv_maxtic.value)
     };
     let Some(dt) = movement::tick(elapsed, min, max) else {
         // SAFETY: even a skipped tick publishes the elapsed host time.
@@ -730,7 +733,7 @@ pub(crate) unsafe fn physics_frame_hw() -> VmResult<()> {
     // SAFETY: the server owns the initialized frame context.
     unsafe { prog_start_frame() }?;
     // SAFETY: read the world base after StartFrame; HW client slots are fixed.
-    let (first, max_clients) = unsafe { (World_SvEdicts(), pf().max_clients) };
+    let first = unsafe { World_SvEdicts() };
     // SAFETY: unlike H2, this count must be re-read after every entity.
     let count = || unsafe { Phys_NumEdicts() };
     movement::walk(first, count, |ent, i| {
@@ -741,7 +744,7 @@ pub(crate) unsafe fn physics_frame_hw() -> VmResult<()> {
                 // SAFETY: HW retouches even stationary clients before dispatch.
                 unsafe { link_edict(ent, 1) }?;
             }
-            if i == 0 || i > max_clients {
+            if i == 0 || i > HW_MAX_CLIENTS as c_int {
                 // SAFETY: the slot persists across triggers. Clients instead
                 // move from packets. Consume the post-dispatch missile global.
                 unsafe { run_entity(ent) }?;

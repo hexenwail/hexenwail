@@ -33,6 +33,7 @@ static byte packet[2048];
 sizebuf_t net_message;
 netadr_t master_adr[MAX_MASTERS];
 FILE *sv_logfile, *sv_fraglogfile;
+func_t SpectatorDisconnect;
 
 /* Use the real Rust final message and shutdown. Only intercept at I/O. */
 qboolean Netchan_Transmit(netchan_t *channel, int length, byte *data)

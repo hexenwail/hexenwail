@@ -192,6 +192,7 @@ mod live {
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
     use crate::cl_debris::{material, ChunkTrails};
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    use crate::shared_consts::{DRF_TRANSLUCENT, MLS_ABSLIGHT, SCALE_TYPE_XYONLY};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
 
@@ -219,7 +220,9 @@ mod live {
         ]
     };
 
-    use crate::libc_ffi::{r_origin, AngleVectors};
+    use crate::libc_ffi::{r_origin, AngleVectors, Mod_PointInLeaf, R_ParticleExplosion};
+    #[cfg(not(feature = "platform_web_soft"))]
+    use crate::libc_ffi::decal;
 
     /// # Safety
     /// Own the active MSG cursor at a volley origin or turned bolt.
@@ -329,7 +332,6 @@ mod live {
     }
 
     extern "C" {
-        fn R_ParticleExplosion(origin: *const Vec3);
         fn CL_Muzzle_NewEffect(idx: i32, ent: *mut RenderEntity);
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
@@ -497,7 +499,7 @@ mod live {
         let point = || unsafe { [coord(), coord(), coord()] };
         let vector = || [float(), float(), float()];
         // SAFETY: the negotiated protocol describes the current packet.
-        let (protocol, js) = unsafe { crate::cl_parse_h2::effect_protocol() };
+        let (protocol, js19) = unsafe { crate::cl_parse_h2::wire_protocol() };
         let mut skin = 0.0;
         // SAFETY: a nonnegative byte selects one of 256 slots. Replacement
         // clears its entire numeric union before the kind-specific writes.
@@ -527,7 +529,7 @@ mod live {
                 f.pos = point();
                 // SAFETY: wire_angle reads the negotiated checked format.
                 f.angle = core::array::from_fn(|_| unsafe {
-                    crate::cl_parse_h2::wire_angle(hw == 0 && js != 0)
+                    crate::cl_parse_h2::wire_angle(hw == 0 && js19)
                 });
                 f.movedir = point();
                 f.color = short();
@@ -548,7 +550,7 @@ mod live {
                 smoke.velocity = vector();
                 smoke.framelength = float();
                 // Mission pack smoke carries an extra frame; HW ripple never does.
-                if kind != 75 && hw == 0 && protocol > 18 {
+                if kind != 75 && hw == 0 && protocol > crate::h2_protocol::PROTOCOL_RAVEN_111 {
                     smoke.frame = float();
                 }
             }
@@ -641,12 +643,7 @@ mod live {
     #[cfg(not(feature = "platform_web_soft"))]
     mod decals {
         use super::Vec3;
-        const IMPACT: i32 = 0;
-        pub(super) const BLOOD: i32 = 1;
-        const SCORCH: i32 = 2;
-        extern "C" {
-            pub(super) fn R_AddDecal(origin: &Vec3, kind: i32);
-        }
+        use super::decal::{R_AddDecal, BLOOD, IMPACT, SCORCH};
 
         /// # Safety
         /// The GL renderer and its decal pool must be live on this thread.
@@ -916,13 +913,13 @@ mod live {
                         let model = unsafe { required_model(c"models/telesmk2.spr") }?;
                         let ent = unsafe { &mut EFFECT_ENTITIES[slot] };
                         ent.model = model;
-                        ent.drawflags = 128;
+                        ent.drawflags = DRF_TRANSLUCENT;
                     } else {
                         // SAFETY: reacquire the body only after loading.
                         let model = unsafe { required_model(c"models/teleport.mdl") }?;
                         let ent = unsafe { &mut EFFECT_ENTITIES[slot] };
                         ent.model = model;
-                        ent.drawflags = 8 | 128;
+                        ent.drawflags = DRF_TRANSLUCENT | SCALE_TYPE_XYONLY;
                         ent.scale = 100;
                         ent.skin = crate::c_cast::cvt_c(skin);
                     }
@@ -970,7 +967,7 @@ mod live {
                 #[cfg(not(feature = "platform_web_soft"))]
                 if valid && c.material == 4 && c.count != 0 {
                     // SAFETY: GL reads the chunk position synchronously.
-                    unsafe { decals::R_AddDecal(&c.origin, decals::BLOOD) };
+                    unsafe { decal::R_AddDecal(&c.origin, decal::BLOOD) };
                 }
                 // SAFETY: the freshly decoded chunk owns no children yet.
                 return unsafe { start_chunks(index, map) };
@@ -1010,7 +1007,7 @@ mod live {
                         let model = unsafe { required_model(name) }?;
                         let ent = unsafe { &mut EFFECT_ENTITIES[slot] };
                         ent.model = model;
-                        ent.drawflags = 7;
+                        ent.drawflags = MLS_ABSLIGHT;
                         ent.absolute_light = 127;
                     }
                 }
@@ -1073,22 +1070,20 @@ mod live {
         ent: &mut RenderEntity,
         random: impl FnOnce() -> i32,
     ) -> &'static core::ffi::CStr {
-        const TRANSLUCENT: i32 = 128;
-        const ABS_LIGHT: i32 = 7;
         const TORCH: i32 = 3;
         match kind {
-            4 | 10..=14 | 20..=23 | 26 | 27 | 60 => ent.drawflags = TRANSLUCENT,
+            4 | 10..=14 | 20..=23 | 26 | 27 | 60 => ent.drawflags = DRF_TRANSLUCENT,
             35 | 46 => {
-                ent.drawflags = TRANSLUCENT | ABS_LIGHT;
+                ent.drawflags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
                 ent.absolute_light = if kind == 35 { 127 } else { 51 };
             }
             42 | 62 => {
-                ent.drawflags = TRANSLUCENT | if kind == 42 { ABS_LIGHT } else { 0 };
+                ent.drawflags = DRF_TRANSLUCENT | if kind == 42 { MLS_ABSLIGHT } else { 0 };
                 ent.absolute_light = 255;
                 ent.frame = crate::c_cast::cvt_c(frame);
             }
             53 => {
-                ent.drawflags = ABS_LIGHT;
+                ent.drawflags = MLS_ABSLIGHT;
                 ent.absolute_light = 255;
             }
             58 => {
@@ -1097,7 +1092,7 @@ mod live {
                 ent.scale = 255;
             }
             75 => {
-                ent.drawflags = TRANSLUCENT;
+                ent.drawflags = DRF_TRANSLUCENT;
                 ent.angles[0] = 90.0;
             }
             _ => (),
@@ -1453,7 +1448,6 @@ mod live {
     extern "C" {
         fn CL_Muzzle_EffectTrail(ent: *const RenderEntity, start: *mut Vec3, end: *mut Vec3)
             -> i32;
-        fn Mod_PointInLeaf(point: *const Vec3, world: *mut u8) -> *const crate::brush_types::Leaf;
     }
 
     #[forbid(unsafe_code)]
@@ -1655,7 +1649,7 @@ mod live {
                 advance(&mut pos, 1.0, b.offset);
                 // SAFETY: a loaded world returns a live BSP leaf; consume
                 // its contents before any particle callback.
-                if unsafe { (*Mod_PointInLeaf(&pos, cl.world)).contents } != -3 {
+                if unsafe { (*Mod_PointInLeaf(&pos, cl.world)).contents } != crate::world_consts::CONTENTS_WATER {
                     return false;
                 }
                 // SAFETY: the client serializes libc RNG calls.
@@ -1711,7 +1705,7 @@ mod live {
                         let ent = unsafe { &mut EFFECT_ENTITIES[slot as usize] };
                         ent.model = model;
                         ent.frame = 0;
-                        ent.drawflags = 128;
+                        ent.drawflags = DRF_TRANSLUCENT;
                         return Ok(());
                     }
                     c.state = 1;
@@ -1828,10 +1822,7 @@ mod live {
     /// slots must have initialized payloads and children, with world and
     /// renderer resources live. Host callbacks must not recycle these slots.
     unsafe fn update_effects() -> VmResult<()> {
-        use crate::libc_ffi::host_frametime;
-        extern "C" {
-            static mut gl_missile_glows: crate::cvar::CvarC;
-        }
+        use crate::libc_ffi::{gl_missile_glows, host_frametime};
         // SAFETY: frame timing and client connection state are stable here.
         let (dt, state) = unsafe { (host_frametime as f32, crate::client_static::cls.state) };
         if state == 1 || dt <= 0.0 {

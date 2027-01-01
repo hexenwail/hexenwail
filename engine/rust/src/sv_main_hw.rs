@@ -44,16 +44,15 @@
 // INTERFACE
 //
 // The three keep their server.h prototypes and are exported under their C
-// names: sv_main.c's SV_DropClient and SVC_Status, sv_send.c, sv_user.c and
-// sv_ccmds.c call them, and so does the slice harness.
+// names. SV_DropClient, SVC_Status, the send loop, client and operator
+// commands and the slice harness call them.
 //
 // LAYOUTS
 //
 // The client_t, client_frame_t, edict_t and entvars_t members, the widths of
-// name and userinfo, sizeof (client_t), the svc numbers and the other header
-// constants come from engine/rust/sv_main_hw_target.c, compiled with hwsv's
-// headers; so do svs.clients, realtime, sv.time, dmMode.integer,
-// SV_PROGS_HAVE_SIEGE, timelimit.value, fraglimit.value and the two loss
+// name and userinfo, sizeof (client_t) and target constants come from
+// engine/rust/sv_main_hw_target.c, compiled with hwsv's
+// headers; so do svs.clients, sv.time and the slots for the two loss
 // counts, read at call time.  Info_ValueForKey, Info_SetValueForKey and
 // Info_RemovePrefixedKeys are info_str.rs's, the MSG_Write* functions
 // msg_io.rs's, and q_strlcpy, q_strcasecmp, q_snprintf, sprintf, atoi, ceil,
@@ -177,8 +176,7 @@
 // two callers: SV_InitLocal registers the four commands by pointer and the
 // filterban cvar by address, and SV_ReadPackets calls SV_FilterPacket and
 // SV_SendBan.  (Both callers are this module's since slices H4c and I2; the
-// four commands stay exported for the slice harnesses, and filterban for
-// sv_main_hw_target.c's I2 table, which hands SV_InitLocal its address.)
+// four commands and filterban stay exported for the slice harnesses.)
 // StringToFilter is private here, as it was static there.  The filter list
 // and its count are private statics; the cvar is the exported `filterban',
 // a cvar_t as the C's was, which SV_InitLocal registers.  net_from comes
@@ -271,8 +269,8 @@
 // here.  rcon_password is an exported cvar_t, as the C's was, which
 // SV_InitLocal registers.  SVC_DirectConnect, called for "connect", reads the
 // tokens SV_ConnectionlessPacket made; it stayed in sv_main.c until slice
-// H4b, which moved it here.  net_message, svs (through the facts' offsets)
-// and sv_fraglogfile come through engine/rust/sv_main_hw_target.c.
+// H4b, which moved it here. Packet and log state are shared with the
+// transport and operator commands. The target exposes svs by offset.
 // Transport and channel calls use the Rust entry points directly; the
 // variadic CON_Printf and q_snprintf stay C.
 //
@@ -353,7 +351,7 @@
 // puzzle piece, so the piece is left behind), prints the removal, closes a
 // download, leaves the slot a zombie stamped with realtime, clears its
 // frags, name and userinfo, and sends everyone its emptied scoreboard.
-// sv_user.c (drop and the flood kicks), sv_ccmds.c (kick), sv_send.c
+// sv_ucmd_hw.rs (drop and the flood kicks), sv_ccmds_hw.rs (kick), sv_send.c
 // (overflowed clients), SVC_DirectConnect (a reconnect) and SV_CheckTimeouts
 // call it.  SV_CheckTimeouts, each frame, drops a connected or spawned
 // client no packet has come from in `timeout' seconds (65) and frees a
@@ -474,10 +472,9 @@
 //
 // SVC_DirectConnect keeps its C name, exported as sv_main.c exported it for
 // slice H3; SV_ConnectionlessPacket above now calls it in the crate.
-// sv_main.c's sv_protocol, which SV_Init sets and which was static there,
-// is a plain global now and comes through engine/rust/sv_main_hw_target.c,
-// with sv_highchars.integer, the maxclients and maxspectators cvars,
-// *sv_globals.SetNewParms and sv_globals.parm, all read at call time.  The
+// SV_Init stores the protocol override here. Connection setup reads it,
+// the client limits and high-character policy, and the live VM bindings
+// for SetNewParms and spawn parameters at call time. The
 // function-local `static int userid' is the private static USERID, and the
 // 314 KB `client_t temp' on the C's stack is CLIENT_TEMP_BUF, a private
 // static of 1 MB (a byte buffer client_size of which is used; the harness
@@ -586,9 +583,8 @@
 // SV_GetConsoleCommands and SV_CheckVars, which only the frame called, are
 // called in the crate now; they stay exported under their C names (the H2
 // to H4a harnesses call them, and sv_main.c registers the H2 commands
-// beside them).  &realtime and &sv.time, which the frame advances, come
-// through engine/rust/sv_main_hw_target.c, as do svs.stats' members and
-// STATFRAMES in the facts table.
+// beside them).  The frame advances the host clock and sv.time. Only
+// sv.time and the svs.stats member offsets come through sv_main_hw_target.c.
 //
 // What those callees do is not this slice's code: physics and QuakeC,
 // the client's messages, the replies, the heartbeat, the console.  The
@@ -654,7 +650,7 @@
 // SLICE I1: THE MASTERS, THE FINAL MESSAGE, THE SHUTDOWN AND THE NETWORK
 //
 // A HexenWorld server can report to up to MAX_MASTERS (8) master servers,
-// which the setmaster command (sv_ccmds.c) fills in.  Master_Heartbeat, the
+// which the setmaster command fills in. Master_Heartbeat, the
 // last call of every SV_Frame, does nothing until HEARTBEAT_SECONDS (300)
 // have passed since the last heartbeat; then it notes the time, counts the
 // connected and spawned clients, and sends each master with a port the
@@ -678,12 +674,11 @@
 // prototypes and C names.  SV_InitNet was static in sv_main.c and is
 // exported under its C name for SV_Init (still C then, this module's since
 // slice I2, and the I2 harness's C original calls it too);
-// Master_Shutdown was static there and is private here.  master_adr,
-// &sv_logfile, com_argc and com_argv come through
-// engine/rust/sv_main_hw_target.c, read at call time, as do svs.last_heartbeat
-// and svs.heartbeat_sequence (the facts' offsets), netadr_t's port and the
-// header constants (svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN,
-// PORT_SERVER) in the facts table. The variadic CON_Printf and q_snprintf stay C.
+// Master_Shutdown is private here. The operator commands and this module
+// share the master addresses and file slots. SV_InitNet reads the live host
+// arguments directly. The facts table supplies the heartbeat offsets,
+// S2M_HEARTBEAT, S2M_SHUTDOWN and PORT_SERVER. The variadic
+// CON_Printf and q_snprintf stay C.
 // SV_Error, variadic, stays in sv_main.c and calls the two here.
 //
 // C SEMANTICS KEPT (I1)
@@ -756,18 +751,11 @@
 // SV_Init keeps its host.h prototype and C name.  SV_InitLocal and
 // SV_Callback_Serverinfo were static in sv_main.c and are private here: the
 // engine reaches the callback only through the pointer SV_InitLocal hands
-// Cvar_SetCallback, and the harness calls it the same way.  The cvars stay
-// C objects where they were defined (sv_main.c's, sys_unix.c's or
-// sys_win.c's sys_nostdout, sv_phys.c's, pr_cmds.c's sv_aim and
-// sv_move.c's sv_debugmovestep) or this
-// module's statics (timeout, zombietime, password, spectator_password,
-// rcon_password, filterban); engine/rust/sv_main_hw_target.c hands their
-// addresses over in a table of their own (sv_main_hw_init_facts_t), with
-// sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
-// _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
-// host_parms' membase and memsize, &host_hunklevel, &host_initialized and
+// Cvar_SetCallback, and the harness calls it the same way. All cvars bind
+// directly. The shared target facts in sv_main_hw_target.c include
+// ENGINE_VERSION. The target exposes
 // sv.state, read at call time.  The "Exe: " __TIME__ " " __DATE__ "\n"
-// line comes from the same file (SvMainHw_ExeStamp), so it is that file's
+// line comes from the same file, so it is that file's
 // build stamp where the C printed sv_main.c's; in a nix build every stamp
 // is SOURCE_DATE_EPOCH's, so the bytes are the same. Variadic CON_Printf,
 // va, Sys_Error, SV_Error and SV_BroadcastCommand stay C.
@@ -801,8 +789,8 @@
 //     sv_debugmovestep callback (sv_move.c's SV_DebugMoveStep_Changed) after
 //     its registration.  -developer is COM_CheckParm's, so "-developer"
 //     exactly; Cvar_Set ("developer", "1") comes before Cvar_LockVar.
-//   * localmodels is written with the C library's sprintf ("*%i"), every
-//     one of MAX_MODELS (512) entries, at sizeof (localmodels[0]) apart.
+//   * Both servers write the inline model names in place, preserving stale
+//     bytes after each NUL. HexenWorld has 512 slots.
 //   * "*version" is va ("%4.2f", ENGINE_VERSION), the double the C passes,
 //     through Info_SetValueForStarKey into MAX_SERVERINFO_STRING bytes:
 //     refused, with its message, when svs.info has no room.  logsequence
@@ -829,7 +817,13 @@
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
+use crate::cvar::{
+    download, game, host, hw_game, movement, tick, visibility, CvarC, Cvar_RegisterVariable,
+    Cvar_SetCallback, Cvar_SetValueQuick, CVAR_CHANGED,
+};
+use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED, CS_ZOMBIE};
+use crate::hw_server_state::SS_DEAD;
+use crate::hw_print_levels::PRINT_HIGH;
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
     Info_ValueForKey,
@@ -838,12 +832,40 @@ use crate::msg_io::{
     MSG_BeginReading, MSG_ReadLong, MSG_ReadStringLine, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong,
     MSG_WriteShort, MSG_WriteString,
 };
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
+use crate::hw_client_slots;
+use crate::hw_protocol::{
+    self, A2A_ACK, A2A_NACK, A2C_PRINT, PORT_SERVER, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
+    PROTOCOL_VERSION_HEXENWAIL_1, S2C_CONNECTION, S2M_HEARTBEAT, S2M_SHUTDOWN,
+};
+use crate::hw_redirect::RD_PACKET;
+use crate::fs_bases::MAKEPATH_USERDIR;
+use crate::shared_consts::HW_FLOOD_HISTORY;
+use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, NUM_SPAWN_PARMS, SRC_COMMAND};
+use crate::shared_consts::{HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_SERVERINFO_STRING};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
+use crate::svc_ops::{
+    HW_SVC_UPDATEDMINFO, HW_SVC_UPDATEENTERTIME, HW_SVC_UPDATEPING, HW_SVC_UPDATESIEGEINFO,
+    HW_SVC_UPDATESIEGETEAM, HW_SVC_UPDATEUSERINFO, SVC_DISCONNECT, SVC_PRINT, SVC_TIME,
+};
 use crate::vm_callback::{execute, VmResult};
 
 /// sv_main_hw_target.h's `sv_main_hw_facts_t`.
 #[repr(C)]
 pub struct SvMainHwFacts {
+    // Fixed addresses, not snapshots of the current map's VM bindings.
+    clients: *mut u8,
+    svs: *mut u8,
+    sv_time: *mut f64,
+    sv_state: *const c_int,
+    edicts: *const *mut u8,
+    reliable_datagram: *mut SizeBufC,
+    global_self: *const *mut c_int,
+    client_disconnect: *const *const c_int,
+    spectator_disconnect: *const c_int,
+    set_new_parms: *const *const c_int,
+    parms: *const *const f32,
+    exe_stamp: *const c_char,
     pub client_state: usize,
     pub client_portals: usize,
     pub client_userid: usize,
@@ -860,14 +882,12 @@ pub struct SvMainHwFacts {
     pub client_netchan_rate: usize,
     pub client_size: usize,
     pub name_size: usize,
-    pub userinfo_size: usize,
     pub frame_size: usize,
     pub frame_ping_time: usize,
     pub edict_v: usize,
     pub v_level: usize,
     pub v_health: usize,
     pub v_next_playerclass: usize,
-    pub netadr_ip: usize,
     pub client_spectator: usize,
     pub svs_info: usize,
     pub svs_logsequence: usize,
@@ -891,7 +911,6 @@ pub struct SvMainHwFacts {
     pub client_whensaidhead: usize,
     pub client_lockedtill: usize,
     pub client_spawn_parms: usize,
-    pub netadr_size: usize,
     pub client_send_message: usize,
     pub svs_stats: usize,
     pub stats_active: usize,
@@ -903,53 +922,9 @@ pub struct SvMainHwFacts {
     pub stats_latched_packets: usize,
     pub svs_last_heartbeat: usize,
     pub svs_heartbeat_sequence: usize,
-    pub netadr_port: usize,
-    pub cs_spawned: c_int,
-    pub max_clients: c_int,
-    pub update_backup: c_int,
-    pub max_info_string: c_int,
-    pub dm_siege: c_int,
-    pub class_paladin: c_int,
-    pub class_demon: c_int,
-    pub max_player_class: c_int,
-    pub msg_updatedminfo: c_int,
-    pub msg_updatesiegeinfo: c_int,
-    pub msg_updatesiegeteam: c_int,
-    pub msg_updatesiegelosses: c_int,
-    pub msg_time: c_int,
-    pub msg_updateping: c_int,
-    pub msg_updateentertime: c_int,
-    pub msg_updateuserinfo: c_int,
-    pub print_normal: c_int,
-    pub fs_userdir: c_int,
-    pub a2c_print: c_int,
-    pub cs_connected: c_int,
-    pub print_devel: c_int,
-    pub rd_packet: c_int,
-    pub src_command: c_int,
-    pub a2a_ping: c_int,
-    pub a2a_ack: c_int,
-    pub a2a_nack: c_int,
-    pub a2s_echo: c_int,
-    pub max_datagram: c_int,
-    pub cs_free: c_int,
-    pub cs_zombie: c_int,
-    pub msg_disconnect: c_int,
-    pub print_high: c_int,
-    pub cvar_changed: c_int,
-    pub max_serverinfo_string: c_int,
-    pub s2c_connection: c_int,
-    pub protocol_version: c_int,
-    pub protocol_version_ext: c_int,
-    pub protocol_version_hexenwail_1: c_int,
-    pub num_spawn_parms: c_int,
-    pub whensaid_count: c_int,
-    pub statframes: c_int,
-    pub msg_print: c_int,
-    pub max_masters: c_int,
-    pub s2m_heartbeat: c_int,
-    pub s2m_shutdown: c_int,
-    pub port_server: c_int,
+    pub def_losses: *const *mut f32,
+    pub att_losses: *const *mut f32,
+    pub engine_version: f64,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -963,95 +938,22 @@ macro_rules! accessor {
 }
 accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
-accessor!(SvMainHwFacts_offsetof_cs_spawned, core::mem::offset_of!(SvMainHwFacts, cs_spawned));
-accessor!(SvMainHwFacts_offsetof_msg_updateuserinfo, core::mem::offset_of!(SvMainHwFacts, msg_updateuserinfo));
-accessor!(SvMainHwFacts_offsetof_netadr_ip, core::mem::offset_of!(SvMainHwFacts, netadr_ip));
-accessor!(SvMainHwFacts_offsetof_a2c_print, core::mem::offset_of!(SvMainHwFacts, a2c_print));
+accessor!(SvMainHwFacts_offsetof_client_userinfo, core::mem::offset_of!(SvMainHwFacts, client_userinfo));
+accessor!(SvMainHwFacts_offsetof_def_losses, core::mem::offset_of!(SvMainHwFacts, def_losses));
+accessor!(SvMainHwFacts_offsetof_client_userid, core::mem::offset_of!(SvMainHwFacts, client_userid));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
-accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
+accessor!(SvMainHwFacts_offsetof_svs_log_buf, core::mem::offset_of!(SvMainHwFacts, svs_log_buf));
 accessor!(SvMainHwFacts_offsetof_v_puzzle_inv1, core::mem::offset_of!(SvMainHwFacts, v_puzzle_inv1));
-accessor!(SvMainHwFacts_offsetof_max_serverinfo_string, core::mem::offset_of!(SvMainHwFacts, max_serverinfo_string));
-accessor!(SvMainHwFacts_offsetof_netadr_size, core::mem::offset_of!(SvMainHwFacts, netadr_size));
-accessor!(SvMainHwFacts_offsetof_whensaid_count, core::mem::offset_of!(SvMainHwFacts, whensaid_count));
+accessor!(SvMainHwFacts_offsetof_svs_info, core::mem::offset_of!(SvMainHwFacts, svs_info));
+accessor!(SvMainHwFacts_offsetof_client_spawn_parms, core::mem::offset_of!(SvMainHwFacts, client_spawn_parms));
+accessor!(SvMainHwFacts_offsetof_client_whensaid, core::mem::offset_of!(SvMainHwFacts, client_whensaid));
 accessor!(SvMainHwFacts_offsetof_stats_latched_packets, core::mem::offset_of!(SvMainHwFacts, stats_latched_packets));
-accessor!(SvMainHwFacts_offsetof_statframes, core::mem::offset_of!(SvMainHwFacts, statframes));
-accessor!(SvMainHwFacts_offsetof_netadr_port, core::mem::offset_of!(SvMainHwFacts, netadr_port));
-accessor!(SvMainHwFacts_offsetof_port_server, core::mem::offset_of!(SvMainHwFacts, port_server));
+accessor!(SvMainHwFacts_offsetof_stats_count, core::mem::offset_of!(SvMainHwFacts, stats_count));
+accessor!(SvMainHwFacts_offsetof_svs_heartbeat_sequence, core::mem::offset_of!(SvMainHwFacts, svs_heartbeat_sequence));
+accessor!(SvMainHwFacts_offsetof_svs_last_heartbeat, core::mem::offset_of!(SvMainHwFacts, svs_last_heartbeat));
 
-/// sv_main_hw_target.h's `sv_main_hw_init_facts_t` (slice I2).
-#[repr(C)]
-pub struct SvMainHwInitFacts {
-    pub localmodel_size: usize,
-    pub engine_version: f64,
-    pub max_models: c_int,
-    pub ss_dead: c_int,
-    pub print_termonly: c_int,
-    pub developer: *mut CvarC,
-    pub sys_nostdout: *mut CvarC,
-    pub rcon_password: *mut CvarC,
-    pub password: *mut CvarC,
-    pub spectator_password: *mut CvarC,
-    pub sv_mintic: *mut CvarC,
-    pub sv_maxtic: *mut CvarC,
-    pub deathmatch: *mut CvarC,
-    pub coop: *mut CvarC,
-    pub fraglimit: *mut CvarC,
-    pub timelimit: *mut CvarC,
-    pub teamplay: *mut CvarC,
-    pub samelevel: *mut CvarC,
-    pub maxclients: *mut CvarC,
-    pub maxspectators: *mut CvarC,
-    pub randomclass: *mut CvarC,
-    pub damagescale: *mut CvarC,
-    pub shyrespawn: *mut CvarC,
-    pub spartanprint: *mut CvarC,
-    pub meleedamscale: *mut CvarC,
-    pub manascale: *mut CvarC,
-    pub tomemode: *mut CvarC,
-    pub tomerespawn: *mut CvarC,
-    pub w2respawn: *mut CvarC,
-    pub altrespawn: *mut CvarC,
-    pub fixedlevel: *mut CvarC,
-    pub autoitems: *mut CvarC,
-    pub dmmode: *mut CvarC,
-    pub easyfourth: *mut CvarC,
-    pub patternrunner: *mut CvarC,
-    pub spawn: *mut CvarC,
-    pub hostname: *mut CvarC,
-    pub noexit: *mut CvarC,
-    pub sv_maxspeed: *mut CvarC,
-    pub skill: *mut CvarC,
-    pub timeout: *mut CvarC,
-    pub zombietime: *mut CvarC,
-    pub sv_maxvelocity: *mut CvarC,
-    pub sv_gravity: *mut CvarC,
-    pub sv_stopspeed: *mut CvarC,
-    pub sv_spectatormaxspeed: *mut CvarC,
-    pub sv_accelerate: *mut CvarC,
-    pub sv_airaccelerate: *mut CvarC,
-    pub sv_wateraccelerate: *mut CvarC,
-    pub sv_friction: *mut CvarC,
-    pub sv_waterfriction: *mut CvarC,
-    pub sv_aim: *mut CvarC,
-    pub sv_debugmovestep: *mut CvarC,
-    pub filterban: *mut CvarC,
-    pub allow_download: *mut CvarC,
-    pub allow_download_skins: *mut CvarC,
-    pub allow_download_models: *mut CvarC,
-    pub allow_download_sounds: *mut CvarC,
-    pub allow_download_maps: *mut CvarC,
-    pub sv_highchars: *mut CvarC,
-    pub sv_phs: *mut CvarC,
-    pub sv_namedistance: *mut CvarC,
-    pub sv_ce_scale: *mut CvarC,
-    pub sv_ce_max_size: *mut CvarC,
-}
-
-accessor!(SvMainHwInitFacts_sizeof, core::mem::size_of::<SvMainHwInitFacts>());
-accessor!(SvMainHwInitFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwInitFacts, engine_version));
-accessor!(SvMainHwInitFacts_offsetof_print_termonly, core::mem::offset_of!(SvMainHwInitFacts, print_termonly));
-accessor!(SvMainHwInitFacts_offsetof_developer, core::mem::offset_of!(SvMainHwInitFacts, developer));
-accessor!(SvMainHwInitFacts_offsetof_sv_ce_max_size, core::mem::offset_of!(SvMainHwInitFacts, sv_ce_max_size));
+accessor!(SvMainHwFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwFacts, engine_version));
+accessor!(SvMainHwFacts_offsetof_sv_state, core::mem::offset_of!(SvMainHwFacts, sv_state));
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{
@@ -1098,6 +1000,8 @@ extern "C" {
     fn Netchan_Process(chan: *mut u8) -> c_int;
     fn Netchan_Init();
 }
+use crate::hw_server::{sv_fraglogfile, sv_logfile, MASTERS, MAX_MASTERS, STATFRAMES};
+use crate::hw_transport::{FROM, MESSAGE};
 use crate::hw_transport::{NET_AdrToString, NET_CompareAdr, NET_GetPacket, NET_Init, NET_SendPacket, NET_Shutdown};
 #[cfg(feature = "pmove")]
 use crate::pmove::Pmove_Init;
@@ -1149,62 +1053,18 @@ crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_
 crate::vm_import!(feature = "sv_send_hw", sv_send_hw::send_client_messages,
     SV_SendClientMessages, SV_TrySendClientMessages, ());
 
+use crate::HOST_HUNKLEVEL;
+
+#[cfg(feature = "engine_storage")]
+static mut PROTOCOL_OVERRIDE: c_int = 0;
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    #[link_name = "sv_protocol"]
+    static mut PROTOCOL_OVERRIDE: c_int;
+}
+
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
-    fn SvMainHw_Clients() -> *mut u8;
-    fn SvMainHw_Realtime() -> f64;
-    fn SvMainHw_SvTime() -> f64;
-    fn SvMainHw_DmMode() -> c_int;
-    fn SvMainHw_ProgsHaveSiege() -> c_int;
-    fn SvMainHw_Timelimit() -> f32;
-    fn SvMainHw_Fraglimit() -> f32;
-    fn SvMainHw_DefLosses() -> f32;
-    fn SvMainHw_AttLosses() -> f32;
-
-
-    // H2
-    fn SvMainHw_NetFrom() -> *mut u8;
-
-    // H3
-    fn SvMainHw_NetMessage() -> *mut SizeBufC;
-    fn SvMainHw_Svs() -> *mut u8;
-    fn SvMainHw_FragLogFile() -> *mut CFile;
-
-    // H4a
-    fn SvMainHw_SvEdicts() -> *mut u8;
-    fn SvMainHw_ReliableDatagram() -> *mut SizeBufC;
-    fn SvMainHw_GlobalSelf() -> *mut c_int;
-    fn SvMainHw_ClientDisconnect() -> c_int;
-    fn SvMainHw_SpectatorDisconnect() -> c_int;
-
-    // H4b
-    fn SvMainHw_Protocol() -> c_int;
-    fn SvMainHw_HighChars() -> c_int;
-    fn SvMainHw_MaxClients() -> *mut CvarC;
-    fn SvMainHw_MaxSpectators() -> *mut CvarC;
-    fn SvMainHw_SetNewParms() -> c_int;
-    fn SvMainHw_Parms() -> *mut u32;
-
-    // H4c
-    fn SvMainHw_RealtimeAddr() -> *mut f64;
-    fn SvMainHw_SvTimeAddr() -> *mut f64;
-
-    // I1
-    fn SvMainHw_MasterAdr() -> *mut u8;
-    fn SvMainHw_LogFileAddr() -> *mut *mut CFile;
-    fn SvMainHw_Argc() -> c_int;
-    fn SvMainHw_Argv() -> *const *const c_char;
-
-    // I2
-    static SvMainHw_InitFacts: SvMainHwInitFacts;
-    fn SvMainHw_LocalModels() -> *mut c_char;
-    fn SvMainHw_ProtocolAddr() -> *mut c_int;
-    fn SvMainHw_MemBase() -> *mut c_void;
-    fn SvMainHw_MemSize() -> c_int;
-    fn SvMainHw_HostHunkLevel() -> *mut c_int;
-    fn SvMainHw_HostInitialized() -> *mut c_int;
-    fn SvMainHw_SvState() -> c_int;
-    fn SvMainHw_ExeStamp() -> *const c_char;
     #[cfg(feature = "vm_callbacks")]
     fn VM_RecordSysError(fmt: *const c_char, ...);
 }
@@ -1212,8 +1072,10 @@ extern "C" {
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
 /// spell it so the crate's declarations of the same functions agree.
 use crate::CFile;
+use crate::libc_ffi::{host_initialized, realtime};
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_EndRedirect};
 use crate::libc_ffi::{COM_Init, Mod_Init, PR_Init, SV_DebugMoveStep_Changed};
+use crate::libc_ffi::{host_parms, option_value};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, ED_ClearEdict, EDICT_NUM, fprintf, PR_GetString, sprintf, SV_Error, Sys_ConsoleInput, Sys_DoubleTime, Sys_Error, Sys_fopen, va};
 pub use crate::NetAdrC;
 use crate::libc_ffi::{atoi, fclose, q_snprintf, q_strcasecmp, strcmp, strlen};
@@ -1222,39 +1084,20 @@ use crate::c_rand as rand;
 /// sv_main.c's `char newname[80]`.
 const NEWNAME: usize = 80;
 
-/// The largest MAX_INFO_STRING the userinfo copy has room for; HexenWorld's
-/// is 196, which the harness checks.
-const INFO_BUF: usize = 512;
-
 // Value decisions live here. Engine state, rotating Info_* slots and callback
 // lifetimes stay in the adapters below; the facts tables themselves are const.
 mod rules {
     #![forbid(unsafe_code)]
 
     use super::{
-        c_char, c_int, c_uint, cvt_c, CStr, IpFilter, SvMainHwFacts, FREE, HEARTBEAT_SECONDS,
-        LOG_FLUSH, LOG_HIGHWATER, NEWNAME,
+        c_char, c_int, c_uint, CStr, IpFilter, FREE, HEARTBEAT_SECONDS,
+        LOG_FLUSH, LOG_HIGHWATER, MAX_CLIENTS, NEWNAME,
     };
-
-    pub(super) fn ping(times: impl Iterator<Item = f32>) -> c_int {
-        let mut ping: f32 = 0.0;
-        let mut count: c_int = 0;
-        for t in times {
-            if t > 0.0 {
-                ping += t;
-                count += 1;
-            }
-        }
-        if count == 0 {
-            return 9999;
-        }
-        ping /= count as f32;
-        cvt_c(ping * 1000.0)
-    }
-
-    pub(super) fn class_level(class: c_int, level: f32) -> c_int {
-        class.wrapping_shl(5) | (cvt_c(level) & 31)
-    }
+    use crate::hw_protocol::{
+        A2A_ACK, A2A_PING, A2S_ECHO, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT, PROTOCOL_VERSION_HEXENWAIL_1,
+    };
+    use crate::player_class::{CLASS_DEMON, CLASS_PALADIN};
+    use crate::shared_consts::HW_MAX_PLAYER_CLASS;
 
     // Truncate before filtering. A name of spaces retains its first space;
     // filtered quotes do not count, even at the ends (#679, #687).
@@ -1322,11 +1165,11 @@ mod rules {
         1.0 / i as f64
     }
 
-    pub(super) fn player_class(h: &SvMainHwFacts, mut i: c_int, siege: bool, portals: c_int) -> c_int {
-        if i > h.class_demon && !siege {
-            i = h.class_paladin;
+    pub(super) fn player_class(mut i: c_int, siege: impl FnOnce() -> bool, portals: c_int) -> c_int {
+        if i > CLASS_DEMON && !siege() {
+            i = CLASS_PALADIN;
         }
-        if i < 0 || i > h.max_player_class || (portals == 0 && i == h.class_demon) {
+        if i < 0 || i > HW_MAX_PLAYER_CLASS as c_int || (portals == 0 && i == CLASS_DEMON) {
             i = 0;
         }
         i
@@ -1382,12 +1225,12 @@ mod rules {
         first as c_char as c_int == ch && matches!(c.get(1), None | Some(b'\n'))
     }
 
-    pub(super) fn packet(h: &SvMainHwFacts, c: &[u8]) -> Packet {
-        if c == b"ping" || one_char_token(c, h.a2a_ping) {
+    pub(super) fn packet(c: &[u8]) -> Packet {
+        if c == b"ping" || one_char_token(c, A2A_PING) {
             Packet::Ping
-        } else if one_char_token(c, h.a2a_ack) {
+        } else if one_char_token(c, A2A_ACK) {
             Packet::Ack
-        } else if c.first().is_some_and(|&b| b as c_char as c_int == h.a2s_echo) {
+        } else if c.first().is_some_and(|&b| b as c_char as c_int == A2S_ECHO) {
             Packet::Echo
         } else if c == b"status" {
             Packet::Status
@@ -1430,7 +1273,8 @@ mod rules {
 
     // The C expression subtracts spectators, not players. Keep its wrapping
     // arithmetic and read the final limits only after applying this update.
-    pub(super) fn spectator_limit(max: c_int, players: c_int, spectators: c_int) -> Option<f32> {
+    pub(super) fn spectator_limit(players: c_int, spectators: c_int) -> Option<f32> {
+        let max = MAX_CLIENTS as c_int;
         if spectators.wrapping_add(players) > max {
             Some(max.wrapping_sub(spectators).wrapping_add(players) as f32)
         } else {
@@ -1442,18 +1286,14 @@ mod rules {
         (spectator != 0 && spectators >= viewers) || (spectator == 0 && nclients >= players)
     }
 
-    pub(super) fn protocol(h: &SvMainHwFacts, s: &[u8]) -> c_int {
+    pub(super) fn protocol(s: &[u8]) -> c_int {
         if s.contains(&b'A') {
-            h.protocol_version_hexenwail_1
+            PROTOCOL_VERSION_HEXENWAIL_1
         } else if s.contains(&b'c') {
-            h.protocol_version_ext
+            PROTOCOL_VERSION_EXT
         } else {
-            h.protocol_version
+            PROTOCOL_VERSION
         }
-    }
-
-    pub(super) fn supported(h: &SvMainHwFacts, p: c_int) -> bool {
-        p == h.protocol_version_hexenwail_1 || p == h.protocol_version_ext || p == h.protocol_version
     }
 
     // Do not replace with >=: the server sends when the difference is NaN.
@@ -1475,8 +1315,8 @@ fn f() -> &'static SvMainHwFacts {
 /// rewritten by any serverinfo update. Do not retain borrows across one.
 pub(crate) unsafe fn serverinfo() -> (*mut c_char, usize) {
     let h = f();
-    // SAFETY: The shim returns &svs; the target supplies its info offset and capacity.
-    (unsafe { SvMainHw_Svs().add(h.svs_info) }.cast(), h.max_serverinfo_string as usize)
+    // SAFETY: the header check ties the capacity to the live svs.info array.
+    (unsafe { h.svs.add(h.svs_info) }.cast(), HW_MAX_SERVERINFO_STRING)
 }
 
 ///
@@ -1515,8 +1355,8 @@ unsafe fn v_float(ent: *mut u8, member: usize) -> *mut f32 {
 #[no_mangle]
 pub unsafe extern "C" fn SV_CalcPing(cl: *mut u8) -> c_int {
     let h = f();
-    rules::ping((0..h.update_backup).map(|i| {
-        let ofs = h.client_frames + i as usize * h.frame_size + h.frame_ping_time;
+    crate::ping::hw((0..HW_UPDATE_BACKUP).map(|i| {
+        let ofs = h.client_frames + i * h.frame_size + h.frame_ping_time;
         // SAFETY: i ranges over the target frame ring and ping_time is an aligned float.
         unsafe { *cl.add(ofs).cast::<f32>() }
     }))
@@ -1532,67 +1372,63 @@ pub unsafe extern "C" fn SV_CalcPing(cl: *mut u8) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC) {
     let h = f();
-    // SAFETY: The shim returns the base of the array containing client.
-    let i = ((client as isize).wrapping_sub(unsafe { SvMainHw_Clients() } as isize) / h.client_size as isize) as c_int;
+    let i = ((client as isize).wrapping_sub(h.clients as isize) / h.client_size as isize) as c_int;
     // SAFETY: The live slot and its edict supply the target scoreboard fields.
     // MSG writers consume scalar values and advance the supplied sizebuf.
     unsafe {
         let ent = edict_of(client);
 
-        MSG_WriteByte(buf, h.msg_updatedminfo);
+        MSG_WriteByte(buf, HW_SVC_UPDATEDMINFO);
         MSG_WriteByte(buf, i);
         MSG_WriteShort(buf, int_at(client, h.client_old_frags));
         MSG_WriteByte(
             buf,
-            rules::class_level(int_at(client, h.client_playerclass), *v_float(ent, h.v_level)),
+            crate::hw_score::class_level(int_at(client, h.client_playerclass), *v_float(ent, h.v_level)),
         );
     }
 
     // SAFETY: The server owns the current mode and loaded progs.
-    if unsafe { SvMainHw_DmMode() == h.dm_siege && SvMainHw_ProgsHaveSiege() != 0 } {
+    if unsafe { crate::hw_score::siege(h.def_losses) } {
         // SAFETY: Only siege progs provide the two loss globals. The slot and
         // output remain live for the synchronous message writes.
         unsafe {
-            MSG_WriteByte(buf, h.msg_updatesiegeinfo);
-            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(SvMainHw_Timelimit() as f64)));
-            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(SvMainHw_Fraglimit() as f64)));
+            crate::hw_score::write_pair(
+                buf, HW_SVC_UPDATESIEGEINFO,
+                || cvt_c_f64(crate::libm_math::ceil(game::timelimit.value as f64)),
+                || cvt_c_f64(crate::libm_math::ceil(game::fraglimit.value as f64)),
+            );
+            crate::hw_score::write_pair(buf, HW_SVC_UPDATESIEGETEAM, || i, || int_at(client, h.client_siege_team));
 
-            MSG_WriteByte(buf, h.msg_updatesiegeteam);
-            MSG_WriteByte(buf, i);
-            MSG_WriteByte(buf, int_at(client, h.client_siege_team));
-
-            MSG_WriteByte(buf, h.msg_updatesiegelosses);
-            MSG_WriteByte(buf, cvt_c(SvMainHw_DefLosses()));
-            MSG_WriteByte(buf, cvt_c(SvMainHw_AttLosses()));
+            crate::hw_score::write_losses(buf, h.def_losses, h.att_losses);
 
             // send server time upon connection
-            MSG_WriteByte(buf, h.msg_time);
-            MSG_WriteFloat(buf, SvMainHw_SvTime() as f32);
+            MSG_WriteByte(buf, SVC_TIME);
+            MSG_WriteFloat(buf, *h.sv_time as f32);
         }
     }
 
     // SAFETY: Frames and the double start time belong to this live slot; the
     // writers use the same sizebuf and retain no references.
     unsafe {
-        MSG_WriteByte(buf, h.msg_updateping);
+        MSG_WriteByte(buf, HW_SVC_UPDATEPING);
         MSG_WriteByte(buf, i);
         MSG_WriteShort(buf, SV_CalcPing(client));
 
-        MSG_WriteByte(buf, h.msg_updateentertime);
+        MSG_WriteByte(buf, HW_SVC_UPDATEENTERTIME);
         MSG_WriteByte(buf, i);
         MSG_WriteFloat(
             buf,
-            (SvMainHw_Realtime() - *client.add(h.client_connection_started).cast::<f64>()) as f32,
+            (realtime - *client.add(h.client_connection_started).cast::<f64>()) as f32,
         );
     }
 
     // strcpy (info, client->userinfo): see DEPARTURES for the bound.
-    let mut info = [0 as c_char; INFO_BUF];
+    let mut info = [0 as c_char; HW_MAX_INFO_STRING];
     // SAFETY: The target userinfo array spans MAX_INFO_STRING bytes. Check the
     // copy bound before reading; leave room in the local array for NUL.
     unsafe {
         let src = client.add(h.client_userinfo).cast::<c_char>();
-        let room = (h.max_info_string as usize).min(INFO_BUF) - 1;
+        let room = info.len() - 1;
         let mut n = 0;
         while n < room && *src.add(n) != 0 {
             info[n] = *src.add(n);
@@ -1606,7 +1442,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     unsafe {
         Info_RemovePrefixedKeys(info.as_mut_ptr(), b'_' as c_char);
 
-        MSG_WriteByte(buf, h.msg_updateuserinfo);
+        MSG_WriteByte(buf, HW_SVC_UPDATEUSERINFO);
         MSG_WriteByte(buf, i);
         MSG_WriteLong(buf, int_at(client, h.client_userid));
         MSG_WriteString(buf, info.as_ptr());
@@ -1625,7 +1461,7 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     let h = f();
     // SAFETY: The target offset selects this slot's writable userinfo.
     let userinfo = unsafe { cl.add(h.client_userinfo) }.cast::<c_char>();
-    let maxsize = h.max_info_string as usize;
+    let maxsize = HW_MAX_INFO_STRING;
     let mut newname = [0 as c_char; NEWNAME];
     // the name as client_t's name will hold it (name_size <= NEWNAME)
     let mut name = [0 as c_char; NEWNAME];
@@ -1668,30 +1504,21 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     // SAFETY: val still denotes the most recent terminated lookup result;
     // filter it into local storage before any further Info_* call.
     unsafe { rules::stored_name(CStr::from_ptr(val).to_bytes(), &mut name, name_size, sv_highchars_integer()) };
-    // SAFETY: the shim returns the fixed svs.clients array.
-    let clients = unsafe { SvMainHw_Clients() };
     loop {
         let nm = name.as_ptr();
-        let mut i: c_int = 0;
-        let mut client = clients;
-        while i < h.max_clients {
+        let duplicate = hw_client_slots(h.clients, h.client_size).any(|client| {
             // spawned or still connecting (#688): two clients joining under
             // one name before either spawned both kept it
-            // SAFETY: client is the ith slot. Active names and our filtered
-            // local name are terminated; the last increment is one-past.
+            // SAFETY: Each slot has a state. Active names and our filtered
+            // local name are terminated.
             unsafe {
                 let state = int_at(client, h.client_state);
-                if (state == h.cs_spawned || state == h.cs_connected)
+                (state == CS_SPAWNED || state == CS_CONNECTED)
                     && client != cl
                     && q_strcasecmp(client.add(h.client_name).cast::<c_char>(), nm) == 0
-                {
-                    break;
-                }
-                i += 1;
-                client = client.add(h.client_size);
             }
-        }
-        if i == h.max_clients {
+        });
+        if !duplicate {
             break;
         }
         let prefix = rules::prefix(&name);
@@ -1728,8 +1555,8 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
         val = Info_ValueForKey(userinfo, c"playerclass".as_ptr());
         if *val != 0 {
             let requested = atoi(val);
-            let siege = requested > h.class_demon && SvMainHw_DmMode() == h.dm_siege && SvMainHw_ProgsHaveSiege() != 0;
-            let i = rules::player_class(h, requested, siege, int_at(cl, h.client_portals));
+            let i = rules::player_class(requested, || crate::hw_score::siege(h.def_losses),
+                                        int_at(cl, h.client_portals));
             let ent = edict_of(cl);
             let next = i as f32;
             *v_float(ent, h.v_next_playerclass) = next;
@@ -1772,29 +1599,12 @@ const FREE: c_uint = 0xffff_ffff;
 static mut IPFILTERS: [IpFilter; MAX_IPFILTERS] = [IpFilter { mask: 0, compare: 0 }; MAX_IPFILTERS];
 static mut NUMIPFILTERS: c_int = 0;
 
-/// `cvar_t filterban = {"filterban", "1", CVAR_NONE}`, static in the C;
-/// exported because sv_main_hw_target.c's I2 table names it, by which
-/// SV_InitLocal registers it.
 #[no_mangle]
-pub static mut filterban: CvarC = CvarC {
-    name: c"filterban".as_ptr(),
-    string: c"1".as_ptr() as *mut c_char,
-    flags: 0,
-    value: 0.0,
-    integer: 0,
-    callback: None,
-    next: core::ptr::null_mut(),
-    default_string: core::ptr::null_mut(),
-};
+pub static mut filterban: CvarC = CvarC::new(c"filterban", c"1", 0);
 
 #[inline(always)]
 fn ipfilters() -> *mut IpFilter {
     (&raw mut IPFILTERS).cast::<IpFilter>()
-}
-
-#[inline(always)]
-fn print_normal() -> c_uint {
-    f().print_normal as c_uint
 }
 
 /// StringToFilter. Report the suffix starting at the first invalid group.
@@ -1812,7 +1622,7 @@ unsafe fn string_to_filter() -> Option<IpFilter> {
             let bad = rest.as_ptr();
             // SAFETY: bad still points into the current token; the printer
             // consumes it before any command can replace that storage.
-            unsafe { CON_Printf(print_normal(), c"Bad filter address: %s\n".as_ptr(), bad) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"Bad filter address: %s\n".as_ptr(), bad) };
             None
         }
     }
@@ -1836,7 +1646,7 @@ pub unsafe extern "C" fn SV_AddIP_f() {
     if i == count {
         if count == MAX_IPFILTERS {
             // SAFETY: the console is live and this literal has no arguments.
-            unsafe { CON_Printf(print_normal(), c"IP filter list is full\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"IP filter list is full\n".as_ptr()) };
             return;
         }
         // SAFETY: a new slot fits; reserve it even on parse failure.
@@ -1872,11 +1682,11 @@ pub unsafe extern "C" fn SV_RemoveIP_f() {
         // SAFETY: one occupied slot was removed, and the console is live.
         unsafe {
             *n -= 1;
-            CON_Printf(print_normal(), c"Removed.\n".as_ptr());
+            CON_Printf(PRINT_NORMAL, c"Removed.\n".as_ptr());
         }
     } else {
         // SAFETY: the printer consumes the terminated argument immediately.
-        unsafe { CON_Printf(print_normal(), c"Didn't find %s.\n".as_ptr(), Cmd_Argv(1)) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Didn't find %s.\n".as_ptr(), Cmd_Argv(1)) };
     }
 }
 
@@ -1889,7 +1699,7 @@ pub unsafe extern "C" fn SV_ListIP_f() {
     let list = ipfilters();
 
     // SAFETY: The console is live and this literal has no arguments.
-    unsafe { CON_Printf(print_normal(), c"Filter list:\n".as_ptr()) };
+    unsafe { CON_Printf(PRINT_NORMAL, c"Filter list:\n".as_ptr()) };
     let mut i: c_int = 0;
     // SAFETY: Only this thread reads or modifies the count.
     while i < unsafe { NUMIPFILTERS } {
@@ -1898,7 +1708,7 @@ pub unsafe extern "C" fn SV_ListIP_f() {
         unsafe {
             let b = (*list.add(i as usize)).compare.to_ne_bytes();
             CON_Printf(
-                print_normal(),
+                PRINT_NORMAL,
                 c"%3i.%3i.%3i.%3i\n".as_ptr(),
                 b[0] as c_int,
                 b[1] as c_int,
@@ -1922,15 +1732,15 @@ pub unsafe extern "C" fn SV_WriteIP_f() {
     // SAFETY: FS_MakePath returns a terminated path valid through the synchronous
     // print and open; both take the same spelling. Sys_fopen may fail.
     let (name, fp) = unsafe {
-        let name = FS_MakePath(f().fs_userdir, core::ptr::null_mut(), c"listip.cfg".as_ptr());
-        CON_Printf(print_normal(), c"Writing %s.\n".as_ptr(), name);
+        let name = FS_MakePath(MAKEPATH_USERDIR, core::ptr::null_mut(), c"listip.cfg".as_ptr());
+        CON_Printf(PRINT_NORMAL, c"Writing %s.\n".as_ptr(), name);
 
         let fp = Sys_fopen(name, c"wb".as_ptr());
         (name, fp)
     };
     if fp.is_null() {
         // SAFETY: The filesystem path is still valid; no new path was requested.
-        unsafe { CON_Printf(print_normal(), c"Couldn't open %s\n".as_ptr(), name) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Couldn't open %s\n".as_ptr(), name) };
         return;
     }
 
@@ -1965,12 +1775,12 @@ pub unsafe extern "C" fn SV_WriteIP_f() {
 pub unsafe extern "C" fn SV_SendBan() {
     #[rustfmt::skip]
     let mut data: [u8; 15] = [
-        0xff, 0xff, 0xff, 0xff, f().a2c_print as u8,
+        0xff, 0xff, 0xff, 0xff, A2C_PRINT as u8,
         b'\n', b'b', b'a', b'n', b'n', b'e', b'd', b'.', b'\n', 0,
     ];
 
     // SAFETY: The transport synchronously reads the 15-byte packet and net_from.
-    unsafe { NET_SendPacket(15, data.as_mut_ptr().cast(), SvMainHw_NetFrom().cast::<NetAdrC>()) };
+    unsafe { NET_SendPacket(15, data.as_mut_ptr().cast(), net_from()) };
 }
 
 /// SV_FilterPacket: whether net_from's packet is refused.
@@ -1981,9 +1791,8 @@ pub unsafe extern "C" fn SV_SendBan() {
 #[no_mangle]
 pub unsafe extern "C" fn SV_FilterPacket() -> c_int {
     let list = ipfilters();
-    // SAFETY: the target supplies the offset of the four address bytes;
-    // the datagram source need not be aligned for a u32.
-    let ip = unsafe { SvMainHw_NetFrom().add(f().netadr_ip).cast::<[u8; 4]>().read() };
+    // SAFETY: the current sender is live for this packet. Copy only its IP.
+    let ip = unsafe { FROM.ip };
     let input = c_uint::from_ne_bytes(ip);
     // SAFETY: borrow only the initialized prefix, with no callbacks while
     // it is borrowed; the cvar belongs to this server thread.
@@ -1995,49 +1804,35 @@ pub unsafe extern "C" fn SV_FilterPacket() -> c_int {
 
 // --- slice H3: connectionless packets ----------------------------------------
 
-/// `cvar_t rcon_password = {"rcon_password", "", CVAR_NONE}`, static in the
-/// C; exported because sv_main_hw_target.c's I2 table names it, by which
-/// SV_InitLocal registers it.
 #[no_mangle]
-pub static mut rcon_password: CvarC = CvarC {
-    name: c"rcon_password".as_ptr(),
-    string: c"".as_ptr() as *mut c_char,
-    flags: 0,
-    value: 0.0,
-    integer: 0,
-    callback: None,
-    next: core::ptr::null_mut(),
-    default_string: core::ptr::null_mut(),
-};
+pub static mut rcon_password: CvarC = CvarC::new(c"rcon_password", c"", 0);
 
 /// sv_main.c's LOG_HIGHWATER and LOG_FLUSH (`10*60', seconds), which no
 /// header carries.
 const LOG_HIGHWATER: c_int = 4096;
 const LOG_FLUSH: c_int = 10 * 60;
 
-/// The largest `MAX_DATAGRAM+64' SVC_Log's buffer has room for; HexenWorld's
-/// is 1464, which the harness checks.
-const LOG_DATA: usize = 4096;
+/// SVC_Log reserves room for its sequence header in addition to the datagram.
+const LOG_DATA: usize = HW_MAX_DATAGRAM as usize + 64;
 
 /// SVC_RemoteCommand's `char remaining[1024]'.
 const REMAINING: usize = 1024;
 
 #[inline(always)]
 fn net_from() -> *const NetAdrC {
-    // SAFETY: the C shim only takes the address of the global net_from.
-    unsafe { SvMainHw_NetFrom() }.cast()
+    &raw const FROM
 }
 
 #[inline(always)]
 fn logsequence() -> *mut c_int {
-    // SAFETY: the shim returns &svs and the target supplies offsetof(server_static_t, logsequence).
-    unsafe { SvMainHw_Svs().add(f().svs_logsequence) }.cast()
+    // SAFETY: the table supplies &svs with offsetof(server_static_t, logsequence).
+    unsafe { f().svs.add(f().svs_logsequence) }.cast()
 }
 
 #[inline(always)]
 fn logtime() -> *mut f64 {
-    // SAFETY: the shim returns &svs and the target supplies offsetof(server_static_t, logtime).
-    unsafe { SvMainHw_Svs().add(f().svs_logtime) }.cast()
+    // SAFETY: the table supplies &svs with offsetof(server_static_t, logtime).
+    unsafe { f().svs.add(f().svs_logtime) }.cast()
 }
 
 /// `&svs.log[n & 1]'.
@@ -2045,7 +1840,7 @@ fn logtime() -> *mut f64 {
 fn log_sizebuf(n: c_int) -> *mut SizeBufC {
     let h = f();
     // SAFETY: the target gives the offset and stride of svs.log; masking selects slot 0 or 1.
-    unsafe { SvMainHw_Svs().add(h.svs_log + (n & 1) as usize * h.sizebuf_size) }.cast()
+    unsafe { h.svs.add(h.svs_log + (n & 1) as usize * h.sizebuf_size) }.cast()
 }
 
 /// `svs.log_buf[n & 1]'.
@@ -2053,7 +1848,7 @@ fn log_sizebuf(n: c_int) -> *mut SizeBufC {
 fn log_buf(n: c_int) -> *const c_char {
     let h = f();
     // SAFETY: the target gives the offset and stride of svs.log_buf; both masked slots exist.
-    unsafe { SvMainHw_Svs().add(h.svs_log_buf + (n & 1) as usize * h.log_buf_size) }.cast()
+    unsafe { h.svs.add(h.svs_log_buf + (n & 1) as usize * h.log_buf_size) }.cast()
 }
 
 /// SVC_Status: responds with all the info that qplug or qspy can see.  This
@@ -2069,18 +1864,14 @@ unsafe fn svc_status() {
     // and the target offset selects the terminated svs.info array.
     unsafe {
         Cmd_TokenizeString(c"status".as_ptr());
-        SV_BeginRedirect(h.rd_packet);
-        CON_Printf(print_normal(), c"%s\n".as_ptr(), SvMainHw_Svs().add(h.svs_info));
+        SV_BeginRedirect(RD_PACKET);
+        CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), h.svs.add(h.svs_info));
     }
-    // SAFETY: The fixed slot array stays allocated for this server.
-    let clients = unsafe { SvMainHw_Clients() };
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
-        // SAFETY: i is in range; only inspect spectator for an active slot.
+    for cl in hw_client_slots(h.clients, h.client_size) {
+        // SAFETY: Each slot has a state; only inspect spectator for an active slot.
         let listed = unsafe {
             let state = int_at(cl, h.client_state);
-            (state == h.cs_connected || state == h.cs_spawned) && int_at(cl, h.client_spectator) == 0
+            (state == CS_CONNECTED || state == CS_SPAWNED) && int_at(cl, h.client_spectator) == 0
         };
         if listed {
             // SAFETY: The active slot contains its frame ring and terminated info.
@@ -2092,14 +1883,14 @@ unsafe fn svc_status() {
                 let ping = SV_CalcPing(cl);
                 // `(int)(realtime - cl->connection_started)/60': the cast binds
                 // first, so the division is the int's, truncating
-                let since = SvMainHw_Realtime() - *cl.add(h.client_connection_started).cast::<f64>();
+                let since = realtime - *cl.add(h.client_connection_started).cast::<f64>();
                 (userinfo, top, bottom, ping, since)
             };
             // SAFETY: The format takes four ints, two terminated strings and two
             // ints. The skin lookup is last, with no intervening slot reuse.
             unsafe {
                 CON_Printf(
-                    print_normal(),
+                    PRINT_NORMAL,
                     c"%i %i %i %i \"%s\" \"%s\" %i %i\n".as_ptr(),
                     int_at(cl, h.client_userid),
                     int_at(cl, h.client_old_frags),
@@ -2112,7 +1903,6 @@ unsafe fn svc_status() {
                 );
             }
         }
-        i += 1;
     }
     // SAFETY: Balance the packet redirect started above.
     unsafe { SV_EndRedirect() };
@@ -2131,17 +1921,17 @@ pub unsafe extern "C" fn SV_CheckLog() {
 
     // SAFETY: sz is selected from the two live log buffers; elapsed
     // samples the clock only when the high-water test did not fire.
-    let swap = unsafe { rules::swap_log((*sz).cursize, || SvMainHw_Realtime() - *logtime()) };
+    let swap = unsafe { rules::swap_log((*sz).cursize, || realtime - *logtime()) };
     if swap {
         // swap buffers and bump sequence
         // SAFETY: Both masked indices exist. Publish time and sequence and
         // reset the newly selected buffer before printing its number.
         unsafe {
-            *logtime() = SvMainHw_Realtime();
+            *logtime() = realtime;
             *seq = (*seq).wrapping_add(1);
             sz = log_sizebuf(*seq);
             (*sz).cursize = 0;
-            CON_Printf(print_normal(), c"beginning fraglog sequence %i\n".as_ptr(), *seq);
+            CON_Printf(PRINT_NORMAL, c"beginning fraglog sequence %i\n".as_ptr(), *seq);
         }
     }
 }
@@ -2154,19 +1944,14 @@ pub unsafe extern "C" fn SV_CheckLog() {
 /// The current packet, tokens, channel and log buffers must be live. The
 /// selected log text must have a NUL in the backing log array.
 unsafe fn svc_log() {
-    let h = f();
-    let mut data = [0 as c_char; LOG_DATA];
-    let size = (h.max_datagram as usize + 64).min(LOG_DATA);
-
     // SAFETY: The command owns the terminated second token when present.
     let seq = unsafe { if Cmd_Argc() == 2 { atoi(Cmd_Argv(1)) } else { -1 } };
 
     // SAFETY: The active server owns the sequence and fraglog handle.
-    if unsafe { seq == (*logsequence()).wrapping_sub(1) || SvMainHw_FragLogFile().is_null() } {
+    if unsafe { seq == (*logsequence()).wrapping_sub(1) || sv_fraglogfile.is_null() } {
         // they already have this data, or we aren't logging frags
-        data[0] = h.a2a_nack as c_char;
-        // SAFETY: Send one initialized byte synchronously to the packet source.
-        unsafe { NET_SendPacket(1, data.as_mut_ptr().cast(), net_from()) };
+        // SAFETY: reply synchronously to this packet's sender.
+        unsafe { reply_byte(A2A_NACK) };
         return;
     }
 
@@ -2174,13 +1959,15 @@ unsafe fn svc_log() {
     // any further address formatting.
     unsafe {
         CON_Printf(
-            h.print_devel as c_uint,
+            PRINT_DEVEL,
             c"sending log %i to %s\n".as_ptr(),
             (*logsequence()).wrapping_sub(1),
             NET_AdrToString(net_from()),
         );
     }
 
+    let mut data = [0 as c_char; LOG_DATA];
+    let size = data.len();
     // SAFETY: size bounds both writes and includes room for the terminator.
     // log_buf is terminated in the backing array; send consumes the result.
     unsafe {
@@ -2191,12 +1978,12 @@ unsafe fn svc_log() {
     }
 }
 
-/// SVC_Ping: just responds with an acknowledgement.
+/// Send a ping acknowledgement or a negative log reply.
 ///
 /// # Safety
 /// Run on the server thread with an initialized socket and packet source.
-unsafe fn svc_ping() {
-    let mut data = f().a2a_ack as c_char;
+unsafe fn reply_byte(opcode: c_int) {
+    let mut data = opcode as c_char;
 
     // SAFETY: The synchronous send reads only this acknowledgement byte.
     unsafe { NET_SendPacket(1, (&raw mut data).cast(), net_from()) };
@@ -2230,9 +2017,7 @@ unsafe fn rcon_validate() -> c_int {
 /// The server thread owns the packet, its command tokens, the console and
 /// VM. net_message has an initialized backing array of maxsize >= 4 bytes.
 unsafe fn svc_remote_command() -> VmResult<()> {
-    let h = f();
-    // SAFETY: The shim returns the current packet descriptor.
-    let message = unsafe { SvMainHw_NetMessage() };
+    let message = &raw mut MESSAGE;
 
     // SAFETY: The password cvar and packet tokens are live.
     if unsafe { rcon_validate() } == 0 {
@@ -2241,14 +2026,14 @@ unsafe fn svc_remote_command() -> VmResult<()> {
         // only after logging to the server console.
         unsafe {
             CON_Printf(
-                print_normal(),
+                PRINT_NORMAL,
                 c"Bad rcon from %s:\n%.*s\n".as_ptr(),
                 NET_AdrToString(net_from()),
                 (*message).maxsize - 4,
                 (*message).data.add(4),
             );
-            SV_BeginRedirect(h.rd_packet);
-            CON_Printf(print_normal(), c"Bad rcon_password.\n".as_ptr());
+            SV_BeginRedirect(RD_PACKET);
+            CON_Printf(PRINT_NORMAL, c"Bad rcon_password.\n".as_ptr());
         }
     } else {
         // SAFETY: The address text is consumed immediately. Precision bounds
@@ -2256,13 +2041,13 @@ unsafe fn svc_remote_command() -> VmResult<()> {
         // only after logging to the server console.
         unsafe {
             CON_Printf(
-                print_normal(),
+                PRINT_NORMAL,
                 c"Rcon from %s:\n%.*s\n".as_ptr(),
                 NET_AdrToString(net_from()),
                 (*message).maxsize - 4,
                 (*message).data.add(4),
             );
-            SV_BeginRedirect(h.rd_packet);
+            SV_BeginRedirect(RD_PACKET);
         }
         let mut remaining = [0 as c_char; REMAINING];
 
@@ -2280,7 +2065,7 @@ unsafe fn svc_remote_command() -> VmResult<()> {
 
         // SAFETY: The bounded local command stays live through dispatch. On
         // cancellation propagate immediately as for the other VM calls.
-        unsafe { execute_string(remaining.as_ptr(), h.src_command) }?;
+        unsafe { execute_string(remaining.as_ptr(), SRC_COMMAND) }?;
     }
 
     // SAFETY: Balance the redirect opened on either completed path.
@@ -2299,8 +2084,6 @@ crate::vm_export!(SV_ConnectionlessPacket, SV_TryConnectionlessPacket, connectio
 /// net_message storage. Its sender, command system and VM must be live;
 /// packet processing must not reenter the reader.
 unsafe fn connectionless_packet() -> VmResult<()> {
-    let h = f();
-
     // SAFETY: the MSG reader bounds accesses by cursize. Tokenization
     // consumes its terminated line before the next message read.
     let (s, c) = unsafe {
@@ -2312,19 +2095,19 @@ unsafe fn connectionless_packet() -> VmResult<()> {
     };
     // SAFETY: the token is terminated; drop its borrow before dispatch,
     // since a handler (notably status) may replace all tokens.
-    let packet = rules::packet(h, unsafe { CStr::from_ptr(c) }.to_bytes());
+    let packet = rules::packet(unsafe { CStr::from_ptr(c) }.to_bytes());
     use rules::Packet;
     match packet {
         // SAFETY: each handler has the current packet and sender. Commands
         // may enter the VM but cannot recursively read network packets.
-        Packet::Ping => unsafe { svc_ping() },
+        Packet::Ping => unsafe { reply_byte(A2A_ACK) },
         // SAFETY: use the address string before it can be overwritten.
         Packet::Ack => unsafe {
-            CON_Printf(print_normal(), c"A2A_ACK from %s\n".as_ptr(), NET_AdrToString(net_from()));
+            CON_Printf(PRINT_NORMAL, c"A2A_ACK from %s\n".as_ptr(), NET_AdrToString(net_from()));
         },
         // SAFETY: the original packet contains cursize initialized bytes.
         Packet::Echo => unsafe {
-            let message = SvMainHw_NetMessage();
+            let message = &raw mut MESSAGE;
             NET_SendPacket((*message).cursize, (*message).data.cast(), net_from());
         },
         // SAFETY: the packet redirect and active client table are available.
@@ -2339,7 +2122,7 @@ unsafe fn connectionless_packet() -> VmResult<()> {
         // the terminated strings consumed by this diagnostic.
         Packet::Bad => unsafe {
             CON_Printf(
-                print_normal(),
+                PRINT_NORMAL,
                 c"bad connectionless packet from %s:\n%s\n".as_ptr(),
                 NET_AdrToString(net_from()),
                 s,
@@ -2351,14 +2134,11 @@ unsafe fn connectionless_packet() -> VmResult<()> {
 
 // --- slice H4a: the client drop and the frame helpers ------------------------
 
-/// `cvar_t timeout = {"timeout", "65", CVAR_NONE}`, seconds without any
-/// message; static in the C, exported because sv_main_hw_target.c's I2
-/// table names it, by which SV_InitLocal registers it.
+/// Seconds without a message before disconnect.
 #[no_mangle]
 pub static mut timeout: CvarC = CvarC::new(c"timeout", c"65", 0);
 
-/// `cvar_t zombietime = {"zombietime", "2", CVAR_NONE}`, seconds to sink
-/// messages after disconnect; likewise.
+/// Seconds to sink messages after disconnect.
 #[no_mangle]
 pub static mut zombietime: CvarC = CvarC::new(c"zombietime", c"2", 0);
 
@@ -2380,8 +2160,8 @@ pub static mut SPECTATOR_PASSWORD: CvarC = CvarC::new(c"spectator_password", c""
 /// `e` must denote a current edict with the server edict array installed.
 #[inline(always)]
 unsafe fn edict_to_prog(e: *mut u8) -> c_int {
-    // SAFETY: The shim reads the current server edict base.
-    crate::edict_offset(unsafe { SvMainHw_SvEdicts() }, e)
+    // SAFETY: The server owns this live edict base slot across map changes.
+    crate::edict_offset(unsafe { *f().edicts }, e)
 }
 
 // SV_DropClient: called when the player is totally leaving the server,
@@ -2399,10 +2179,10 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
 
     // add the disconnect
     // SAFETY: The live slot owns the initialized netchan message buffer.
-    unsafe { MSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), h.msg_disconnect) };
+    unsafe { MSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), SVC_DISCONNECT) };
 
     // SAFETY: The target state member is initialized for every slot.
-    if unsafe { int_at(drop, h.client_state) } == h.cs_spawned {
+    if unsafe { int_at(drop, h.client_state) } == CS_SPAWNED {
         // SAFETY: Spawned slots have an initialized spectator flag.
         if unsafe { int_at(drop, h.client_spectator) } == 0 {
             // call the prog function for removing a client
@@ -2410,20 +2190,20 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
             // SAFETY: Set self to this live edict before dispatch. No slot
             // borrow survives the callback or its cancellation.
             unsafe {
-                *SvMainHw_GlobalSelf() = edict_to_prog(edict_of(drop));
-                execute(SvMainHw_ClientDisconnect(), c"ClientDisconnect".as_ptr())?;
+                **h.global_self = edict_to_prog(edict_of(drop));
+                execute(**h.client_disconnect, c"ClientDisconnect".as_ptr())?;
             }
         // SAFETY: the current progs supply the optional spectator hook.
-        } else if unsafe { SvMainHw_SpectatorDisconnect() } != 0 {
+        } else if unsafe { *h.spectator_disconnect } != 0 {
             // SAFETY: A nonzero spectator hook is installed. Set its self
             // from the current slot and propagate cancellation.
             unsafe {
-                *SvMainHw_GlobalSelf() = edict_to_prog(edict_of(drop));
-                execute(SvMainHw_SpectatorDisconnect(), c"SpectatorDisconnect".as_ptr())?;
+                **h.global_self = edict_to_prog(edict_of(drop));
+                execute(*h.spectator_disconnect, c"SpectatorDisconnect".as_ptr())?;
             }
         }
     // SAFETY: the current mode and loaded progs describe siege support.
-    } else if unsafe { SvMainHw_DmMode() == h.dm_siege && SvMainHw_ProgsHaveSiege() != 0 } {
+    } else if unsafe { crate::hw_score::siege(h.def_losses) } {
         // SAFETY: only siege progs expose the puzzle string handle. Test
         // its resolved string before invoking any callback.
         let puzzle = unsafe {
@@ -2436,9 +2216,9 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
             // SAFETY: The current progs have a player disconnect hook. Read
             // the edict after the print and keep no borrow across the VM.
             unsafe {
-                CON_Printf(print_normal(), c"Client in unspawned state had puzzle piece, forcing drop\n".as_ptr());
-                *SvMainHw_GlobalSelf() = edict_to_prog(edict_of(drop));
-                execute(SvMainHw_ClientDisconnect(), c"ClientDisconnect".as_ptr())?;
+                CON_Printf(PRINT_NORMAL, c"Client in unspawned state had puzzle piece, forcing drop\n".as_ptr());
+                **h.global_self = edict_to_prog(edict_of(drop));
+                execute(**h.client_disconnect, c"ClientDisconnect".as_ptr())?;
             }
         }
     }
@@ -2448,9 +2228,9 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
     // Both format strings consume just that name.
     unsafe {
         if int_at(drop, h.client_spectator) != 0 {
-            CON_Printf(print_normal(), c"Spectator %s removed\n".as_ptr(), name);
+            CON_Printf(PRINT_NORMAL, c"Spectator %s removed\n".as_ptr(), name);
         } else {
-            CON_Printf(print_normal(), c"Client %s removed\n".as_ptr(), name);
+            CON_Printf(PRINT_NORMAL, c"Client %s removed\n".as_ptr(), name);
         }
     }
 
@@ -2467,19 +2247,19 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
     // SAFETY: The slot is writable. Resolve its current edict again after
     // the callback, and clear exactly the target userinfo extent.
     unsafe {
-        *drop.add(h.client_state).cast::<c_int>() = h.cs_zombie; // become free in a few seconds
-        *drop.add(h.client_connection_started).cast::<f64>() = SvMainHw_Realtime(); // for zombie timeout
+        *drop.add(h.client_state).cast::<c_int>() = CS_ZOMBIE; // become free in a few seconds
+        *drop.add(h.client_connection_started).cast::<f64>() = realtime; // for zombie timeout
 
         *drop.add(h.client_old_frags).cast::<c_int>() = 0;
         *v_float(edict_of(drop), h.v_frags) = 0.0;
         *name = 0;
-        core::ptr::write_bytes(drop.add(h.client_userinfo), 0, h.userinfo_size);
+        core::ptr::write_bytes(drop.add(h.client_userinfo), 0, HW_MAX_INFO_STRING);
     }
 
     // send notification to all remaining clients
     // SAFETY: The zombie retains its edict and frames; the server owns a
     // distinct writable reliable datagram.
-    unsafe { SV_FullClientUpdate(drop, SvMainHw_ReliableDatagram()) };
+    unsafe { SV_FullClientUpdate(drop, h.reliable_datagram) };
     Ok(())
 }
 
@@ -2499,39 +2279,34 @@ unsafe fn check_timeouts() -> VmResult<()> {
     // `float droptime = realtime - timeout.value': the double difference
     // narrowed to float
     // SAFETY: Snapshot the initialized clock and timeout once before callbacks.
-    let droptime = unsafe { (SvMainHw_Realtime() - (*(&raw const timeout)).value as f64) as f32 };
+    let droptime = unsafe { (realtime - (*(&raw const timeout)).value as f64) as f32 };
 
-    // SAFETY: The fixed client array stays allocated throughout the scan.
-    let clients = unsafe { SvMainHw_Clients() };
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
-        // SAFETY: i selects a slot in the target array.
+    for cl in hw_client_slots(h.clients, h.client_size) {
+        // SAFETY: Every slot has an initialized state.
         let state = unsafe { int_at(cl, h.client_state) };
         // SAFETY: active slots have an initialized channel timestamp.
-        if (state == h.cs_connected || state == h.cs_spawned)
+        if (state == CS_CONNECTED || state == CS_SPAWNED)
             && unsafe { *cl.add(h.client_netchan_last_received).cast::<f32>() } < droptime
         {
             // SAFETY: The active name is terminated. No references to this
             // slot survive the drop; only free it on success.
             unsafe {
-                SV_BroadcastPrintf(h.print_high, c"%s timed out\n".as_ptr(), cl.add(h.client_name).cast::<c_char>());
+                SV_BroadcastPrintf(PRINT_HIGH, c"%s timed out\n".as_ptr(), cl.add(h.client_name).cast::<c_char>());
                 drop_client(cl)?;
-                *cl.add(h.client_state).cast::<c_int>() = h.cs_free; // don't bother with zombie state
+                *cl.add(h.client_state).cast::<c_int>() = CS_FREE; // don't bother with zombie state
             }
         }
         // SAFETY: Re-read the slot and zombie timeout after any callback.
         // Only zombie slots need an initialized connection start.
         let expired = unsafe {
-            int_at(cl, h.client_state) == h.cs_zombie
-                && SvMainHw_Realtime() - *cl.add(h.client_connection_started).cast::<f64>()
+            int_at(cl, h.client_state) == CS_ZOMBIE
+                && realtime - *cl.add(h.client_connection_started).cast::<f64>()
                     > (*(&raw const zombietime)).value as f64
         };
         if expired {
             // SAFETY: The expired slot is ours to recycle.
-            unsafe { *cl.add(h.client_state).cast::<c_int>() = h.cs_free }; // can now be reused
+            unsafe { *cl.add(h.client_state).cast::<c_int>() = CS_FREE }; // can now be reused
         }
-        i += 1;
     }
     Ok(())
 }
@@ -2566,26 +2341,24 @@ pub unsafe extern "C" fn SV_CheckVars() {
     let h = f();
     let pw = &raw mut PASSWORD;
     let spw = &raw mut SPECTATOR_PASSWORD;
-    let changed = h.cvar_changed as c_uint;
-
     // SAFETY: Both flag words belong to the registered server cvars.
-    if unsafe { ((*pw).flags | (*spw).flags) & changed } == 0 {
+    if unsafe { ((*pw).flags | (*spw).flags) & CVAR_CHANGED } == 0 {
         return;
     }
 
     // SAFETY: the server owns both flags. Borrow the terminated values
     // only during the pure decision, never across a print or setter.
     let v = unsafe {
-        (*pw).flags &= !changed;
-        (*spw).flags &= !changed;
+        (*pw).flags &= !CVAR_CHANGED;
+        (*spw).flags &= !CVAR_CHANGED;
         rules::needpass(CStr::from_ptr((*pw).string).to_bytes(), CStr::from_ptr((*spw).string).to_bytes())
     };
 
     // SAFETY: The console is initialized and the format is literal.
-    unsafe { CON_Printf(print_normal(), c"Updated needpass.\n".as_ptr()) };
+    unsafe { CON_Printf(PRINT_NORMAL, c"Updated needpass.\n".as_ptr()) };
     // SAFETY: The target supplies the offset of writable svs.info.
-    let info = unsafe { SvMainHw_Svs().add(h.svs_info) }.cast::<c_char>();
-    let size = h.max_serverinfo_string as usize;
+    let info = unsafe { h.svs.add(h.svs_info) }.cast::<c_char>();
+    let size = HW_MAX_SERVERINFO_STRING;
     if v == 0 {
         // SAFETY: size is the target capacity; a static empty value removes the key.
         unsafe { Info_SetValueForKey(info, c"needpass".as_ptr(), c"".as_ptr(), size) };
@@ -2691,15 +2464,15 @@ unsafe fn direct_connect() -> VmResult<()> {
             // SAFETY: The current sender is live; format and send synchronously
             // before accepting any more packets.
             unsafe {
-                CON_Printf(print_normal(), c"%s:spectator password failed\n".as_ptr(), NET_AdrToString(net_from()));
-                connect_reply(net_from(), h.a2c_print, *b"\0\nrequires a spectator password\n\n");
+                CON_Printf(PRINT_NORMAL, c"%s:spectator password failed\n".as_ptr(), NET_AdrToString(net_from()));
+                connect_reply(net_from(), A2C_PRINT, *b"\0\nrequires a spectator password\n\n");
             }
             return Ok(());
         }
         // SAFETY: Both edits use bounded, terminated local storage. The star
         // key setter uses the smaller target info limit.
         unsafe {
-            Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), h.max_info_string as usize);
+            Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), HW_MAX_INFO_STRING);
             spectator = 1;
             Info_RemoveKey(ui, c"spectator".as_ptr()); // remove passwd
         }
@@ -2715,8 +2488,8 @@ unsafe fn direct_connect() -> VmResult<()> {
             // SAFETY: The current sender and its formatted address are live
             // through the synchronous diagnostic and refusal.
             unsafe {
-                CON_Printf(print_normal(), c"%s:password failed\n".as_ptr(), NET_AdrToString(net_from()));
-                connect_reply(net_from(), h.a2c_print, *b"\0\nserver requires a password\n\n");
+                CON_Printf(PRINT_NORMAL, c"%s:password failed\n".as_ptr(), NET_AdrToString(net_from()));
+                connect_reply(net_from(), A2C_PRINT, *b"\0\nserver requires a password\n\n");
             }
             return Ok(());
         }
@@ -2744,52 +2517,45 @@ unsafe fn direct_connect() -> VmResult<()> {
     }
 
     // SAFETY: the server owns the current high-character policy.
-    if unsafe { SvMainHw_HighChars() } == 0 {
+    if unsafe { hw_game::sv_highchars.integer } == 0 {
         // SAFETY: the target userinfo fits the zeroed scratch. Reserve its
         // last byte for NUL. The source is a distinct terminated local copy.
-        let dst = unsafe { core::slice::from_raw_parts_mut(temp.add(h.client_userinfo), h.userinfo_size - 1) };
+        let dst = unsafe { core::slice::from_raw_parts_mut(temp.add(h.client_userinfo), HW_MAX_INFO_STRING - 1) };
         // SAFETY: local Info_* edits preserve termination; no callbacks
         // occur while either buffer is borrowed.
         rules::filter_userinfo(unsafe { CStr::from_ptr(ui) }.to_bytes(), dst);
     } else {
         // SAFETY: disjoint local and target strings, with the target capacity.
-        unsafe { q_strlcpy(temp.add(h.client_userinfo).cast::<c_char>(), ui, h.userinfo_size) };
+        unsafe { q_strlcpy(temp.add(h.client_userinfo).cast::<c_char>(), ui, HW_MAX_INFO_STRING) };
     }
 
     // if there is already a slot for this ip, drop it
-    // SAFETY: The target client array has a stable base across callbacks.
-    let clients = unsafe { SvMainHw_Clients() };
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
+    for cl in hw_client_slots(h.clients, h.client_size) {
         // SAFETY: Only a nonfree slot has an initialized remote address.
         // Both it and the saved request address outlive the comparison.
         let reconnect = unsafe {
-            int_at(cl, h.client_state) != h.cs_free
+            int_at(cl, h.client_state) != CS_FREE
                 && NET_CompareAdr(&adr, cl.add(h.client_netchan_remote_address).cast::<NetAdrC>()) != 0
         };
         if reconnect {
             // SAFETY: The saved address and matching slot are live. No slot
             // borrow crosses the disconnect callback.
             unsafe {
-                CON_Printf(print_normal(), c"%s:reconnect\n".as_ptr(), NET_AdrToString(&adr));
+                CON_Printf(PRINT_NORMAL, c"%s:reconnect\n".as_ptr(), NET_AdrToString(&adr));
                 drop_client(cl)?;
             }
             break;
         }
-        i += 1;
     }
 
     // count up the clients and spectators
     let mut nclients: c_int = 0;
     let mut spectators: c_int = 0;
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
-        // SAFETY: i is in range; read only initialized flags after any drop.
+    for cl in hw_client_slots(h.clients, h.client_size) {
+        // SAFETY: Read only initialized flags from each slot after any drop.
         // Zombies count here, unlike the heartbeat count.
         unsafe {
-            if int_at(cl, h.client_state) != h.cs_free {
+            if int_at(cl, h.client_state) != CS_FREE {
                 if int_at(cl, h.client_spectator) != 0 {
                     spectators += 1;
                 } else {
@@ -2797,7 +2563,6 @@ unsafe fn direct_connect() -> VmResult<()> {
                 }
             }
         }
-        i += 1;
     }
 
     // if at server limits, refuse connection.  The third test's new value
@@ -2805,20 +2570,20 @@ unsafe fn direct_connect() -> VmResult<()> {
     // KEPT (H4b).
     // SAFETY: both registered cvars have stable addresses. Read fresh
     // integers after each setter; its callback may change either limit.
-    let (maxclients, maxspectators) = unsafe { (SvMainHw_MaxClients(), SvMainHw_MaxSpectators()) };
+    let (maxclients, maxspectators) = (&raw mut hw_game::maxclients, &raw mut hw_game::maxspectators);
     // SAFETY: Read the current registered limit without borrowing the cvar.
-    if unsafe { (*maxclients).integer } > h.max_clients {
+    if unsafe { (*maxclients).integer } > MAX_CLIENTS as c_int {
         // SAFETY: The target is a live writable cvar and no borrow crosses its callback.
-        unsafe { Cvar_SetValueQuick(maxclients, h.max_clients as f32) };
+        unsafe { Cvar_SetValueQuick(maxclients, MAX_CLIENTS as f32) };
     }
     // SAFETY: Read the current registered limit without borrowing the cvar.
-    if unsafe { (*maxspectators).integer } > h.max_clients {
+    if unsafe { (*maxspectators).integer } > MAX_CLIENTS as c_int {
         // SAFETY: The target is a live writable cvar and no borrow crosses its callback.
-        unsafe { Cvar_SetValueQuick(maxspectators, h.max_clients as f32) };
+        unsafe { Cvar_SetValueQuick(maxspectators, MAX_CLIENTS as f32) };
     }
     // SAFETY: sample both cvars after the individual clamps. The values
     // passed to the pure calculation hold no borrows across the setter.
-    let limit = unsafe { rules::spectator_limit(h.max_clients, (*maxclients).integer, (*maxspectators).integer) };
+    let limit = unsafe { rules::spectator_limit((*maxclients).integer, (*maxspectators).integer) };
     if let Some(limit) = limit {
         // SAFETY: this is the same live spectator cvar, not a cached value.
         unsafe { Cvar_SetValueQuick(maxspectators, limit) };
@@ -2830,29 +2595,21 @@ unsafe fn direct_connect() -> VmResult<()> {
         // SAFETY: The saved source address is still live; no pointer to the
         // local packet is retained.
         unsafe {
-            CON_Printf(print_normal(), c"%s:full connect\n".as_ptr(), NET_AdrToString(&adr));
-            connect_reply(&adr, h.a2c_print, *b"\0\nserver is full\n\n");
+            CON_Printf(PRINT_NORMAL, c"%s:full connect\n".as_ptr(), NET_AdrToString(&adr));
+            connect_reply(&adr, A2C_PRINT, *b"\0\nserver is full\n\n");
         }
         return Ok(());
     }
 
     // find a client slot
-    let mut newcl: *mut u8 = core::ptr::null_mut();
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
-        // SAFETY: i selects a slot in the live array.
-        if unsafe { int_at(cl, h.client_state) } == h.cs_free {
-            newcl = cl;
-            break;
-        }
-        i += 1;
-    }
-    if newcl.is_null() {
+    let Some((slot, newcl)) = hw_client_slots(h.clients, h.client_size).enumerate().find(|&(_, cl)| {
+        // SAFETY: Each slot has an initialized state, even when free.
+        unsafe { int_at(cl, h.client_state) == CS_FREE }
+    }) else {
         // SAFETY: The server console is live; this literal takes no arguments.
-        unsafe { CON_Printf(print_normal(), c"WARNING: miscounted available clients\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"WARNING: miscounted available clients\n".as_ptr()) };
         return Ok(());
-    }
+    };
 
     // build a new connection
     // accept the new client
@@ -2862,7 +2619,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     unsafe { core::ptr::copy_nonoverlapping(temp.cast_const(), newcl, h.client_size) };
 
     // SAFETY: The protocol setting is owned by the server thread.
-    let protocol = unsafe { SvMainHw_Protocol() };
+    let protocol = unsafe { PROTOCOL_OVERRIDE };
     let newproto = newcl.wrapping_add(h.client_protocol).cast::<c_int>();
     if protocol != 0 {
         // SAFETY: The target protocol int is in the selected writable slot.
@@ -2875,22 +2632,22 @@ unsafe fn direct_connect() -> VmResult<()> {
         // slot copy. The rotation slot is read before another lookup.
         let s = unsafe { Info_ValueForKey(ui, c"*cap".as_ptr()) };
         // SAFETY: s is the latest value; no callbacks occur during parsing.
-        let selected = rules::protocol(h, unsafe { CStr::from_ptr(s) }.to_bytes());
+        let selected = rules::protocol(unsafe { CStr::from_ptr(s) }.to_bytes());
         // SAFETY: the selected slot owns this protocol int.
         unsafe { *newproto = selected };
     }
 
     // SAFETY: The transport copies the one-byte reply to the saved source.
-    unsafe { connect_reply(&adr, h.s2c_connection, [0]) };
+    unsafe { connect_reply(&adr, S2C_CONNECTION, [0]) };
 
-    let edictnum = ((newcl as usize - clients as usize) / h.client_size) as c_int + 1;
+    let edictnum = slot as c_int + 1;
 
     // SAFETY: The committed target slot owns the channel and datagram. Its
     // embedded storage has the target capacity and stays put after SZ_Init.
     unsafe {
         Netchan_Setup(newcl.add(h.client_netchan).cast(), &adr);
 
-        *newcl.add(h.client_state).cast::<c_int>() = h.cs_connected;
+        *newcl.add(h.client_state).cast::<c_int>() = CS_CONNECTED;
 
         let datagram = newcl.add(h.client_datagram).cast::<SizeBufC>();
         SZ_Init(datagram, newcl.add(h.client_datagram_buf), h.datagram_buf_size as c_int);
@@ -2913,15 +2670,11 @@ unsafe fn direct_connect() -> VmResult<()> {
     unsafe { SV_ExtractFromUserinfo(newcl) };
 
     // JACK: Init the floodprot stuff.
-    // SAFETY: whensaid_count and the associated scalar offsets come from
-    // the target layout of the committed writable slot.
+    // SAFETY: the committed slot owns the header-checked history and
+    // cursor. Reset them after userinfo callbacks, before SetNewParms.
     unsafe {
         let whensaid = newcl.add(h.client_whensaid).cast::<f64>();
-        let mut i: c_int = 0;
-        while i < h.whensaid_count {
-            *whensaid.add(i as usize) = 0.0;
-            i += 1;
-        }
+        whensaid.write_bytes(0, HW_FLOOD_HISTORY as usize);
         *newcl.add(h.client_whensaidhead).cast::<c_int>() = 0;
         *newcl.add(h.client_lockedtill).cast::<f64>() = 0.0;
     }
@@ -2929,19 +2682,14 @@ unsafe fn direct_connect() -> VmResult<()> {
     // call the progs to get default spawn parms for the new client
     // SAFETY: The VM is initialized. No references survive dispatch; read
     // its freshly produced parameters only on successful return.
-    unsafe { execute(SvMainHw_SetNewParms(), c"SetNewParms".as_ptr()) }?;
-    // copied as bits: parm3 is a string_t the progs keep among the floats,
-    // and the C's float load and store moves any bit pattern unchanged
-    // SAFETY: The VM and the client each own num_spawn_parms aligned words;
-    // copy the post-callback bits, not converted floating-point values.
+    unsafe { execute(**h.set_new_parms, c"SetNewParms".as_ptr()) }?;
+    // SAFETY: The VM and client own disjoint blocks of NUM_SPAWN_PARMS
+    // floats. Read the binding after SetNewParms and preserve every bit:
+    // the progs store a string_t in parm3.
     unsafe {
-        let parm = SvMainHw_Parms();
-        let spawn_parms = newcl.add(h.client_spawn_parms).cast::<u32>();
-        let mut i: c_int = 0;
-        while i < h.num_spawn_parms {
-            *spawn_parms.add(i as usize) = *parm.add(i as usize);
-            i += 1;
-        }
+        let parm = *h.parms;
+        let spawn_parms = newcl.add(h.client_spawn_parms).cast::<f32>();
+        parm.copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS);
     }
 
     let name = newcl.wrapping_add(h.client_name).cast::<c_char>();
@@ -2949,9 +2697,9 @@ unsafe fn direct_connect() -> VmResult<()> {
     // the callback. Neither format retains the name pointer.
     unsafe {
         if int_at(newcl, h.client_spectator) != 0 {
-            CON_Printf(print_normal(), c"Spectator %s connected\n".as_ptr(), name);
+            CON_Printf(PRINT_NORMAL, c"Spectator %s connected\n".as_ptr(), name);
         } else {
-            CON_Printf(h.print_devel as c_uint, c"Client %s connected\n".as_ptr(), name);
+            CON_Printf(PRINT_DEVEL, c"Client %s connected\n".as_ptr(), name);
         }
     }
     Ok(())
@@ -2970,8 +2718,8 @@ static mut END: f64 = 0.0;
 /// `member` must be a target offset in svs.stats with field type `T`.
 #[inline(always)]
 unsafe fn stats_at<T>(member: usize) -> *mut T {
-    // SAFETY: The shim returns the live svs containing the selected field.
-    unsafe { SvMainHw_Svs().add(f().svs_stats + member) }.cast::<T>()
+    // SAFETY: The table supplies the live svs containing the selected field.
+    unsafe { f().svs.add(f().svs_stats + member) }.cast::<T>()
 }
 
 /// SV_ReadPackets: reads every packet waiting, refusing the filtered
@@ -2996,8 +2744,7 @@ unsafe fn sv_read_packets() -> VmResult<()> {
 
         // check for connectionless packet (0xffffffff) first.  The C reads
         // the first four bytes as an int whatever cursize is; so does this.
-        // SAFETY: Receive installed the current packet descriptor.
-        let message = unsafe { SvMainHw_NetMessage() };
+        let message = &raw mut MESSAGE;
         // SAFETY: The first four backing bytes exist even for a short packet.
         if unsafe { (*message).data.cast::<c_int>().read_unaligned() } == -1 {
             // SAFETY: The packet marker matched and the reader is serialized.
@@ -3006,14 +2753,9 @@ unsafe fn sv_read_packets() -> VmResult<()> {
         }
 
         // check for packets from connected clients
-        // SAFETY: The fixed target array stays allocated during this scan.
-        let clients = unsafe { SvMainHw_Clients() };
-        let mut i: c_int = 0;
-        while i < h.max_clients {
-            let cl = clients.wrapping_add(i as usize * h.client_size);
-            i += 1;
-            // SAFETY: The selected index was below max_clients before increment.
-            if unsafe { int_at(cl, h.client_state) } == h.cs_free {
+        for cl in hw_client_slots(h.clients, h.client_size) {
+            // SAFETY: Every slot has an initialized state.
+            if unsafe { int_at(cl, h.client_state) } == CS_FREE {
                 continue;
             }
             // SAFETY: The occupied channel and current sender have live addresses.
@@ -3031,7 +2773,7 @@ unsafe fn sv_read_packets() -> VmResult<()> {
                     *cl.add(h.client_send_message).cast::<c_int>() = 1; // reply at end of frame
                 }
                 // SAFETY: Read the state only after the channel processed the packet.
-                if unsafe { int_at(cl, h.client_state) } != h.cs_zombie {
+                if unsafe { int_at(cl, h.client_state) } != CS_ZOMBIE {
                     // SAFETY: The accepted packet belongs to this non-zombie
                     // slot; no client borrow survives the VM call.
                     unsafe { execute_client_message(cl) }?;
@@ -3068,10 +2810,10 @@ unsafe fn frame(time: f32) -> VmResult<()> {
     unsafe { rand() };
 
     // decide the simulation time
-    // SAFETY: The shims return writable server clocks; advance both after rand.
+    // SAFETY: The server thread owns both clocks; advance both after rand.
     unsafe {
-        *SvMainHw_RealtimeAddr() += time as f64;
-        *SvMainHw_SvTimeAddr() += time as f64;
+        realtime += time as f64;
+        *h.sv_time += time as f64;
     }
 
     // check timeouts
@@ -3120,7 +2862,7 @@ unsafe fn frame(time: f32) -> VmResult<()> {
         *count = (*count).wrapping_add(1);
         *count
     };
-    if count == h.statframes {
+    if count == STATFRAMES {
         // SAFETY: Latch and reset the target statistic fields on the server
         // thread. The two time fields are doubles and the counts are ints.
         unsafe {
@@ -3144,28 +2886,8 @@ const HEARTBEAT_SECONDS: c_int = 300;
 /// `&svs.last_heartbeat`.
 #[inline(always)]
 fn last_heartbeat() -> *mut f64 {
-    // SAFETY: the shim returns &svs and the target supplies the offset of its last_heartbeat field.
-    unsafe { SvMainHw_Svs().add(f().svs_last_heartbeat) }.cast()
-}
-
-/// `&master_adr[i]`.
-///
-/// # Safety
-/// `i` must be an index in the target master_adr array.
-#[inline(always)]
-unsafe fn master_adr(i: c_int) -> *mut NetAdrC {
-    // SAFETY: The shim returns the array base and the target supplies its stride.
-    unsafe { SvMainHw_MasterAdr().add(i as usize * f().netadr_size) }.cast::<NetAdrC>()
-}
-
-/// `master_adr[i].port`, at the facts' offset.
-///
-/// # Safety
-/// `a` must point to a readable initialized target netadr_t.
-#[inline(always)]
-unsafe fn master_port(a: *const NetAdrC) -> u16 {
-    // SAFETY: Read the target port offset without requiring u16 alignment.
-    unsafe { a.cast::<u8>().add(f().netadr_port).cast::<u16>().read_unaligned() }
+    // SAFETY: the table supplies &svs with the offset of its last_heartbeat field.
+    unsafe { f().svs.add(f().svs_last_heartbeat) }.cast()
 }
 
 /// Master_Heartbeat: every HEARTBEAT_SECONDS, tells each master the server
@@ -3180,37 +2902,33 @@ pub unsafe extern "C" fn Master_Heartbeat() {
     let mut text = [0 as c_char; 32];
 
     // SAFETY: The server owns both initialized timestamps.
-    if unsafe { rules::too_early(SvMainHw_Realtime(), *last_heartbeat()) } {
+    if unsafe { rules::too_early(realtime, *last_heartbeat()) } {
         return; // not time to send yet
     }
 
     // SAFETY: The target heartbeat timestamp is writable on this thread.
-    unsafe { *last_heartbeat() = SvMainHw_Realtime() };
+    unsafe { *last_heartbeat() = realtime };
 
     // count active users
-    // SAFETY: The shim returns the fixed target client array.
-    let clients = unsafe { SvMainHw_Clients() };
     let mut active: c_int = 0;
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        // SAFETY: i is in range and every slot has an initialized state.
-        let state = unsafe { int_at(clients.add(i as usize * h.client_size), h.client_state) };
-        if state == h.cs_connected || state == h.cs_spawned {
+    for cl in hw_client_slots(h.clients, h.client_size) {
+        // SAFETY: Every slot has an initialized state.
+        let state = unsafe { int_at(cl, h.client_state) };
+        if state == CS_CONNECTED || state == CS_SPAWNED {
             active += 1;
         }
-        i += 1;
     }
 
     // SAFETY: The target sequence counter is an aligned int. The three
     // promoted integers match the format; the output is bounded by text.
     unsafe {
-        let sequence = SvMainHw_Svs().add(h.svs_heartbeat_sequence).cast::<c_int>();
+        let sequence = h.svs.add(h.svs_heartbeat_sequence).cast::<c_int>();
         *sequence = (*sequence).wrapping_add(1);
         q_snprintf(
             text.as_mut_ptr(),
             text.len(),
             c"%c\n%i\n%i\n".as_ptr(),
-            h.s2m_heartbeat,
+            S2M_HEARTBEAT,
             *sequence,
             active,
         );
@@ -3227,9 +2945,8 @@ pub unsafe extern "C" fn Master_Heartbeat() {
 /// # Safety
 /// Run on the server thread before closing the socket, with master_adr live.
 unsafe fn master_shutdown() {
-    let h = f();
     // Shutdown includes the trailing NUL, unlike a heartbeat.
-    let mut text = [h.s2m_shutdown as c_char, b'\n' as c_char, 0];
+    let mut text = [S2M_SHUTDOWN as c_char, b'\n' as c_char, 0];
     // SAFETY: the caller keeps the transport and master table live.
     unsafe { send_masters(&mut text) };
 }
@@ -3237,15 +2954,14 @@ unsafe fn master_shutdown() {
 /// # Safety
 /// Run with the live server transport and a short, stack-owned packet.
 unsafe fn send_masters(text: &mut [c_char]) {
-    for i in 0..f().max_masters {
+    for i in 0..MAX_MASTERS {
+        let adr = (&raw mut MASTERS).cast::<NetAdrC>().wrapping_add(i);
         // SAFETY: read each port on its turn; earlier sends may change it.
-        let adr = unsafe { master_adr(i) };
-        // SAFETY: the current address has an initialized port field.
-        if unsafe { master_port(adr) } == 0 { continue; }
+        if unsafe { (*adr).port } == 0 { continue; }
         // SAFETY: consume the formatted address immediately. The transport
         // reads the packet synchronously. Shutdown uses the same diagnostic.
         unsafe {
-            CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));
+            CON_Printf(PRINT_NORMAL, c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));
             NET_SendPacket(text.len() as c_int, text.as_mut_ptr().cast(), adr);
         }
     }
@@ -3260,32 +2976,26 @@ unsafe fn send_masters(text: &mut [c_char]) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
     let h = f();
-    // SAFETY: The shim returns the current shared message descriptor.
-    let msg = unsafe { SvMainHw_NetMessage() };
+    let msg = &raw mut MESSAGE;
 
     // SAFETY: The server exclusively owns the sizebuf. Write the terminated
     // message and disconnect before handing its bytes to any channel.
     unsafe {
         SZ_Clear(msg);
-        MSG_WriteByte(msg, h.msg_print);
-        MSG_WriteByte(msg, h.print_high);
+        MSG_WriteByte(msg, SVC_PRINT);
+        MSG_WriteByte(msg, PRINT_HIGH);
         MSG_WriteString(msg, message);
-        MSG_WriteByte(msg, h.msg_disconnect);
+        MSG_WriteByte(msg, SVC_DISCONNECT);
     }
 
-    // SAFETY: The fixed target array survives channel transmission.
-    let clients = unsafe { SvMainHw_Clients() };
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
+    for cl in hw_client_slots(h.clients, h.client_size) {
         // client_state_t has no negative enumerator, so GCC compares it unsigned
-        // SAFETY: i selects an initialized slot state.
-        if unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {
+        // SAFETY: Every slot has an initialized state.
+        if unsafe { int_at(cl, h.client_state) } as c_uint >= CS_SPAWNED as c_uint {
             // SAFETY: Spawned slots own live channels. Re-read the size and
             // data for each send; transport does not retain a borrow.
             unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data) };
         }
-        i += 1;
     }
 }
 
@@ -3299,24 +3009,22 @@ pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
 pub unsafe extern "C" fn SV_Shutdown() {
     // SAFETY: The masters are notified while the socket is still live.
     unsafe { master_shutdown() };
-    // SAFETY: The shim returns the writable global log handle slot.
-    let logfile = unsafe { SvMainHw_LogFileAddr() };
     // SAFETY: The log handle slot is initialized.
-    if !unsafe { (*logfile).is_null() } {
+    if !unsafe { sv_logfile.is_null() } {
         // SAFETY: Close this server-owned handle once, then clear its slot.
         unsafe {
-            fclose(*logfile);
-            *logfile = core::ptr::null_mut();
+            fclose(sv_logfile);
+            sv_logfile = core::ptr::null_mut();
         }
     }
     // SAFETY: Sample the current fraglog handle after the master sends.
-    if !unsafe { SvMainHw_FragLogFile().is_null() } {
+    if !unsafe { sv_fraglogfile.is_null() } {
         // SAFETY: The distinct fraglog handle is live. Preserve the legacy
         // choice of slot to clear after the final close.
         unsafe {
-            fclose(SvMainHw_FragLogFile());
+            fclose(sv_fraglogfile);
             // sv_logfile, not sv_fraglogfile: kept as the C does
-            *logfile = core::ptr::null_mut();
+            sv_logfile = core::ptr::null_mut();
         }
     }
     // SAFETY: All sends are complete and this thread owns shutdown.
@@ -3331,19 +3039,14 @@ pub unsafe extern "C" fn SV_Shutdown() {
 /// initialized, before opening any channels or issuing a heartbeat.
 #[no_mangle]
 pub unsafe extern "C" fn SV_InitNet() {
-    let h = f();
-
-    let mut port = h.port_server;
+    let mut port = PORT_SERVER;
     // SAFETY: The command line is installed and the option is terminated.
     let p = unsafe { COM_CheckParm(c"-port".as_ptr()) };
     // SAFETY: Read the current argument count after the option lookup.
-    if p != 0 && p < unsafe { SvMainHw_Argc() }.wrapping_sub(1) {
-        // SAFETY: COM_CheckParm returned a positive index with a following
-        // terminated argument. The diagnostic consumes one int.
-        unsafe {
-            port = atoi(*SvMainHw_Argv().offset(p as isize + 1));
-            CON_Printf(print_normal(), c"Port: %i\n".as_ptr(), port);
-        }
+    if let Some(value) = unsafe { option_value(p) } {
+        port = value;
+        // SAFETY: The diagnostic consumes one int.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Port: %i\n".as_ptr(), port) };
     }
     // SAFETY: Initialize the socket before its channels on this thread.
     unsafe {
@@ -3358,12 +3061,6 @@ pub unsafe extern "C" fn SV_InitNet() {
 
 // --- slice I2: the server init -------------------------------------------------
 
-#[inline(always)]
-fn fi() -> &'static SvMainHwInitFacts {
-    // SAFETY: the C table is const for the program lifetime. Its raw pointees remain mutable.
-    unsafe { &SvMainHw_InitFacts }
-}
-
 /// SV_Callback_Serverinfo: a serverinfo cvar changed; mirror it in svs.info
 /// and send every client the whole string again.
 ///
@@ -3373,12 +3070,12 @@ fn fi() -> &'static SvMainHwInitFacts {
 unsafe extern "C" fn sv_callback_serverinfo(var: *mut CvarC) {
     let h = f();
     // SAFETY: The target supplies the serverinfo offset in svs.
-    let info = unsafe { SvMainHw_Svs().add(h.svs_info) }.cast::<c_char>();
+    let info = unsafe { h.svs.add(h.svs_info) }.cast::<c_char>();
 
     // SAFETY: The target capacity bounds the setter. The broadcast consumes
     // the resulting terminated string; no cvar borrow crosses either call.
     unsafe {
-        Info_SetValueForKey(info, (*var).name, (*var).string, h.max_serverinfo_string as usize);
+        Info_SetValueForKey(info, (*var).name, (*var).string, HW_MAX_SERVERINFO_STRING);
         SV_BroadcastCommand(c"fullserverinfo \"%s\"\n".as_ptr(), info);
     }
 }
@@ -3388,10 +3085,9 @@ unsafe extern "C" fn sv_callback_serverinfo(var: *mut CvarC) {
 ///
 /// # Safety
 /// Run once on the server thread after command, cvar, VM and network
-/// initialization. Target tables must point to static writable cvars.
+/// initialization. Cvars must have stable addresses for the life of the registry.
 unsafe fn sv_init_local() {
     let h = f();
-    let g = fi();
 
     // SAFETY: Command registries are initialized and callbacks have static lifetime.
     unsafe {
@@ -3402,123 +3098,123 @@ unsafe fn sv_init_local() {
     // SAFETY: The developer cvar is static. Register it before applying
     // the early command-line override and locking its value.
     unsafe {
-        Cvar_RegisterVariable(g.developer);
+        Cvar_RegisterVariable(&raw mut host::developer);
         if COM_CheckParm(c"-developer".as_ptr()) != 0 {
             Cvar_Set(c"developer".as_ptr(), c"1".as_ptr());
             Cvar_LockVar(c"developer".as_ptr());
         }
     }
 
-    // SAFETY: The target table holds static cvar pointers. Registration
-    // retains those addresses but never borrows the facts table mutably.
+    // SAFETY: Both the target cvars and tick bounds have stable addresses
+    // for the lifetime of the registry.
     unsafe {
-        Cvar_RegisterVariable(g.sys_nostdout);
+        Cvar_RegisterVariable(&raw mut host::sys_nostdout);
 
-        Cvar_RegisterVariable(g.rcon_password);
-        Cvar_RegisterVariable(g.password);
-        Cvar_RegisterVariable(g.spectator_password);
+        Cvar_RegisterVariable(&raw mut rcon_password);
+        Cvar_RegisterVariable(&raw mut PASSWORD);
+        Cvar_RegisterVariable(&raw mut SPECTATOR_PASSWORD);
 
-        Cvar_RegisterVariable(g.sv_mintic);
-        Cvar_RegisterVariable(g.sv_maxtic);
+        Cvar_RegisterVariable(&raw mut tick::sv_mintic);
+        Cvar_RegisterVariable(&raw mut tick::sv_maxtic);
     }
 
     let serverinfo: Option<unsafe extern "C" fn(*mut CvarC)> = Some(sv_callback_serverinfo);
     for var in [
-        g.deathmatch,
-        g.coop,
-        g.fraglimit,
-        g.timelimit,
-        g.teamplay,
-        g.samelevel,
-        g.maxclients,
-        g.maxspectators,
-        g.randomclass,
-        g.damagescale,
-        g.shyrespawn,
-        g.spartanprint,
-        g.meleedamscale,
-        g.manascale,
-        g.tomemode,
-        g.tomerespawn,
-        g.w2respawn,
-        g.altrespawn,
-        g.fixedlevel,
-        g.autoitems,
-        g.dmmode,
-        g.easyfourth,
-        g.patternrunner,
-        g.spawn,
-        g.hostname,
-        g.noexit,
-        g.sv_maxspeed,
+        &raw mut game::deathmatch,
+        &raw mut game::coop,
+        &raw mut game::fraglimit,
+        &raw mut game::timelimit,
+        &raw mut game::teamplay,
+        &raw mut game::samelevel,
+        &raw mut hw_game::maxclients,
+        &raw mut hw_game::maxspectators,
+        &raw mut game::randomclass,
+        &raw mut hw_game::damageScale,
+        &raw mut hw_game::shyRespawn,
+        &raw mut hw_game::spartanPrint,
+        &raw mut hw_game::meleeDamScale,
+        &raw mut hw_game::manaScale,
+        &raw mut hw_game::tomeMode,
+        &raw mut hw_game::tomeRespawn,
+        &raw mut hw_game::w2Respawn,
+        &raw mut hw_game::altRespawn,
+        &raw mut hw_game::fixedLevel,
+        &raw mut hw_game::autoItems,
+        &raw mut hw_game::dmMode,
+        &raw mut hw_game::easyFourth,
+        &raw mut hw_game::patternRunner,
+        &raw mut hw_game::spawn,
+        &raw mut host::hostname,
+        &raw mut game::noexit,
+        &raw mut movement::sv_maxspeed,
     ] {
         // SAFETY: Each target variable and the serverinfo callback outlive registration.
         unsafe { Cvar_SetCallback(var, serverinfo) };
     }
 
     for var in [
-        g.fraglimit,
-        g.timelimit,
-        g.teamplay,
-        g.samelevel,
-        g.maxclients,
-        g.maxspectators,
-        g.hostname,
-        g.skill,
-        g.coop,
-        g.deathmatch,
-        g.randomclass,
-        g.damagescale,
-        g.meleedamscale,
-        g.shyrespawn,
-        g.spartanprint,
-        g.manascale,
-        g.tomemode,
-        g.tomerespawn,
-        g.w2respawn,
-        g.altrespawn,
-        g.fixedlevel,
-        g.autoitems,
-        g.dmmode,
-        g.easyfourth,
-        g.patternrunner,
-        g.spawn,
-        g.noexit,
-        g.timeout,
-        g.zombietime,
-        g.sv_maxvelocity,
-        g.sv_gravity,
-        g.sv_stopspeed,
-        g.sv_maxspeed,
-        g.sv_spectatormaxspeed,
-        g.sv_accelerate,
-        g.sv_airaccelerate,
-        g.sv_wateraccelerate,
-        g.sv_friction,
-        g.sv_waterfriction,
-        g.sv_aim,
-        g.sv_debugmovestep,
+        &raw mut game::fraglimit,
+        &raw mut game::timelimit,
+        &raw mut game::teamplay,
+        &raw mut game::samelevel,
+        &raw mut hw_game::maxclients,
+        &raw mut hw_game::maxspectators,
+        &raw mut host::hostname,
+        &raw mut game::skill,
+        &raw mut game::coop,
+        &raw mut game::deathmatch,
+        &raw mut game::randomclass,
+        &raw mut hw_game::damageScale,
+        &raw mut hw_game::meleeDamScale,
+        &raw mut hw_game::shyRespawn,
+        &raw mut hw_game::spartanPrint,
+        &raw mut hw_game::manaScale,
+        &raw mut hw_game::tomeMode,
+        &raw mut hw_game::tomeRespawn,
+        &raw mut hw_game::w2Respawn,
+        &raw mut hw_game::altRespawn,
+        &raw mut hw_game::fixedLevel,
+        &raw mut hw_game::autoItems,
+        &raw mut hw_game::dmMode,
+        &raw mut hw_game::easyFourth,
+        &raw mut hw_game::patternRunner,
+        &raw mut hw_game::spawn,
+        &raw mut game::noexit,
+        &raw mut timeout,
+        &raw mut zombietime,
+        &raw mut movement::sv_maxvelocity,
+        &raw mut movement::sv_gravity,
+        &raw mut movement::sv_stopspeed,
+        &raw mut movement::sv_maxspeed,
+        &raw mut movement::sv_spectatormaxspeed,
+        &raw mut movement::sv_accelerate,
+        &raw mut movement::sv_airaccelerate,
+        &raw mut movement::sv_wateraccelerate,
+        &raw mut movement::sv_friction,
+        &raw mut movement::sv_waterfriction,
+        &raw mut game::sv_aim,
+        &raw mut movement::sv_debugmovestep,
     ] {
-        // SAFETY: The target supplies a distinct static cvar for each entry.
+        // SAFETY: Each rule, movement setting and target cvar has distinct static storage.
         unsafe { Cvar_RegisterVariable(var) };
     }
     // SAFETY: The debug callback has the target cvar ABI and static lifetime.
-    unsafe { Cvar_SetCallback(g.sv_debugmovestep, Some(SV_DebugMoveStep_Changed)) };
+    unsafe { Cvar_SetCallback(&raw mut movement::sv_debugmovestep, Some(SV_DebugMoveStep_Changed)) };
 
     for var in [
-        g.filterban,
-        g.allow_download,
-        g.allow_download_skins,
-        g.allow_download_models,
-        g.allow_download_sounds,
-        g.allow_download_maps,
-        g.sv_highchars,
-        g.sv_phs,
-        g.sv_namedistance,
-        g.sv_ce_scale,
-        g.sv_ce_max_size,
+        &raw mut filterban,
+        &raw mut download::allow_download,
+        &raw mut download::allow_download_skins,
+        &raw mut download::allow_download_models,
+        &raw mut download::allow_download_sounds,
+        &raw mut download::allow_download_maps,
+        &raw mut hw_game::sv_highchars,
+        &raw mut visibility::sv_phs,
+        &raw mut visibility::sv_namedistance,
+        &raw mut game::sv_ce_scale,
+        &raw mut game::sv_ce_max_size,
     ] {
-        // SAFETY: These remaining target cvars also have static storage.
+        // SAFETY: Each policy and target cvar has distinct static storage.
         unsafe { Cvar_RegisterVariable(var) };
     }
 
@@ -3530,26 +3226,17 @@ unsafe fn sv_init_local() {
         Cmd_AddCommand(c"writeip".as_ptr(), Some(SV_WriteIP_f));
     }
 
-    // The C library's sprintf, as the C calls it: "*0" to "*511" fit the
-    // 8-byte names with room to spare.
-    // SAFETY: The shim returns the fixed array of inline model names.
-    let localmodels = unsafe { SvMainHw_LocalModels() };
-    let mut i: c_int = 0;
-    while i < g.max_models {
-        // SAFETY: i is a target model index and its formatted name fits the
-        // corresponding eight-byte target row as above.
-        unsafe { sprintf(localmodels.add(i as usize * g.localmodel_size), c"*%i".as_ptr(), i) };
-        i += 1;
-    }
+    // SAFETY: Startup owns the names; formatting makes no host calls.
+    crate::sv_localmodels::init(unsafe { &mut *(&raw mut crate::sv_localmodels::hw::LOCALMODELS) });
 
     // SAFETY: The target offset and capacity select writable svs.info. The
     // setter consumes the formatted version before any further va call.
     unsafe {
         Info_SetValueForStarKey(
-            SvMainHw_Svs().add(h.svs_info).cast::<c_char>(),
+            h.svs.add(h.svs_info).cast::<c_char>(),
             c"*version".as_ptr(),
-            va(c"%4.2f".as_ptr(), g.engine_version),
-            h.max_serverinfo_string as usize,
+            va(c"%4.2f".as_ptr(), h.engine_version),
+            HW_MAX_SERVERINFO_STRING,
         );
     }
 
@@ -3558,7 +3245,7 @@ unsafe fn sv_init_local() {
     // backing arrays. Set overflow policy only after initializing each.
     unsafe {
         *logsequence() = 1;
-        *logtime() = SvMainHw_Realtime();
+        *logtime() = realtime;
         SZ_Init(log_sizebuf(0), log_buf(0) as *mut u8, h.log_buf_size as c_int);
         SZ_Init(log_sizebuf(1), log_buf(1) as *mut u8, h.log_buf_size as c_int);
         (*log_sizebuf(0)).allowoverflow = 1;
@@ -3602,26 +3289,19 @@ pub unsafe extern "C" fn SV_TryInit() -> c_int {
 /// writable and disjoint from the engine globals throughout server life.
 unsafe fn init() -> VmResult<()> {
     let h = f();
-    let g = fi();
-    let termonly = g.print_termonly as c_uint;
 
     // SAFETY: The terminal is available before normal console startup.
-    unsafe { CON_Printf(termonly, c"Host_Init\n".as_ptr()) };
+    unsafe { CON_Printf(PRINT_TERMONLY, c"Host_Init\n".as_ptr()) };
 
     // SAFETY: Command-line processing is available before heap init.
     let i = unsafe { COM_CheckParm(c"-protocol".as_ptr()) };
     // SAFETY: Read argc after the option lookup, before dereferencing argv.
-    if i != 0 && i < unsafe { SvMainHw_Argc() }.wrapping_sub(1) {
-        // SAFETY: The positive option index has a following terminated value.
-        // Store even an unsupported value in the target protocol int.
-        let p = unsafe {
-            let protocol = SvMainHw_ProtocolAddr();
-            *protocol = atoi(*SvMainHw_Argv().offset(i as isize + 1));
-            *protocol
-        };
-        if rules::supported(h, p) {
+    if let Some(p) = unsafe { option_value(i) } {
+        // SAFETY: Publish even unsupported requests before reporting failure.
+        unsafe { PROTOCOL_OVERRIDE = p };
+        if hw_protocol::supported(p) {
             // SAFETY: The terminal format takes one promoted protocol int.
-            unsafe { CON_Printf(termonly, c"Server using protocol %i\n".as_ptr(), p) };
+            unsafe { CON_Printf(PRINT_TERMONLY, c"Server using protocol %i\n".as_ptr(), p) };
         } else {
             #[cfg(not(feature = "vm_callbacks"))]
             use self::Sys_Error as protocol_error;
@@ -3633,9 +3313,9 @@ unsafe fn init() -> VmResult<()> {
                 protocol_error(
                     c"Bad protocol version request %i. Accepted values: %i, %i, %i.".as_ptr(),
                     p,
-                    h.protocol_version,
-                    h.protocol_version_ext,
-                    h.protocol_version_hexenwail_1,
+                    PROTOCOL_VERSION,
+                    PROTOCOL_VERSION_EXT,
+                    PROTOCOL_VERSION_HEXENWAIL_1,
                 );
             }
             #[cfg(feature = "vm_callbacks")]
@@ -3646,7 +3326,7 @@ unsafe fn init() -> VmResult<()> {
     // SAFETY: The installed base and size designate the host arena. Establish
     // allocation before initializing the codec, command buffer and registry.
     unsafe {
-        Memory_Init(SvMainHw_MemBase(), SvMainHw_MemSize());
+        Memory_Init((*host_parms).membase, (*host_parms).memsize);
         HuffInit();
         Cbuf_Init();
         Cmd_Init();
@@ -3671,25 +3351,25 @@ unsafe fn init() -> VmResult<()> {
         Pmove_Init();
     }
 
-    // SAFETY: The hunk is initialized and the two target host ints are
+    // SAFETY: The hunk is initialized and both startup fields are
     // writable. Publish the mark before marking startup complete.
     unsafe {
         Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());
-        *SvMainHw_HostHunkLevel() = Hunk_LowMark();
+        HOST_HUNKLEVEL = Hunk_LowMark();
 
-        *SvMainHw_HostInitialized() = 1;
+        host_initialized = 1;
     }
     // the C's literal "Exe: " __TIME__ " " __DATE__ "\n", from the target file
     // SAFETY: The stamp is a static format literal with no conversions; the
     // heap diagnostic takes a double and the banner needs no arguments.
     unsafe {
-        CON_Printf(print_normal(), SvMainHw_ExeStamp());
+        CON_Printf(PRINT_NORMAL, h.exe_stamp);
         CON_Printf(
-            print_normal(),
+            PRINT_NORMAL,
             c"%4.1f megabyte heap\n".as_ptr(),
-            SvMainHw_MemSize() as f64 / (1024.0 * 1024.0),
+            (*host_parms).memsize as f64 / (1024.0 * 1024.0),
         );
-        CON_Printf(print_normal(), c"======== HexenWorld Initialized ========\n".as_ptr());
+        CON_Printf(PRINT_NORMAL, c"======== HexenWorld Initialized ========\n".as_ptr());
     }
 
     // SAFETY: All early cvars have been registered and startup is complete.
@@ -3710,14 +3390,14 @@ unsafe fn init() -> VmResult<()> {
     }
 
     // SAFETY: Inspect the current server state after command execution.
-    if unsafe { SvMainHw_SvState() } == g.ss_dead {
+    if unsafe { *h.sv_state } == SS_DEAD {
         // no map specified on the command line: spawn demo1.map
         // SAFETY: The VM and command registry are live and the map command
         // has static storage.
-        unsafe { execute_string(c"map demo1".as_ptr(), h.src_command) }?;
+        unsafe { execute_string(c"map demo1".as_ptr(), SRC_COMMAND) }?;
     }
     // SAFETY: Map startup can change the state; read it again after dispatch.
-    if unsafe { SvMainHw_SvState() } == g.ss_dead {
+    if unsafe { *h.sv_state } == SS_DEAD {
         crate::vm_callback::spawn_error!(c"Couldn't spawn a server".as_ptr());
     }
     Ok(())
