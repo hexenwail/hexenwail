@@ -37,6 +37,17 @@ pub(crate) mod hw_print_levels {
     pub const PRINT_SOUND: i32 = 4;
 }
 
+// game_defs.h class numbers are shared; only HW adds the siege dwarf.
+#[allow(dead_code)]
+pub(crate) mod player_class {
+    pub const CLASS_PALADIN: i32 = 1;
+    pub const CLASS_CLERIC: i32 = 2;
+    pub const CLASS_NECROMANCER: i32 = 3;
+    pub const CLASS_THIEF: i32 = 4;
+    pub const CLASS_DEMON: i32 = 5;
+    pub const CLASS_DWARF: i32 = 6;
+}
+
 // HexenWorld has a separate dead state; H2 numbers loading and active
 // from zero instead (sv_main_spawn).
 #[allow(dead_code)]
@@ -643,6 +654,8 @@ pub(crate) mod world_consts {
     pub const FL_NOTARGET: i32 = 128;
     pub const FL_ITEM: i32 = 256;
     pub const FL_ONGROUND: i32 = 512;
+    pub const FL2_CROUCHED: i32 = 4096;
+    pub const HULL_CROUCH: i32 = 4;
     pub const FL_PARTIALGROUND: i32 = 1024;
     pub const FL_WATERJUMP: i32 = 2048;
     pub const FL_MOVECHAIN_ANGLE: i32 = 32768;

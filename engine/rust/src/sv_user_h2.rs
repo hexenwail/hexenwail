@@ -39,8 +39,7 @@ use crate::world_consts::{FL_ONGROUND, FL_WATERJUMP, MOVE_NOMONSTERS};
 use crate::movetypes::MOVETYPE_WALK;
 const MOVETYPE_NONE: f32 = crate::movetypes::MOVETYPE_NONE as f32;
 use crate::movetypes::qc::{FLY as MOVETYPE_FLY, NOCLIP as MOVETYPE_NOCLIP};
-const CLASS_PALADIN: f32 = 1.0;
-const CLASS_DEMON: f32 = 5.0;
+use crate::player_class::{CLASS_DEMON, CLASS_PALADIN};
 const PROGS_V112_CRC: i32 = 26905;
 
 extern "C" {
@@ -177,9 +176,9 @@ mod motion {
     }
 
     fn water_scale(p: &EntVars) -> f64 {
-        if p.playerclass == CLASS_DEMON {
+        if p.playerclass == CLASS_DEMON as f32 {
             0.5
-        } else if p.playerclass != CLASS_PALADIN {
+        } else if p.playerclass != CLASS_PALADIN as f32 {
             0.7
         } else {
             match p.level {
