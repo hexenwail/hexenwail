@@ -20,15 +20,10 @@ struct BlockingHooks {
 }
 
 extern "C" {
-    fn H2UDP_Startup() -> c_int;
     static H2UDP_Hooks: *const BlockingHooks;
     static H2UDP_MSG_PEEK: c_int;
 }
 use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
-
-extern "system" {
-    fn WSACleanup() -> c_int;
-}
 
 #[no_mangle]
 pub static mut winsock_initialized: c_int = 0;
@@ -47,7 +42,7 @@ pub(crate) unsafe fn startup() -> bool {
     if refs == -1 { return false; }
     if refs == 0 {
         // SAFETY: this is the first reference; the shim owns WSADATA.
-        let err = unsafe { H2UDP_Startup() };
+        let err = unsafe { sys::winsock_startup() };
         if err != 0 {
             // SAFETY: publish sticky failure before calling the console.
             unsafe { winsock_initialized = -1 };
@@ -71,7 +66,7 @@ pub(crate) unsafe fn cleanup() {
     };
     if remaining == 0 {
         // SAFETY: pair the first startup with the last release.
-        unsafe { WSACleanup() };
+        unsafe { sys::winsock_cleanup() };
     }
 }
 
