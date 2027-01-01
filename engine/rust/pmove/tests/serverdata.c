@@ -217,11 +217,19 @@ int Host_TryPacketPrint (const char *text)
 
 static int cancelled_serverdata (void)
 {
-	byte wire[] = {27,0,0,0, 7,0,0,0, 'h','w',0, 2,'x',0};
+	byte wire[] = {25,0,1,0, 7,0,0,0, 'h','w',0, 2,'x',0};
 	sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = sizeof(wire) };
 	hwcl_serverdata_t data = { .player = -1 };
 	int protocol, count = -1, status = -1;
 	movevars_t before = movevars;
+	/* A full 32-bit version with v25 in its low word is not v25. */
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_TryReadServerData (&data, &protocol, &count, &status) ||
+	    protocol != 65561 || status || count != -1 || msg_readcount != 4 || msg_badread ||
+	    strcmp (announcement, "HexenWorld server returned unsupported protocol 65561.\n")) return 1;
+	wire[0] = 27;
+	wire[2] = 0;
+	status = -1;
 	cancel_announcement = 1;
 	MSG_BeginReadingFrom (&buf);
 	if (HWCL_TryReadServerData (&data, &protocol, &count, &status) != 3 ||
