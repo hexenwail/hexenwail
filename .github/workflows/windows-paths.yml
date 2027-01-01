@@ -16,6 +16,7 @@ on:
       - 'engine/rust/src/debuglog.rs'
       - 'engine/rust/src/quakefs.rs'
       - 'engine/rust/src/sys_win.rs'
+      - 'engine/rust/src/win_path.rs'
       - 'engine/rust/src/sys_files.rs'
       - 'engine/rust/src/sys_start.rs'
       - 'engine/rust/sys_win/**'

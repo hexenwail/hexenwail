@@ -1191,7 +1191,7 @@ fn windows_roots(roots: &mut Roots) {
     fn convert(path: &[u16], out: &mut Path) {
         // SAFETY: restrict input to a terminated wide string; output is disjoint
         // and the capacity passed to the Windows converter is its real size.
-        if !path.contains(&0) || unsafe { crate::sys_win::utf8(path.as_ptr(), out.as_mut_ptr(), out.len()) } == 0 {
+        if !path.contains(&0) || unsafe { crate::win_path::utf8(path.as_ptr(), out.as_mut_ptr(), out.len()) } == 0 {
             out[0] = 0;
         }
     }

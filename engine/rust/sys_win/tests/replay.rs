@@ -7,6 +7,8 @@ pub mod cvar;
 mod sys_start;
 #[path = "../../src/sys_win.rs"]
 pub mod sys_win;
+#[path = "../../src/win_path.rs"]
+mod win_path;
 const CLIENT: bool = !cfg!(any(feature = "hwsv_target", feature = "h2ded_target"));
 #[path = "../../src/host_args.rs"]
 mod host_args;

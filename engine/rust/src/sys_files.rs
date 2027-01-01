@@ -31,11 +31,6 @@ mod paths {
     pub(super) fn exact(n: i32, lossy: i32) -> bool {
         n > 0 && lossy == 0
     }
-
-    #[cfg(windows)]
-    pub(super) fn complete(len: u32, capacity: u32) -> bool {
-        len > 0 && len < capacity
-    }
 }
 
 #[cfg(not(windows))]
@@ -119,12 +114,11 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use super::*;
+    use crate::win_path::{complete, module_name, wide_utf8, ModuleName, MultiByteToWideChar,
+                          WideCharToMultiByte, CP_ACP, CP_UTF8};
     use core::ffi::CStr;
     use core::mem::MaybeUninit;
 
-    const CP_UTF8: u32 = 65001;
-    const CP_ACP: u32 = 0;
-    const MB_ERR_INVALID_CHARS: u32 = 8;
     const WC_NO_BEST_FIT_CHARS: u32 = 0x400;
     const ENOMEM: c_int = 12;
     const EINVAL: c_int = 22;
@@ -146,7 +140,6 @@ mod platform {
         ctime: i64,
     }
 
-    use core::ffi::c_void;
     use crate::libc_ffi::{free, malloc};
     extern "C" {
         fn _errno() -> *mut c_int;
@@ -157,12 +150,7 @@ mod platform {
     }
 
     extern "system" {
-        fn MultiByteToWideChar(cp: u32, flags: u32, src: Str, n: i32, dst: *mut u16, cap: i32) -> i32;
-        fn WideCharToMultiByte(cp: u32, flags: u32, src: *const u16, n: i32, dst: Buf, cap: i32,
-                               default: Str, used: *mut i32) -> i32;
         fn GetShortPathNameW(path: *const u16, dst: *mut u16, cap: u32) -> u32;
-        fn GetModuleFileNameW(module: *mut c_void, dst: *mut u16, cap: u32) -> u32;
-        fn GetModuleFileNameA(module: *mut c_void, dst: Buf, cap: u32) -> u32;
     }
 
     // The environment and a failed wide argv conversion can supply ANSI
@@ -173,7 +161,7 @@ mod platform {
     unsafe fn with_path<T>(path: Str, failure: T, ansi: impl FnOnce() -> T,
                            wide: impl FnOnce(*const u16) -> T) -> T {
         // SAFETY: a zero-capacity sizing pass reads through path's NUL.
-        let len = unsafe { MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, null_mut(), 0) };
+        let len = unsafe { wide_utf8(path, null_mut(), 0) };
         if len <= 0 {
             return ansi();
         }
@@ -192,7 +180,7 @@ mod platform {
             stack.as_mut_ptr().cast()
         };
         // SAFETY: both storage choices hold len units, disjoint from path.
-        let n = unsafe { MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, dst, len) };
+        let n = unsafe { wide_utf8(path, dst, len) };
         let result = if n == len {
             wide(dst)
         } else {
@@ -296,7 +284,7 @@ mod platform {
             // SAFETY: the allocation holds len units. Only convert a complete
             // terminated path, then release the sole temporary allocation.
             let n = unsafe { GetShortPathNameW(wpath, short, len) };
-            let ok = paths::complete(n, len) && unsafe { to_acp(short, buf, cap) };
+            let ok = complete(n, len) && unsafe { to_acp(short, buf, cap) };
             unsafe { free(short.cast()); }
             if ok { buf } else { null() }
         };
@@ -307,21 +295,8 @@ mod platform {
     /// # Safety
     /// dst must have PATH_MAX writable bytes.
     pub(super) unsafe fn executable(dst: Buf) -> bool {
-        let mut buf = MaybeUninit::<[u16; PATH_MAX]>::uninit();
-        let wide = buf.as_mut_ptr().cast();
-        // SAFETY: a null module queries this executable; wide has PATH_MAX units.
-        let len = unsafe { GetModuleFileNameW(null_mut(), wide, PATH_MAX as u32) };
-        if !paths::complete(len, PATH_MAX as u32) {
-            return false;
-        }
-        // SAFETY: the wide name is complete and dst holds PATH_MAX bytes.
-        if unsafe { WideCharToMultiByte(CP_UTF8, 0, wide, -1, dst, PATH_MAX as i32, null(), null_mut()) } > 0 {
-            return true;
-        }
-        // UTF-8 may not fit where an ANSI path would. Sys_fopen accepts it.
-        // SAFETY: same module and destination capacity as above.
-        let len = unsafe { GetModuleFileNameA(null_mut(), dst, PATH_MAX as u32) };
-        paths::complete(len, PATH_MAX as u32)
+        // SAFETY: dst holds PATH_MAX bytes. Never publish a partial directory.
+        unsafe { module_name::<PATH_MAX>(dst, ModuleName::Directory) }
     }
 }
 

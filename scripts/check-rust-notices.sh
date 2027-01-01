@@ -286,6 +286,11 @@ derived_map() {
 	engine/rust/src/sys_win.rs             engine/rust/sys_win/tests/original_client.c
 	engine/rust/src/sys_win.rs             engine/rust/sys_win/tests/original_h2ded.c
 	engine/rust/src/sys_win.rs             engine/rust/sys_win/tests/original_hwsv.c
+	engine/rust/src/win_path.rs            engine/rust/sys_files/sys_files.notice
+	engine/rust/src/win_path.rs            engine/rust/sys_win/tests/original_client.c
+	engine/rust/src/win_path.rs            engine/rust/sys_win/tests/original_h2ded.c
+	engine/rust/src/win_path.rs            engine/rust/sys_win/tests/original_hwsv.c
+	engine/rust/src/win_path.rs            engine/rust/sys_win/tests/original_cmdline.c
 	engine/rust/src/sys_start.rs           engine/rust/sys_win/tests/original_client.c
 	engine/rust/src/sys_start.rs           engine/rust/sys_win/tests/original_h2ded.c
 	engine/rust/src/sys_start.rs           engine/rust/sys_win/tests/original_hwsv.c

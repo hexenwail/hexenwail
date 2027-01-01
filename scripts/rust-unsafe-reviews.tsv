@@ -71,7 +71,7 @@ engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan
 engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
 engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
 engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Copy directory entries during the visitor call and keep the path and pattern live for enumeration.
-engine/rust/src/quakestore.rs	#2108: The caller owns each stationary search context. FindFirst initializes it even on a miss; release each name before advancing and close exactly once on exhaustion or early return. Bound reads by the opened file.
+engine/rust/src/quakestore.rs	#2108: The caller owns each stationary search context. FindFirst initializes it even on a miss; release each name before advancing and close exactly once on exhaustion or early return. Bound reads by the opened file. Convert only terminated wide registry paths into disjoint fixed-size storage.
 engine/rust/src/wad.rs	#2108: The loaded WAD owns directory and lump bytes until replacement; validate offsets and lengths before accessing either span.
 engine/rust/hashindex/src/ffi.rs	#2114: The host owns the hash descriptor and aligned table allocations. Bound chain indexing by the active sizes and refresh pointers after any growth or release.
 engine/rust/mathlib/src/ffi.rs	#2114: Inputs provide the documented vector or matrix extents. Load operands before writing potentially aliased output coordinates.
@@ -131,10 +131,11 @@ engine/rust/src/platform_web/soft.rs	#2114: Use the current software framebuffer
 engine/rust/src/platform_window.rs	#2114: Use active window handles and initialized event fields on the video thread. A resize or focus callback can replace window state.
 engine/rust/src/strlcat.rs	#2114: The destination is writable through its capacity. Find its end only within that bound and append from a disjoint terminated source when space remains.
 engine/rust/src/strlcpy.rs	#2114: The caller provides a terminated readable source and a disjoint writable destination only for the declared capacity; zero capacity writes no bytes.
-engine/rust/src/sys_files.rs	#2114: The caller supplies a terminated path and mode. Converted path buffers live through each file call and only successful opens transfer a stream to the caller.
+engine/rust/src/sys_files.rs	#2114: The caller supplies a terminated path and mode. Converted path buffers live through each file call and only successful opens transfer a stream to the caller. Publish an executable directory only after a complete module name fits PATH_MAX.
 engine/rust/src/sys_start.rs	#2114: Startup argument pointers refer to persistent terminated strings. Publish argument state before engine initialization and retain no borrow into the event loop.
 engine/rust/src/sys_unix.rs	#2114: Each search owns its private directory allocation until close. Access priv only as the original Search pointer, then clear it. Respect read lengths and terminate returned strings before handing them to the host.
-engine/rust/src/sys_win.rs	#2114: Windows owns the command line and handles through synchronous conversions. Store only a live search handle or null in fsfind_t, bound names by the Windows capacity and release each acquired resource after its last use.
+engine/rust/src/sys_win.rs	#2114: Windows owns the command line and handles through synchronous conversions. Store only a live search handle or null in fsfind_t, bound names by the Windows capacity and release each acquired resource after its last use. Read the decoding error before any other API call and keep argv[0] terminated even after a failed lookup.
+engine/rust/src/win_path.rs	#2114: Conversions read terminated inputs and use disjoint destinations bounded in bytes or UTF-16 units. Convert only a complete wide module name; only argv[0] may use a terminated ANSI prefix.
 engine/rust/src/zone.rs	#2114: The arena, block headers and cache handles belong to the engine allocator. Check extents and alignment against the live partition; no view survives relocation or free.
 engine/rust/audio/src/effects.rs	#2107: Render only into the allocated cache span; lookup callbacks may invalidate earlier cache pointers.
 engine/rust/audio/src/ffmpeg.rs	#2107: AVIO callbacks borrow the open stream until teardown; conversion must respect the PCM capacity.
