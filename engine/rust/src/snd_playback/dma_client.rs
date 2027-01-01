@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::{
-    cvar::CvarC,
+    cvar::{CvarC, Cvar_RegisterVariable},
     hashindex::HashIndexC,
     snd_mix::Cache,
     host_args::QuakeParmsC,
@@ -33,7 +33,6 @@ use crate::libc_ffi::{host_frametime, host_parms, safemode, vec3_origin};
 extern "C" {
     fn hw_snd_viewentity() -> i32;
     fn Con_ShowReport(category: i32);
-    fn Cvar_RegisterVariable(var: *mut CvarC);
     fn Cvar_SetCallback(var: *mut CvarC, callback: Option<unsafe extern "C" fn(*mut CvarC)>);
     fn Cvar_SetQuick(var: *mut CvarC, value: Text);
     fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);

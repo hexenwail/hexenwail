@@ -40,7 +40,7 @@
 pub(crate) mod imp {
     use core::ffi::{c_char, c_int, c_uint, c_void};
 
-    use crate::cvar::CvarC;
+    use crate::cvar::{CvarC, Cvar_RegisterVariable};
     use crate::sizebuf::SizeBufC;
 
     /// `HWNET_MAX_MSGLEN` from net.h.
@@ -54,12 +54,6 @@ pub(crate) mod imp {
     /// `OLD_AVG` from net.h: the rolling-average weight.
     const OLD_AVG: f64 = 0.99;
 
-    #[cfg(feature = "cvar")]
-    use crate::cvar::Cvar_RegisterVariable;
-    #[cfg(not(feature = "cvar"))]
-    extern "C" {
-        fn Cvar_RegisterVariable(var: *mut CvarC);
-    }
     #[cfg(feature = "msg_io")]
     use crate::msg_io::{MSG_BeginReadingFrom, MSG_ReadLong, MSG_WriteLong};
     #[cfg(not(feature = "msg_io"))]

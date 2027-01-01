@@ -61,7 +61,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::CvarC;
+use crate::cvar::{CvarC, Cvar_RegisterVariable};
 use crate::sizebuf::SizeBufC;
 use crate::vm_callback::VmResult;
 use crate::host_args::QuakeParmsC;
@@ -213,13 +213,12 @@ pub extern "C" fn Cmd_MAX_ALIAS_NAME() -> c_int {
 //============================================================================
 
 #[cfg(feature = "cvar")]
-use crate::cvar::{Cvar_Command, Cvar_FindVarAfter, Cvar_Init, Cvar_RegisterVariable, Cvar_VariableString};
+use crate::cvar::{Cvar_Command, Cvar_FindVarAfter, Cvar_Init, Cvar_VariableString};
 #[cfg(not(feature = "cvar"))]
 extern "C" {
     fn Cvar_Command() -> c_int;
     fn Cvar_FindVarAfter(prev_name: *const c_char, with_flags: u32) -> *mut CvarC;
     fn Cvar_Init();
-    fn Cvar_RegisterVariable(variable: *mut CvarC);
 }
 #[cfg(not(feature = "cvar"))]
 use crate::libc_ffi::Cvar_VariableString;
