@@ -8,14 +8,8 @@ use std::cell::RefCell;
 use std::ffi::{c_char, CStr};
 use std::ptr;
 
-#[allow(dead_code)]
-pub(crate) const fn align_up(x: usize, align: usize) -> usize {
-    (x + align - 1) & !(align - 1)
-}
-#[allow(dead_code)]
-pub type Vec3 = [f32; 3];
-#[allow(dead_code)]
-pub type Text = *const core::ffi::c_char;
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+#[path = "../../src/cvar.rs"] mod cvar;
 
 #[path = "../../src/sizebuf.rs"] mod sizebuf;
 #[path = "../../src/msg_io.rs"] mod msg_io;

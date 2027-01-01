@@ -14,8 +14,14 @@ path = "tests/gl.rs"
 name = "web"
 path = "tests/web.rs"
 
+[[test]]
+name = "impacts"
+required-features = ["engine_storage"]
+
 [features]
 default = ["msg_io", "strlcpy"]
+engine_storage = ["msg_io"]
+platform_web_soft = []
 msg_io = ["sizebuf"]
 sizebuf = []
 strlcpy = []
