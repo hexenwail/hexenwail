@@ -369,6 +369,11 @@ pub(crate) use crate::libc_ffi as cmd_api;
 pub(crate) mod libc_ffi {
     use core::ffi::{c_char, c_int, c_long, c_void};
 
+    #[cfg(feature = "mathlib")]
+    pub(crate) use crate::vec3_origin;
+    #[cfg(feature = "sv_main_init")]
+    pub(crate) use crate::sv_settings_h2::sv_kingofhill;
+
     #[cfg(feature = "net_dispatch_h2")]
     pub(crate) use crate::net_state_h2::{net_activeconnections, net_driverlevel, net_message, net_time};
     #[cfg(not(feature = "net_dispatch_h2"))]
@@ -638,10 +643,12 @@ pub(crate) mod libc_ffi {
         pub static mut cmd_source: c_int;
         #[cfg(not(any(feature = "playback_client", feature = "silent_client")))]
         pub static mut snd_mute_starts: c_int;
+        #[cfg(not(feature = "sv_main_init"))]
         pub static mut sv_kingofhill: c_int;
         pub static mut pr_globals: *mut f32;
         pub static mut pr_edict_size: c_int;
         pub static mut clients_multicast: core::ffi::c_uint;
+        #[cfg(not(feature = "mathlib"))]
         pub static mut vec3_origin: crate::Vec3;
         pub static mut com_token: [c_char; 1024];
         pub static mut sv_player: *mut u8;
