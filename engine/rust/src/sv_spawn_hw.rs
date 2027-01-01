@@ -71,7 +71,7 @@ use crate::player_hw::host_client;
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
 use crate::hw_server_state::{SS_ACTIVE, SS_DEAD, SS_LOADING};
-use crate::shared_consts::{HW_MAX_CLIENTS, MAX_QPATH};
+use crate::shared_consts::{HW_MAX_CLIENTS, MAX_QPATH, NUM_SPAWN_PARMS};
 use crate::sizebuf::SizeBufC;
 use crate::shared_consts::HW_MAX_MODELS as MAX_MODELS;
 use crate::sv_localmodels::hw::LOCALMODELS;
@@ -193,7 +193,6 @@ struct TargetFacts {
     g_pattern_runner: *const *mut c_float,
     g_max_players: *const *mut c_float,
     max_signon: c_int,
-    spawn_parms: c_int,
     max_leafs: c_int,
     frame_time: c_double,
 }
@@ -254,7 +253,7 @@ extern "C" {
 }
 use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_GetString, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_LoadProgs, PR_SetEngineString, q_snprintf};
 server_facts!(SvSpawnHw_TargetFacts, SvSpawnHw_RustLayout,
-    datagram, g_self, spawn_parms, frame_time);
+    datagram, g_self, client_spawn_parms, frame_time);
 
 use crate::ptr_at as at;
 
@@ -419,14 +418,12 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
                 **f.g_self = (edict as isize).wrapping_sub(*f.edicts as isize) as c_int;
                 crate::vm_callback::execute(**f.g_change_parms, c"SetChangeParms".as_ptr())?;
             }
-            // SAFETY: SetChangeParms may move host_client. Both parameter
-            // arrays have the target's spawn_parms floats after it returns.
+            // SAFETY: SetChangeParms may move host_client. Reload both
+            // disjoint parameter blocks after it returns and copy raw bits.
             unsafe {
                 let client = host_client;
                 let parms = at::<f32>(client, f.client_spawn_parms);
-                for j in 0..f.spawn_parms as usize {
-                    *parms.add(j) = *(*f.g_parm).add(j);
-                }
+                (*f.g_parm).copy_to_nonoverlapping(parms, NUM_SPAWN_PARMS);
             }
         }
         // SAFETY: advance the live cursor, leaving it one past the last slot.

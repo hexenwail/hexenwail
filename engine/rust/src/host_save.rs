@@ -13,6 +13,7 @@
 // on the adapters rather than using an inner attribute at the include site.
 
 use core::ffi::{c_char, c_int, c_void, CStr};
+use crate::shared_consts::NUM_SPAWN_PARMS;
 
 #[cfg(all(not(test), feature = "engine_storage", feature = "sv_main_inv", not(feature = "h2ded_target")))]
 pub(crate) use stream::commands::named;
@@ -38,7 +39,7 @@ const CVARS: [&CStr; 5] = [c"deathmatch", c"coop", c"teamplay", c"randomclass", 
 pub struct Snapshot {
     version: i32,
     comment: [c_char; COMMENT + 1],
-    spawn: [f32; 16],
+    spawn: [f32; NUM_SPAWN_PARMS],
     skill: i32,
     map: [c_char; 64],
     time: f64,
@@ -188,7 +189,7 @@ impl Slot {
         self.version = file.version();
         if self.version != VERSION { return Action::BadVersion; }
         file.skip_comment();
-        for _ in 0..16 { file.float(); } // SV_SaveSpawnparms refreshes these after load.
+        for _ in 0..NUM_SPAWN_PARMS { file.float(); } // SV_SaveSpawnparms refreshes these after load.
         let Some(skill) = file.float() else { return Action::Truncated };
         // 1.06 stored skill as a float. C promotes to double before adding 0.1.
         let skill = f64::from(skill) + 0.1;

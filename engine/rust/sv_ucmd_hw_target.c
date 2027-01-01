@@ -72,7 +72,7 @@ typedef struct {
 	size_t		v_entvars, v_colormap, v_team, v_siege_team, v_netname, v_next_playerclass;
 	size_t		v_has_portals, v_origin, v_view_ofs, v_classname, v_health, v_deadflag;
 	size_t		v_skin, v_inventory;
-	int		max_lightstyles, spawn_parms_count;
+	int		max_lightstyles;
 	int		max_ospath, dead_no;
 } sv_ucmd_hw_facts_t;
 
@@ -103,6 +103,6 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	offsetof (edict_t, v), V(colormap), V(team), V(siege_team), V(netname), V(next_playerclass),
 	V(has_portals), V(origin), V(view_ofs), V(classname), V(health), V(deadflag),
 	V(skin), V(inventory),
-	MAX_LIGHTSTYLES, NUM_SPAWN_PARMS,
+	MAX_LIGHTSTYLES,
 	MAX_OSPATH, DEAD_NO
 };

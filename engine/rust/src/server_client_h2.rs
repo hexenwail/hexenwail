@@ -23,6 +23,7 @@ pub struct UserCommand {
     pub up: f32,
     pub lightlevel: u8,
 }
+use crate::shared_consts::NUM_SPAWN_PARMS;
 pub use crate::shared_consts::H2_MAX_CLIENTS as MAX_CLIENTS;
 pub const INVENTORY_SLOTS: usize = u32::BITS as usize;
 pub const INVENTORY_PAGES: i32 = 8;
@@ -64,7 +65,7 @@ pub struct ServerClient {
     pub playerclass: f32,
     pub ping_times: [f32; 16],
     pub num_pings: i32,
-    pub spawn_parms: [f32; 16],
+    pub spawn_parms: [f32; NUM_SPAWN_PARMS],
     pub old_frags: i32,
     pub old_v: EntVars,
     pub send_all_v: i32,

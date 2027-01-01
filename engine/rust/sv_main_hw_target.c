@@ -70,7 +70,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (server_static_t, heartbeat_sequence),
 	FS_USERDIR,
 	CVAR_CHANGED,
-	NUM_SPAWN_PARMS,
 	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0]),
 	STATFRAMES,
 	&sv_globals.defLosses, &sv_globals.attLosses,

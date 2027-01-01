@@ -18,7 +18,7 @@
 LAYOUT (sv_effect_h2_facts_t, SvEffectH2_RustLayout, fields, rain_flags, reliable_datagram, raven_112);
 #elif defined(SV_SPAWN_HW_LAYOUT)
 #include "../sv_spawn_hw_target.c"
-LAYOUT (sv_spawn_hw_facts_t, SvSpawnHw_RustLayout, datagram, g_self, spawn_parms, frame_time);
+LAYOUT (sv_spawn_hw_facts_t, SvSpawnHw_RustLayout, datagram, g_self, client_spawn_parms, frame_time);
 #elif defined(SV_UCMD_HW_LAYOUT)
 #include "../sv_ucmd_hw_target.c"
 LAYOUT (sv_ucmd_hw_facts_t, SvUcmdHw_RustLayout, g_time, client_size, max_lightstyles, dead_no);

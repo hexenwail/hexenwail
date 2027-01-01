@@ -69,8 +69,8 @@ typedef struct sv_main_hw_facts_s
 	int	fs_userdir;
 	/* H4a: CVAR_CHANGED, the flag SV_CheckVars tests and clears */
 	int	cvar_changed;
-	/* H4b: NUM_SPAWN_PARMS and the length of client_t's whensaid */
-	int	num_spawn_parms, whensaid_count;
+	/* H4b: length of client_t's whensaid */
+	int	whensaid_count;
 	/* H4c: STATFRAMES, the frames SV_Frame's timing statistics latch over */
 	int	statframes;
 	float **def_losses, **att_losses;
