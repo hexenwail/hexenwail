@@ -119,10 +119,11 @@ pub unsafe extern "C" fn V_SetContentsColor(contents: i32) {
 
 #[forbid(unsafe_code)]
 fn contents_tint(contents: i32, water: f32, empty: Shift) -> Shift {
+    use crate::world_consts::{CONTENTS_EMPTY, CONTENTS_LAVA, CONTENTS_SLIME, CONTENTS_SOLID};
     match contents {
-        -1 | -2 => empty,
-        -5 => [255, 80, 0, 150],
-        -4 => [0, 25, 5, 150],
+        CONTENTS_EMPTY | CONTENTS_SOLID => empty,
+        CONTENTS_LAVA => [255, 80, 0, 150],
+        CONTENTS_SLIME => [0, 25, 5, 150],
         _ => match water as i32 {
             1 => [30, 60, 120, 128],
             2 => [20, 100, 50, 128],

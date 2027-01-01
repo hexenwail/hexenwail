@@ -26,6 +26,7 @@ fn speed_squared_root(value: f64) -> f32 {
 mod scoring {
     use crate::edict_h2::EntVars;
     use crate::server_client_h2::map::Autosave;
+    use crate::world_consts::{CONTENTS_LAVA, CONTENTS_SLIME, FL_GODMODE, FL_NOTARGET};
 
     // Record damage, attacks and pickups even on frames that won't qualify.
     pub(super) fn score(
@@ -47,14 +48,14 @@ mod scoring {
         let change = if state.prev_health == 0.0 { 0.0 } else { v.health - state.prev_health };
         state.prev_health = v.health;
         if change < 0.0
-            && (change < -3.0 || v.health < 100.0 || v.watertype == -4.0 || v.watertype == -5.0)
+            && (change < -3.0 || v.health < 100.0
+                || v.watertype == CONTENTS_SLIME as f32 || v.watertype == CONTENTS_LAVA as f32)
         {
             state.hurt_time = now;
         }
         if v.button0 != 0.0 {
             state.shoot_time = now;
         }
-        use crate::world_consts::{FL_GODMODE, FL_NOTARGET};
         if v.movetype == crate::movetypes::qc::NOCLIP
             || crate::c_cast::cvt_c(v.flags) & (FL_GODMODE | FL_NOTARGET) != 0
         {
