@@ -697,9 +697,9 @@ mod presentation {
     static mut STATE: State = State { presented: -1, ..unsafe { core::mem::zeroed() } };
     #[cfg(feature = "engine_storage")]
     use crate::{cl_storage::{cl_entity_layout, cl_visedicts}, client_static::cls,
-        cl_init::{cl_nolerp, r_lerpmove, r_dlight_profiles}, chase::chase_active, cl_demo::intro_playing};
+        cl_init::{cl_nolerp, r_lerpmove, r_dlight_profiles}, chase::chase_active};
     use crate::cvar::CvarC;
-    use crate::libc_ffi::{gl_missile_glows, r_origin};
+    use crate::libc_ffi::{gl_missile_glows, intro_playing, r_origin};
 
     #[repr(C)]
     struct RenderLayout { kind: usize, flags: usize, profile: usize, extra: usize, renderer: i32 }
@@ -748,7 +748,6 @@ mod presentation {
         static INPUTS: Inputs;
         static mut cl_visedicts: [*mut u8; 16384];
         static mut cl_nolerp: CvarC;
-        static mut intro_playing: i32;
         static mut r_lerpmove: CvarC;
         static mut chase_active: CvarC;
         static mut r_dlight_profiles: CvarC;
