@@ -140,13 +140,9 @@ int		SvMainHw_ClientDisconnect (void);
 int		SvMainHw_SpectatorDisconnect (void);
 
 /* H4b: what SVC_DirectConnect reads, at call time: sv_main.c's sv_protocol
- * (0 unless -protocol set it), sv_highchars.integer, the maxclients and
- * maxspectators cvars (whose addresses it hands Cvar_SetValueQuick),
+ * (0 unless -protocol set it),
  * *sv_globals.SetNewParms, and sv_globals.parm, the progs' spawn parms. */
 int		SvMainHw_Protocol (void);
-int		SvMainHw_HighChars (void);
-cvar_t		*SvMainHw_MaxClients (void);
-cvar_t		*SvMainHw_MaxSpectators (void);
 int		SvMainHw_SetNewParms (void);
 float		*SvMainHw_Parms (void);
 
@@ -176,13 +172,11 @@ typedef struct sv_main_hw_init_facts_s
 	int		max_models, ss_dead, print_termonly;
 	struct cvar_s	*sys_nostdout, *rcon_password, *password;
 	struct cvar_s	*spectator_password;
-	struct cvar_s	*maxclients, *maxspectators;
 	struct cvar_s	*sv_maxspeed;
 	struct cvar_s	*timeout, *zombietime, *sv_maxvelocity, *sv_gravity;
 	struct cvar_s	*sv_stopspeed, *sv_spectatormaxspeed, *sv_accelerate;
 	struct cvar_s	*sv_airaccelerate, *sv_wateraccelerate, *sv_friction;
 	struct cvar_s	*sv_waterfriction, *sv_aim, *sv_debugmovestep, *filterban;
-	struct cvar_s	*sv_highchars;
 } sv_main_hw_init_facts_t;
 
 extern const sv_main_hw_init_facts_t	SvMainHw_InitFacts;

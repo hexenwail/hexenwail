@@ -986,8 +986,6 @@ pub struct SvMainHwInitFacts {
     pub rcon_password: *mut CvarC,
     pub password: *mut CvarC,
     pub spectator_password: *mut CvarC,
-    pub maxclients: *mut CvarC,
-    pub maxspectators: *mut CvarC,
     pub sv_maxspeed: *mut CvarC,
     pub timeout: *mut CvarC,
     pub zombietime: *mut CvarC,
@@ -1003,14 +1001,13 @@ pub struct SvMainHwInitFacts {
     pub sv_aim: *mut CvarC,
     pub sv_debugmovestep: *mut CvarC,
     pub filterban: *mut CvarC,
-    pub sv_highchars: *mut CvarC,
 }
 
 accessor!(SvMainHwInitFacts_sizeof, core::mem::size_of::<SvMainHwInitFacts>());
 accessor!(SvMainHwInitFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwInitFacts, engine_version));
 accessor!(SvMainHwInitFacts_offsetof_print_termonly, core::mem::offset_of!(SvMainHwInitFacts, print_termonly));
 accessor!(SvMainHwInitFacts_offsetof_sys_nostdout, core::mem::offset_of!(SvMainHwInitFacts, sys_nostdout));
-accessor!(SvMainHwInitFacts_offsetof_sv_highchars, core::mem::offset_of!(SvMainHwInitFacts, sv_highchars));
+accessor!(SvMainHwInitFacts_offsetof_filterban, core::mem::offset_of!(SvMainHwInitFacts, filterban));
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{
@@ -1135,9 +1132,6 @@ extern "C" {
 
     // H4b
     fn SvMainHw_Protocol() -> c_int;
-    fn SvMainHw_HighChars() -> c_int;
-    fn SvMainHw_MaxClients() -> *mut CvarC;
-    fn SvMainHw_MaxSpectators() -> *mut CvarC;
     fn SvMainHw_SetNewParms() -> c_int;
     fn SvMainHw_Parms() -> *mut u32;
 
@@ -2699,7 +2693,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     }
 
     // SAFETY: the server owns the current high-character policy.
-    if unsafe { SvMainHw_HighChars() } == 0 {
+    if unsafe { hw_game::sv_highchars.integer } == 0 {
         // SAFETY: the target userinfo fits the zeroed scratch. Reserve its
         // last byte for NUL. The source is a distinct terminated local copy.
         let dst = unsafe { core::slice::from_raw_parts_mut(temp.add(h.client_userinfo), h.userinfo_size - 1) };
@@ -2760,7 +2754,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     // KEPT (H4b).
     // SAFETY: both registered cvars have stable addresses. Read fresh
     // integers after each setter; its callback may change either limit.
-    let (maxclients, maxspectators) = unsafe { (SvMainHw_MaxClients(), SvMainHw_MaxSpectators()) };
+    let (maxclients, maxspectators) = (&raw mut hw_game::maxclients, &raw mut hw_game::maxspectators);
     // SAFETY: Read the current registered limit without borrowing the cvar.
     if unsafe { (*maxclients).integer } > h.max_clients {
         // SAFETY: The target is a live writable cvar and no borrow crosses its callback.
@@ -3385,8 +3379,8 @@ unsafe fn sv_init_local() {
         &raw mut game::timelimit,
         &raw mut game::teamplay,
         &raw mut game::samelevel,
-        g.maxclients,
-        g.maxspectators,
+        &raw mut hw_game::maxclients,
+        &raw mut hw_game::maxspectators,
         &raw mut game::randomclass,
         &raw mut hw_game::damageScale,
         &raw mut hw_game::shyRespawn,
@@ -3416,8 +3410,8 @@ unsafe fn sv_init_local() {
         &raw mut game::timelimit,
         &raw mut game::teamplay,
         &raw mut game::samelevel,
-        g.maxclients,
-        g.maxspectators,
+        &raw mut hw_game::maxclients,
+        &raw mut hw_game::maxspectators,
         &raw mut host::hostname,
         &raw mut game::skill,
         &raw mut game::coop,
@@ -3467,7 +3461,7 @@ unsafe fn sv_init_local() {
         &raw mut download::allow_download_models,
         &raw mut download::allow_download_sounds,
         &raw mut download::allow_download_maps,
-        g.sv_highchars,
+        &raw mut hw_game::sv_highchars,
         &raw mut visibility::sv_phs,
         &raw mut visibility::sv_namedistance,
         &raw mut game::sv_ce_scale,

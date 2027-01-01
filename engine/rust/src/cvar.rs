@@ -35,7 +35,7 @@
 // "registered before defaults were captured" return sits above the set.
 //
 // cvar_t is described here rather than in a module of its own because
-// info_str.rs reads `sv_highchars.integer` through Cvar_FindVar and needs the
+// standalone info_str.rs reads `sv_highchars.integer` through Cvar_FindVar and needs the
 // struct even in a build that links only that port (the info-str-rs test
 // crate); lib.rs compiles
 // this module for either feature and the `#[cfg(feature = "cvar")]` below
@@ -276,6 +276,12 @@ pub(crate) mod hw_game {
     use crate::shared_consts::CVAR_SERVERINFO;
 
     #[no_mangle]
+    pub static mut sv_highchars: CvarC = CvarC::new(c"sv_highchars", c"1", 0);
+    #[no_mangle]
+    pub static mut maxclients: CvarC = CvarC::new(c"maxclients", c"8", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut maxspectators: CvarC = CvarC::new(c"maxspectators", c"8", CVAR_SERVERINFO);
+    #[no_mangle]
     pub static mut damageScale: CvarC = CvarC::new(c"damagescale", c"1.0", CVAR_SERVERINFO);
     #[no_mangle]
     pub static mut shyRespawn: CvarC = CvarC::new(c"shyRespawn", c"0", CVAR_SERVERINFO);
@@ -313,6 +319,11 @@ pub(crate) mod hw_game {
     use super::CvarC;
 
     extern "C" {
+        #[cfg(feature = "sv_main_hw")]
+        pub static mut sv_highchars: CvarC;
+        pub static mut maxclients: CvarC;
+        #[cfg(feature = "sv_main_hw")]
+        pub static mut maxspectators: CvarC;
         pub static mut damageScale: CvarC;
         pub static mut shyRespawn: CvarC;
         pub static mut spartanPrint: CvarC;

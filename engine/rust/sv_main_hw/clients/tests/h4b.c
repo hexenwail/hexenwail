@@ -1452,8 +1452,7 @@ int main (int argc, char **argv)
 	 || h->num_spawn_parms != NUM_SPAWN_PARMS
 	 || h->whensaid_count != (int) (sizeof (svs.clients[0].whensaid) / sizeof (svs.clients[0].whensaid[0]))
 	 || h->whensaid_count != 10 || h->a2c_print != A2C_PRINT || h->max_info_string != MAX_INFO_STRING
-	 || SvMainHw_Protocol () != sv_protocol || SvMainHw_MaxClients () != &maxclients
-	 || SvMainHw_MaxSpectators () != &maxspectators)
+	 || SvMainHw_Protocol () != sv_protocol)
 	{
 		fprintf (stderr, "sv_main_hw driver (h4b): FAIL, the facts table does not match the headers\n");
 		return 1;

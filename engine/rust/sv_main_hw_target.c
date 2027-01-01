@@ -59,10 +59,8 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER
 };
 
-/* sv_main.c's: sv_protocol was static there until slice H4b, and no
- * header declares either */
+/* sv_protocol is private to sv_main.c and this adapter. */
 extern int	sv_protocol;
-extern cvar_t	maxspectators;
 
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
 double SvMainHw_SvTime (void)		{ return sv.time; }
@@ -80,9 +78,6 @@ int *SvMainHw_GlobalSelf (void)		{ return sv_globals.self; }
 int SvMainHw_ClientDisconnect (void)	{ return *sv_globals.ClientDisconnect; }
 int SvMainHw_SpectatorDisconnect (void)	{ return SpectatorDisconnect; }
 int SvMainHw_Protocol (void)		{ return sv_protocol; }
-int SvMainHw_HighChars (void)		{ return sv_highchars.integer; }
-cvar_t *SvMainHw_MaxClients (void)	{ return &maxclients; }
-cvar_t *SvMainHw_MaxSpectators (void)	{ return &maxspectators; }
 int SvMainHw_SetNewParms (void)		{ return *sv_globals.SetNewParms; }
 float *SvMainHw_Parms (void)		{ return sv_globals.parm; }
 double *SvMainHw_SvTimeAddr (void)	{ return &sv.time; }
@@ -91,11 +86,7 @@ FILE **SvMainHw_LogFileAddr (void)	{ return &sv_logfile; }
 int SvMainHw_Argc (void)		{ return com_argc; }
 char **SvMainHw_Argv (void)		{ return com_argv; }
 
-/* I2: the cvars SV_InitLocal registers that no header declares.
- * sv_main.c's own are declared in host.h, server.h and net.h, or here;
- * sv_phys.c's, pr_cmds.c's sv_aim and sv_move.c's sv_debugmovestep were
- * declared in sv_main.c for SV_InitLocal;
- * the six that are sv_main_hw.rs's statics are the Rust's. */
+/* I2: remaining external cvars registered by SV_InitLocal. */
 extern cvar_t	timeout, zombietime, password, spectator_password;
 extern cvar_t	rcon_password, filterban;
 extern cvar_t	sv_maxvelocity, sv_gravity, sv_aim, sv_stopspeed;
@@ -111,13 +102,11 @@ const sv_main_hw_init_facts_t SvMainHw_InitFacts =
 	MAX_MODELS, ss_dead, _PRINT_TERMONLY,
 	&sys_nostdout, &rcon_password, &password,
 	&spectator_password,
-	&maxclients, &maxspectators,
 	&sv_maxspeed,
 	&timeout, &zombietime, &sv_maxvelocity, &sv_gravity,
 	&sv_stopspeed, &sv_spectatormaxspeed, &sv_accelerate,
 	&sv_airaccelerate, &sv_wateraccelerate, &sv_friction,
-	&sv_waterfriction, &sv_aim, &sv_debugmovestep, &filterban,
-	&sv_highchars
+	&sv_waterfriction, &sv_aim, &sv_debugmovestep, &filterban
 };
 
 char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }

@@ -195,7 +195,6 @@ struct TargetFacts {
     g_pattern_runner: *const *mut c_float,
     g_max_players: *const *mut c_float,
     temp_edicts: *const c_int,
-    maxclients: *const c_float,
     max_models: c_int,
     max_signon: c_int,
     max_clients: c_int,
@@ -780,7 +779,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         **f.g_easy_fourth = hw_game::easyFourth.value;
         **f.g_pattern_runner = hw_game::patternRunner.value;
         if !(*f.g_max_players).is_null() {
-            **f.g_max_players = *f.maxclients;
+            **f.g_max_players = hw_game::maxclients.value;
         }
     }
 

@@ -565,7 +565,7 @@ for target in hexenwail h2ded hwsv; do
     done
     # Only hwsv registers the download and visibility settings.
     for sym in allow_download allow_download_skins allow_download_models \
-        allow_download_sounds allow_download_maps sv_phs sv_namedistance; do
+        allow_download_sounds allow_download_maps sv_phs sv_namedistance sv_highchars maxclients maxspectators; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
