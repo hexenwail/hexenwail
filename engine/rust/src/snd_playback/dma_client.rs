@@ -78,8 +78,6 @@ pub static mut snd_initialized: i32 = 0;
 #[no_mangle]
 pub static mut sound_started: i32 = 0;
 #[no_mangle]
-pub static mut snd_mute_starts: i32 = 0;
-#[no_mangle]
 // SAFETY: zero gains, positions and a null effect are valid for every Channel.
 pub static mut snd_channels: Channels = unsafe { zeroed() };
 #[no_mangle]
