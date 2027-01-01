@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
-// Include in the same module so tests can inspect private fields and the FFI
-// cursor without adding test accessors to the shipping static library.
-include!("../../src/cl_predict_hw.rs");
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 
 #[path = "../../src/msg_io.rs"]
 mod msg_io;
@@ -11,6 +9,13 @@ mod physent;
 #[path = "../../src/sizebuf.rs"]
 mod sizebuf;
 
-#[cfg(test)]
-#[path = "../tests/replay.rs"]
-mod replay;
+// Keep the replay inside the production module so it can exercise the
+// private prediction cursor without exporting engine-only test accessors.
+mod predictor {
+    include!("../../src/cl_predict_hw.rs");
+
+    #[cfg(test)]
+    mod replay {
+        include!("../tests/replay.rs");
+    }
+}
