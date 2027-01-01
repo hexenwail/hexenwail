@@ -4,6 +4,7 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 #![allow(dead_code, non_snake_case)]
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 #[path = "../../src/net_chan.rs"]
 mod channel;
 #[path = "../../src/packet_error.rs"]

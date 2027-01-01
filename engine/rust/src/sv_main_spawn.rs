@@ -151,12 +151,7 @@ use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
 use crate::quakefs::FS_FileExists;
 #[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::FS_FileExists;
-#[cfg(feature = "sizebuf")]
 use crate::sizebuf::SZ_Init;
-#[cfg(not(feature = "sizebuf"))]
-extern "C" {
-    fn SZ_Init(buf: *mut u8, data: *mut u8, length: c_int);
-}
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
@@ -1095,20 +1090,20 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // and exact capacity. All names have static storage.
     unsafe {
         SZ_Init(
-            (&raw mut sv.map.datagram).cast(),
+            &raw mut sv.map.datagram,
             (&raw mut sv.map.datagram_buf).cast(),
             array_len(&raw const sv.map.datagram_buf) as c_int,
         );
         sv.map.datagram.name = c"sv.datagram".as_ptr();
         SZ_Init(
-            (&raw mut sv.map.reliable_datagram).cast(),
+            &raw mut sv.map.reliable_datagram,
             (&raw mut sv.map.reliable_datagram_buf).cast(),
             array_len(&raw const sv.map.reliable_datagram_buf) as c_int,
         );
         sv.map.reliable_datagram.name = c"sv.reliable_datagram".as_ptr();
         // Start the signon list over: buffer 0 is the one being filled.
         sv.map.num_signon_buffers = 0;
-        SZ_Init((&raw mut sv.map.signon).cast(), (&raw mut sv.map.signon_bufs).cast(), SIGNON_SIZE as c_int);
+        SZ_Init(&raw mut sv.map.signon, (&raw mut sv.map.signon_bufs).cast(), SIGNON_SIZE as c_int);
         sv.map.signon.name = c"sv.signon".as_ptr();
     }
 

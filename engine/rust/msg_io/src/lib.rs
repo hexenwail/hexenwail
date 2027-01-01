@@ -3,6 +3,8 @@
 
 use std::ffi::{c_char, c_int, c_uint, c_void};
 
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 #[path = "../../src/msg_io.rs"]
 pub mod msg_io;
 #[path = "../../src/sizebuf.rs"]

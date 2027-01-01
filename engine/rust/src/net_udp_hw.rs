@@ -40,7 +40,7 @@ mod imp {
     use core::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr};
 
     use crate::net_udp_socket as sys;
-    use crate::sizebuf::SizeBufC;
+    use crate::sizebuf::{SizeBufC, SZ_Init};
 
     //========================================================================
     // the C ABI this module speaks
@@ -77,12 +77,6 @@ mod imp {
             maxlen: c_int,
         );
         fn HuffEncode(in_: *const u8, out: *mut u8, inlen: c_int, outlen: *mut c_int);
-    }
-    #[cfg(feature = "sizebuf")]
-    use crate::sizebuf::SZ_Init;
-    #[cfg(not(feature = "sizebuf"))]
-    extern "C" {
-        fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
     }
 
     extern "C" {

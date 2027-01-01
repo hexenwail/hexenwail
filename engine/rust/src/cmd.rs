@@ -62,7 +62,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cvar::{CvarC, Cvar_RegisterVariable};
-use crate::sizebuf::SizeBufC;
+use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init, SZ_Write};
 use crate::vm_callback::VmResult;
 use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_void, CStr};
@@ -226,14 +226,6 @@ use crate::libc_ffi::Cvar_VariableString;
 use crate::quakefs::{FS_FileExists, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, FS_MakePath};
 #[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::{FS_FileExists, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, FS_MakePath};
-#[cfg(feature = "sizebuf")]
-use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write};
-#[cfg(not(feature = "sizebuf"))]
-extern "C" {
-    fn SZ_Clear(buf: *mut SizeBufC);
-    fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
-    fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
-}
 #[cfg(feature = "strlcat")]
 use crate::strlcat::q_strlcat;
 #[cfg(not(feature = "strlcat"))]

@@ -7,8 +7,10 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/src" "$work/sizebuf/tests"
-cp -R "$here/../Cargo.toml" "$here/../src" "$work/sizebuf/"
+mkdir -p "$work/src" "$work/tests" "$work/sizebuf/tests"
+cp "$here/../../src/lib.rs" "$work/src/"
+cp "$here/../../tests/shared_abi.rs" "$work/tests/"
+cp -R "$here/.."/{Cargo.toml,build.rs,src} "$work/sizebuf/"
 cp -R "$here/replay.rs" "$here/fixtures" "$work/sizebuf/tests/"
 cd "$work"
 export CARGO_TARGET_DIR="$work/target"
