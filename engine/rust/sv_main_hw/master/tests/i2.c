@@ -1152,11 +1152,6 @@ int main (int argc, char **argv)
 	 || g->password != &password || g->spectator_password != &spectator_password
 	 || g->sv_mintic != &sv_mintic || g->sv_maxtic != &sv_maxtic
 	 || g->maxclients != &maxclients || g->maxspectators != &maxspectators
-	 || g->damagescale != &damageScale || g->shyrespawn != &shyRespawn || g->spartanprint != &spartanPrint
-	 || g->meleedamscale != &meleeDamScale || g->manascale != &manaScale || g->tomemode != &tomeMode
-	 || g->tomerespawn != &tomeRespawn || g->w2respawn != &w2Respawn || g->altrespawn != &altRespawn
-	 || g->fixedlevel != &fixedLevel || g->autoitems != &autoItems || g->dmmode != &dmMode
-	 || g->easyfourth != &easyFourth || g->patternrunner != &patternRunner || g->spawn != &spawn
 	 || g->sv_maxspeed != &sv_maxspeed
 	 || g->timeout != &timeout || g->zombietime != &zombietime
 	 || g->sv_maxvelocity != &sv_maxvelocity || g->sv_gravity != &sv_gravity

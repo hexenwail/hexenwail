@@ -60,21 +60,6 @@ cvar_t	sv_namedistance = {"sv_namedistance", "600", CVAR_NONE};
 // Shared game rules live in cvar::game; these limits are specific to HW.
 cvar_t	maxclients = {"maxclients","8", CVAR_SERVERINFO};
 cvar_t	maxspectators = {"maxspectators","8", CVAR_SERVERINFO};
-cvar_t	damageScale = {"damagescale", "1.0", CVAR_SERVERINFO};
-cvar_t	shyRespawn = {"shyRespawn", "0", CVAR_SERVERINFO};
-cvar_t	spartanPrint = {"spartanPrint", "1.0", CVAR_SERVERINFO};
-cvar_t	meleeDamScale = {"meleeDamScale", "0.66666", CVAR_SERVERINFO};
-cvar_t	manaScale = {"manascale", "1.0", CVAR_SERVERINFO};
-cvar_t	tomeMode = {"tomemode", "0", CVAR_SERVERINFO};
-cvar_t	tomeRespawn = {"tomerespawn", "0", CVAR_SERVERINFO};
-cvar_t	w2Respawn = {"w2respawn", "0", CVAR_SERVERINFO};
-cvar_t	altRespawn = {"altrespawn", "0", CVAR_SERVERINFO};
-cvar_t	fixedLevel = {"fixedlevel", "0", CVAR_SERVERINFO};
-cvar_t	autoItems = {"autoitems", "0", CVAR_SERVERINFO};
-cvar_t	dmMode = {"dmmode", "0", CVAR_SERVERINFO};
-cvar_t	easyFourth = {"easyfourth", "0", CVAR_SERVERINFO};
-cvar_t	patternRunner= {"patternrunner", "0", CVAR_SERVERINFO};
-cvar_t	spawn = {"spawn", "0", CVAR_SERVERINFO};
 
 FILE	*sv_logfile;
 FILE	*sv_fraglogfile;
