@@ -23,8 +23,7 @@ use core::ptr::{null, null_mut};
 use crate::{Buf, Text as Str};
 use crate::Handle;
 use crate::libc_ffi::{fclose, fflush, fread, free, fwrite, getenv, malloc};
-const FILE: c_int = 1;
-const DIRECTORY: c_int = 2;
+use crate::file_kind::{FS_ENT_DIRECTORY as DIRECTORY, FS_ENT_FILE as FILE};
 #[cfg(feature = "sys_unix_hw")]
 use crate::print_flags::PRINT_TERMONLY as TERM;
 

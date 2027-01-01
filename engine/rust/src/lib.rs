@@ -293,6 +293,15 @@ pub type Vec3 = [f32; 3];
 #[allow(dead_code)]
 pub(crate) type ModelPtr = *mut u8;
 
+/// `Sys_FileType` results from engine/h2shared/quakefs.h, not OS attributes.
+pub mod file_kind {
+    use core::ffi::c_int;
+
+    pub const FS_ENT_NONE: c_int = 0;
+    pub const FS_ENT_FILE: c_int = 1 << 0;
+    pub const FS_ENT_DIRECTORY: c_int = 1 << 1;
+}
+
 /// C string pointer and opaque libc `FILE` aliases shared across H2 and HW.
 pub type Text = *const core::ffi::c_char;
 pub type Buf = *mut core::ffi::c_char;

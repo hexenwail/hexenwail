@@ -873,10 +873,11 @@ mod policy {
     }
 
     pub(super) fn file_type(attrs: u32) -> c_int {
+        use crate::file_kind::{FS_ENT_DIRECTORY, FS_ENT_FILE, FS_ENT_NONE};
         match attrs {
-            u32::MAX => 0,
-            attrs if attrs & DIRECTORY != 0 => 2,
-            _ => 1,
+            u32::MAX => FS_ENT_NONE,
+            attrs if attrs & DIRECTORY != 0 => FS_ENT_DIRECTORY,
+            _ => FS_ENT_FILE,
         }
     }
 

@@ -89,10 +89,7 @@ const GAME_OLD_OEM0: c_uint = 1 << 14;
 const GAME_OLD_OEM2: c_uint = 1 << 15;
 const GAME_MODIFIED: c_uint = 1 << 16;
 
-/// `FS_ENT_*` from quakefs.h.
-const FS_ENT_NONE: c_int = 0;
-pub(crate) const FS_ENT_FILE: c_int = 1 << 0;
-const FS_ENT_DIRECTORY: c_int = 1 << 1;
+use crate::file_kind::{FS_ENT_DIRECTORY, FS_ENT_FILE};
 
 /// `LOADFILE_*` from quakefs.c:1912-1917: how a loaded file's buffer is
 /// allocated.  Each variant names its own lifetime, and the port keeps them

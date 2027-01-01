@@ -10,6 +10,7 @@
 use super::CON_Printf;
 use engine_rs::{
     cvar::{CvarC, Cvar_RegisterVariable},
+    file_kind::FS_ENT_FILE,
     quakefs::FS_GetBasedir,
     quakestore::{Path, PATH_MAX},
     sys_files::{Sys_GetExeDir, Sys_fopen},
@@ -50,7 +51,6 @@ pub(super) unsafe fn SF_RegisterCvar() {
 /// # Safety
 /// `path` is a readable, terminated engine path for the duration of the call.
 pub(super) unsafe fn SF_FileExists(path: *const c_char) -> c_int {
-    const FS_ENT_FILE: c_int = 1;
     // SAFETY: Sys_FileType consumes the caller's C path synchronously.
     unsafe { (Sys_FileType(path) == FS_ENT_FILE) as c_int }
 }
