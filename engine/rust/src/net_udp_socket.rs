@@ -112,6 +112,9 @@ extern "C" {
     #[cfg(windows)]
     #[link_name = "NetUDP_ECONNRESET"]
     pub static ECONNRESET_ERR: c_int;
+    #[cfg(any(windows, feature = "net_win_h2"))]
+    #[link_name = "NetUDP_Startup"]
+    pub fn winsock_startup() -> c_int;
     #[link_name = "NetUDP_LastError"]
     pub fn last_error() -> c_int;
     #[link_name = "NetUDP_ErrorString"]
@@ -129,6 +132,9 @@ extern "C" {
 
 // "system" is C on Unix and the Winsock calling convention on Windows.
 extern "system" {
+    #[cfg(any(windows, feature = "net_win_h2"))]
+    #[link_name = "WSACleanup"]
+    pub fn winsock_cleanup() -> c_int;
     fn socket(domain: c_int, ty: c_int, protocol: c_int) -> Socket;
     #[cfg(any(windows, feature = "net_win_h2"))]
     fn ioctlsocket(fd: Socket, cmd: c_int, arg: *mut u32) -> c_int;

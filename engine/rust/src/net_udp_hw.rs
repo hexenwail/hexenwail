@@ -30,8 +30,8 @@
 //    The `imp` module below is gated accordingly rather than shipping stubs
 //    that would pretend to send.
 //
-// Socket primitives and the target ABI live in net_udp_socket. The HW shim
-// supplies the native fd_set/timeval operation and Winsock startup storage.
+// Both drivers use net_udp_socket for native socket and Winsock calls.
+// The HW wait shim supplies the platform's fd_set and timeval layout.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -81,8 +81,6 @@ mod imp {
 
     extern "C" {
         fn NetUDP_WaitReadable(fd: sys::Socket, sec: c_long, usec: c_long) -> c_int;
-        #[cfg(windows)]
-        fn NetUDP_Startup() -> c_int;
     }
 
     pub use crate::NetAdrC;
@@ -112,11 +110,6 @@ mod imp {
     /// `int LastCompMessageSize` -- not `static` in the C, but nothing outside
     /// net_udp.c reads it.
     static mut LAST_COMP_MESSAGE_SIZE: c_int = 0;
-
-    #[cfg(windows)]
-    extern "system" {
-        fn WSACleanup() -> c_int;
-    }
 
     //========================================================================
     // address conversion
@@ -514,7 +507,7 @@ mod imp {
         #[cfg(windows)]
         {
             // SAFETY: the native shim owns WSADATA and the startup call.
-            let err = unsafe { NetUDP_Startup() };
+            let err = unsafe { sys::winsock_startup() };
             if err != 0 {
                 // SAFETY: use the startup return code, not WSAGetLastError.
                 unsafe { Sys_Error(c"Winsock initialization failed (%s)".as_ptr(),
@@ -560,7 +553,7 @@ mod imp {
         }
         #[cfg(windows)]
         // SAFETY: match the transport's own successful Winsock startup.
-        unsafe { WSACleanup() };
+        unsafe { sys::winsock_cleanup() };
     }
 } // mod imp
 
