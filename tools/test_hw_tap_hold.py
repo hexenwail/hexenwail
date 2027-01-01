@@ -76,6 +76,8 @@ PRELUDE = r'''
 #include <stdlib.h>
 #include <string.h>
 typedef int qboolean;
+struct cvar_s;
+#include "cvar.h"
 #define true 1
 #define false 0
 typedef unsigned char byte;
@@ -87,10 +89,7 @@ typedef vec_t vec3_t[3];
 #define VectorLength(a)		sqrt ((a)[0] * (a)[0] + (a)[1] * (a)[1] + (a)[2] * (a)[2])
 '''
 
-RUST_BUTTONS = RUST_PRELUDE + r'''
-mod cvar {
-    #[repr(C)] pub struct CvarC { pub integer: i32, pub value: f32 }
-}
+RUST_BUTTONS = RUST_PRELUDE + f'#[path = r"{BUTTONS.with_name("cvar.rs")}"] mod cvar;\n' + r'''
 #[no_mangle]
 unsafe extern "C" fn CL_InitButtons() { unsafe { init() }; }
 #[no_mangle]
@@ -123,11 +122,10 @@ void CON_Printf(unsigned flags, const char *fmt, ...) { (void)flags; (void)fmt; 
 void CL_Muzzle_Attack(void) { muzzle++; }
 int Key_GetDest(void) { return dest; }
 void V_StartPitchDrift(void) { drift++; }
-typedef struct { int integer; float value; } test_cvar;
-test_cvar freelook, lookspring = {1, 1}, cl_mwheelpitch = {5, 5};
+cvar_t freelook, lookspring = {.integer = 1, .value = 1}, cl_mwheelpitch = {.integer = 5, .value = 5};
 static float pitch;
 float *const cl_wheel_pitch = &pitch;
-void Cvar_SetQuick(test_cvar *v, const char *s) { v->integer = atoi(s); }
+void Cvar_SetQuick(cvar_t *v, const char *s) { v->integer = atoi(s); }
 static const char *names[39];
 static void (*bindings[39])(void);
 static int registered;
@@ -523,7 +521,7 @@ def run_fixture(cc, s, inc, td):
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-Wno-unused-variable", "-o", str(exe), str(c), obj,
+                        "-Wno-unused-variable", "-I", ROOT / "engine/h2shared", "-o", str(exe), str(c), obj,
                         *prediction_lib(td, s.get("pred")), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
