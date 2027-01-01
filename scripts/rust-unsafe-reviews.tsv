@@ -57,7 +57,7 @@ engine/rust/src/pr_animation.rs	#2113: Use the active entity and validated VM fi
 engine/rust/src/pr_builtins.rs	#2113: Read initialized VM inputs by value before writing potentially aliased results. Release string and edict borrows before callbacks and propagate cancellation.
 engine/rust/src/pr_client.rs	#2113: The host selects the live VM client. Copy arguments before client or script callbacks and publish outputs only on successful completion.
 engine/rust/src/pr_effects.rs	#2113: Read the effect arguments from initialized VM slots and use the selected live effect storage only until the next host callback.
-engine/rust/src/pr_exec.rs	#2113: The caller supplies a validated image and a live poll context. Only validated instruction and operand spans are accessed before control returns to the host.
+engine/rust/src/pr_exec.rs	#2113: The host serializes the frame driver and CSQC switches. The shared function pointer belongs to the active image; save and restore the registers with that image before resuming. Only validated instruction and operand spans are accessed within a live poll context.
 engine/rust/src/pr_exec/entities.rs	#2113: Within one VM poll use the bound edict stride and check each offset and width against the initialized variable span before accessing a field.
 engine/rust/src/pr_exec/frames.rs	#2113: Saved locals and globals occupy disjoint storage. Bound the frame depth and local stack extent before transferring words; release descriptor access before returning to the host.
 engine/rust/src/pr_image.rs	#2113: Validate spans against the initialized program image before decoding records. The host retains the image allocation through each access.
