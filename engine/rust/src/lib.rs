@@ -369,6 +369,13 @@ pub(crate) use crate::libc_ffi as cmd_api;
 pub(crate) mod libc_ffi {
     use core::ffi::{c_char, c_int, c_long, c_void};
 
+    #[cfg(all(feature = "host_string", any(feature = "cl_parse_h2", feature = "sv_main_inv", feature = "sv_spawn_hw")))]
+    pub(crate) use crate::host_string::host_string_count;
+    #[cfg(not(feature = "host_string"))]
+    extern "C" {
+        pub(crate) static mut host_string_count: c_int;
+    }
+
     #[cfg(feature = "mathlib")]
     pub(crate) use crate::vec3_origin;
     #[cfg(feature = "sv_main_init")]
@@ -1347,6 +1354,17 @@ pub mod sv_ents_hw;
 // SV_ReadPackets and SV_Frame (hwsv only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;
+
+// HW startup records the low mark that map changes rewind to.
+#[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
+static mut HOST_HUNKLEVEL: core::ffi::c_int = 0;
+#[cfg(all(any(feature = "sv_main_hw", feature = "sv_spawn_hw"),
+          not(all(feature = "engine_storage", feature = "sv_main_hw"))))]
+extern "C" {
+    #[link_name = "host_hunklevel"]
+    static mut HOST_HUNKLEVEL: core::ffi::c_int;
+}
+
 #[cfg(any(feature = "chase", feature = "sv_user_h2", feature = "pmovetst",
           feature = "world_move", feature = "sv_ucmd_hw"))]
 mod movement;

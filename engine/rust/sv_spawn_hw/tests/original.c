@@ -22,6 +22,8 @@
 
 #include "quakedef.h"
 
+extern int host_hunklevel;
+
 /* The C original of engine/rust/src/sv_spawn_hw.rs (#1136), frozen from
  * hexenworld/server/sv_init.c at #1147, after #1131's SV_CalcPHS fix.  The
  * harness prefixes each function with c_; keep the diagnostics unchanged.

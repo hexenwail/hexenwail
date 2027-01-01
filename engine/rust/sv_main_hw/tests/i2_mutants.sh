@@ -101,7 +101,7 @@ mutants=(
 	'KILL|the network after the locals|s/\Q        SV_InitNet();\E\n\Q\E\n\Q        sv_init_local();\E\n\Q\E/        sv_init_local();\n\n        SV_InitNet();\n/'
 	'KILL|pmove before the locals|s/\Q        sv_init_local();\E\n\Q        Pmove_Init();\E\n\Q\E/        Pmove_Init();\n        sv_init_local();\n/'
 	'KILL|the hunk mark allocates a byte|s/\QHunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());\E/Hunk_AllocName(1, c"-HOST_HUNKLEVEL-".as_ptr());/'
-	'KILL|host_hunklevel stored before Hunk_AllocName|s/\Q        Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());\E\n\Q        host_hunklevel = Hunk_LowMark();\E\n\Q\E/        host_hunklevel = Hunk_LowMark();\n        Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());\n/'
+	'KILL|host_hunklevel stored before Hunk_AllocName|s/\Q        Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());\E\n\Q        HOST_HUNKLEVEL = Hunk_LowMark();\E\n\Q\E/        HOST_HUNKLEVEL = Hunk_LowMark();\n        Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());\n/'
 	'KILL|host_initialized not set|s/\Q    host_initialized = 1;\E\n//'
 	'KILL|host_initialized set before the hunk mark|s/\Q        host_initialized = 1;\E\n\Q\E//; s/\Q        Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());\E\n\Q\E/        host_initialized = 1;\n        Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());\n/'
 	# SV_Init: the banner and what follows

@@ -271,7 +271,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" UDP_Init "$h2"
         check_count "$file" sv_protocol_userset "$h2"
         check_count "$file" sv_protocol "$h2"
-        check_count "$file" host_hunklevel "$hwspawn"
+        check_count "$file" host_hunklevel 0
         for sym in PR_RegisterGameCvars sv_gamecode nomonsters gamecfg savedgamecfg \
                    scratch1 scratch2 scratch3 scratch4 saved1 saved2 saved3 saved4; do
             check_count "$file" "$sym" "$h2"

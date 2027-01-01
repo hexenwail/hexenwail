@@ -1078,17 +1078,14 @@ crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_
 crate::vm_import!(feature = "sv_send_hw", sv_send_hw::send_client_messages,
     SV_SendClientMessages, SV_TrySendClientMessages, ());
 
-// The host supplies these globals in detached server replays.
+use crate::HOST_HUNKLEVEL;
+
 #[cfg(feature = "engine_storage")]
 static mut PROTOCOL_OVERRIDE: c_int = 0;
-#[cfg(feature = "engine_storage")]
-#[no_mangle]
-pub static mut host_hunklevel: c_int = 0;
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
     #[link_name = "sv_protocol"]
     static mut PROTOCOL_OVERRIDE: c_int;
-    static mut host_hunklevel: c_int;
 }
 
 extern "C" {
@@ -3549,7 +3546,7 @@ unsafe fn init() -> VmResult<()> {
     // writable. Publish the mark before marking startup complete.
     unsafe {
         Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());
-        host_hunklevel = Hunk_LowMark();
+        HOST_HUNKLEVEL = Hunk_LowMark();
 
         host_initialized = 1;
     }
