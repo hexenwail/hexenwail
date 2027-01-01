@@ -16,7 +16,7 @@
 use core::{ffi::c_int, marker::PhantomData};
 
 use super::facts;
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
+use crate::msg_io::{write_coords, MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 
 pub(super) use crate::Vec3;
@@ -125,9 +125,9 @@ impl Message {
         unsafe { MSG_WriteAngle(self.0, v) }
     }
 
-    fn coord(self, v: f32) {
-        // SAFETY: new supplies the destination for one MSG write.
-        unsafe { MSG_WriteCoord(self.0, v) }
+    pub(super) fn coords(self, v: Vec3) {
+        // SAFETY: new supplies the live destination; the snapshot spans all writes.
+        unsafe { write_coords(self.0, v.as_ptr()) }
     }
 }
 
@@ -166,12 +166,6 @@ mod encode {
     }
 
     impl Message {
-        pub(in super::super) fn coords(self, v: Vec3) {
-            for value in v {
-                self.coord(value);
-            }
-        }
-
         pub(in super::super) fn floats(self, v: Vec3) {
             for value in v {
                 self.float(value);

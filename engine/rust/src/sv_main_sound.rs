@@ -43,7 +43,7 @@ const MAX_MSGLEN_OLD: c_int = 16384;
 
 use core::ffi::{c_char, c_int};
 
-use crate::msg_io::MSG_WriteByte;
+use crate::msg_io::{write_coords, MSG_WriteByte};
 use crate::sizebuf::SizeBufC;
 use crate::sv_event_wire as wire;
 use wire::{Particle, SoundControl, SoundResult, SV_StopSound};
@@ -121,7 +121,7 @@ unsafe fn write_sound_origin(msg: *mut SizeBufC, entity: *mut u8) {
         wire::sound_center((*vars).origin, (*vars).mins, (*vars).maxs)
     };
     // SAFETY: the three local floats outlive all writes to this message.
-    unsafe { wire::coords(msg, center.as_ptr()) };
+    unsafe { write_coords(msg, center.as_ptr()) };
 }
 
 /// # Safety

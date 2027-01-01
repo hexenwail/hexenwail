@@ -11,8 +11,8 @@
 
 use crate::c_cast::cvt_c;
 use crate::msg_io::{
-    MSG_WriteAngle, MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong,
-    MSG_WriteShort,
+    write_coords, MSG_WriteAngle, MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat,
+    MSG_WriteLong, MSG_WriteShort,
 };
 use crate::sizebuf::{SizeBufC, SZ_Print};
 use crate::sv_appearance::{light_byte, percent_byte};
@@ -337,15 +337,6 @@ pub unsafe extern "C" fn VM_Rain(
 }
 
 /// # Safety
-/// `xyz` points to three readable floats outside the writable `buf`.
-unsafe fn coords(buf: *mut SizeBufC, xyz: *const f32) {
-    for i in 0..3 {
-        // SAFETY: `i` is in bounds and only the sizebuf is modified.
-        unsafe { MSG_WriteCoord(buf, *xyz.add(i)) };
-    }
-}
-
-/// # Safety
 /// `rain` and the three `size` floats stay readable and separate from
 /// the writable sizebuf throughout the individual message writes.
 #[no_mangle]
@@ -360,8 +351,8 @@ pub unsafe extern "C" fn VM_WriteRain(
     unsafe { MSG_WriteByte(buf, opcode) };
     // SAFETY: both vectors have three components; retain no buffer borrow.
     unsafe {
-        coords(buf, (&raw const (*rain).origin).cast());
-        coords(buf, size);
+        write_coords(buf, (&raw const (*rain).origin).cast());
+        write_coords(buf, size);
     }
     // SAFETY: the remaining fields come from the separate C rain record.
     unsafe {
@@ -386,7 +377,7 @@ pub unsafe extern "C" fn VM_ParticleExplosion(
     // SAFETY: the VM vector stays live while writing the message prefix.
     unsafe {
         MSG_WriteByte(buf, opcode);
-        coords(buf, origin);
+        write_coords(buf, origin);
     }
     for value in [cvt_c(color), cvt_c(radius), cvt_c(count)] {
         // SAFETY: each suffix field appends separately to the same sizebuf.

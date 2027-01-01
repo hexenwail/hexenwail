@@ -11,7 +11,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteShort, MSG_WriteString};
+use crate::msg_io::{write_coords, MSG_WriteByte, MSG_WriteChar, MSG_WriteShort, MSG_WriteString};
 use crate::sizebuf::SizeBufC;
 use crate::world_consts::SOLID_NOT;
 use core::{ffi::{c_char, CStr}, ptr};
@@ -638,10 +638,8 @@ pub unsafe extern "C" fn VM_WriteAmbient(
     unsafe { MSG_WriteByte(buf, crate::svc_ops::SVC_SPAWNSTATICSOUND) };
     // SAFETY: Copy the complete position before writing coordinates.
     let position = unsafe { *position };
-    for xyz in position {
-        // SAFETY: Each coordinate uses its own reservation in the live sink.
-        unsafe { MSG_WriteCoord(buf, xyz) };
-    }
+    // SAFETY: the local snapshot spans all three reservations in the live sink.
+    unsafe { write_coords(buf, position.as_ptr()) };
     // SAFETY: The protocol selects the width of this field in the same sink.
     if narrow != 0 {
         unsafe { MSG_WriteByte(buf, sound) };

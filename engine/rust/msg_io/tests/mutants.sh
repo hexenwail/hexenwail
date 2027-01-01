@@ -54,6 +54,7 @@ mutants=(
 	'quantizer: saturate overflow|s/if f >= 2147483648.0/if false/'
 	'coord: truncate positive|s/f \* 8.0 \+ 0.5/f * 8.0/'
 	'coord: truncate negative|s/f \* 8.0 - 0.5/f * 8.0/'
+	'coords: snapshot before overflow|s/(fn write_coords[^{]+\{)/$1\n    let snapshot = unsafe { *v.cast::<[f32; 3]>() };\n    let v = snapshot.as_ptr();/'
 	'angle: truncate positive|s/\(256.0 \/ 360.0\) \+ 0.5/(256.0 \/ 360.0)/'
 	'angle16: wrong scale|s/\(65536.0 \/ 360.0\)/(65535.0 \/ 360.0)/'
 	'command: lose angle3 flag|s/bits \|= CM_ANGLE3;/bits |= CM_ANGLE1;/'

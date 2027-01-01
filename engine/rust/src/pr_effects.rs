@@ -11,7 +11,9 @@
 
 use crate::c_cast::cvt_c;
 use crate::hw_score;
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
+use crate::msg_io::{
+    write_coords, MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort,
+};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_ulong};
 
@@ -112,15 +114,6 @@ pub unsafe extern "C" fn VM_EndEffect(msg: *mut SizeBufC, opcode: i32, index: i3
 }
 
 /// # Safety
-/// `v` points to a readable vector separate from the writable `msg`.
-unsafe fn coords(msg: *mut SizeBufC, v: *const Vec3) {
-    for i in 0..3 {
-        // SAFETY: `i` selects one of the three live components.
-        unsafe { MSG_WriteCoord(msg, (*v)[i]) };
-    }
-}
-
-/// # Safety
 /// `origin` and `velocity` are writable missile vectors, `position` and
 /// `direction` readable VM vectors, all outside the writable multicast.
 #[no_mangle]
@@ -144,8 +137,8 @@ pub unsafe extern "C" fn VM_TurnEffect(
         MSG_WriteByte(msg, crate::svc_ops::HW_SVC_TURN_EFFECT);
         MSG_WriteByte(msg, index);
         MSG_WriteFloat(msg, time);
-        coords(msg, position);
-        coords(msg, direction);
+        write_coords(msg, position.cast());
+        write_coords(msg, direction.cast());
     }
 }
 
@@ -236,7 +229,7 @@ pub unsafe extern "C" fn VM_UpdateEffect(
                         *int(f.turned) |= 1 << bolt.index;
                         let origin = vector(f.origin).add(bolt.index);
                         *origin = *parm2.add(3);
-                        coords(msg, origin);
+                        write_coords(msg, origin.cast());
                     }
                 }
             }
@@ -248,7 +241,7 @@ pub unsafe extern "C" fn VM_UpdateEffect(
             if cmd == 0 {
                 // SAFETY: QC slot 3 holds the hit position, 4 the material.
                 unsafe {
-                    coords(msg, parm2.add(1));
+                    write_coords(msg, parm2.add(1).cast());
                     MSG_WriteByte(msg, cvt_c(word(2)));
                 }
             } else {
@@ -266,7 +259,7 @@ pub unsafe extern "C" fn VM_UpdateEffect(
                 // before appending its coordinates to the distinct sizebuf.
                 unsafe {
                     *origin = *parm2.add(3);
-                    coords(msg, origin);
+                    write_coords(msg, origin.cast());
                 }
             }
         }
