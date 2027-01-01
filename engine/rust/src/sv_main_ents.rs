@@ -80,7 +80,7 @@ use crate::sv_main_sound::js_protocol19;
 use crate::server_client_h2::write_angle;
 use crate::sizebuf::SizeBufC;
 use crate::c_cast::{cvt_c, cvt_c_long};
-use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
+use crate::sv_appearance::{class_model_name, entalpha_encode, light_byte, percent_byte, FL_CLASS_DEPENDENT};
 use crate::edict_h2::Edict;
 use crate::world_hull::facts;
 
@@ -116,11 +116,9 @@ const ZERO_STATE2: EntityState2 = EntityState2 {
 // Hexen II protocol.h, server.h and model.h.
 const EF_NODRAW: c_int = 0x80;
 const FL_CLIENT: c_int = 8;
-const FL_CLASS_DEPENDENT: c_int = 1 << 21;
 use crate::movetypes::{MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLYMISSILE, MOVETYPE_STEP};
 use crate::world_consts::CONTENTS_SOLID;
-use crate::libc_ffi::strlen;
-use crate::server_client_h2::map::MAX_QPATH;
+use crate::shared_consts::MAX_QPATH;
 const CLEAR_LIMIT: c_int = 2;
 const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;
 const ENT_CLEARED: c_int = 2;
@@ -722,17 +720,12 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             if flags & FL_CLASS_DEPENDENT != 0 && model != 0 {
                 // SAFETY: The VM supplies a terminated model name for this id.
                 let name = unsafe { PR_GetString(model) };
-                let cap = new_name.len() - 1;
-                // SAFETY: The name is readable through its NUL terminator.
-                let len = unsafe { strlen(name) }.min(cap);
-                // SAFETY: len fits the disjoint stack buffer, leaving space for NUL.
-                unsafe { core::ptr::copy_nonoverlapping(name.cast::<u8>(), new_name.as_mut_ptr(), len) };
-                new_name[len] = 0;
-                if len >= 5 {
+                class_model_name(&mut new_name,
+                    // SAFETY: The bounded walk stops at the first NUL.
+                    |i| unsafe { *name.cast::<u8>().add(i) },
                     // SAFETY: The client's class is a float in the H2 layout.
-                    let pc = unsafe { (*client).playerclass };
-                    new_name[len - 5] = cvt_c(pc + 48.0) as u8;
-                }
+                    || cvt_c(unsafe { (*client).playerclass } + 48.0) as u8,
+                );
                 // SAFETY: new_name is terminated and live through model lookup.
                 temp_index = unsafe { SV_ModelIndex(new_name.as_ptr().cast()) };
             }
