@@ -71,15 +71,14 @@ const IDPAKHEADER: u32 = (b'K' as u32) << 24 | (b'C' as u32) << 16 | (b'A' as u3
 /// borrowed from the cvar port, which gates its own copy on its feature.
 const CVAR_ROM: c_uint = 1 << 6;
 
+use crate::shared_consts::{GAME_PORTALS, GAME_REGISTERED};
 /// The game-data flags from engine/h2shared/quakefs.h.
 const GAME_DEMO: c_uint = 1 << 0;
 const GAME_OEM: c_uint = 1 << 1;
 const GAME_OEM0: c_uint = 1 << 2;
 const GAME_OEM2: c_uint = 1 << 3;
-const GAME_REGISTERED: c_uint = 1 << 4;
 const GAME_REGISTERED0: c_uint = 1 << 5;
 const GAME_REGISTERED1: c_uint = 1 << 6;
-pub(crate) const GAME_PORTALS: c_uint = 1 << 7;
 const GAME_HEXENWORLD: c_uint = 1 << 8;
 const GAME_OLD_CDROM0: c_uint = 1 << 9;
 const GAME_OLD_CDROM1: c_uint = 1 << 10;

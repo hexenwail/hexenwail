@@ -202,9 +202,7 @@ unsafe fn copy_table(src: &'static [u8], name: *const c_char, use_malloc: bool) 
 mod h2 {
     use super::*;
     use core::ffi::c_long;
-
-    const GAME_REGISTERED: c_uint = 1 << 4;
-    const GAME_PORTALS: c_uint = 1 << 7;
+    use crate::shared_consts::{GAME_PORTALS, GAME_REGISTERED};
 
     pub(crate) use super::fs::FS_LoadMallocFile;
     #[cfg(feature = "quakefs")]
