@@ -9,7 +9,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::{edict_to_prog, server::trig, steps, Actor, Point, Trace, VmResult};
-use crate::movement::{length_f32, STEP_SIZE};
+use crate::movement::STEP_SIZE;
+use crate::vector::length_f32;
 use core::ffi::c_int;
 
 use crate::libc_ffi::World_SvTime;

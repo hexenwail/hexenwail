@@ -9,7 +9,8 @@
 use crate::cmd::Cmd_AddCommand;
 use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_Set};
 use crate::mathlib::Vec3;
-use crate::movement::{advance, basis, dot};
+use crate::movement::{advance, basis};
+use crate::vector::{dot, squared};
 use crate::world_trace::{Hull, Trace, DIST_EPSILON, SV_RecursiveHullCheck};
 
 extern "C" {
@@ -101,7 +102,7 @@ unsafe fn trace(world: *mut Hull, mut start: Vec3, mut end: Vec3) -> Vec3 {
 // mathlib.h's VectorLengthFast uses Q_sqrt's unsigned exponent approximation.
 #[forbid(unsafe_code)]
 fn length_fast(v: Vec3) -> f32 {
-    let bits = dot(v, v).to_bits().wrapping_sub(1 << 23);
+    let bits = squared(v).to_bits().wrapping_sub(1 << 23);
     f32::from_bits((bits >> 1) + (1 << 29))
 }
 

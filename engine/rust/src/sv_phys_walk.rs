@@ -52,7 +52,9 @@ use crate::world_link::VmResult;
 use core::ffi::c_int;
 
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::movement::{basis, dot, water::{self, Probe}, GROUND_NORMAL_Z, STEP_SIZE};
+use crate::movement::{basis, water::{self, Probe}, GROUND_NORMAL_Z, STEP_SIZE};
+#[cfg(not(feature = "world_trace_hw"))]
+use crate::vector::dot;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::{
     fly_move, ma_frametime, push_entity, run_think, vi, SV_AddGravity,

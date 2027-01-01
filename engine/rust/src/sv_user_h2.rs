@@ -8,9 +8,10 @@
 
 use crate::mathlib::Vec3;
 use crate::movement::{
-    accelerate, accelerate_along, advance, apply_friction, basis, friction_speed, length,
-    length_f32, model_roll, normalize, set_model_facing, swim_lift, wish_velocity,
+    accelerate, accelerate_along, advance, apply_friction, basis, friction_speed,
+    model_roll, normalize, set_model_facing, swim_lift, wish_velocity,
 };
+use crate::vector::{length, length_f32};
 use core::ffi::c_int;
 
 use crate::cvar::CvarC;
