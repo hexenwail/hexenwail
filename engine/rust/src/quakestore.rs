@@ -154,12 +154,7 @@ extern "C" {
 #[cfg(not(feature = "sys_win"))]
 use crate::libc_ffi::Sys_FileType;
 
-use crate::libc_ffi::{fclose, fread, free, fseek, ftell, malloc};
-extern "C" {
-    // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
-    #[cfg_attr(windows, link_name = "Sys_fopen")]
-    fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-}
+use crate::libc_ffi::{fclose, fread, free, fs_fopen, fseek, ftell, malloc};
 
 struct Search(core::mem::MaybeUninit<FSFindC>);
 
@@ -263,7 +258,7 @@ unsafe fn file_size(f: *mut c_void) -> c_long {
 fn read_file(path: &Path) -> Option<FileBuf> {
     let path = path_cstr(path)?;
     // SAFETY: both strings are terminated and valid for fopen.
-    let f = unsafe { fopen(path.as_ptr(), c"rb".as_ptr()) };
+    let f = unsafe { fs_fopen(path.as_ptr(), c"rb".as_ptr()) };
     if f.is_null() {
         return None;
     }
@@ -318,7 +313,7 @@ pub const PAK_ORIGINAL: c_int = 2;
 /// `path` must point to a readable C string for this call.
 pub unsafe fn pak_quake(path: *const c_char) -> c_int {
     // SAFETY: path is caller-provided and the mode is a literal.
-    let f = unsafe { fopen(path, c"rb".as_ptr()) };
+    let f = unsafe { fs_fopen(path, c"rb".as_ptr()) };
     if f.is_null() {
         return PAK_NOT_QUAKE;
     }

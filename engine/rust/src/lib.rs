@@ -287,6 +287,15 @@ pub(crate) mod libc_ffi {
     pub const HOST_ERROR_LINE: &core::ffi::CStr = c"Host_Error: %s\n";
     pub const HOST_ERROR_MESSAGE: &core::ffi::CStr = c"Host_Error: %s";
 
+    // Engine paths are UTF-8. On Windows only Sys_fopen may fall back to
+    // the narrow CRT; elsewhere standalone replays link libc directly.
+    #[allow(unused_imports)]
+    #[cfg(windows)]
+    pub use self::Sys_fopen as fs_fopen;
+    #[allow(unused_imports)]
+    #[cfg(not(windows))]
+    pub use self::fopen as fs_fopen;
+
     // Both servers export the same C names, but only HW passes a client
     // pointer and a print level. The integrated HW client still hosts H2.
     #[cfg(not(any(feature = "sv_main_hw", feature = "sv_send_hw",
@@ -507,6 +516,7 @@ pub(crate) mod libc_ffi {
         pub fn malloc(size: usize) -> *mut c_void;
         pub fn free(ptr: *mut c_void);
         pub fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+        pub fn fopen(path: *const c_char, mode: *const c_char) -> *mut crate::CFile;
         pub fn fread(ptr: *mut c_void, size: usize, n: usize, stream: *mut crate::CFile) -> usize;
         pub fn fwrite(ptr: *const c_void, size: usize, n: usize, stream: *mut crate::CFile) -> usize;
         pub fn fseek(stream: *mut crate::CFile, off: c_long, whence: c_int) -> c_int;

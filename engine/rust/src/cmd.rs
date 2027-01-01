@@ -65,7 +65,7 @@ use crate::cvar::{CvarC, Cvar_FindVarAfter, Cvar_RegisterVariable};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init, SZ_Write};
 use crate::vm_callback::VmResult;
 use crate::host_args::QuakeParmsC;
-use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ffi::{c_char, c_int, CStr};
 
 /// `MAX_ALIAS_NAME` from cmd.c.
 const MAX_ALIAS_NAME: usize = 32;
@@ -92,7 +92,7 @@ pub(crate) const SRC_COMMAND: c_int = 1;
 /// the C's Con_Printf and Sys_Printf macros pass to CON_Printf.
 use crate::print_flags::{PRINT_NONOTIFY, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
 const PRINT_SAFE_NONOTIFY: u32 = PRINT_SAFE | PRINT_NONOTIFY;
-use crate::libc_ffi::{fclose, q_strcasecmp, strcmp, strlen};
+use crate::libc_ffi::{fclose, fs_fopen, q_strcasecmp, strcmp, strlen};
 
 use crate::fs_bases::MAKEPATH_USERDIR;
 
@@ -253,9 +253,6 @@ extern "C" {
 
 
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
-    // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
-    #[cfg_attr(windows, link_name = "Sys_fopen")]
-    fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
 }
 
 //============================================================================
@@ -1370,7 +1367,7 @@ unsafe extern "C" fn Cmd_WriteCommands_f() {
     // SAFETY: Consume the filesystem's scratch path immediately, before
     // another path lookup, using a terminated static mode.
     let fh = unsafe {
-        fopen(
+        fs_fopen(
             FS_MakePath(MAKEPATH_USERDIR, core::ptr::null_mut(), c"commands.txt".as_ptr()),
             c"w".as_ptr(),
         )
