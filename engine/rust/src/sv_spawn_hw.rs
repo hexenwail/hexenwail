@@ -73,7 +73,8 @@ use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
 use crate::hw_server_state::{SS_ACTIVE, SS_DEAD, SS_LOADING};
 use crate::shared_consts::{HW_MAX_CLIENTS, MAX_QPATH};
 use crate::sizebuf::SizeBufC;
-use crate::sv_localmodels::hw::{LOCALMODELS, MAX_MODELS};
+use crate::shared_consts::HW_MAX_MODELS as MAX_MODELS;
+use crate::sv_localmodels::hw::LOCALMODELS;
 use crate::vm_callback::{spawn_error, VmResult};
 
 #[path = "sv_levelname.rs"]
