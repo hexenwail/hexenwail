@@ -271,6 +271,8 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" UDP_Init "$h2"
         check_count "$file" sv_protocol_userset "$h2"
         check_count "$file" sv_protocol "$h2"
+        check_count "$file" sv_max_edicts 1
+        check_count "$file" max_edicts "$h2"
         check_count "$file" host_hunklevel 0
         check_count "$file" master_adr 0
         check_count "$file" sv_logfile "$hwspawn"
@@ -280,9 +282,9 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" "$h2"
         done
         if [[ $h2 == 1 ]]; then
-            for sym in sv svs localmodels current_skill sv_max_edicts sv_kingofhill sv_datagram_dropped info_mask info_mask2 \
+            for sym in sv svs localmodels current_skill sv_kingofhill sv_datagram_dropped info_mask info_mask2 \
                        sv_sound_distance sv_update_player sv_update_monsters sv_update_missiles \
-                       sv_update_misc sv_netsort hexenwail_version max_edicts sv_maxdatagram \
+                       sv_update_misc sv_netsort hexenwail_version sv_maxdatagram \
                        sv_cheats; do
                 check_count "$file" "$sym" 1
             done

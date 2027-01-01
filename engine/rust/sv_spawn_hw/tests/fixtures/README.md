@@ -30,7 +30,9 @@ is checked separately.
 
 Run `bash ../replay.sh` with `VARIANT=hwsv`, `RUST_LIB` pointing at the
 release `sv_spawn_hw` archive and `VM_CALLBACKS=1` when built with
-`vm_callbacks`. The script audits first, then runs the offline release test
+`vm_callbacks`. Set `ENGINE_STORAGE=1` for an `engine_storage` archive to
+check the initial shared edict ceiling before installing fixture bounds.
+The script audits first, then runs the offline release test
 against the production adapter, then times separate C and Rust processes
 (clock CPU, Rust at most twice IEEE C). The optional argument selects a
 prefix of the frozen seeds for development. `HARNESS_TIMEOUT` bounds runs,

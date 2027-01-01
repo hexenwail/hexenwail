@@ -24,6 +24,7 @@ export fixture="$here/fixtures/spawn.txt"
 
 rust_replay() {
 	: "${RUST_LIB:?set RUST_LIB to the release archive built with --features sv_spawn_hw}"
+	if [[ ${ENGINE_STORAGE:-0} == 1 ]]; then flags+=(-DENGINE_STORAGE); fi
 	if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
 		flags+=(-DVM_CALLBACKS -I"$engine/rust")
 		VM_HOST_CHECK=$(bash "$engine/../scripts/build-vm-disposition.sh" "$OUT" hwsv)
