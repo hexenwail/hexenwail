@@ -138,7 +138,6 @@ struct TargetFacts {
     latched_idle: *const c_double,
     latched_packets: *const c_int,
     local_adr: *const u8,
-    dm_mode: *const c_int,
     time: *const c_double,
     name: *const c_char,
     state: *const c_int,

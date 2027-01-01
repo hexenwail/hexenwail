@@ -56,7 +56,8 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	PROTOCOL_VERSION_HEXENWAIL_1, NUM_SPAWN_PARMS,
 	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0]),
 	STATFRAMES,
-	svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER
+	svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
+	&sv_globals.defLosses, &sv_globals.attLosses
 };
 
 /* sv_protocol is private to sv_main.c and this adapter. */
@@ -64,10 +65,6 @@ extern int	sv_protocol;
 
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
 double SvMainHw_SvTime (void)		{ return sv.time; }
-int SvMainHw_DmMode (void)		{ return dmMode.integer; }
-int SvMainHw_ProgsHaveSiege (void)	{ return SV_PROGS_HAVE_SIEGE ? 1 : 0; }
-float SvMainHw_DefLosses (void)		{ return *sv_globals.defLosses; }
-float SvMainHw_AttLosses (void)		{ return *sv_globals.attLosses; }
 unsigned char *SvMainHw_NetFrom (void)	{ return (unsigned char *) &net_from; }
 sizebuf_t *SvMainHw_NetMessage (void)	{ return &net_message; }
 unsigned char *SvMainHw_Svs (void)	{ return (unsigned char *) &svs; }

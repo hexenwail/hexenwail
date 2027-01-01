@@ -96,7 +96,7 @@
 // DM_SIEGE, CLASS_DWARF, HULL_CROUCH, MAX_CLIENTS, MAX_PACKET_ENTITIES,
 // ENTALPHA_DEFAULT, the two svc numbers and the PF_ bits come from
 // sv_ents_hw_target.c, and so do svs.clients, sv.num_edicts,
-// pr_edict_size, dmMode.integer and SV_PROGS_HAVE_SIEGE, read at call time.
+// pr_edict_size and the live defLosses binding slot.
 // usercmd_t is msg_io.rs's UsercmdC.  sv_playermodel is sv_send_hw_target.c's array,
 // declared here at MAX_PLAYER_CLASS (6), which g4_harness.c checks.
 //
@@ -450,6 +450,7 @@ pub struct SvEntsHwFacts {
     pub pf_scale: c_int,
     pub pf_abslight: c_int,
     pub pf_sound: c_int,
+    pub def_losses: *const *mut f32,
 }
 
 /// HexenWorld's protocol.h `MAX_PACKET_ENTITIES`; the harness checks the
@@ -540,8 +541,6 @@ extern "C" {
     fn SvEntsHw_Clients() -> *mut u8;
     fn SvEntsHw_NumEdicts() -> c_int;
     fn SvEntsHw_EdictSize() -> c_int;
-    fn SvEntsHw_DmMode() -> c_int;
-    fn SvEntsHw_ProgsHaveSiege() -> c_int;
 }
 
 /// MAX_PLAYER_CLASS: the six sv_playermodel entries SV_WritePlayersToClient
@@ -1355,8 +1354,8 @@ use visibility::touches_pvs;
 /// The server's mode and progs globals must be initialized for this map.
 #[inline(always)]
 unsafe fn siege() -> bool {
-    // SAFETY: These accessors read only the current server's mode and progs.
-    unsafe { SvEntsHw_DmMode() == hf().dm_siege && SvEntsHw_ProgsHaveSiege() != 0 }
+    // SAFETY: the server owns the mode and the live binding slot.
+    unsafe { crate::hw_score::siege(hf().dm_siege, hf().def_losses) }
 }
 
 mod player {

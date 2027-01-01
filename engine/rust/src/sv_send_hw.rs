@@ -69,11 +69,10 @@ struct TargetFacts {
     raven2: *mut c_int,
     time: *const f64,
     next_piv: *mut f64,
-    def_losses: *const *const f32,
-    att_losses: *const *const f32,
+    def_losses: *const *mut f32,
+    att_losses: *const *mut f32,
     datagram: *mut SizeBufC,
     reliable: *mut SizeBufC,
-    dm_mode: *const c_int,
     client_size: usize,
     state: usize,
     spectator: usize,
@@ -194,10 +193,6 @@ mod frame {
 
     pub(super) fn tracked_slot(spectator: c_int, track: c_int) -> Option<usize> {
         (spectator != 0 && track > 0).then(|| (track - 1) as usize)
-    }
-
-    pub(super) fn class_level(class: c_int, level: f32) -> c_int {
-        class.wrapping_shl(5) | (cvt_c(level) & 31)
     }
 
     pub(super) fn piv_due(time: f64, next: f64) -> bool {
@@ -570,14 +565,12 @@ unsafe fn write_score_extra(msg: *mut SizeBufC) {
         (*at::<c_int>(*hc, f.playerclass), *at::<f32>(edict_of(*hc), f.level))
     };
     // SAFETY: msg is the live recipient's reliable buffer.
-    unsafe { MSG_WriteByte(msg, frame::class_level(class, level)) };
+    unsafe { MSG_WriteByte(msg, crate::hw_score::class_level(class, level)) };
     // SAFETY: the mode and loss pointer slots are server globals.
-    if unsafe { *f.dm_mode == f.siege && !(*f.def_losses).is_null() } {
+    if unsafe { crate::hw_score::siege(f.siege, f.def_losses) } {
         // SAFETY: siege supplies the pair. Load each after the previous write.
         unsafe {
-            MSG_WriteByte(msg, f.siege_losses);
-            MSG_WriteByte(msg, cvt_c(**f.def_losses));
-            MSG_WriteByte(msg, cvt_c(**f.att_losses));
+            crate::hw_score::write_losses(msg, f.siege_losses, f.def_losses, f.att_losses);
         }
     }
 }

@@ -32,7 +32,7 @@ mutants=(
 	'KILL|EF_NODRAW players treated as drawn|s~\Qif cvt_c(unsafe { vf(ent, h.v_effects) }) & h.ef_nodraw != 0 {\E~if false {~'
 	'KILL|any class sees EF_NODRAW in siege|s/vf\(clent, h\.v_playerclass\) == h\.class_dwarf as f32/true/'
 	'KILL|the seen player.s class, not the viewer.s|s/vf\(clent, h\.v_playerclass\)/vf(ent, h.v_playerclass)/'
-	'KILL|siege without the progs test|s/SvEntsHw_DmMode\(\) == hf\(\)\.dm_siege && SvEntsHw_ProgsHaveSiege\(\) != 0/SvEntsHw_DmMode() == hf().dm_siege/'
+	'KILL|siege without the progs test|s/\Qcrate::hw_score::siege(hf().dm_siege, hf().def_losses)\E/crate::cvar::hw_game::dmMode.integer == hf().dm_siege/'
 	'KILL|spectators tested against the PVS|s/\} else if spectator \{\n                invis_level = 2; \/\/ no vis or weaponsound\n//'
 	'KILL|PVS test inverted for players|s~\Q} else if !unsafe { touches_pvs(ent, pvs) } {\E~} else if unsafe { touches_pvs(ent, pvs) } {~'
 	'KILL|weapon sound for the unseen too|s/if invis_level == 1 \{/if invis_level >= 1 {/'

@@ -50,7 +50,7 @@ case $mode in
     *) exit 2 ;;
 esac
 if [[ $mode != relink ]]; then
-    cc "${flags[@]}" "${server[@]}" -O2 -c "$crate/sv_main_hw_target.c" -o "$out/target.o"
+    cc "${flags[@]}" "${server[@]}" -O2 -fdata-sections -c "$crate/sv_main_hw_target.c" -o "$out/target.o"
     cc "${flags[@]}" -O2 -c "$common/qsnprint.c" -o "$out/qsnprint.o"
     cc "${flags[@]}" "${server[@]}" -O2 -c "$here/$part.c" -o "$out/probe.o"
 fi

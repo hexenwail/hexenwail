@@ -53,7 +53,7 @@ case $mode in
 	*) exit 2 ;;
 esac
 if [[ ${3:-} != relink ]]; then
-	cc "${flags[@]}" -O2 -g -c "$rust/sv_main_hw_target.c" -o "$out/target.o"
+	cc "${flags[@]}" -O2 -fdata-sections -g -c "$rust/sv_main_hw_target.c" -o "$out/target.o"
 	cc "${flags[@]}" -O2 -g -c "$here/$part.c" -o "$out/driver.o"
 fi
 cc -o "$out/driver" "$out/driver.o" "$out/target.o" "${objects[@]}" "${RUST_LIB:?}" "${link[@]}"

@@ -313,8 +313,10 @@ pub(crate) mod hw_game {
     pub static mut spawn: CvarC = CvarC::new(c"spawn", c"0", CVAR_SERVERINFO);
 }
 
-#[cfg(all(any(feature = "sv_main_hw", feature = "sv_spawn_hw"),
+#[cfg(all(any(feature = "sv_main_hw", feature = "sv_spawn_hw", feature = "sv_send_hw",
+              feature = "sv_ents_hw", feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"),
           not(all(feature = "engine_storage", feature = "sv_main_hw"))))]
+#[allow(dead_code)]
 pub(crate) mod hw_game {
     use super::CvarC;
 

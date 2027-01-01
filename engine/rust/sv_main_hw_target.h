@@ -100,22 +100,15 @@ typedef struct sv_main_hw_facts_s
 	 * the masters are told with; and PORT_SERVER, the port SV_InitNet
 	 * opens without -port */
 	int	msg_print, max_masters, s2m_heartbeat, s2m_shutdown, port_server;
+	float **def_losses, **att_losses;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
 
 /* H1: what SV_FullClientUpdate and SV_ExtractFromUserinfo read from the
- * server's own globals, at call time: svs.clients, sv.time,
- * dmMode.integer, SV_PROGS_HAVE_SIEGE (whether sv_globals.defLosses is set)
- * as 0 or 1, and the two siege loss
- * counts the progs keep, *sv_globals.defLosses and *sv_globals.attLosses
- * (read only when SV_PROGS_HAVE_SIEGE). */
+ * server's own globals, at call time: svs.clients and sv.time. */
 unsigned char	*SvMainHw_Clients (void);
 double		SvMainHw_SvTime (void);
-int		SvMainHw_DmMode (void);
-int		SvMainHw_ProgsHaveSiege (void);
-float		SvMainHw_DefLosses (void);
-float		SvMainHw_AttLosses (void);
 
 /* H2: &net_from, the sender of the packet being read, which SV_FilterPacket
  * reads and SV_SendBan sends to. */

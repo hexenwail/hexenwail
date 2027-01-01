@@ -44,7 +44,6 @@ typedef struct {
 	const double	*latched_active, *latched_idle;
 	const int	*latched_packets;
 	const netadr_t	*local_adr;
-	const int	*dm_mode;
 	const double	*time;
 	const char	*name;
 	const int	*state;
@@ -70,7 +69,7 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	svs.clients, &host_client, &sv_player, &sv.edicts, master_adr, &svs.last_heartbeat,
 	&sv_logfile, &sv_fraglogfile, &sv_allow_cheats,
 	&svs.stats.latched_active, &svs.stats.latched_idle, &svs.stats.latched_packets,
-	&net_local_adr, &dmMode.integer, &sv.time, sv.name, (const int *) &sv.state,
+	&net_local_adr, &sv.time, sv.name, (const int *) &sv.state,
 	(const int *) &sv_redirected, svs.info, localinfo,
 	&fp_messages, &fp_persecond, &fp_secondsdead, fp_msg,
 	GLOBAL(time), GLOBAL(self), GLOBAL(SmitePlayer),

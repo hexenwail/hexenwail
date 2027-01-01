@@ -33,7 +33,6 @@ const struct {
 	double *time, *next_piv;
 	float **def_losses, **att_losses;
 	sizebuf_t *datagram, *reliable;
-	int *dm_mode;
 	size_t client_size, state, spectator, sendinfo, maxspeed, entgravity, edict, name, playerclass;
 	size_t client_datagram, send_message, old_frags, stats, spec_track, chokecount, netchan;
 	size_t message, cleartime, piv, last_piv;
@@ -47,7 +46,7 @@ const struct {
 	svs.clients, &host_client, &sv.edicts, &sv.num_edicts, &pr_edict_size, sv.model_precache,
 	sv_playermodel, &sv_magicmissmodel, &sv_ravenmodel, &sv_raven2model,
 	&sv.time, &sv.next_PIV_time, &sv_globals.defLosses, &sv_globals.attLosses,
-	&sv.datagram, &sv.reliable_datagram, &dmMode.integer,
+	&sv.datagram, &sv.reliable_datagram,
 	sizeof (client_t), C(state), C(spectator), C(sendinfo), C(maxspeed), C(entgravity), C(edict), C(name), C(playerclass),
 	C(datagram), C(send_message), C(old_frags), C(stats), C(spec_track), C(chokecount), C(netchan),
 	C(netchan.message), C(netchan.cleartime), C(PIV), C(LastPIV),

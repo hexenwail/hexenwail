@@ -64,7 +64,7 @@ mutants=(
 	'KILL|say strips the last character blindly again (#1180 undone)|chat_tail.rs:s/b.". if quoted =>/_ if quoted =>/'
 	'KILL|say keeps the closing quote|chat_tail.rs:s/if quoted => quoted = false/if false => quoted = false/'
 	'KILL|say reaches connected clients|sv_command_fields_hw.rs:s/\} == f\.cs_spawned \{/} != 0 {/'
-	'KILL|say is GOD without the siege progs|s/let prefix = if unsafe \{ progs_have_siege\(\) \}/let prefix = if unsafe { *f.dm_mode == f.dm_siege }/'
+	'KILL|say is GOD without the siege progs|s/let prefix = if unsafe \{ progs_have_siege\(\) \}/let prefix = if unsafe { crate::cvar::hw_game::dmMode.integer == f.dm_siege }/'
 	'KILL|heartbeat clock -99999|s/\*f\.last_heartbeat = -9999\.0/*f.last_heartbeat = -99999.0/'
 	'KILL|serverinfo sets star keys|s/if unsafe \{ \*Cmd_Argv\(1\) \} == b.\*. as c_char \{/if false {/'
 	'KILL|serverinfo writes the cvar string past its flags (#1180 undone)|s/Cvar_SetQuick\(var, Cmd_Argv\(2\)\);/*at::<*const c_char>(var.cast(), f.cvar_string) = Cmd_Argv(2);/'
