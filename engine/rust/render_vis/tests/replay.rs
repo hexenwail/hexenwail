@@ -4,6 +4,7 @@ mod abi {
     include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 }
 use abi::*;
+use shared_consts::MAX_VISEDICTS;
 
 // Replay the native sweep without linking C. Include the production module at
 // this level so the tests can populate its private, offset-driven ABI records.
@@ -18,7 +19,6 @@ use std::{cell::Cell, mem::{offset_of, size_of, zeroed}};
 const N: usize = 256;
 const FACES: usize = 2 * (N - 1);
 const ENTITIES: usize = 32;
-const CAPACITY: usize = 16384;
 const OFFSET: u64 = 14695981039346656037;
 
 struct Sweep {
@@ -325,7 +325,7 @@ unsafe fn walks(s: &mut Sweep, tree: &mut Tree, view: &mut View, gl: bool,
     let mut heads = [ptr::null_mut::<Face>(); 4];
     let head_ptr = heads.as_mut_ptr();
     let slots: [*mut u8; 4] = array::from_fn(|i| head_ptr.add(i).cast());
-    let mut visible = vec![ptr::null_mut(); CAPACITY];
+    let mut visible = vec![ptr::null_mut(); MAX_VISEDICTS];
     let mut trace = Trace::default();
     let kinds = models.as_mut_ptr();
     for (i, obj) in objects.iter_mut().enumerate() {
@@ -384,7 +384,7 @@ unsafe fn walks(s: &mut Sweep, tree: &mut Tree, view: &mut View, gl: bool,
                 0, 0, 0, &mut tree.previous, &mut tree.frame, pvs);
         }
         *kinds = if t == 250 { 74 } else { 0 };
-        let first = if reset % 17 == 1 { CAPACITY - 1 } else { 0 };
+        let first = if reset % 17 == 1 { visible.len() - 1 } else { 0 };
         for i in 0..ENTITIES {
             (*entities.add(i)).stamp = if (i + reset) % 11 == 0 { frame } else { 0 };
         }
@@ -402,7 +402,7 @@ unsafe fn walks(s: &mut Sweep, tree: &mut Tree, view: &mut View, gl: bool,
             surfaces: surfaces.cast(), stride: size_of::<Face>(),
             flags: offset_of!(Face, flags), model: offset_of!(Entity, model),
             stamp: offset_of!(Entity, stamp), kind: 0, visible: visible.as_mut_ptr(),
-            count: &raw mut trace.count, capacity: CAPACITY as i32,
+            count: &raw mut trace.count, capacity: visible.len() as i32,
             frame, visframe: tree.frame, oldsky: (failure || t % 2 == 1) as i32,
             eye: &eye, modelorg: &modelorg,
             farclip: if failure { 512.0 } else if t % 3 != 0 { 200.0 } else { 26.0 },

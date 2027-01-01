@@ -189,10 +189,10 @@ pub(crate) use live::{apply_update, end_effect, parse_hw_effect, raven_volley, r
 #[cfg(feature = "engine_storage")]
 mod live {
     use super::*;
-    use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
+    use crate::cl_storage::{cl, cl_numvisedicts, RenderEntity};
     use crate::cl_debris::{material, ChunkTrails};
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
-    use crate::shared_consts::{DRF_TRANSLUCENT, MLS_ABSLIGHT, SCALE_TYPE_XYONLY};
+    use crate::shared_consts::{DRF_TRANSLUCENT, MAX_VISEDICTS, MLS_ABSLIGHT, SCALE_TYPE_XYONLY};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
 
@@ -2047,9 +2047,8 @@ mod live {
     /// The client exclusively owns the pool and visible list. `colormap`
     /// remains live while the child can be drawn.
     unsafe fn new_entity(colormap: *mut u8) -> i32 {
-        // SAFETY: the visible list and its count are stable during allocation.
-        let (count, capacity) = unsafe { (cl_numvisedicts, (&*(&raw const cl_visedicts)).len()) };
-        if count as usize >= capacity {
+        // SAFETY: the client thread owns the count throughout allocation.
+        if unsafe { cl_numvisedicts } as usize >= MAX_VISEDICTS {
             return -1;
         }
         // SAFETY: the bitmap only tracks this fixed renderer pool.

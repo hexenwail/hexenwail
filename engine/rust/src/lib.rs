@@ -797,6 +797,8 @@ pub(crate) mod shared_consts {
     pub const MAX_MAP_LEAFS: usize = 65535;
     pub const HW_MAX_SIGNON_BUFFERS: i32 = 8;
     pub const MAX_STATICS: i32 = 2048;
+    // client.h, checked by the cl_storage pool assertions in cl_entities.h.
+    pub const MAX_VISEDICTS: usize = 16384;
     pub const STAT_WEAPON: usize = 2;
     // game_defs.h: entity draw flags shared by the clients and renderer.
     pub const MLS_ABSLIGHT: i32 = 7;
