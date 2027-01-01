@@ -256,9 +256,9 @@ use crate::libc_ffi::Sys_Error;
 #[cfg(feature = "world_trace_hw")]
 extern "C" {
     fn Phys_Newmis() -> *mut c_int;
-    fn Phys_MinTic() -> f32;
-    fn Phys_MaxTic() -> f32;
 }
+#[cfg(feature = "world_trace_hw")]
+use crate::cvar::tick;
 #[cfg(feature = "world_trace_hw")]
 use crate::libc_ffi::SV_Error;
 
@@ -710,10 +710,10 @@ crate::vm_export!(SV_Physics, Phys_TryPhysicsHw, physics_frame_hw());
 #[cfg(feature = "world_trace_hw")]
 pub(crate) unsafe fn physics_frame_hw() -> VmResult<()> {
     static mut OLD_TIME: f64 = 0.0;
-    // SAFETY: OLD_TIME and the server clocks are serialized by the HW host.
+    // SAFETY: The HW host serializes OLD_TIME, the clocks and both cvar reads.
     let (now, elapsed, min, max) = unsafe {
         let now = realtime;
-        (now, now - OLD_TIME, Phys_MinTic(), Phys_MaxTic())
+        (now, now - OLD_TIME, tick::sv_mintic.value, tick::sv_maxtic.value)
     };
     let Some(dt) = movement::tick(elapsed, min, max) else {
         // SAFETY: even a skipped tick publishes the elapsed host time.

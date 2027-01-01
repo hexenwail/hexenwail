@@ -41,9 +41,6 @@ netadr_t	master_adr[MAX_MASTERS];	// address of group servers
 
 client_t	*host_client;			// current client
 
-cvar_t	sv_mintic = {"sv_mintic", "0.03", CVAR_NONE};	// bound the size of the
-cvar_t	sv_maxtic = {"sv_maxtic", "0.1", CVAR_NONE};	// physics time tic
-
 /* The timeout, zombietime, password and spectator_password cvars are
  * engine/rust/src/sv_main_hw.rs (#469 slice H4a), as are SV_DropClient,
  * SV_CheckTimeouts, SV_GetConsoleCommands and SV_CheckVars, which read them.

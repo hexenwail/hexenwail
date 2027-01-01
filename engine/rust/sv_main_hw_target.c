@@ -111,7 +111,7 @@ const sv_main_hw_init_facts_t SvMainHw_InitFacts =
 	ENGINE_VERSION,
 	MAX_MODELS, ss_dead, _PRINT_TERMONLY,
 	&sys_nostdout, &rcon_password, &password,
-	&spectator_password, &sv_mintic, &sv_maxtic,
+	&spectator_password,
 	&maxclients, &maxspectators,
 	&sv_maxspeed,
 	&timeout, &zombietime, &sv_maxvelocity, &sv_gravity,

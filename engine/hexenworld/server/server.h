@@ -251,7 +251,6 @@ typedef struct
 
 #include "server_api.h"
 
-extern	cvar_t	sv_mintic, sv_maxtic;
 extern	cvar_t	sv_maxspeed;
 extern	cvar_t	sv_highchars;
 

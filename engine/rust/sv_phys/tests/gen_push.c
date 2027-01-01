@@ -63,10 +63,7 @@ int		pr_edict_size = sizeof (edict_t);
 /* phys_target.c's movetype-dispatch accessors read these; nothing here calls them */
 double		realtime;
 int		sv_physics_walk;
-#ifdef SV_HW
-cvar_t		sv_mintic = { "sv_mintic", "0.03", CVAR_NONE };
-cvar_t		sv_maxtic = { "sv_maxtic", "0.1", CVAR_NONE };
-#else
+#ifndef SV_HW
 cvar_t		sv_freezenonclients = { "sv_freezenonclients", "0", CVAR_NONE };
 #ifndef H2W
 dprograms_t	*progs;		/* phys_target.c's Phys_WaterSound reads its crc */

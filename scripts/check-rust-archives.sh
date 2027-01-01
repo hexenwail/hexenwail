@@ -124,7 +124,7 @@ for target in hexenwail h2ded hwsv; do
         for sym in sv_maxspeed sv_accelerate; do
             check_count "$file" "$sym" 1
         done
-        for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction; do
+        for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction sv_mintic sv_maxtic; do
             check_count "$file" "$sym" "$((1-h2))"
         done
         for sym in pmove movevars onground waterlevel watertype player_mins player_maxs player_maxs_crouch beast_mins beast_maxs; do

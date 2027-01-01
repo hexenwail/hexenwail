@@ -756,8 +756,8 @@
 // SV_Init keeps its host.h prototype and C name.  SV_InitLocal and
 // SV_Callback_Serverinfo were static in sv_main.c and are private here: the
 // engine reaches the callback only through the pointer SV_InitLocal hands
-// Cvar_SetCallback, and the harness calls it the same way. Game rules and
-// download switches bind directly. The target supplies the remaining addresses
+// Cvar_SetCallback, and the harness calls it the same way. Game rules, tick
+// bounds and download switches bind directly. The target supplies the rest
 // through sv_main_hw_init_facts_t in engine/rust/sv_main_hw_target.c, with
 // sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
 // _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
@@ -825,7 +825,7 @@
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::cvar::{download, game, host, hw_game, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
+use crate::cvar::{download, game, host, hw_game, tick, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
     Info_ValueForKey,
@@ -986,8 +986,6 @@ pub struct SvMainHwInitFacts {
     pub rcon_password: *mut CvarC,
     pub password: *mut CvarC,
     pub spectator_password: *mut CvarC,
-    pub sv_mintic: *mut CvarC,
-    pub sv_maxtic: *mut CvarC,
     pub maxclients: *mut CvarC,
     pub maxspectators: *mut CvarC,
     pub sv_maxspeed: *mut CvarC,
@@ -3368,8 +3366,8 @@ unsafe fn sv_init_local() {
         }
     }
 
-    // SAFETY: The target table holds static cvar pointers. Registration
-    // retains those addresses but never borrows the facts table mutably.
+    // SAFETY: Both the target cvars and tick bounds have stable addresses
+    // for the lifetime of the registry.
     unsafe {
         Cvar_RegisterVariable(g.sys_nostdout);
 
@@ -3377,8 +3375,8 @@ unsafe fn sv_init_local() {
         Cvar_RegisterVariable(g.password);
         Cvar_RegisterVariable(g.spectator_password);
 
-        Cvar_RegisterVariable(g.sv_mintic);
-        Cvar_RegisterVariable(g.sv_maxtic);
+        Cvar_RegisterVariable(&raw mut tick::sv_mintic);
+        Cvar_RegisterVariable(&raw mut tick::sv_maxtic);
     }
 
     let serverinfo: Option<unsafe extern "C" fn(*mut CvarC)> = Some(sv_callback_serverinfo);

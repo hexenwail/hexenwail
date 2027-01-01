@@ -30,6 +30,7 @@
 #define REF(name)	REF_CAT(REF_PREFIX, name)
 
 /* sv_main.c's own cvars and globals that no header declares */
+extern	cvar_t	sv_mintic, sv_maxtic;
 extern	cvar_t	coop, deathmatch, fraglimit, timelimit, teamplay, samelevel;
 extern	cvar_t	randomclass, damageScale, shyRespawn, spartanPrint;
 extern	cvar_t	meleeDamScale, manaScale, tomeMode, tomeRespawn, w2Respawn;

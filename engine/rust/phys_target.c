@@ -154,15 +154,3 @@ const char *Phys_WaterSound (void)
 #endif
 	return "misc/hith2o.wav";
 }
-
-#ifdef H2W
-float Phys_MinTic (void)
-{
-	return sv_mintic.value;
-}
-
-float Phys_MaxTic (void)
-{
-	return sv_maxtic.value;
-}
-#endif

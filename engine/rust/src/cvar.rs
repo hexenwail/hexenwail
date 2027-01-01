@@ -382,6 +382,25 @@ pub(crate) mod roll {
         CvarC::new(c"cl_rollangle", c"2.0", if CLIENT { CVAR_ARCHIVE } else { 0 });
 }
 
+// HW reads these bounds on every physics frame, not just at map spawn.
+#[cfg(any(feature = "sv_main_hw", all(feature = "sv_phys_move", feature = "world_trace_hw")))]
+pub(crate) mod tick {
+    use super::CvarC;
+
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_mintic: CvarC = CvarC::new(c"sv_mintic", c"0.03", 0);
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_maxtic: CvarC = CvarC::new(c"sv_maxtic", c"0.1", 0);
+
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        pub static mut sv_mintic: CvarC;
+        pub static mut sv_maxtic: CvarC;
+    }
+}
+
 // H2 registers these objects and reads them during movement. HW snapshots
 // them at map spawn. Isolated replays supply the same symbols from C.
 #[cfg(any(feature = "sv_main_init", feature = "sv_user_h2", feature = "sv_user_hw"))]
