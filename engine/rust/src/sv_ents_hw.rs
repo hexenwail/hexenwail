@@ -69,15 +69,15 @@
 //
 // The edict, node and world model members, and the world model itself, come
 // from world_target.c (world_hull.rs's facts); the frame and scale members,
-// the world model’s leaf count, CONTENTS_SOLID and the two svc numbers
-// come from engine/rust/sv_ents_hw_target.c, compiled with hwsv’s
-// headers. The projectile indices come directly from sv_send_hw and are
-// read where SV_AddMissileUpdate read them.
+// the world model’s leaf count and CONTENTS_SOLID come from
+// engine/rust/sv_ents_hw_target.c, compiled with hwsv’s headers. It checks
+// the wire opcodes in svc_ops against protocol.h. The projectile indices
+// come directly from sv_send_hw and are read where SV_AddMissileUpdate read them.
 //
 // G2: entity_state_t and packet_entities_t hold ints, floats and one byte,
 // so they are mirrored below as #[repr(C)]; g2_harness.c checks them against
 // HexenWorld's protocol.h.  The client_t, client_frame_t, ddef_t, edict
-// baseline and entvars model members, the U_ bits, the svc numbers,
+// baseline and entvars model members, the U_ bits,
 // UPDATE_MASK, FL_CLASS_DEPENDENT, MAX_PLAYER_CLASS, MAX_QPATH and
 // PROTOCOL_VERSION_HEXENWAIL_1 come from sv_ents_hw_target.c.  EDICT_NUM,
 // SV_ModelIndex, PR_GetString, ED_NumFieldDefs and ED_FieldDefAt are the
@@ -85,7 +85,7 @@
 //
 // G3: client_t's old_v and send_all_v, sizeof (entvars_t), the 50 entvars
 // members SV_WriteInventory reads besides movetype and flags (world_hull.rs's
-// facts), svc_update_inv and the SC1_ and SC2_ bits come from
+// facts) and the SC1_ and SC2_ bits come from
 // sv_ents_hw_target.c; sv.time from world_target.c's World_SvTime.
 // g3_harness.c checks entvars_t's size, old_v's offset and send_all_v's
 // width against the headers.
@@ -94,7 +94,7 @@
 // lastcmd, localtime, edict, spec_track, netchan.incoming_sequence) and its
 // size, the entvars members not already listed, cs_spawned, EF_NODRAW,
 // DM_SIEGE, CLASS_DWARF, HULL_CROUCH, MAX_CLIENTS, MAX_PACKET_ENTITIES,
-// ENTALPHA_DEFAULT, the two svc numbers and the PF_ bits come from
+// ENTALPHA_DEFAULT and the PF_ bits come from
 // sv_ents_hw_target.c, along with the addresses of svs.clients, sv.num_edicts
 // and the defLosses binding slot. The VM supplies pr_edict_size directly.
 // usercmd_t is msg_io.rs's UsercmdC. SV_WritePlayersToClient compares all
@@ -243,6 +243,10 @@ use crate::sizebuf::SizeBufC;
 use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::sv_artifacts as inventory;
+use crate::svc_ops::{
+    HW_SVC_DELTAPACKETENTITIES, HW_SVC_NAILS, HW_SVC_PACKETENTITIES, HW_SVC_PACKMISSILE,
+    HW_SVC_PLAYERINFO, HW_SVC_PLAYER_SOUND, HW_SVC_UPDATE_INV,
+};
 use crate::world_hull::facts;
 use crate::libc_ffi::{pr_edict_size, EDICT_NUM, Mod_LeafPVS, PR_GetString, SV_Error, Sys_Error, World_SvTime, World_SvWorldModel};
 
@@ -341,11 +345,7 @@ pub struct SvEntsHwFacts {
     pub v_colormap: usize,
     pub v_wpn_sound: usize,
     pub contents_solid: c_int,
-    pub msg_nails: c_int,
-    pub msg_packmissile: c_int,
     // slice G2
-    pub msg_packetentities: c_int,
-    pub msg_deltapacketentities: c_int,
     pub update_mask: c_int,
     pub fl_class_dependent: c_int,
     pub max_player_class: c_int,
@@ -372,7 +372,6 @@ pub struct SvEntsHwFacts {
     pub u_abslight: c_int,
     pub u_alpha: c_int,
     // slice G3
-    pub msg_update_inv: c_int,
     pub sc1_health: c_int,
     pub sc1_level: c_int,
     pub sc1_intelligence: c_int,
@@ -434,8 +433,6 @@ pub struct SvEntsHwFacts {
     pub max_clients: c_int,
     pub max_packet_entities: c_int,
     pub entalpha_default: c_int,
-    pub msg_playerinfo: c_int,
-    pub msg_player_sound: c_int,
     pub pf_msec: c_int,
     pub pf_command: c_int,
     pub pf_velocity1: c_int,
@@ -481,7 +478,6 @@ accessor!(SvEntsHwFacts_sizeof, core::mem::size_of::<SvEntsHwFacts>());
 accessor!(SvEntsHwFacts_offsetof_v_scale, core::mem::offset_of!(SvEntsHwFacts, v_scale));
 accessor!(SvEntsHwFacts_offsetof_ddef_s_name, core::mem::offset_of!(SvEntsHwFacts, ddef_s_name));
 accessor!(SvEntsHwFacts_offsetof_contents_solid, core::mem::offset_of!(SvEntsHwFacts, contents_solid));
-accessor!(SvEntsHwFacts_offsetof_msg_packmissile, core::mem::offset_of!(SvEntsHwFacts, msg_packmissile));
 accessor!(SvEntsHwFacts_offsetof_u_alpha, core::mem::offset_of!(SvEntsHwFacts, u_alpha));
 accessor!(SvEntsHwFacts_offsetof_v_max_mana, core::mem::offset_of!(SvEntsHwFacts, v_max_mana));
 accessor!(SvEntsHwFacts_offsetof_sc2_flags, core::mem::offset_of!(SvEntsHwFacts, sc2_flags));
@@ -732,7 +728,7 @@ unsafe fn emit_missile_update(msg: *mut SizeBufC) {
 
     // SAFETY: msg is the writable output for the packet under construction.
     unsafe {
-        MSG_WriteByte(msg, hf().msg_packmissile);
+        MSG_WriteByte(msg, HW_SVC_PACKMISSILE);
         MSG_WriteByte(msg, n);
     }
 
@@ -763,7 +759,7 @@ unsafe fn emit_raven_update(msg: *mut SizeBufC) {
     }
 
     // SAFETY: The two lists share this opcode in the live output buffer.
-    unsafe { MSG_WriteByte(msg, hf().msg_nails) };
+    unsafe { MSG_WriteByte(msg, HW_SVC_NAILS) };
     for (n, first) in [(nr, true), (nr2, false)] {
         // SAFETY: Both counts go out, even when the first list is empty.
         unsafe { MSG_WriteByte(msg, n) };
@@ -1134,7 +1130,7 @@ pub unsafe extern "C" fn SV_EmitPacketEntities(client: *mut u8, to: *const Packe
         }
         // SAFETY: The delta header goes to the live output packet.
         unsafe {
-            MSG_WriteByte(msg, h.msg_deltapacketentities);
+            MSG_WriteByte(msg, HW_SVC_DELTAPACKETENTITIES);
             MSG_WriteByte(msg, delta_sequence);
         }
     } else {
@@ -1142,7 +1138,7 @@ pub unsafe extern "C" fn SV_EmitPacketEntities(client: *mut u8, to: *const Packe
         from = core::ptr::null();
 
         // SAFETY: The full-update header uses the same writable buffer.
-        unsafe { MSG_WriteByte(msg, h.msg_packetentities) };
+        unsafe { MSG_WriteByte(msg, HW_SVC_PACKETENTITIES) };
     }
 
     let mut newindex: c_int = 0;
@@ -1275,7 +1271,7 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
     if sc1 != 0 || sc2 != 0 {
         // SAFETY: Write the opcode and both masks to the active reliable buffer.
         unsafe {
-            MSG_WriteByte(msg, h.msg_update_inv);
+            MSG_WriteByte(msg, HW_SVC_UPDATE_INV);
             inventory::write_masks(msg, sc1, sc2);
         }
 
@@ -1472,7 +1468,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
             if wpn_sound != 0.0 {
                 // SAFETY: Read the live origin as each coordinate goes to the writable packet.
                 unsafe {
-                    MSG_WriteByte(msg, h.msg_player_sound);
+                    MSG_WriteByte(msg, HW_SVC_PLAYER_SOUND);
                     MSG_WriteByte(msg, j);
                     for i in 0..3 {
                         MSG_WriteCoord(msg, vf3(ent, w.v_origin, i));
@@ -1509,7 +1505,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
 
         // SAFETY: The output is writable; each field is loaded at its wire position.
         unsafe {
-            MSG_WriteByte(msg, h.msg_playerinfo);
+            MSG_WriteByte(msg, HW_SVC_PLAYERINFO);
             MSG_WriteByte(msg, j);
             MSG_WriteShort(msg, pflags);
 

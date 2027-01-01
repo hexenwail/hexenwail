@@ -214,6 +214,13 @@ pub(crate) mod svc_ops {
     pub const HW_SVC_UPDATEENTERTIME: i32 = 37;
     pub const HW_SVC_UPDATESTATLONG: i32 = 38;
     pub const HW_SVC_DOWNLOAD: i32 = 41;
+    pub const HW_SVC_PLAYERINFO: i32 = 42;
+    pub const HW_SVC_NAILS: i32 = 43;
+    pub const HW_SVC_PACKETENTITIES: i32 = 47;
+    pub const HW_SVC_DELTAPACKETENTITIES: i32 = 48;
+    pub const HW_SVC_UPDATE_INV: i32 = 58;
+    pub const HW_SVC_PACKMISSILE: i32 = 67;
+    pub const HW_SVC_PLAYER_SOUND: i32 = 73;
     pub const HW_SVC_MODELLIST: i32 = 45;
     pub const HW_SVC_SOUNDLIST: i32 = 46;
     pub const HW_SVC_PARTICLE2: i32 = 59;

@@ -46,7 +46,7 @@ mutants=(
 	# the header
 	'KILL|nothing sent for sc2 alone|s/if sc1 != 0 \|\| sc2 != 0 \{/if sc1 != 0 {/'
 	'KILL|nothing sent for sc1 alone|s/if sc1 != 0 \|\| sc2 != 0 \{/if sc2 != 0 {/'
-	'KILL|svc_update_inv off by one|s/MSG_WriteByte\(msg, h\.msg_update_inv\)/MSG_WriteByte(msg, h.msg_update_inv + 1)/'
+	'KILL|svc_update_inv off by one|s/MSG_WriteByte\(msg, HW_SVC_UPDATE_INV\)/MSG_WriteByte(msg, HW_SVC_UPDATE_INV + 1)/'
 	'INVENTORY|the test byte from three bytes each|s/\.into_iter\(\)\.enumerate\(\)/.into_iter().take(3).enumerate()/'
 	'INVENTORY|sc2 test bits from sc1|s/presence\(sc2\)/presence(sc1)/'
 	'INVENTORY|sc2 test bits one low|s/presence\(sc2\) << 4/presence(sc2) << 3/'
