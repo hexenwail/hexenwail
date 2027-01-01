@@ -263,6 +263,15 @@ pub(crate) mod vector {
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     }
 
+    // DotProductDBL promotes before multiplication. Callers apply offsets
+    // or take the square root before narrowing back to a float.
+    #[inline]
+    pub fn dot_f64(a: Vec3, b: Vec3) -> f64 {
+        f64::from(a[0]) * f64::from(b[0])
+            + f64::from(a[1]) * f64::from(b[1])
+            + f64::from(a[2]) * f64::from(b[2])
+    }
+
     // Single-precision BSP tests only. The server hull trace uses DotProductDBL.
     #[inline]
     pub fn plane_distance(point: Vec3, normal: Vec3, dist: f32) -> f32 {

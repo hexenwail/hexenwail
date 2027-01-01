@@ -247,11 +247,7 @@ mod walk {
     #[inline]
     pub(super) fn oblique(plane: &MPlane, p: &Vec3) -> f32 {
         // DotProductDBL subtracts dist before rounding the result to float.
-        let n = &plane.normal;
-        let dot = n[0] as f64 * p[0] as f64
-            + n[1] as f64 * p[1] as f64
-            + n[2] as f64 * p[2] as f64;
-        (dot - plane.dist as f64) as f32
+        (crate::vector::dot_f64(plane.normal, *p) - f64::from(plane.dist)) as f32
     }
 
     #[inline(always)]

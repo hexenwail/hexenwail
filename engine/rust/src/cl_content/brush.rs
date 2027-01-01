@@ -307,8 +307,8 @@ impl Bounds {
             if edge.v.iter().any(|&v| v as usize >= vertices.len()) { return Err(-3); }
             let v = vertices[edge.v[(e < 0) as usize] as usize];
             for (i, axis) in vecs.iter().enumerate() {
-                let val = (v[0] as f64 * axis[0] as f64 + v[1] as f64 * axis[1] as f64
-                    + v[2] as f64 * axis[2] as f64 + axis[3] as f64) as f32;
+                let [x, y, z, offset] = *axis;
+                let val = (crate::vector::dot_f64(v, [x, y, z]) + f64::from(offset)) as f32;
                 if !val.is_finite() { return Err(-4); }
                 if val < b.min[i] { b.min[i] = val; }
                 if val > b.max[i] { b.max[i] = val; }

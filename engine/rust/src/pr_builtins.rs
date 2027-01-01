@@ -72,10 +72,9 @@ mod vectors {
     use super::{cvt_c_f64, Vec3};
     use crate::orientation;
 
-    pub(super) fn length([x, y, z]: Vec3, horizontal: bool) -> f64 {
-        let [x, y, z] = [x, y, z].map(f64::from);
-        let xy = x*x + y*y;
-        crate::libm_math::sqrt(if horizontal { xy } else { xy + z*z })
+    pub(super) fn length(mut v: Vec3, horizontal: bool) -> f64 {
+        if horizontal { v[2] = 0.0; }
+        crate::libm_math::sqrt(crate::vector::dot_f64(v, v))
     }
 
     pub(super) fn normalize(v: Vec3) -> Vec3 {
