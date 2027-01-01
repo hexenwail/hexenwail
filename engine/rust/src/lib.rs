@@ -803,6 +803,8 @@ pub(crate) mod shared_consts {
     pub const H2_MAX_CLIENT_STATES: usize = 8192;
     pub const HW_MAX_MODELS: usize = 512;
     pub const HW_MAX_SOUNDS: usize = 256;
+    // The integrated client uses H2 light pools even on HW connections.
+    pub const MAX_DLIGHTS: usize = 128;
     pub const H2_MAX_LIGHTSTYLES: usize = 256;
     pub const HW_MAX_LIGHTSTYLES: usize = 64;
     // jsHexen2 limits the H2 wire prefix, not the map or native save layout.

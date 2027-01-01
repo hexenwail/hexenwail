@@ -196,7 +196,7 @@ fn relink_frames() {
 fn light_pool() {
     for (text, _) in TARGETS {
         let mut state = state();
-        let mut lights: [Light; 128] = std::array::from_fn(|i| Light {
+        let mut lights: [Light; MAX_DLIGHTS] = std::array::from_fn(|i| Light {
             key: 1024 + i as i32, origin: [12. * i as f32, 0., 0.], die: 10.,
             radius: if i % 2 == 0 { 10. } else { -5. }, decay: 20., ..Light::default()
         });
@@ -212,7 +212,7 @@ fn light_pool() {
         }
         decay(&mut lights, 2., 0.3);
         for (i, light) in lights.iter().enumerate() { assert_eq!(light.radius, radii[i % 2]); }
-        let styles: [Style; 256] = unsafe { zeroed() };
+        let styles: [Style; H2_MAX_LIGHTSTYLES] = unsafe { zeroed() };
         let mut bodies: [Body; 36] = unsafe { zeroed() };
         bodies[5].origin[0] = 10.;
         bodies[6].origin = [12., 0., 3.];
