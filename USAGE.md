@@ -1489,10 +1489,11 @@ to restore it. These settings also work in the web software renderer.
 individual strengths. Set it to `100` for full strength. To switch tints
 off temporarily, use `gl_polyblend 0`; `gl_polyblend 1` restores them.
 
-In GL, set `gl_menu_linear` for fonts and `gl_hud_linear` for HUD and menu
-pictures (including large number graphics). Fonts default to smoothing (`1`)
-and pictures to sharp pixels (`0`). Both apply immediately, including to
-replacement art, independently of `gl_texturemode`.
+In GL, `gl_menu_linear -1` (default) smooths the large menu letters and keeps
+smaller fonts sharp. Use `0` for sharp pixels on all fonts or `1` to smooth
+all fonts. `gl_hud_linear` controls HUD and menu pictures, including large
+numbers (`0` sharp by default, `1` smooth). Both settings apply immediately
+to stock and replacement art, independently of `gl_texturemode`.
 
 Set `scr_sbaralpha` for the full bar, `scr_minialpha` for the mini HUD
 (`viewsize 120`) and `scr_inventoryalpha` for the inventory strip. Each

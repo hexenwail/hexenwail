@@ -277,7 +277,7 @@ static void assert_linear (GLuint tex)
 	{
 		fprintf(stderr, "expected GL_LINEAR on tex %u, got (%d, %d)\n",
 			tex, min_filter[tex], mag_filter[tex]);
-		abort();
+		exit(2);
 	}
 }
 
@@ -287,26 +287,25 @@ int main (void)
 	Draw_Init();
 
 	/* 1. Check the registered default before applying overrides. */
-	if (gl_menu_linear.integer != 1 || strcmp(gl_menu_linear.string, "1") != 0)
+	if (gl_menu_linear.integer != -1 || strcmp(gl_menu_linear.string, "-1") != 0)
 	{
-		fprintf(stderr, "gl_menu_linear default is %s (%d), expected 1\n",
+		fprintf(stderr, "gl_menu_linear default is %s (%d), expected -1\n",
 			gl_menu_linear.string, gl_menu_linear.integer);
 		return 3;
 	}
 
-	/* 2. All three UI fonts and conback start with linear filtering. */
-	assert_linear(char_texture.texnum);
-	assert_linear(char_smalltexture.texnum);
+	/* 2. Only the big menu font is smoothed by default. */
+	assert_nearest(char_texture.texnum);
+	assert_nearest(char_smalltexture.texnum);
 	assert_linear(char_menufonttexture.texnum);
 	assert_linear(conback);
 
-	/* 3. Players upgrading from 0.8.1.12 with archived gl_menu_linear "-1" in
-	 *    config.cfg still get crisp GL_NEAREST on menufont. */
-	gl_menu_linear.integer = -1;
+	/* 3. Explicit 1 smooths all fonts. */
+	gl_menu_linear.integer = 1;
 	Draw_UIFilter_f(&gl_menu_linear);
-	assert_nearest(char_texture.texnum);
-	assert_nearest(char_smalltexture.texnum);
-	assert_nearest(char_menufonttexture.texnum);
+	assert_linear(char_texture.texnum);
+	assert_linear(char_smalltexture.texnum);
+	assert_linear(char_menufonttexture.texnum);
 
 	/* 4. Explicit 0 disables smoothing for all UI fonts. */
 	gl_menu_linear.integer = 0;
@@ -315,14 +314,13 @@ int main (void)
 	assert_nearest(char_smalltexture.texnum);
 	assert_nearest(char_menufonttexture.texnum);
 
-	/* 5. External replacement packs (r_texture_external_hud 1) also point-sample
-	 *    gfx/menu/bigfont2 at both 0 and -1, and smooth at 1. */
+	/* 5. Restoring -1 also smooths replacement bigfont2. */
 	gl_menu_linear.integer = -1;
 	Draw_UIFilter_f(&gl_menu_linear);
 	r_texture_external_hud.integer = 1;
 	Draw_ApplyExternalFonts();
 	assert(char_menufonttexture.texnum != char_menufonttexture_lmp.texnum);
-	assert_nearest(char_menufonttexture.texnum);
+	assert_linear(char_menufonttexture.texnum);
 	assert_linear(conback);
 
 	gl_menu_linear.integer = 0;
@@ -339,24 +337,24 @@ int main (void)
 
 MUTANTS = [
     (
-        "gl_menu_linear default reverts to -1",
+        "gl_menu_linear forces smoothing on all fonts",
         3,
-        'static cvar_t\tgl_menu_linear = {"gl_menu_linear", "1", CVAR_ARCHIVE};',
         'static cvar_t\tgl_menu_linear = {"gl_menu_linear", "-1", CVAR_ARCHIVE};',
+        'static cvar_t\tgl_menu_linear = {"gl_menu_linear", "1", CVAR_ARCHIVE};',
     ),
     (
-        "Draw_Init loads menufont with TEX_LINEAR",
+        "Draw_Init loads menufont with TEX_NEAREST",
         2,
-        'char_menufonttexture = Draw_LoadFont ("menufont", p->data, p->width, p->height, TEX_NEAREST);',
         'char_menufonttexture = Draw_LoadFont ("menufont", p->data, p->width, p->height, TEX_LINEAR);',
+        'char_menufonttexture = Draw_LoadFont ("menufont", p->data, p->width, p->height, TEX_NEAREST);',
     ),
     (
-        "Draw_ApplyExternalFonts loads external bigfont2 with TEX_LINEAR",
+        "Draw_ApplyExternalFonts loads external bigfont2 with TEX_NEAREST",
         2,
-        'char_menufonttexture = Draw_ExternalFont ("gfx/menu/bigfont2", char_menufonttexture_lmp,\n'
-        '\t\t\t\t\t\t  TEX_UI_FONT|TEX_NEAREST|TEX_UNCOMPRESSED);',
         'char_menufonttexture = Draw_ExternalFont ("gfx/menu/bigfont2", char_menufonttexture_lmp,\n'
         '\t\t\t\t\t\t  TEX_UI_FONT|TEX_LINEAR|TEX_UNCOMPRESSED);',
+        'char_menufonttexture = Draw_ExternalFont ("gfx/menu/bigfont2", char_menufonttexture_lmp,\n'
+        '\t\t\t\t\t\t  TEX_UI_FONT|TEX_NEAREST|TEX_UNCOMPRESSED);',
     ),
 ]
 
