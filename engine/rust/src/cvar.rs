@@ -262,6 +262,8 @@ pub(crate) mod game {
     pub static mut sv_ce_scale: CvarC = CvarC::new(c"sv_ce_scale", if HW { c"1" } else { c"0" }, CVAR_ARCHIVE);
     #[no_mangle]
     pub static mut sv_ce_max_size: CvarC = CvarC::new(c"sv_ce_max_size", c"0", CVAR_ARCHIVE);
+    #[no_mangle]
+    pub static mut max_temp_edicts: CvarC = CvarC::new(c"max_temp_edicts", c"30", CVAR_ARCHIVE);
 
     // HW keeps the legacy roll distribution and silent extension queries
     // unless the operator opts in. Only the random policy goes in the config.
@@ -292,6 +294,7 @@ pub(crate) mod game {
         pub static mut sv_aim: CvarC;
         pub static mut sv_ce_scale: CvarC;
         pub static mut sv_ce_max_size: CvarC;
+        pub static mut max_temp_edicts: CvarC;
         pub static mut sv_gameplayfix_random: CvarC;
         pub static mut pr_checkextension: CvarC;
     }

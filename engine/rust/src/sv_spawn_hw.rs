@@ -193,7 +193,6 @@ struct TargetFacts {
     g_easy_fourth: *const *mut c_float,
     g_pattern_runner: *const *mut c_float,
     g_max_players: *const *mut c_float,
-    temp_edicts: *const c_int,
     max_models: c_int,
     max_signon: c_int,
     max_clients: c_int,
@@ -682,7 +681,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     unsafe {
         edicts::reserve_clients(
             f.num_edicts,
-            *f.temp_edicts,
+            game::max_temp_edicts.integer,
             || f.max_clients,
             |i, ent| {
                 let cl = f.clients.add(i as usize * f.client_size);

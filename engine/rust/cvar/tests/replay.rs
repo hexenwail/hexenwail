@@ -382,9 +382,10 @@ fn layout() {
     assert!(CvarC_offsetof_default_string() > CvarC_offsetof_next());
 }
 
-// Hexen II mods can use every slot, but only saved* goes to config.cfg.
+// Keep the gamecode preference and saved slots, not the transient mod slots.
 unsafe fn mod_config() {
-    use cvar_rs::pr_mod_cvars::{nomonsters, PR_RegisterGameCvars};
+    use cvar_rs::pr_mod_cvars::{nomonsters, sv_gamecode, PR_RegisterGameCvars};
+    Cvar_RegisterVariable(&raw mut sv_gamecode);
     Cvar_RegisterVariable(&raw mut nomonsters);
     PR_RegisterGameCvars();
     Cvar_ConfigWritten();
@@ -393,13 +394,13 @@ unsafe fn mod_config() {
         assert_eq!(Cvar_VariableValue(name.as_ptr()), 7.0, "{name:?}");
     }
     assert_eq!(Cvar_ConfigDirty(), 0);
-    for (name, value) in [(c"savedgamecfg", c"5"), (c"saved1", c"1"), (c"saved2", c"2"),
+    for (name, value) in [(c"sv_gamecode", c"3"), (c"savedgamecfg", c"5"), (c"saved1", c"1"), (c"saved2", c"2"),
                           (c"saved3", c"3"), (c"saved4", c"4")] {
         Cvar_Set(name.as_ptr(), value.as_ptr());
     }
     assert_ne!(Cvar_ConfigDirty(), 0);
     with_config(|bytes| assert_eq!(bytes,
-        b"saved4 \"4\"\nsaved3 \"3\"\nsaved2 \"2\"\nsaved1 \"1\"\nsavedgamecfg \"5\"\n"));
+        b"saved4 \"4\"\nsaved3 \"3\"\nsaved2 \"2\"\nsaved1 \"1\"\nsavedgamecfg \"5\"\nsv_gamecode \"3\"\n"));
 }
 
 fn run_case(name: &str) {
