@@ -13,7 +13,7 @@ use super::{
 use engine_rs::{
     cvar::{CvarC, Cvar_SetCallback},
     quakefs::{FSHandleC, FS_OpenFileHandle, FS_fclose, FS_fread},
-    snd_types::Dma,
+    snd_types::dma::{paintedtime, s_rawend, shm},
 };
 use std::{
     ffi::{c_char, c_void, CStr},
@@ -22,10 +22,7 @@ use std::{
 };
 
 extern "C" {
-    static mut shm: *mut Dma;
     static safemode: i32;
-    static mut paintedtime: i32;
-    static mut s_rawend: i32;
     fn COM_CheckParm(name: *const c_char) -> i32;
     fn COM_SkipPath(path: *const c_char) -> *const c_char;
     fn S_RawSamples(frames: i32, rate: i32, width: i32, channels: i32, data: *mut u8, volume: f32);

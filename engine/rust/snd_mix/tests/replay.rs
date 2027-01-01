@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 #[path = "../../src/snd_types.rs"]
-mod snd_types;
+pub mod snd_types;
 include!("../../src/snd_mix.rs");
 use std::fmt::Write;
 const OFFSET: u64 = 14695981039346656037;

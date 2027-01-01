@@ -8,7 +8,7 @@
 use super::{tracker, CON_Printf, Codec, S_CodecUtilClose, Stream};
 use engine_rs::{
     quakefs::{FSHandleC, FS_fread},
-    snd_types::Dma,
+    snd_types::dma::shm,
 };
 use std::{
     ffi::{c_long, c_void},
@@ -16,7 +16,6 @@ use std::{
 };
 type Context = *mut c_void;
 extern "C" {
-    static shm: *const Dma;
     static xmp_vercode: u32;
     fn xmp_create_context() -> Context;
     fn xmp_free_context(c: Context);

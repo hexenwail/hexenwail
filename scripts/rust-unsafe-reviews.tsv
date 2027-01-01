@@ -153,7 +153,7 @@ engine/rust/audio/src/winmm.rs	#2107: Submitted headers and MIDI buffers must st
 engine/rust/audio/src/xmp.rs	#2107: Use a live player context, bound PCM output and pair each successful load with release.
 engine/rust/src/cdaudio.rs	#2107: Issue device commands only on the engine thread with a live backend handle.
 engine/rust/src/platform_audio.rs	#2107: Preserve the ring until callbacks stop and share the SDL cursor atomically. Query preferences from initialized arguments before linking drivers.
-engine/rust/src/platform_audio/alsa.rs	#2107: Keep the PCM library loaded through close and limit mapped writes to negotiated frames before commit. Retain the device name only from a complete switch in process-lifetime argv.
+engine/rust/src/platform_audio/alsa.rs	#2107: Keep the PCM library loaded through close and limit mapped writes to negotiated frames before commit. Retain the device name only from a complete switch in process-lifetime argv. Only standalone hosts supply a foreign rate table, readable for MAX_TRYRATES entries.
 engine/rust/src/snd_mix.rs	#2107: Pass live handles to the loader without channel borrows; consume returned PCM before another load. Bound sample accesses to active spans and borrow only writable ring spans under the device lock.
 engine/rust/src/snd_playback.rs	#2107: Callers supply valid channel ranges and lengths; PCM input can be unaligned and requires byte access. Resolve options on the engine thread and read the following word only for a matched, non-final argument.
 engine/rust/src/snd_playback/dma_client.rs	#2107: End channel borrows before engine callbacks and pair driver locks with submission. Read config then apply host overrides to the same static names before locking the mix rate. Check disable and mono switches against the initialized host arguments.
@@ -161,6 +161,7 @@ engine/rust/src/snd_playback/midi.rs	#2107: The registered driver and current ha
 engine/rust/src/snd_playback/music.rs	#2107: Keep selection strings terminated and readable; respect the declared output capacity.
 engine/rust/src/snd_playback/music_client.rs	#2107: Read into aligned scratch space and consume only bytes returned by the codec before close.
 engine/rust/src/snd_playback/silent.rs	#2107: Borrow initialized cvars and engine-owned arguments only for the current dispatch.
+engine/rust/src/snd_types.rs	#2107: Isolated hosts supply the DMA pointer and frame cursors. Only the engine thread changes them; keep the published descriptor live until callbacks stop.
 engine/rust/src/movement.rs	#2109: Math adapters take numeric values by copy and do not retain caller storage.
 engine/rust/src/pmove.rs	#2165: The client thread owns the MSG cursor and prediction state. The HW server snapshots live cvars at map spawn without holding references across callbacks. #2109: The active movement context owns the player state and bounded collision lists; release temporary borrows before tracing.
 engine/rust/src/pmovetst.rs	#2109: Each test uses the current player hulls and live physical entities; trace outputs must remain writable for the call.
