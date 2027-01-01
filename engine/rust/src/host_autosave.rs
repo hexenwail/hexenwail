@@ -18,10 +18,6 @@ use core::ffi::c_char;
 
 use crate::libc_ffi::{CON_Printf, q_snprintf, Sys_mkdir};
 
-fn speed_squared_root(value: f64) -> f32 {
-    crate::libm_math::sqrt(value) as f32
-}
-
 #[forbid(unsafe_code)]
 mod scoring {
     use crate::edict_h2::EntVars;
@@ -70,8 +66,7 @@ mod scoring {
         {
             return None;
         }
-        let [x, y, z] = v.velocity;
-        let speed = super::speed_squared_root((x * x + y * y + z * z) as f64);
+        let speed = crate::vector::length_f32(v.velocity);
         if speed > 100.0 {
             return None;
         }
