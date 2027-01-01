@@ -210,6 +210,39 @@ mod live {
     use crate::vector::{add, advance};
     use crate::Vec3;
 
+    // Use the translated client ID, never the HW wire number. This tag
+    // selects the same union arm from the first read through child release.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Family {
+        Weather, Fountain, Quake, Smoke, Impact, Flash, Orbit, Teleporter,
+        Missile, Chunk, Star, Volley, Chain, Bubbles, Unknown,
+    }
+
+    #[forbid(unsafe_code)]
+    fn family(kind: i32) -> Family {
+        match kind {
+            1 | 43 => Family::Weather,
+            2 => Family::Fountain,
+            3 => Family::Quake,
+            4 | 20..=23 | 26 | 27 | 35 | 37 | 42 | 46 | 59 | 60 | 62 | 75 => Family::Smoke,
+            5..=9 | 11 | 15..=17 | 19 | 24 | 25 | 28..=34 | 36 | 45 | 47..=54 | 56..=58 | 61 => Family::Impact,
+            10 | 12..=14 => Family::Flash,
+            18 | 44 => Family::Orbit,
+            38 | 39 => Family::Teleporter,
+            40 | 41 | 67 | 68 | 72 | 73 => Family::Missile,
+            55 => Family::Chunk,
+            63 | 64 => Family::Star,
+            65 | 71 => Family::Volley,
+            66 | 69 | 70 => Family::Chain,
+            74 => Family::Bubbles,
+            _ => Family::Unknown,
+        }
+    }
+
+    fn teleporter_children(kind: i32) -> usize {
+        if kind == 38 { 8 } else { 1 }
+    }
+
     struct Volley {
         origin: Vec3,
         right: Vec3,
@@ -372,8 +405,8 @@ mod live {
     pub(crate) unsafe fn turn_effect(idx: i32, origin: Vec3, velocity: Vec3) {
         // SAFETY: a complete byte indexes the 256-entry table.
         let e = unsafe { &mut cl.effects[idx as usize] };
-        match e.kind {
-            40 | 41 | 67 | 68 | 72 => {
+        match family(e.kind) {
+            Family::Missile if e.kind != 73 => {
                 // SAFETY: these kinds own a missile child. The muzzle hook
                 // may restore its origin via a saved pointer, so don't take
                 // a Rust reference to the child until the hook has returned.
@@ -386,7 +419,7 @@ mod live {
                 m.velocity = velocity;
                 m.angle = orientation(velocity);
             }
-            63 | 64 => {
+            Family::Star => {
                 // SAFETY: both star variants have an allocated base entity.
                 let star = unsafe { &mut e.data.star };
                 unsafe { EFFECT_ENTITIES[star.entities[0] as usize].origin = origin };
@@ -422,15 +455,15 @@ mod live {
         if kind != e.kind {
             return;
         }
-        match kind {
-            70 => {
+        match family(kind) {
+            Family::Chain if kind == 70 => {
                 // SAFETY: kind 70 selects the scarab chain payload.
                 let chain = unsafe { &mut e.data.chain };
                 chain.material = extra >> 12;
                 chain.owner = extra & 0xfff;
                 chain.state = if chain.owner == 0 { 2 } else { 1 };
             }
-            73 => {
+            Family::Missile if kind == 73 => {
                 if command == 0 {
                     // SAFETY: the drill impact supplies a live input point.
                     unsafe { projectile_impact(kind, extra, origin) };
@@ -445,7 +478,7 @@ mod live {
                 m.origin = *origin;
                 redirect(ent, angles, *origin, &mut m.velocity);
             }
-            65 | 71 => {
+            Family::Volley => {
                 // SAFETY: both volley kinds use the same crossbow payload.
                 let x = unsafe { &mut e.data.xbow };
                 let bolt = (command >> 4) & 7;
@@ -512,8 +545,8 @@ mod live {
         // clears its entire numeric union before the kind-specific writes.
         unsafe { start_effect(index, kind) };
         let d = unsafe { &mut cl.effects[index as usize].data };
-        match kind {
-            1 | 43 => {
+        match family(kind) {
+            Family::Weather => {
                 // SAFETY: rain and snow share the cleared rain arm.
                 let rain = unsafe { &mut d.rain };
                 rain.min = point();
@@ -530,7 +563,7 @@ mod live {
                     rain.count = byte();
                 }
             }
-            2 => {
+            Family::Fountain => {
                 // SAFETY: kind 2 selects the cleared fountain arm.
                 let f = unsafe { &mut d.fountain };
                 f.pos = point();
@@ -544,13 +577,13 @@ mod live {
                 // SAFETY: the three writable axes are distinct from angles.
                 unsafe { AngleVectors(&f.angle, &mut f.forward, &mut f.right, &mut f.up) };
             }
-            3 => {
+            Family::Quake => {
                 // SAFETY: kind 3 selects the cleared quake arm.
                 let q = unsafe { &mut d.quake };
                 q.origin = point();
                 q.radius = float();
             }
-            4 | 20..=23 | 26 | 27 | 35 | 37 | 42 | 46 | 59 | 60 | 62 | 75 => {
+            Family::Smoke => {
                 // SAFETY: these moving sprites share the smoke arm.
                 let smoke = unsafe { &mut d.smoke };
                 smoke.origin = point();
@@ -562,8 +595,8 @@ mod live {
                 }
             }
             // SAFETY: these four kinds select the cleared flash arm.
-            10 | 12..=14 => unsafe { d.flash.origin = point() },
-            18 | 44 => {
+            Family::Flash => unsafe { d.flash.origin = point() },
+            Family::Orbit => {
                 // SAFETY: rider and gravity well share the rider arm.
                 let rider = unsafe { &mut d.rider };
                 rider.origin = point();
@@ -572,7 +605,7 @@ mod live {
                     rider.lifetime = float();
                 }
             }
-            38 | 39 => {
+            Family::Teleporter => {
                 // SAFETY: both puff and body use the teleporter arm.
                 let t = unsafe { &mut d.teleporter };
                 t.origin = point();
@@ -582,7 +615,7 @@ mod live {
                 }
                 t.framelength = 0.05;
             }
-            40 | 41 | 67 | 68 | 72 | 73 => {
+            Family::Missile => {
                 // SAFETY: the matched projectile kinds select missile.
                 let m = unsafe { &mut d.missile };
                 m.origin = point();
@@ -602,7 +635,7 @@ mod live {
                     }
                 }
             }
-            55 => {
+            Family::Chunk => {
                 // SAFETY: kind 55 selects the cleared debris payload.
                 let chunk = unsafe { &mut d.chunk };
                 chunk.origin = point();
@@ -610,13 +643,13 @@ mod live {
                 chunk.source_velocity = point();
                 chunk.count = byte() as u8;
             }
-            63 | 64 => {
+            Family::Star => {
                 // SAFETY: both star kinds select the star arm.
                 let star = unsafe { &mut d.star };
                 star.origin = point();
                 star.velocity = vector();
             }
-            66 | 69 | 70 => {
+            Family::Chain => {
                 // SAFETY: both tripmines and the scarab use chain.
                 let chain = unsafe { &mut d.chain };
                 chain.origin = point();
@@ -630,7 +663,7 @@ mod live {
                     chain.velocity = vector();
                 }
             }
-            74 => {
+            Family::Bubbles => {
                 // SAFETY: kind 74 selects the cleared bubble arm.
                 let bubble = unsafe { &mut d.bubble };
                 bubble.owner = short();
@@ -638,11 +671,11 @@ mod live {
                 bubble.count = byte();
             }
             // All remaining base-game sprites carry only the impact point.
-            5..=9 | 11 | 15..=17 | 19 | 24 | 25 | 28..=34 | 36 | 45 | 47..=54 | 56..=58 | 61 => {
+            Family::Impact => {
                 // SAFETY: stationary sprites use the smoke origin too.
                 unsafe { d.smoke.origin = point() };
             }
-            _ => (), // Volley continuation or unknown type reported by the host.
+            Family::Volley | Family::Unknown => (), // Volley continuation or unknown type reported by the host.
         }
         skin
     }
@@ -818,7 +851,7 @@ mod live {
         let map = unsafe { crate::cl_parse_h2::renderer_colormap() };
         // SAFETY: the checked slot and kind came from this packet's header.
         let skin = unsafe { read_effect(idx, kind, hw) };
-        if !(1..=75).contains(&kind) {
+        if family(kind) == Family::Unknown {
             // SAFETY: the checked host receives a static diagnostic.
             return unsafe { crate::vm_callback::host_error(c"CL_ParseEffectInternal: bad type".as_ptr()) };
         }
@@ -855,13 +888,13 @@ mod live {
         // this client's colormap. RNG draws are serialized by the client.
         let allocate = || unsafe { new_entity(map) };
         let random = || unsafe { rand() };
-        match kind {
-            1..=3 | 18 | 43 | 44 | 74 => (),
-            4..=17 | 19..=37 | 42 | 45..=54 | 56..=62 | 75 => {
+        match family(kind) {
+            Family::Weather | Family::Fountain | Family::Quake | Family::Orbit | Family::Bubbles => (),
+            Family::Smoke | Family::Impact | Family::Flash => {
                 // SAFETY: only the four reversing sprites use flash; all
                 // others in this arm have a decoded smoke payload.
                 let e = unsafe { &mut cl.effects[index] };
-                let (slot, origin, frame) = if matches!(kind, 10 | 12..=14) {
+                let (slot, origin, frame) = if family(kind) == Family::Flash {
                     let f = unsafe { &mut e.data.flash };
                     (&mut f.entity, f.origin, 0.0)
                 } else {
@@ -895,11 +928,11 @@ mod live {
                 let model = unsafe { required_model(name) }?;
                 unsafe { EFFECT_ENTITIES[slot].model = model };
             }
-            38 | 39 => {
+            Family::Teleporter => {
                 // SAFETY: both teleporter variants use this arm. Mark
                 // unallocated children before any fallible allocation.
                 let t = unsafe { &mut cl.effects[index].data.teleporter };
-                let count = if kind == 38 { 8 } else { 1 };
+                let count = teleporter_children(kind);
                 t.entities[..count].fill(-1);
                 for i in 0..count {
                     let slot = allocate();
@@ -931,7 +964,7 @@ mod live {
                     }
                 }
             }
-            40 | 41 | 67 | 68 | 72 | 73 => {
+            Family::Missile => {
                 // SAFETY: all matched kinds use the missile arm.
                 let m = unsafe { &mut cl.effects[index].data.missile };
                 if kind == 40 && hw != 0 {
@@ -966,7 +999,7 @@ mod live {
                 let model = unsafe { required_model(name) }?;
                 unsafe { EFFECT_ENTITIES[slot].model = model };
             }
-            55 => {
+            Family::Chunk => {
                 #[cfg(not(feature = "platform_web_soft"))]
                 // SAFETY: kind 55 carries debris material and requested count.
                 let c = unsafe { &cl.effects[index].data.chunk };
@@ -978,7 +1011,7 @@ mod live {
                 // SAFETY: the freshly decoded chunk owns no children yet.
                 return unsafe { start_chunks(index, map) };
             }
-            63 | 64 => {
+            Family::Star => {
                 // SAFETY: both kinds own a star payload with three slots.
                 let s = unsafe { &mut cl.effects[index].data.star };
                 s.angle = orientation(s.velocity);
@@ -1022,7 +1055,7 @@ mod live {
                 s.scale = 0.3;
                 s.scale_dir = 1;
             }
-            65 | 71 => {
+            Family::Volley => {
                 // SAFETY: the volley continuation belongs to this packet;
                 // read_volley caps the count at the five available children.
                 let x = unsafe { &mut cl.effects[index].data.xbow };
@@ -1041,7 +1074,7 @@ mod live {
                     unsafe { EFFECT_ENTITIES[slot].model = model };
                 }
             }
-            66 | 69 | 70 => {
+            Family::Chain => {
                 // SAFETY: chain and tripmines use this payload.
                 let c = unsafe { &mut cl.effects[index].data.chain };
                 c.entity = allocate();
@@ -1062,7 +1095,7 @@ mod live {
                 let model = unsafe { required_model(name) }?;
                 unsafe { EFFECT_ENTITIES[slot].model = model };
             }
-            _ => unreachable!(),
+            Family::Unknown => unreachable!(),
         }
         Ok(true)
     }
@@ -1187,7 +1220,7 @@ mod live {
     unsafe fn advance_sprite(e: &mut Effect, dt: f32, glows: bool) -> bool {
         use crate::sv_model_h2::numframes;
         let kind = e.kind;
-        if matches!(kind, 10 | 12..=14) {
+        if family(kind) == Family::Flash {
             // SAFETY: reversing flashes own one initialized flash child.
             let f = unsafe { &mut e.data.flash };
             let ent = unsafe { &mut EFFECT_ENTITIES[f.entity as usize] };
@@ -1837,46 +1870,46 @@ mod live {
                 // Each arm below selects the corresponding live payload;
                 // paths that can load models pass only an index to the host adapter.
                 let effect = unsafe { &mut cl.effects[index] };
-                let keep = match effect.kind {
-                    1 | 43 => {
+                let keep = match family(effect.kind) {
+                    Family::Weather => {
                         unsafe { weather(effect, dt) };
                         continue;
                     }
-                    2 => {
+                    Family::Fountain => {
                         unsafe { fountain(effect) };
                         continue;
                     }
-                    3 => {
+                    Family::Quake => {
                         // SAFETY: kind 3 selects quake and the renderer
                         // reads its position only for this call.
                         let q = unsafe { &effect.data.quake };
                         unsafe { R_RunQuakeEffect(&q.origin, q.radius) };
                         continue;
                     }
-                    18 | 44 => unsafe { orbit(effect, dt) },
-                    38 | 39 => unsafe { teleporter(effect, dt) },
-                    40 | 41 | 67 | 68 | 72 | 73 => {
+                    Family::Orbit => unsafe { orbit(effect, dt) },
+                    Family::Teleporter => unsafe { teleporter(effect, dt) },
+                    Family::Missile => {
                         unsafe { missile(effect, dt) };
                         continue;
                     }
-                    55 => unsafe { chunks(effect, dt) },
-                    63 | 64 => {
+                    Family::Chunk => unsafe { chunks(effect, dt) },
+                    Family::Star => {
                         unsafe { star(effect, dt) };
                         continue;
                     }
-                    65 | 71 => {
+                    Family::Volley => {
                         unsafe { bolts(index, dt) }?;
                         continue;
                     }
-                    66 | 69 | 70 => {
+                    Family::Chain => {
                         unsafe { chain(index, dt) }?;
                         continue;
                     }
-                    74 => unsafe { bubbles(effect, dt) },
-                    4..=17 | 19..=37 | 42 | 45..=54 | 56..=62 | 75 => {
+                    Family::Bubbles => unsafe { bubbles(effect, dt) },
+                    Family::Smoke | Family::Impact | Family::Flash => {
                         unsafe { advance_sprite(effect, dt, glows != 0) }
                     }
-                    _ => continue,
+                    Family::Unknown => continue,
                 };
                 if !keep {
                     // SAFETY: this update finished using the expiring slot.
@@ -1891,12 +1924,12 @@ mod live {
     /// The payload must be initialized for the current kind and remain
     /// stable for the returned child-index slice.
     unsafe fn missiles(effect: &Effect) -> &[i32] {
-        match effect.kind {
+        match family(effect.kind) {
             // SAFETY: these projectiles store one missile child index.
-            40 | 41 | 67 | 68 | 72 | 73 => {
+            Family::Missile => {
                 core::slice::from_ref(unsafe { &effect.data.missile.entity })
             }
-            65 | 71 => {
+            Family::Volley => {
                 // SAFETY: both volley kinds store up to five child indices.
                 let x = unsafe { &effect.data.xbow };
                 &x.ent[..bolt_count(x)]
@@ -1940,29 +1973,29 @@ mod live {
         let used = unsafe { &mut *(&raw mut USED) };
         // Ownership differs from rendering: a teleporter body has only
         // one entity, for example, while a puff effect has eight.
-        match e.kind {
-            4..=9 | 11 | 15..=17 | 19..=37 | 42 | 45..=54 | 56..=62 | 75 => {
+        match family(e.kind) {
+            Family::Smoke | Family::Impact => {
                 // SAFETY: stationary and moving sprites use smoke.
                 release(used, unsafe { e.data.smoke.entity })
             }
             // SAFETY: these kinds own the single flash child.
-            10 | 12..=14 => release(used, unsafe { e.data.flash.entity }),
-            38 | 39 => {
-                let count = if e.kind == 38 { 8 } else { 1 };
+            Family::Flash => release(used, unsafe { e.data.flash.entity }),
+            Family::Teleporter => {
+                let count = teleporter_children(e.kind);
                 // SAFETY: these teleporter slots start at -1 before allocation.
                 let t = unsafe { &e.data.teleporter };
                 for &i in &t.entities[..count] {
                     release(used, i);
                 }
             }
-            55 => {
+            Family::Chunk => {
                 // SAFETY: the chunk records only successfully acquired slots.
                 let c = unsafe { &e.data.chunk };
                 for &i in c.entities.iter().take(c.count as usize) {
                     release(used, i);
                 }
             }
-            63 | 64 => {
+            Family::Star => {
                 // SAFETY: both stars initialize all three indices, using
                 // -1 for the optional child.
                 for i in unsafe { e.data.star.entities } {
@@ -1970,7 +2003,7 @@ mod live {
                 }
             }
             // SAFETY: chain and tripmine each own one chain child.
-            66 | 69 | 70 => release(used, unsafe { e.data.chain.entity }),
+            Family::Chain => release(used, unsafe { e.data.chain.entity }),
             _ => {
                 // SAFETY: missiles selects the bounded prefix by kind.
                 for &i in unsafe { missiles(e) } {
