@@ -25,7 +25,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "sv_init.c"	/* sv, svs, localmodels, localinfo */
+#include "sv_init.c"	/* sv, svs, localmodels */
 #ifdef VM_CALLBACKS
 #include "vm_disposition.h"
 int SV_TrySpawnServer (const char *server, const char *startspot);
