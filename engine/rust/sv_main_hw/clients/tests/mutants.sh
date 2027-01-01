@@ -18,9 +18,6 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/rust"
 cp -R "$crate/"{Cargo.toml,build.rs,src} "$work/rust/"
 ln -s "$crate/../hexenworld" "$work/hexenworld"
-orig=$work/original.rs
-src=$work/rust/src/sv_main_hw.rs
-cp "$src" "$orig"
 # Match the original mutation profile (the callback builds are gated separately).
 export VM_CALLBACKS=0 OUT=$work RUST_LIB=$work/target/release/libengine_rs.a
 HW_TIMEOUT=${HARNESS_TIMEOUT:-$([[ -n ${CI:-} ]] && echo 600 || echo 1200)}
@@ -45,6 +42,10 @@ for n in "${sel[@]}"; do
     [[ $n =~ ^[1-9][0-9]*$ && $n -le ${#mutants[@]} ]] || exit 2
     m=${mutants[n-1]}
     kind=${m%%|*}; rest=${m#*|}; name=${rest%%|*}; sub=${rest#*|}
+    file=sv_main_hw.rs
+    if [[ $kind == PARMS:KILL ]]; then file=lib.rs; kind=KILL; fi
+    orig=$crate/src/$file
+    src=$work/rust/src/$file
     perl -0pe "$sub" "$orig" >"$src"
     if cmp -s "$src" "$orig"; then
         echo "BROKEN MUTANT #$n (no change): $name" >&2
@@ -65,6 +66,7 @@ for n in "${sel[@]}"; do
         echo "BROKEN MUTANT #$n (not a comparison failure): $name" >&2
         exit 2
     fi
+    cp "$orig" "$src"
     case $kind:$verdict in
         KILL:killed) killed=$((killed + 1)); echo "killed #$n: $name -- $(grep -m1 MISMATCH "$work/run.log")" ;;
         EQUIVALENT:survived|CONTROL:survived) echo "$kind #$n: $name (survives)" ;;

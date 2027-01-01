@@ -137,8 +137,7 @@ pub(crate) unsafe fn reenter(mode: i32, old_time: f64, listen: i32) -> VmResult<
             let callback = unsafe {
                 let ent = (*host_client).edict;
                 set_identity(ent);
-                let parms = &(*host_client).spawn_parms;
-                parms.as_ptr().copy_to_nonoverlapping(sv_globals.parm, parms.len());
+                crate::copy_spawn_parms((&raw const (*host_client).spawn_parms).cast(), sv_globals.parm);
                 *sv_globals.time = sv.time as f32;
                 *sv_globals.self_entity = crate::edict_offset(sv.map.edicts.cast(), ent.cast());
                 *pr_globals.add(OFS_PARM0) = delta;
