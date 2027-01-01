@@ -6,7 +6,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use super::{renderer_colormap, Model, Vec3, MAX_STATICS};
+use super::{renderer_colormap, Host_TryAddEfrags, Model, Vec3, MAX_STATICS};
 use crate::cl_storage::{cl, cl_static_entities};
 use crate::client_static::cls;
 use crate::cmd::{Cmd_Argc, Cmd_Argv};
@@ -17,7 +17,6 @@ use core::{ffi::{c_char, CStr}, mem::MaybeUninit, ptr};
 
 use crate::libc_ffi::{CON_Printf, Host_TryLoadModel};
 extern "C" {
-    fn Host_TryAddEfrags(entity: *mut u8) -> i32;
     static cl_fixture_model_type: usize;
 }
 use crate::libc_ffi::{atof, atoi};

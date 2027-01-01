@@ -5,6 +5,7 @@ edition = "2021"
 license = "GPL-2.0-or-later"
 description = "Test-only replay of HexenWorld client entity packets"
 publish = false
+build = "../msg_io/build.rs"
 
 [dependencies]
 msg-io-rs = { path = "../msg_io" }

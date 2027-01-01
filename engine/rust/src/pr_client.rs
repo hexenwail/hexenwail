@@ -289,7 +289,6 @@ pub unsafe extern "C" fn VM_TryLoadCSQC(
     extern "C" {
         static mut fs_filesize: core::ffi::c_long;
         fn Host_TryCSQCFile(name: *const c_char, data: *mut *mut u8, found: *mut i32) -> i32;
-        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
         fn CRC_Block(data: *mut u8, len: i32) -> u16;
     }
     if disabled != 0.0 {
@@ -317,13 +316,13 @@ pub unsafe extern "C" fn VM_TryLoadCSQC(
         // before the fallible allocation; no image borrow spans that call.
         let crc = unsafe { CRC_Block(raw, len as i32) };
         // SAFETY: the decoded, admitted header supplies the global count.
-        let bytes = (unsafe { (*image).globals } + slack) * 4;
+        let count = (unsafe { (*image).globals } + slack) as usize;
         let mut globals = ptr::null_mut();
-        // SAFETY: checked allocation fills the local pointer on success.
-        let status = unsafe { Host_TryPacketAlloc(bytes, c"csqcglob".as_ptr(), &mut globals) };
+        // SAFETY: the admitted globals and slack fit a hunk of zeroed i32 words.
+        let status = unsafe { crate::packet_error::allocate_table(&mut globals, count, c"csqcglob") };
         if status != 0 { return status; }
         // SAFETY: success supplies a separate zeroed hunk including `slack`.
-        bad = unsafe { bind_image(image, globals.cast(), slack, stride, crc, &mut reason) };
+        bad = unsafe { bind_image(image, globals, slack, stride, crc, &mut reason) };
     }
     let mut text = [0; 208];
     if bad.is_null() {
