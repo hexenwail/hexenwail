@@ -11,6 +11,9 @@ mod pr_movement;
 // HW stuffcmd uses VM_WriteText. Keep the actual production helper, routing
 // its byte and string writes to the same ordered host observers as the C.
 #[cfg(feature = "world_trace_hw")]
+#[path = "../../src/cvar.rs"]
+pub mod cvar;
+#[cfg(feature = "world_trace_hw")]
 #[path = "../../src/orientation.rs"]
 mod orientation;
 #[cfg(feature = "world_trace_hw")]

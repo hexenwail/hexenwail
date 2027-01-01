@@ -8102,9 +8102,7 @@ PR_Init
 */
 void PR_Init (void)
 {
-#ifdef H2W
-	extern cvar_t	sv_gameplayfix_random;	/* pr_cmds.c */
-#else
+#ifndef H2W
 	int	i;
 #endif
 
