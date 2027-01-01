@@ -1341,6 +1341,13 @@ fn f() -> &'static SvMainHwFacts {
     unsafe { &SvMainHw_TargetFacts }
 }
 
+// Only the array layout is fixed. Read each slot's state on its turn,
+// after the preceding slot's callbacks.
+fn client_slots() -> impl Iterator<Item = *mut u8> {
+    let h = f();
+    (0..h.max_clients).map(move |i| crate::hw_client_at(h.clients, h.client_size, i as usize))
+}
+
 #[cfg(feature = "quakefs")]
 ///
 /// # Safety
@@ -1537,29 +1544,21 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     // SAFETY: val still denotes the most recent terminated lookup result;
     // filter it into local storage before any further Info_* call.
     unsafe { rules::stored_name(CStr::from_ptr(val).to_bytes(), &mut name, name_size, sv_highchars_integer()) };
-    let clients = h.clients;
     loop {
         let nm = name.as_ptr();
-        let mut i: c_int = 0;
-        let mut client = clients;
-        while i < h.max_clients {
+        let duplicate = client_slots().any(|client| {
             // spawned or still connecting (#688): two clients joining under
             // one name before either spawned both kept it
-            // SAFETY: client is the ith slot. Active names and our filtered
-            // local name are terminated; the last increment is one-past.
+            // SAFETY: Each slot has a state. Active names and our filtered
+            // local name are terminated.
             unsafe {
                 let state = int_at(client, h.client_state);
-                if (state == h.cs_spawned || state == h.cs_connected)
+                (state == h.cs_spawned || state == h.cs_connected)
                     && client != cl
                     && q_strcasecmp(client.add(h.client_name).cast::<c_char>(), nm) == 0
-                {
-                    break;
-                }
-                i += 1;
-                client = client.add(h.client_size);
             }
-        }
-        if i == h.max_clients {
+        });
+        if !duplicate {
             break;
         }
         let prefix = rules::prefix(&name);
@@ -1914,11 +1913,8 @@ unsafe fn svc_status() {
         SV_BeginRedirect(h.rd_packet);
         CON_Printf(print_normal(), c"%s\n".as_ptr(), h.svs.add(h.svs_info));
     }
-    let clients = h.clients;
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
-        // SAFETY: i is in range; only inspect spectator for an active slot.
+    for cl in client_slots() {
+        // SAFETY: Each slot has a state; only inspect spectator for an active slot.
         let listed = unsafe {
             let state = int_at(cl, h.client_state);
             (state == h.cs_connected || state == h.cs_spawned) && int_at(cl, h.client_spectator) == 0
@@ -1953,7 +1949,6 @@ unsafe fn svc_status() {
                 );
             }
         }
-        i += 1;
     }
     // SAFETY: Balance the packet redirect started above.
     unsafe { SV_EndRedirect() };
@@ -2338,11 +2333,8 @@ unsafe fn check_timeouts() -> VmResult<()> {
     // SAFETY: Snapshot the initialized clock and timeout once before callbacks.
     let droptime = unsafe { (realtime - (*(&raw const timeout)).value as f64) as f32 };
 
-    let clients = h.clients;
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
-        // SAFETY: i selects a slot in the target array.
+    for cl in client_slots() {
+        // SAFETY: Every slot has an initialized state.
         let state = unsafe { int_at(cl, h.client_state) };
         // SAFETY: active slots have an initialized channel timestamp.
         if (state == h.cs_connected || state == h.cs_spawned)
@@ -2367,7 +2359,6 @@ unsafe fn check_timeouts() -> VmResult<()> {
             // SAFETY: The expired slot is ours to recycle.
             unsafe { *cl.add(h.client_state).cast::<c_int>() = h.cs_free }; // can now be reused
         }
-        i += 1;
     }
     Ok(())
 }
@@ -2593,10 +2584,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     }
 
     // if there is already a slot for this ip, drop it
-    let clients = h.clients;
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
+    for cl in client_slots() {
         // SAFETY: Only a nonfree slot has an initialized remote address.
         // Both it and the saved request address outlive the comparison.
         let reconnect = unsafe {
@@ -2612,16 +2600,13 @@ unsafe fn direct_connect() -> VmResult<()> {
             }
             break;
         }
-        i += 1;
     }
 
     // count up the clients and spectators
     let mut nclients: c_int = 0;
     let mut spectators: c_int = 0;
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
-        // SAFETY: i is in range; read only initialized flags after any drop.
+    for cl in client_slots() {
+        // SAFETY: Read only initialized flags from each slot after any drop.
         // Zombies count here, unlike the heartbeat count.
         unsafe {
             if int_at(cl, h.client_state) != h.cs_free {
@@ -2632,7 +2617,6 @@ unsafe fn direct_connect() -> VmResult<()> {
                 }
             }
         }
-        i += 1;
     }
 
     // if at server limits, refuse connection.  The third test's new value
@@ -2672,22 +2656,14 @@ unsafe fn direct_connect() -> VmResult<()> {
     }
 
     // find a client slot
-    let mut newcl: *mut u8 = core::ptr::null_mut();
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
-        // SAFETY: i selects a slot in the live array.
-        if unsafe { int_at(cl, h.client_state) } == h.cs_free {
-            newcl = cl;
-            break;
-        }
-        i += 1;
-    }
-    if newcl.is_null() {
+    let Some((slot, newcl)) = client_slots().enumerate().find(|&(_, cl)| {
+        // SAFETY: Each slot has an initialized state, even when free.
+        unsafe { int_at(cl, h.client_state) == h.cs_free }
+    }) else {
         // SAFETY: The server console is live; this literal takes no arguments.
         unsafe { CON_Printf(print_normal(), c"WARNING: miscounted available clients\n".as_ptr()) };
         return Ok(());
-    }
+    };
 
     // build a new connection
     // accept the new client
@@ -2718,7 +2694,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     // SAFETY: The transport copies the one-byte reply to the saved source.
     unsafe { connect_reply(&adr, h.s2c_connection, [0]) };
 
-    let edictnum = ((newcl as usize - clients as usize) / h.client_size) as c_int + 1;
+    let edictnum = slot as c_int + 1;
 
     // SAFETY: The committed target slot owns the channel and datagram. Its
     // embedded storage has the target capacity and stays put after SZ_Init.
@@ -2840,12 +2816,8 @@ unsafe fn sv_read_packets() -> VmResult<()> {
         }
 
         // check for packets from connected clients
-        let clients = h.clients;
-        let mut i: c_int = 0;
-        while i < h.max_clients {
-            let cl = clients.wrapping_add(i as usize * h.client_size);
-            i += 1;
-            // SAFETY: The selected index was below max_clients before increment.
+        for cl in client_slots() {
+            // SAFETY: Every slot has an initialized state.
             if unsafe { int_at(cl, h.client_state) } == h.cs_free {
                 continue;
             }
@@ -3001,16 +2973,13 @@ pub unsafe extern "C" fn Master_Heartbeat() {
     unsafe { *last_heartbeat() = realtime };
 
     // count active users
-    let clients = h.clients;
     let mut active: c_int = 0;
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        // SAFETY: i is in range and every slot has an initialized state.
-        let state = unsafe { int_at(clients.add(i as usize * h.client_size), h.client_state) };
+    for cl in client_slots() {
+        // SAFETY: Every slot has an initialized state.
+        let state = unsafe { int_at(cl, h.client_state) };
         if state == h.cs_connected || state == h.cs_spawned {
             active += 1;
         }
-        i += 1;
     }
 
     // SAFETY: The target sequence counter is an aligned int. The three
@@ -3083,18 +3052,14 @@ pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
         MSG_WriteByte(msg, h.msg_disconnect);
     }
 
-    let clients = h.clients;
-    let mut i: c_int = 0;
-    while i < h.max_clients {
-        let cl = clients.wrapping_add(i as usize * h.client_size);
+    for cl in client_slots() {
         // client_state_t has no negative enumerator, so GCC compares it unsigned
-        // SAFETY: i selects an initialized slot state.
+        // SAFETY: Every slot has an initialized state.
         if unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {
             // SAFETY: Spawned slots own live channels. Re-read the size and
             // data for each send; transport does not retain a borrow.
             unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data) };
         }
-        i += 1;
     }
 }
 

@@ -144,7 +144,7 @@ unsafe fn distribute(reliable: bool, mut include: impl FnMut(*mut u8, c_uint) ->
     let msg = f.multicast;
     let dest = if reliable { f.reliable } else { f.datagram };
     for i in 0..32 {
-        let client = f.clients.wrapping_add(i * f.client_size);
+        let client = crate::hw_client_at(f.clients, f.client_size, i);
         let bit = 1 << i;
         // SAFETY: the target supplies the state offset in each of the 32 slots.
         let state = unsafe { *client.add(f.state).cast::<c_int>() };

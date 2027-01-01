@@ -246,6 +246,14 @@ pub(crate) fn ptr_at<T>(base: *mut u8, offset: usize) -> *mut T {
     base.wrapping_add(offset).cast::<T>()
 }
 
+/// Address a zero-based HexenWorld slot using the host's client_t stride.
+/// This neither borrows a client nor checks that the index is in range.
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) fn hw_client_at(clients: *mut u8, client_size: usize, index: usize) -> *mut u8 {
+    ptr_at(clients, index.wrapping_mul(client_size))
+}
+
 #[allow(dead_code)]
 #[inline(always)]
 pub(crate) fn edict_offset(base: *mut u8, edict: *mut u8) -> core::ffi::c_int {

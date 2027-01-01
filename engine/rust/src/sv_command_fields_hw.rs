@@ -54,7 +54,7 @@ pub(super) unsafe fn player() -> *mut u8 {
 #[inline(always)]
 pub(super) fn client(i: c_int) -> *mut u8 {
     let f = facts();
-    f.clients.wrapping_add((i as usize).wrapping_mul(f.client_size))
+    crate::hw_client_at(f.clients, f.client_size, i as usize)
 }
 
 /// # Safety
