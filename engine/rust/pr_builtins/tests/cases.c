@@ -4,6 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(H2W) && !defined(PR_EXEC_LIVE)
+/* The original PF_infokey reads the host's fallback string. Live HW
+ * owns it in Rust, but the standalone C oracle has no engine storage. */
+#include "info_str.h"
+static char localinfo[MAX_LOCALINFO_STRING + 1];
+#endif
 #include "pr_cmds.c"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
