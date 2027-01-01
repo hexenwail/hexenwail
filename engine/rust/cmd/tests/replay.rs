@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
 include!("host.rs");
+#[path = "../../src/c_cast.rs"]
+pub mod c_cast;
 use crate::shared_consts::SRC_CLIENT;
 use crate::{cmd::*, cvar::Cvar_FindVarAfter, zone::{Hunk_LowMark, Memory_Init}};
 use std::{cell::{Cell, RefCell}, env, ffi::{c_char, CStr, CString}, process::Command, ptr};

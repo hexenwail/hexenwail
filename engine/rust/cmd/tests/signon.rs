@@ -9,8 +9,6 @@ pub mod edict_h2;
 pub mod net_loop_h2;
 #[path = "../../src/pr_records.rs"]
 pub mod pr_records;
-#[path = "../../src/c_cast.rs"]
-pub mod c_cast;
 #[path = "../../src/ping.rs"]
 mod ping;
 #[path = "../../src/quakestore.rs"]
