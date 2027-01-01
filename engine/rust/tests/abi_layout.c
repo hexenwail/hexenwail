@@ -92,7 +92,6 @@ typedef struct {
 const world_target_facts_t World_TargetFacts;
 const phys_target_facts_t Phys_TargetFacts;
 struct edict_s *sv_player;
-int Phys_EdictSize (void) { return 0; }
 int Phys_NumEdicts (void) { return 0; }
 int Phys_MaxClients (void) { return 0; }
 int NUM_FOR_EDICT (void *e) { (void) e; return 0; }
@@ -179,7 +178,6 @@ void *ED_FieldDefAt (int i) { (void) i; abort (); }
 int sv_playermodel[6];
 unsigned char *SvEntsHw_Clients (void) { return NULL; }
 int SvEntsHw_NumEdicts (void) { return 0; }
-int SvEntsHw_EdictSize (void) { return 0; }
 cvar_t dmMode;
 /* Slice H1: sv_main_hw.rs's facts and the server globals
  * sv_main_hw_target.c reads; none is ever used. */
@@ -281,7 +279,7 @@ const char *COM_SkipPath (const char *pathname) { (void) pathname; abort (); }
 void *EDICT_NUM (int n) { (void) n; abort (); }
 unsigned char *Mod_LeafPVS (void *leaf, void *model) { (void) leaf; (void) model; abort (); }
 struct qmodel_s **World_SvModels (void) { return NULL; }
-int pr_edict_size; /* progs.h: byte stride used by world_move's trigger diagnostic */
+int pr_edict_size; /* progs.h: byte stride of the current VM's edict arena */
 struct edict_s *World_SvEdicts (void) { return NULL; }
 struct qmodel_s *World_SvWorldModel (void) { return NULL; }
 double World_SvTime (void) { return 0; }

@@ -95,8 +95,8 @@
 // size, the entvars members not already listed, cs_spawned, EF_NODRAW,
 // DM_SIEGE, CLASS_DWARF, HULL_CROUCH, MAX_CLIENTS, MAX_PACKET_ENTITIES,
 // ENTALPHA_DEFAULT, the two svc numbers and the PF_ bits come from
-// sv_ents_hw_target.c, and so do svs.clients, sv.num_edicts,
-// pr_edict_size and the live defLosses binding slot.
+// sv_ents_hw_target.c, and so do svs.clients, sv.num_edicts and the live
+// defLosses binding slot. The VM supplies pr_edict_size directly.
 // usercmd_t is msg_io.rs's UsercmdC.  sv_playermodel is sv_send_hw_target.c's array,
 // declared here at MAX_PLAYER_CLASS (6), which g4_harness.c checks.
 //
@@ -244,7 +244,7 @@ use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::sv_artifacts as inventory;
 use crate::world_hull::facts;
-use crate::libc_ffi::{EDICT_NUM, Mod_LeafPVS, PR_GetString, SV_Error, Sys_Error, World_SvTime, World_SvWorldModel};
+use crate::libc_ffi::{pr_edict_size, EDICT_NUM, Mod_LeafPVS, PR_GetString, SV_Error, Sys_Error, World_SvTime, World_SvWorldModel};
 
 /// sv_ents.c's `MAX_MISSILES`: the length of each of the three lists.
 const MAX_MISSILES: usize = 32;
@@ -540,7 +540,6 @@ extern "C" {
     static sv_playermodel: [c_int; PLAYER_MODELS];
     fn SvEntsHw_Clients() -> *mut u8;
     fn SvEntsHw_NumEdicts() -> c_int;
-    fn SvEntsHw_EdictSize() -> c_int;
 }
 
 /// MAX_PLAYER_CLASS: the six sv_playermodel entries SV_WritePlayersToClient
@@ -1744,7 +1743,7 @@ pub unsafe extern "C" fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut Siz
 
     // EDICT_NUM runs (and can stop the server) even when the loop does not
     // SAFETY: The running VM supplies the edict stride for this map.
-    let edict_size = unsafe { SvEntsHw_EdictSize() } as isize;
+    let edict_size = unsafe { pr_edict_size } as isize;
     let mut e = h.max_clients + 1;
     // SAFETY: The checked lookup returns the arena slot or reports an error.
     let mut ent = unsafe { EDICT_NUM(e) };

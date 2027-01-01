@@ -82,4 +82,3 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 /* slice G4 */
 unsigned char *SvEntsHw_Clients (void)	{ return (unsigned char *) svs.clients; }
 int SvEntsHw_NumEdicts (void)		{ return sv.num_edicts; }
-int SvEntsHw_EdictSize (void)		{ return pr_edict_size; }
