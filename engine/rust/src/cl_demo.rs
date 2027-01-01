@@ -1021,7 +1021,7 @@ unsafe fn record() -> crate::vm_callback::VmResult<()> {
         // Eleven signed decimal bytes at most, followed by exactly one LF.
         let mut header = [0u8; 12];
         header[11] = b'\n';
-        let start = crate::packet_error::prepend_decimal(&mut header[..11], track);
+        let start = crate::prepend_decimal(&mut header[..11], track);
         // SAFETY: the new stream consumes the initialized suffix synchronously.
         unsafe {
             cls.forcetrack = track;

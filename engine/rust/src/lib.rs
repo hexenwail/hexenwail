@@ -18,6 +18,25 @@
 extern crate std;
 
 // BEGIN shared replay ABI
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
+    let value = value.into();
+    let mut start = dst.len();
+    let mut n = value.unsigned_abs();
+    loop {
+        start -= 1;
+        dst[start] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 { break; }
+    }
+    if value < 0 {
+        start -= 1;
+        dst[start] = b'-';
+    }
+    start
+}
+
 // engine/h2shared/printsys.h: CON_Printf routing bits shared across H2 and HW.
 #[allow(dead_code)]
 pub(crate) mod print_flags {

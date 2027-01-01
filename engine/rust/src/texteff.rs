@@ -42,20 +42,10 @@ fn frame_name(
 ) -> i32 {
     // %02i and %i differ only for 0..9. Format the signed suffix backwards
     // so truncation, even within the number, always retains its leading bytes.
-    let padded = variant != 0 && (0..10).contains(&index);
-    let mut suffix = [0u8; 11];
-    let mut start = suffix.len();
-    let mut n = index.unsigned_abs();
-    loop {
-        start -= 1;
-        suffix[start] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 { break; }
-    }
-    if index < 0 || padded {
-        start -= 1;
-        suffix[start] = if padded { b'0' } else { b'-' };
-    }
+    let mut suffix = [b'0'; 11];
+    let mut start = crate::prepend_decimal(&mut suffix, index);
+    let padded = variant != 0 && start == suffix.len() - 1;
+    if padded { start -= 1; }
     let name = b"TextEff/".iter().copied().chain(base).chain(suffix[start..].iter().copied());
     let mut written = 0;
     for byte in name.take(out.len() - 1) {
