@@ -453,6 +453,15 @@ pub(crate) mod clc_ops {
     pub const HW_CLC_GET_EFFECT: u8 = 8;
 }
 
+// Hexen II and HexenWorld move commands carry these actions, not the
+// client's per-key down, press and release state.
+#[allow(dead_code)]
+pub(crate) mod button_bits {
+    pub const BUTTON_ATTACK: i32 = 1;
+    pub const BUTTON_JUMP: i32 = 2;
+    pub const BUTTON_CROUCH: i32 = 4;
+}
+
 // Server-to-client opcodes used by both writers and readers. The common
 // wire values live in engine/h2shared/message_opcodes.h; others are protocol-specific.
 #[allow(dead_code)]

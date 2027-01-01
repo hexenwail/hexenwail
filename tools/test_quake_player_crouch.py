@@ -88,7 +88,11 @@ def static_checks(tree):
 
     sin = rd("engine/rust/src/sv_input_h2.rs")
     buttons = rd("engine/rust/src/sv_buttons.rs")
-    world_consts = body(rd("engine/rust/src/lib.rs"), "pub(crate) mod world_consts {", "world_consts") or ""
+    lib = rd("engine/rust/src/lib.rs")
+    world_consts = body(lib, "pub(crate) mod world_consts {", "world_consts") or ""
+    button_bits = body(lib, "pub(crate) mod button_bits {", "button_bits") or ""
+    if "pub const BUTTON_CROUCH: i32 = 4;" not in button_bits:
+        errs.append("the move command's crouch mask is no longer 4")
     fl2_val = consts.get("QP_FL2_CROUCHED")
     has_fl2 = (
         f"const FL2_CROUCHED: c_int = {fl2_val};" in sin
@@ -99,11 +103,11 @@ def static_checks(tree):
     )
     if (not has_fl2
             or "Buttons(MSG_ReadByte())" not in sin or "buttons.flags2((*player).v.flags2 as c_int, FL2_CROUCHED, false)" not in sin
-            or "self.0 & 4 != 0 || force_crouch" not in buttons
+            or "self.0 & BUTTON_CROUCH != 0 || force_crouch" not in buttons
             or "if crouch { old | mask } else { old & !mask }" not in buttons):
         errs.append("the H2 input path no longer sets FL2_CROUCHED from the move's bit 4")
     cin = rd("engine/rust/src/cl_buttons.rs")
-    if "if crouch & DOWN != 0 { bits |= 4; }" not in cin or not re.search(r"policy::sample\([^\n]*, CROUCH\.state\)", cin):
+    if "if crouch & DOWN != 0 { bits |= BUTTON_CROUCH; }" not in cin or not re.search(r"policy::sample\([^\n]*, CROUCH\.state\)", cin):
         errs.append("cl_buttons.rs no longer sends +crouch as bit 4")
 
     qp = rd("engine/h2shared/pr_qplayer.h")

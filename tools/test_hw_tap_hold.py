@@ -553,7 +553,7 @@ MUTANTS = [
     ("edges carry the level", "buttons",
      "attack.state & PRESS != 0", "attack.state & (DOWN | PRESS) != 0", 1),
     ("jump presses are not reported", "buttons",
-     "if jump.state & PRESS != 0 { pressed |= 2; }", "", 1),
+     "if jump.state & PRESS != 0 { pressed |= BUTTON_JUMP; }", "", 1),
     ("the press bit is left set until sent (fires the muzzle again)", "buttons",
      "attack.state &= !PRESS;", "", 1),
     ("the muzzle fires for a held-over bit", "clhw",
