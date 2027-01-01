@@ -116,6 +116,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
+use crate::fs_bases::MAKEPATH_USERDIR;
 use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_SERVERINFO_STRING, MAX_QPATH};
 use crate::hw_protocol::{A2A_PING, PORT_MASTER};
 use crate::hw_redirect::RD_NONE;
@@ -179,17 +180,12 @@ struct TargetFacts {
     v_frags: usize,
     cvar_string: usize,
     max_ospath: c_int,
-    fs_userdir: c_int,
-    st_defender: c_int,
-    st_attacker: c_int,
 }
 
 /// At least MAX_OSPATH, pinned by sv_ccmds_hw_target.c.
 const OSPATH_BUF: usize = 4096;
 /// SV_ConSay_f's text[1024].
 const SAY_SIZE: usize = 1024;
-/// STATFRAMES, pinned by sv_ccmds_hw_target.c.
-const STATFRAMES: c_int = 100;
 use crate::chat_tail::{open, Ending, Message};
 use crate::print_flags::PRINT_NORMAL;
 
@@ -244,7 +240,7 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::spawn_server,
     SV_SpawnServer, SV_TrySpawnServer, (server: *const c_char, startspot: *const c_char));
 
 server_facts!(SvCcmdsHw_TargetFacts, SvCcmdsHw_RustLayout,
-    g_time, client_size, max_ospath, st_attacker);
+    g_time, client_size, siege_team, max_ospath);
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
 
@@ -264,7 +260,9 @@ fn floor_int(value: c_double) -> c_int {
 mod rules {
     #![forbid(unsafe_code)]
 
-    use super::{cvt_c, floor_int, CStr, TargetFacts, STATFRAMES};
+    use super::{cvt_c, floor_int, CStr};
+    use crate::hw_server::STATFRAMES;
+    use crate::shared_consts::HW_FLOOD_HISTORY;
     use crate::player_class::{
         CLASS_CLERIC, CLASS_DEMON, CLASS_DWARF, CLASS_NECROMANCER, CLASS_PALADIN, CLASS_THIEF,
     };
@@ -301,7 +299,7 @@ mod rules {
     pub(super) fn flood_error(arg1: i32, arg2: i32, arg3: i32) -> Option<&'static CStr> {
         if arg1 <= 0 || arg2 <= 0 || arg3 <= 0 {
             Some(c"All values must be positive numbers\n")
-        } else if arg1 > 10 {
+        } else if arg1 > HW_FLOOD_HISTORY {
             Some(c"Can only track up to 10 messages.\n")
         } else {
             None
@@ -340,13 +338,13 @@ mod rules {
         }
     }
 
-    pub(super) fn team_label(team: i32, f: &TargetFacts) -> &'static CStr {
-        if team == f.st_defender {
-            c"D"
-        } else if team == f.st_attacker {
-            c"A"
-        } else {
-            c"?"
+    pub(super) fn team_label(team: i32) -> &'static CStr {
+        const ST_DEFENDER: i32 = 1;
+        const ST_ATTACKER: i32 = 2;
+        match team {
+            ST_DEFENDER => c"D",
+            ST_ATTACKER => c"A",
+            _ => c"?",
         }
     }
 
@@ -460,7 +458,6 @@ unsafe extern "C" fn quit_f() {
 /// # Safety
 /// The server thread owns the log slot (null or open FILE) and filesystem.
 unsafe extern "C" fn logfile_f() {
-    let f = facts();
     // SAFETY: the slot is live even with logging disabled.
     if unsafe { !sv_logfile.is_null() } {
         // SAFETY: printing can use the file but cannot close it. Close once
@@ -475,7 +472,7 @@ unsafe extern "C" fn logfile_f() {
 
     // SAFETY: the userdir path stays terminated through the print and open.
     unsafe {
-        let name = FS_MakePath(f.fs_userdir, ptr::null_mut(), c"hwsv.log".as_ptr());
+        let name = FS_MakePath(MAKEPATH_USERDIR, ptr::null_mut(), c"hwsv.log".as_ptr());
         CON_Printf(PRINT_NORMAL, c"Logging text to %s.\n".as_ptr(), name);
         sv_logfile = Sys_fopen(name, c"w".as_ptr());
     }
@@ -515,7 +512,7 @@ unsafe extern "C" fn fraglogfile_f() {
         // within name. The resulting strings are local and NUL terminated.
         unsafe {
             q_snprintf(tail.as_mut_ptr(), tail.len(), c"frag_%i.log".as_ptr(), i);
-            FS_MakePath_BUF(f.fs_userdir, ptr::null_mut(), name.as_mut_ptr(), f.max_ospath as usize, tail.as_ptr());
+            FS_MakePath_BUF(MAKEPATH_USERDIR, ptr::null_mut(), name.as_mut_ptr(), f.max_ospath as usize, tail.as_ptr());
             sv_fraglogfile = Sys_fopen(name.as_ptr(), c"r".as_ptr());
         }
         // SAFETY: the read probe has populated the server's slot.
@@ -958,7 +955,7 @@ unsafe fn status_siege(cl: *mut u8) {
     unsafe {
         con(c" ");
         con(rules::class_label(int_of(cl, f.playerclass)));
-        con(rules::team_label(int_of(cl, f.siege_team), f));
+        con(rules::team_label(int_of(cl, f.siege_team)));
     }
     // SAFETY: old_v.flags2 is a float in the same live slot.
     let flags2 = cvt_c(unsafe { *at::<c_float>(cl, f.old_flags2) });

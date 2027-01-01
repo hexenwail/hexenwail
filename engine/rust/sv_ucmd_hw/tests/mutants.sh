@@ -33,7 +33,7 @@ mutants=(
 	'KILL|prespawn accepts a negative index (#1161)|s/if buf < 0 \|\| buf >= count \{/if buf >= count {/'
 	'KILL|spectator player number bit 64|s/playernum \|= 128;/playernum |= 64;/'
 	'KILL|level stats by a saturating cast|sv_signon.rs:s/\Qcvt_c(read(global))\E/read(global) as i32/'
-	'KILL|flood window wraps by nine|s/tmp \+= 10;/tmp += 9;/'
+	'KILL|flood window wraps by nine|s/tmp \+= HW_FLOOD_HISTORY;/tmp += 9;/'
 	'KILL|taunt 251 refused|s/speaknum > 255 - PRINT_SOUND/speaknum >= 255 - PRINT_SOUND/'
 	'KILL|kill allowed at zero health|player_commands.rs:s/health <= 0\.0/health < 0.0/'
 	'KILL|rate floor 501|s/clamp\(500, 10000\)/clamp(501, 10000)/'

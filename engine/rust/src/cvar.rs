@@ -576,7 +576,7 @@ use crate::shared_consts::Z_MAINZONE;
     not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target"))
 )))]
 pub(crate) use crate::shared_consts::CVAR_ARCHIVE;
-#[cfg(any(feature = "cvar", feature = "render_frame", feature = "engine_storage"))]
+#[cfg(any(feature = "cvar", feature = "render_frame", feature = "engine_storage", feature = "sv_main_hw"))]
 pub(crate) const CVAR_CHANGED: c_uint = 1 << 4;
 #[cfg(any(feature = "cvar", feature = "engine_storage"))]
 pub(crate) const CVAR_ROM: c_uint = 1 << 6;

@@ -65,14 +65,6 @@ typedef struct sv_main_hw_facts_s
 	size_t	stats_latched_active, stats_latched_idle, stats_latched_packets;
 	/* I1: server_static_t's last_heartbeat and heartbeat_sequence */
 	size_t	svs_last_heartbeat, svs_heartbeat_sequence;
-	/* H2: FS_USERDIR for writeip's FS_MakePath */
-	int	fs_userdir;
-	/* H4a: CVAR_CHANGED, the flag SV_CheckVars tests and clears */
-	int	cvar_changed;
-	/* H4b: length of client_t's whensaid */
-	int	whensaid_count;
-	/* H4c: STATFRAMES, the frames SV_Frame's timing statistics latch over */
-	int	statframes;
 	float **def_losses, **att_losses;
 	/* I2: engine version used at startup. */
 	double	engine_version;

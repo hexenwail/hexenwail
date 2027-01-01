@@ -10,6 +10,9 @@
 #include "sv_main_hw_target.h"
 
 _Static_assert (MAX_CLIENTS == 32 && MAX_PLAYER_CLASS == 6, "Rust HW client and class limits");
+_Static_assert (FS_USERDIR == 3 && CVAR_CHANGED == (1U << 4), "Rust HW path and cvar selectors");
+_Static_assert (STATFRAMES == 100, "HW frame statistics interval");
+_Static_assert (sizeof (svs.clients[0].whensaid) == 10 * sizeof (double), "HW flood history");
 _Static_assert (UPDATE_BACKUP == 64, "Rust HW client frame history");
 _Static_assert (RD_PACKET == 2 && A2C_PRINT == 'n' && src_command == 1, "HW console replies");
 _Static_assert (OLD_PROTOCOL_VERSION == 24 && PROTOCOL_VERSION == 25 && PROTOCOL_VERSION_EXT == 26 &&
@@ -68,10 +71,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (svstats_t, latched_packets),
 	offsetof (server_static_t, last_heartbeat),
 	offsetof (server_static_t, heartbeat_sequence),
-	FS_USERDIR,
-	CVAR_CHANGED,
-	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0]),
-	STATFRAMES,
 	&sv_globals.defLosses, &sv_globals.attLosses,
 	ENGINE_VERSION
 };

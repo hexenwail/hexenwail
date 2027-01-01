@@ -88,7 +88,7 @@ mutants=(
 	'KILL|active read before the calls|s/\Q    unsafe { rand() };\E\n\Q\E/    unsafe { rand() };\n    let active0 = unsafe { *stats_at::<f64>(h.stats_active) };\n/; s/\Q        *active += END - START;\E\n\Q\E/        *active = active0 + (END - START);\n/'
 	'KILL|count read before the calls|s/\Q    unsafe { rand() };\E\n\Q\E/    unsafe { rand() };\n    let count0 = unsafe { *stats_at::<c_int>(h.stats_count) };\n/; s/\Q        *count = (*count).wrapping_add(1);\E\n\Q\E/        *count = count0.wrapping_add(1);\n/'
 	'KILL|count saturates|s/\Q*count = (*count).wrapping_add(1);\E/*count = (*count).saturating_add(1);/'
-	'KILL|the latch at or past STATFRAMES|s/\Qif count == h.statframes {\E/if count >= h.statframes {/'
+	'KILL|the latch at or past STATFRAMES|s/\Qif count == STATFRAMES {\E/if count >= STATFRAMES {/'
 	'KILL|the latch before the active sum|s/\Q        let active = stats_at::<f64>(h.stats_active);\E\n\Q        *active += END - START;\E\n\Q\E//; s/\Q            *stats_at::<c_int>(h.stats_count) = 0;\E\n\Q        }\E\n\Q    }\E\n\Q\E/            *stats_at::<c_int>(h.stats_count) = 0;\n        }\n    }\n    unsafe { *stats_at::<f64>(h.stats_active) += END - START };\n/'
 	'KILL|latched_active from idle|s/\Q*stats_at::<f64>(h.stats_latched_active) = *stats_at::<f64>(h.stats_active);\E/*stats_at::<f64>(h.stats_latched_active) = *stats_at::<f64>(h.stats_idle);/'
 	'KILL|idle not latched|s/\Q        *stats_at::<f64>(h.stats_latched_idle) = *stats_at::<f64>(h.stats_idle);\E\n//'

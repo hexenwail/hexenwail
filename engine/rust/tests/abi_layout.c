@@ -420,7 +420,7 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_client_userinfo)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_def_losses)
 /* slice H2 */
-RUST_ACCESSOR(SvMainHwFacts_offsetof_fs_userdir)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_client_userid)
 /* slice H3: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_log_buf_size)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_log_buf)
@@ -429,10 +429,10 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_v_puzzle_inv1)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_info)
 /* slice H4b: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_client_spawn_parms)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_whensaid_count)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_client_whensaid)
 /* slice H4c: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_stats_latched_packets)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_statframes)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_stats_count)
 /* slice I1: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_heartbeat_sequence)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_last_heartbeat)
@@ -809,8 +809,7 @@ int main (void)
 	OFF(sv_main_hw_facts_t, v_next_playerclass, SvMainHwFacts, v_next_playerclass);
 	OFF(sv_main_hw_facts_t, client_userinfo, SvMainHwFacts, client_userinfo);
 	OFF(sv_main_hw_facts_t, def_losses, SvMainHwFacts, def_losses);
-	/* slice H2 */
-	OFF(sv_main_hw_facts_t, fs_userdir, SvMainHwFacts, fs_userdir);
+	OFF(sv_main_hw_facts_t, client_userid, SvMainHwFacts, client_userid);
 	/* slice H3 */
 	OFF(sv_main_hw_facts_t, log_buf_size, SvMainHwFacts, log_buf_size);
 	OFF(sv_main_hw_facts_t, svs_log_buf, SvMainHwFacts, svs_log_buf);
@@ -819,10 +818,10 @@ int main (void)
 	OFF(sv_main_hw_facts_t, svs_info, SvMainHwFacts, svs_info);
 	/* slice H4b */
 	OFF(sv_main_hw_facts_t, client_spawn_parms, SvMainHwFacts, client_spawn_parms);
-	OFF(sv_main_hw_facts_t, whensaid_count, SvMainHwFacts, whensaid_count);
+	OFF(sv_main_hw_facts_t, client_whensaid, SvMainHwFacts, client_whensaid);
 	/* slice H4c */
 	OFF(sv_main_hw_facts_t, stats_latched_packets, SvMainHwFacts, stats_latched_packets);
-	OFF(sv_main_hw_facts_t, statframes, SvMainHwFacts, statframes);
+	OFF(sv_main_hw_facts_t, stats_count, SvMainHwFacts, stats_count);
 	/* slice I1: master heartbeat tracking */
 	OFF(sv_main_hw_facts_t, svs_heartbeat_sequence, SvMainHwFacts, svs_heartbeat_sequence);
 	OFF(sv_main_hw_facts_t, svs_last_heartbeat, SvMainHwFacts, svs_last_heartbeat);
