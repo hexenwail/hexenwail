@@ -32,19 +32,24 @@ impl Endpoint {
     }
 }
 
-impl Endpoint {
-    /// Each API owns a separate static result; the caller supplies its buffer.
-    ///
-    /// # Safety
-    /// `dst` must be writable for N bytes without aliasing `self` or a live
-    /// result borrow. The next call on that buffer overwrites the result.
-    pub unsafe fn format<const N: usize>(&self, dst: *mut [c_char; N]) -> *const c_char {
-        const { assert!(N >= 22) }; // 255.255.255.255:65535 and the terminator
-        let [a, b, c, d] = self.ip.map(c_int::from);
-        let port = c_int::from(u16::from_be(self.port));
-        // SAFETY: N covers the longest endpoint, and all five %i arguments
-        // are promoted C ints. q_snprintf retains neither pointer.
-        unsafe { q_snprintf(dst.cast(), N, c"%i.%i.%i.%i:%i".as_ptr(), a, b, c, d, port) };
-        dst.cast()
-    }
+/// Format a bare IP or an endpoint. A network-order port of zero still prints `:0`.
+///
+/// # Safety
+/// `dst` must be exclusively writable for N bytes. Each API supplies its own
+/// static buffer; the next call on that buffer overwrites the result.
+pub(crate) unsafe fn format<const N: usize>(
+    ip: [u8; 4], port: Option<u16>, dst: *mut [c_char; N],
+) -> *const c_char {
+    const { assert!(N >= 22) }; // 255.255.255.255:65535 and the terminator
+    let [a, b, c, d] = ip.map(c_int::from);
+    // SAFETY: N covers both forms, each %i receives a promoted C int,
+    // and q_snprintf retains neither pointer.
+    unsafe {
+        match port {
+            Some(port) => q_snprintf(dst.cast(), N, c"%i.%i.%i.%i:%i".as_ptr(),
+                                     a, b, c, d, c_int::from(u16::from_be(port))),
+            None => q_snprintf(dst.cast(), N, c"%i.%i.%i.%i".as_ptr(), a, b, c, d),
+        }
+    };
+    dst.cast()
 }

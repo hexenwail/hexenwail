@@ -612,7 +612,7 @@ pub unsafe extern "C" fn addr_to_string(addr: *mut QSockAddr) -> *const c_char {
     // SAFETY: copy the readable fields before writing the result.
     let value = unsafe { endpoint(addr) };
     // SAFETY: the driver owns this dedicated 22-byte result buffer.
-    unsafe { value.format(&raw mut ADDR_STRING) }
+    unsafe { crate::net_ipv4::format(value.ip, Some(value.port), &raw mut ADDR_STRING) }
 }
 
 /// # Safety

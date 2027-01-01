@@ -52,7 +52,7 @@ mod imp {
 
     /// `HWNET_MAX_MSGLEN` from hexenworld/shared/net.h.
     use crate::shared_consts::HWNET_MAX_MSGLEN;
-    use crate::libc_ffi::{atoi, CON_Printf, sprintf, strncpy, Sys_Error};
+    use crate::libc_ffi::{atoi, CON_Printf, strncpy, Sys_Error};
 
     /// `MAX_UDP_PACKET` -- one more than the message plus the header, and the
     /// size of both receive buffers.
@@ -202,7 +202,7 @@ mod imp {
         // SAFETY: snapshot the input before touching the static output.
         let value = unsafe { endpoint(a) };
         // SAFETY: the driver owns this 64-byte buffer exclusively for the call.
-        unsafe { value.format(&raw mut ADR_STRING) }
+        unsafe { crate::net_ipv4::format(value.ip, Some(value.port), &raw mut ADR_STRING) }
     }
 
     /// `NET_BaseAdrToString`
@@ -212,13 +212,10 @@ mod imp {
     /// result, which is overwritten on the next base conversion.
     #[no_mangle]
     pub unsafe extern "C" fn HWNET_BaseAdrToString(a: *const NetAdrC) -> *const c_char {
-        let s = (&raw mut BASE_STRING).cast::<c_char>();
         // SAFETY: read only the four initialized octets.
-        let [a, b, c, d] = unsafe { (*a).ip }.map(c_int::from);
-        // SAFETY: four promoted unsigned octets need at most 16 bytes
-        // including NUL; BASE_STRING provides 64.
-        unsafe { sprintf(s, c"%i.%i.%i.%i".as_ptr(), a, b, c, d) };
-        s
+        let ip = unsafe { (*a).ip };
+        // SAFETY: this separate 64-byte buffer leaves the full result live.
+        unsafe { crate::net_ipv4::format(ip, None, &raw mut BASE_STRING) }
     }
 
     /// `NET_StringToAdr` -- "host", "host:port", "1.2.3.4" or "1.2.3.4:port".
