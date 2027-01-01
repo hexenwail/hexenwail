@@ -10,6 +10,9 @@
 #include "quakedef.h"
 #include "sv_main_hw_target.h"
 
+_Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
+_Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
+
 #define C(member)	offsetof (client_t, member)
 #define V(member)	offsetof (entvars_t, member)
 
@@ -23,7 +26,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	sizeof (((client_t *) 0)->name), sizeof (((client_t *) 0)->userinfo),
 	sizeof (client_frame_t), offsetof (client_frame_t, ping_time),
 	offsetof (edict_t, v), V(level), V(health), V(next_playerclass),
-	offsetof (netadr_t, ip),
 	C(spectator),
 	offsetof (server_static_t, info), offsetof (server_static_t, logsequence),
 	offsetof (server_static_t, logtime), offsetof (server_static_t, log),
@@ -34,14 +36,14 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	C(netchan), C(netchan.remote_address), C(protocol),
 	C(datagram), C(datagram_buf), sizeof (((client_t *) 0)->datagram_buf),
 	C(whensaid), C(whensaidhead), C(lockedtill),
-	C(spawn_parms), sizeof (netadr_t),
+	C(spawn_parms),
 	C(send_message), offsetof (server_static_t, stats),
 	offsetof (svstats_t, active), offsetof (svstats_t, idle),
 	offsetof (svstats_t, count), offsetof (svstats_t, packets),
 	offsetof (svstats_t, latched_active), offsetof (svstats_t, latched_idle),
 	offsetof (svstats_t, latched_packets),
 	offsetof (server_static_t, last_heartbeat),
-	offsetof (server_static_t, heartbeat_sequence), offsetof (netadr_t, port),
+	offsetof (server_static_t, heartbeat_sequence),
 	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
 	svc_updatedminfo, svc_updatesiegeinfo, svc_updatesiegeteam,
@@ -56,17 +58,14 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	PROTOCOL_VERSION_HEXENWAIL_1, NUM_SPAWN_PARMS,
 	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0]),
 	STATFRAMES,
-	svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
+	svc_print, S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
 	&sv_globals.defLosses, &sv_globals.attLosses,
 	sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead, _PRINT_TERMONLY
 };
 
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
 double SvMainHw_SvTime (void)		{ return sv.time; }
-unsigned char *SvMainHw_NetFrom (void)	{ return (unsigned char *) &net_from; }
-sizebuf_t *SvMainHw_NetMessage (void)	{ return &net_message; }
 unsigned char *SvMainHw_Svs (void)	{ return (unsigned char *) &svs; }
-FILE *SvMainHw_FragLogFile (void)	{ return sv_fraglogfile; }
 unsigned char *SvMainHw_SvEdicts (void)	{ return (unsigned char *) sv.edicts; }
 sizebuf_t *SvMainHw_ReliableDatagram (void)	{ return &sv.reliable_datagram; }
 int *SvMainHw_GlobalSelf (void)		{ return sv_globals.self; }
@@ -75,8 +74,6 @@ int SvMainHw_SpectatorDisconnect (void)	{ return SpectatorDisconnect; }
 int SvMainHw_SetNewParms (void)		{ return *sv_globals.SetNewParms; }
 float *SvMainHw_Parms (void)		{ return sv_globals.parm; }
 double *SvMainHw_SvTimeAddr (void)	{ return &sv.time; }
-unsigned char *SvMainHw_MasterAdr (void)	{ return (unsigned char *) master_adr; }
-FILE **SvMainHw_LogFileAddr (void)	{ return &sv_logfile; }
 
 char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }
 /* qboolean is a 4-byte enum, which GCC gives unsigned int: written as an

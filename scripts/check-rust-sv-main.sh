@@ -590,8 +590,7 @@ echo "  HexenWorld's sv_ents.c: no object in the build, none of its private func
 # reference SV_FinalMessage and SV_Shutdown (SV_Error calls them); must not
 # reference what only the moved SV_ReadPackets and SV_Frame called
 # (SV_SendBan, SV_FilterPacket, the H3 two, the H4a three, Master_Heartbeat),
-# nor SV_DropClient or SVC_DirectConnect; and must define as global data
-# master_adr, sv_logfile and sv_fraglogfile. Protocol and hunk state live in Rust.
+# nor SV_DropClient or SVC_DirectConnect. Master and log state live in Rust.
 objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_main.c.o' -o -name 'sv_main.c.obj' \) | sort)
 nobj=$(printf '%s\n' "$objects" | grep -c . || true)
 if [ "$nobj" -ne 1 ]; then
@@ -608,7 +607,7 @@ for sym in "${hwuserinfo_symbols[@]}" "${hwfilter_symbols[@]}" StringToFilter \
 	filterban ipfilters numipfilters "${hwconnless_symbols[@]}" "${hwconnless_private[@]}" \
 	rcon_password "${hwdrop_symbols[@]}" SV_DropClient "${hwdrop_cvars[@]}" SVC_DirectConnect \
 	"${hwframe_symbols[@]}" "${hwframe_private[@]}" "${hwmaster_symbols[@]}" "${hwmaster_private[@]}" \
-	SV_Init sv_protocol host_hunklevel "${hwinit_private[@]}" "${hwpolicy_cvars[@]}" "${hwtick_cvars[@]}"; do
+	SV_Init master_adr sv_logfile sv_fraglogfile sv_protocol host_hunklevel "${hwinit_private[@]}" "${hwpolicy_cvars[@]}" "${hwtick_cvars[@]}"; do
 	if grep -qE " [A-Za-z] $sym\$" <<<"$defined"; then
 		echo "FAIL: ${objects#"$engine_build"/} still defines $sym, which belongs to Rust" >&2
 		exit 1
@@ -631,13 +630,7 @@ for sym in SV_SendBan SV_FilterPacket "${hwconnless_symbols[@]}" "${hwdrop_symbo
 		exit 1
 	fi
 done
-for sym in master_adr sv_logfile sv_fraglogfile; do
-	grep -qE " [BCD] $sym\$" <<<"$syms" || {
-		echo "FAIL: ${objects#"$engine_build"/} does not define $sym as global data, which the Rust slices I1 and I2 read" >&2
-		exit 1
-	}
-done
-echo "  HexenWorld sv_main.c: SV_Error retains shutdown calls, master_adr and log storage; initialization belongs to Rust"
+echo "  HexenWorld sv_main.c: SV_Error retains shutdown calls; initialization and server logs belong to Rust"
 stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'sv_main_init_*.c.o' -o -name 'c_ref_init.c.o' -o -name 'init_harness.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' -o -name 'sv_ents_hw_g[0-9]*.c.o' -o -name 'c_ref_g[0-9]*.c.o' -o -name 'g[0-9]_harness.c.o' -o -name 'sv_main_hw_h[0-9]*.c.o' -o -name 'c_ref_h[0-9]*.c.o' -o -name 'h[0-9]*_harness.c.o' -o -name 'sv_main_hw_i[0-9]*.c.o' -o -name 'c_ref_i[0-9]*.c.o' -o -name 'i[0-9]*_harness.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2

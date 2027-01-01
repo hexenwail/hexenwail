@@ -86,7 +86,7 @@ mutants=(
 	# SVC_Log
 	'KILL|a sequence taken from more arguments|s/\Qif Cmd_Argc() == 2 {\E/if Cmd_Argc() >= 2 {/'
 	'KILL|NACK for the current sequence|s/\Qseq == (*logsequence()).wrapping_sub(1)\E/seq == *logsequence()/'
-	'KILL|no fraglog file not NACKed|s/\Q || SvMainHw_FragLogFile().is_null()\E//'
+	'KILL|no fraglog file not NACKed|s/\Q || sv_fraglogfile.is_null()\E//'
 	'KILL|NACK sent as ACK|s/\Qdata[0] = h.a2a_nack as c_char;\E/data[0] = h.a2a_ack as c_char;/'
 	'KILL|sending printed as normal|s/\Qh.print_devel as c_uint,\E/print_normal(),/'
 	'KILL|the current buffer sent|s/\Qlog_buf((*logsequence()).wrapping_sub(1))\E/log_buf(*logsequence())/'

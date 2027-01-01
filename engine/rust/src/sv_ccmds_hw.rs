@@ -129,15 +129,11 @@ struct TargetFacts {
     host_client: *mut *mut u8,
     sv_player: *mut *mut u8,
     edicts: *const *mut u8,
-    master_adr: *mut u8,
     last_heartbeat: *mut c_double,
-    logfile: *mut *mut c_void,
-    fraglogfile: *mut *mut c_void,
     allow_cheats: *mut c_int,
     latched_active: *const c_double,
     latched_idle: *const c_double,
     latched_packets: *const c_int,
-    local_adr: *const u8,
     time: *const c_double,
     name: *const c_char,
     state: *const c_int,
@@ -175,7 +171,6 @@ struct TargetFacts {
     v_frags: usize,
     cvar_string: usize,
     max_clients: c_int,
-    max_masters: c_int,
     port_master: c_int,
     a2a_ping: c_int,
     max_qpath: c_int,
@@ -202,9 +197,6 @@ struct TargetFacts {
     st_attacker: c_int,
 }
 
-/// netadr_t: ip[4], port, pad; pinned by sv_ccmds_hw_target.c.
-const NETADR_SIZE: usize = 8;
-const NETADR_PORT: usize = 4;
 /// At least MAX_QPATH and MAX_OSPATH, pinned by sv_ccmds_hw_target.c.
 const QPATH_BUF: usize = 256;
 const OSPATH_BUF: usize = 4096;
@@ -230,6 +222,8 @@ use crate::info_str::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, 
 #[cfg(not(feature = "info_str"))]
 use crate::libc_ffi::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey};
 use crate::libc_ffi::Sys_Quit;
+use crate::hw_server::{sv_fraglogfile, sv_logfile, MASTERS, MAX_MASTERS};
+use crate::hw_transport::LOCAL;
 use crate::hw_transport::{NET_AdrToString, NET_BaseAdrToString, NET_SendPacket, NET_StringToAdr};
 #[cfg(feature = "quakefs")]
 use crate::quakefs::{FS_FileExists, FS_Gamedir, FS_GetGamedir, FS_MakePath, FS_MakePath_BUF};
@@ -292,7 +286,7 @@ fn floor_int(value: c_double) -> c_int {
 mod rules {
     #![forbid(unsafe_code)]
 
-    use super::{cvt_c, floor_int, CStr, TargetFacts, NETADR_SIZE, STATFRAMES};
+    use super::{cvt_c, floor_int, CStr, TargetFacts, STATFRAMES};
 
     pub(super) enum Master {
         None,
@@ -308,7 +302,7 @@ mod rules {
         } else if none {
             Master::None
         } else {
-            Master::Slot((i - 1) as usize * NETADR_SIZE)
+            Master::Slot((i - 1) as usize)
         }
     }
 
@@ -415,21 +409,21 @@ unsafe fn no_cheats() -> bool {
 /// arguments and networking live for this dispatch.
 unsafe extern "C" fn setmaster_f() {
     let f = facts();
-    // SAFETY: target pins the master count and 8-byte netadr_t stride.
-    unsafe { ptr::write_bytes(f.master_adr, 0, f.max_masters as usize * NETADR_SIZE) };
+    // SAFETY: clear the full table before parsing any command arguments.
+    unsafe { ptr::write_bytes(&raw mut MASTERS, 0, 1) };
 
     let mut i = 1;
     // SAFETY: the current command supplies argc and terminated argument strings.
     while i < unsafe { Cmd_Argc() } {
         // SAFETY: in range; the borrow ends before the next engine call.
         let arg = unsafe { CStr::from_ptr(Cmd_Argv(i)) };
-        let adr = match rules::master(i, f.max_masters, arg.to_bytes()) {
+        let adr = match rules::master(i, MAX_MASTERS as c_int, arg.to_bytes()) {
             rules::Master::Overflow => {
                 // SAFETY: both arguments match the two int conversions.
                 unsafe {
                     CON_Printf(PRINT_NORMAL,
                         c"Only %d master servers; ignoring the other %d.\n".as_ptr(),
-                        f.max_masters, Cmd_Argc() - i);
+                        MAX_MASTERS as c_int, Cmd_Argc() - i);
                 }
                 break;
             }
@@ -438,16 +432,16 @@ unsafe extern "C" fn setmaster_f() {
                 unsafe { con(c"Setting nomaster mode.\n") };
                 return;
             }
-            rules::Master::Slot(offset) => f.master_adr.wrapping_add(offset),
+            rules::Master::Slot(index) => (&raw mut MASTERS).cast::<crate::NetAdrC>().wrapping_add(index),
         };
         // SAFETY: the slot is in bounds, aligned and writable; argv is terminated.
-        if unsafe { NET_StringToAdr(Cmd_Argv(i), adr.cast()) } == 0 {
+        if unsafe { NET_StringToAdr(Cmd_Argv(i), adr) } == 0 {
             // SAFETY: plain console literal.
             unsafe { con(c"Setting nomaster mode.\n") };
             return;
         }
-        // SAFETY: the target asserts a u16 port at byte four of the live slot.
-        let port = unsafe { &mut *at::<u16>(adr, NETADR_PORT) };
+        // SAFETY: the parser initialized this slot; no call sees the borrow.
+        let port = unsafe { &mut (*adr).port };
         if *port == 0 {
             *port = (f.port_master as u16).to_be();
         }
@@ -455,12 +449,12 @@ unsafe extern "C" fn setmaster_f() {
         // SAFETY: release the port borrow before formatting the initialized
         // address. Consume the returned C string before any further lookup.
         unsafe {
-            CON_Printf(PRINT_NORMAL, c"Master server at %s\n".as_ptr(), NET_AdrToString(adr.cast()));
+            CON_Printf(PRINT_NORMAL, c"Master server at %s\n".as_ptr(), NET_AdrToString(adr));
             con(c"Sending a ping.\n");
         }
         let mut data = [f.a2a_ping as c_char, 0];
         // SAFETY: synchronous send from two local bytes to the live master slot.
-        unsafe { NET_SendPacket(2, data.as_mut_ptr().cast(), adr.cast()) };
+        unsafe { NET_SendPacket(2, data.as_mut_ptr().cast(), adr) };
         i += 1;
     }
 
@@ -492,13 +486,13 @@ unsafe extern "C" fn quit_f() {
 unsafe extern "C" fn logfile_f() {
     let f = facts();
     // SAFETY: the slot is live even with logging disabled.
-    if unsafe { !(*f.logfile).is_null() } {
+    if unsafe { !sv_logfile.is_null() } {
         // SAFETY: printing can use the file but cannot close it. Close once
         // and clear its owner before returning to the dispatcher.
         unsafe {
             con(c"File logging off.\n");
-            fclose(*f.logfile);
-            *f.logfile = ptr::null_mut();
+            fclose(sv_logfile);
+            sv_logfile = ptr::null_mut();
         }
         return;
     }
@@ -507,15 +501,15 @@ unsafe extern "C" fn logfile_f() {
     unsafe {
         let name = FS_MakePath(f.fs_userdir, ptr::null_mut(), c"hwsv.log".as_ptr());
         CON_Printf(PRINT_NORMAL, c"Logging text to %s.\n".as_ptr(), name);
-        *f.logfile = Sys_fopen(name, c"w".as_ptr());
+        sv_logfile = Sys_fopen(name, c"w".as_ptr());
     }
     // SAFETY: Sys_fopen wrote either null or a fresh stream into our slot.
-    if unsafe { (*f.logfile).is_null() } {
+    if unsafe { sv_logfile.is_null() } {
         // SAFETY: plain console literal.
         unsafe { con(c"Failed opening hwsv.log\n") };
     } else {
         // SAFETY: the stream just opened successfully.
-        unsafe { fflush(*f.logfile) };
+        unsafe { fflush(sv_logfile) };
     }
 }
 
@@ -528,12 +522,12 @@ unsafe extern "C" fn fraglogfile_f() {
     let mut name: [c_char; OSPATH_BUF] = [0; OSPATH_BUF];
 
     // SAFETY: the slot is live even with logging disabled.
-    if unsafe { !(*f.fraglogfile).is_null() } {
+    if unsafe { !sv_fraglogfile.is_null() } {
         // SAFETY: the console does not close the file. Clear after close.
         unsafe {
             con(c"Frag file logging off.\n");
-            fclose(*f.fraglogfile);
-            *f.fraglogfile = ptr::null_mut();
+            fclose(sv_fraglogfile);
+            sv_fraglogfile = ptr::null_mut();
         }
         return;
     }
@@ -546,27 +540,27 @@ unsafe extern "C" fn fraglogfile_f() {
         unsafe {
             q_snprintf(tail.as_mut_ptr(), tail.len(), c"frag_%i.log".as_ptr(), i);
             FS_MakePath_BUF(f.fs_userdir, ptr::null_mut(), name.as_mut_ptr(), f.max_ospath as usize, tail.as_ptr());
-            *f.fraglogfile = Sys_fopen(name.as_ptr(), c"r".as_ptr());
+            sv_fraglogfile = Sys_fopen(name.as_ptr(), c"r".as_ptr());
         }
         // SAFETY: the read probe has populated the server's slot.
-        if unsafe { (*f.fraglogfile).is_null() } {
+        if unsafe { sv_fraglogfile.is_null() } {
             // SAFETY: same local path, no read stream to close.
-            unsafe { *f.fraglogfile = Sys_fopen(name.as_ptr(), c"w".as_ptr()) };
+            unsafe { sv_fraglogfile = Sys_fopen(name.as_ptr(), c"w".as_ptr()) };
             // SAFETY: check the write result before using the stream.
-            if unsafe { (*f.fraglogfile).is_null() } {
+            if unsafe { sv_fraglogfile.is_null() } {
                 i = 1000;
             }
             break;
         }
         // SAFETY: non-null read stream; the next iteration replaces the slot.
-        unsafe { fclose(*f.fraglogfile) };
+        unsafe { fclose(sv_fraglogfile) };
         i += 1;
     }
     if i == 1000 {
         // SAFETY: no live stream remains; the console doesn't use the frag log.
         unsafe {
             con(c"Can't open any logfiles.\n");
-            *f.fraglogfile = ptr::null_mut();
+            sv_fraglogfile = ptr::null_mut();
         }
         return;
     }
@@ -574,7 +568,7 @@ unsafe extern "C" fn fraglogfile_f() {
     // SAFETY: name is terminated and the successful write stream is open.
     unsafe {
         CON_Printf(PRINT_NORMAL, c"Logging frags to %s.\n".as_ptr(), name.as_ptr());
-        fflush(*f.fraglogfile);
+        fflush(sv_fraglogfile);
     }
 }
 
@@ -858,7 +852,7 @@ unsafe extern "C" fn status_f() {
     // SAFETY: consume the local address string immediately. Remaining
     // formats receive promoted ints and a double, not a float.
     unsafe {
-        CON_Printf(PRINT_NORMAL, c"net address      : %s\n".as_ptr(), NET_AdrToString(f.local_adr.cast()));
+        CON_Printf(PRINT_NORMAL, c"net address      : %s\n".as_ptr(), NET_AdrToString(&raw const LOCAL));
         CON_Printf(PRINT_NORMAL, c"cpu utilization  : %3i%%\n".as_ptr(), cpu);
         CON_Printf(PRINT_NORMAL, c"avg response time: %i ms\n".as_ptr(), avg);
         CON_Printf(PRINT_NORMAL, c"packets/frame    : %5.2f\n".as_ptr(), pak);

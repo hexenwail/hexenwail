@@ -184,17 +184,15 @@ cvar_t dmMode;
 const sv_main_hw_facts_t SvMainHw_TargetFacts;
 unsigned char *SvMainHw_Clients (void) { return NULL; }
 double SvMainHw_SvTime (void) { return 0; }
-/* Slice H2: sender and packet send for the isolated server build. */
-unsigned char *SvMainHw_NetFrom (void) { return NULL; }
+/* Slice H2: packet send for the isolated server build. */
 void NET_SendPacket (int length, void *data, const netadr_t *to) { (void) length; (void) data; (void) to; abort (); }
 /* Slice H3: &net_message, &svs and sv_fraglogfile, and what the
  * connectionless handlers call outside the crate: hwsv's sv_send.c redirect
  * (its redirect_t passed as the int it is) and the transport's
  * NET_AdrToString; none is ever used.  (SVC_DirectConnect, which they call,
  * is the crate's since slice H4b.) */
-sizebuf_t *SvMainHw_NetMessage (void) { return NULL; }
 unsigned char *SvMainHw_Svs (void) { return NULL; }
-FILE *SvMainHw_FragLogFile (void) { return NULL; }
+FILE *sv_fraglogfile;
 void SV_BeginRedirect (int rd) { (void) rd; abort (); }
 void SV_EndRedirect (void) { abort (); }
 const char *NET_AdrToString (const netadr_t *a) { (void) a; abort (); }
@@ -238,8 +236,8 @@ void SV_ExecuteClientMessage (void *cl) { (void) cl; abort (); }
  * outside the crate: hwsv's NET_Init and NET_Shutdown
  * and Netchan_Init and Netchan_Transmit (COM_CheckParm is
  * stubbed below, and SZ_Clear is the crate's); none is ever used. */
-unsigned char *SvMainHw_MasterAdr (void) { return NULL; }
-FILE **SvMainHw_LogFileAddr (void) { return NULL; }
+netadr_t master_adr[8];
+FILE *sv_logfile;
 void NET_Init (int port) { (void) port; abort (); }
 void NET_Shutdown (void) { abort (); }
 void Netchan_Init (void) { abort (); }
@@ -445,8 +443,7 @@ RUST_ACCESSOR(SvMainHwFacts_sizeof)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_cs_spawned)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_msg_updateuserinfo)
-/* slice H2: the last size_t and the last int it added */
-RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_ip)
+/* slice H2 */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_a2c_print)
 /* slice H3: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_log_buf_size)
@@ -455,13 +452,13 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_max_datagram)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_puzzle_inv1)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_max_serverinfo_string)
 /* slice H4b: the last size_t and the last int it added */
-RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_size)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_client_spawn_parms)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_whensaid_count)
 /* slice H4c: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_stats_latched_packets)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_statframes)
 /* slice I1: the last size_t and the last int it added */
-RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_port)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_heartbeat_sequence)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_port_server)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_engine_version)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_print_termonly)
@@ -841,7 +838,6 @@ int main (void)
 	OFF(sv_main_hw_facts_t, cs_spawned, SvMainHwFacts, cs_spawned);
 	OFF(sv_main_hw_facts_t, msg_updateuserinfo, SvMainHwFacts, msg_updateuserinfo);
 	/* slice H2 */
-	OFF(sv_main_hw_facts_t, netadr_ip, SvMainHwFacts, netadr_ip);
 	OFF(sv_main_hw_facts_t, a2c_print, SvMainHwFacts, a2c_print);
 	/* slice H3 */
 	OFF(sv_main_hw_facts_t, log_buf_size, SvMainHwFacts, log_buf_size);
@@ -850,13 +846,13 @@ int main (void)
 	OFF(sv_main_hw_facts_t, v_puzzle_inv1, SvMainHwFacts, v_puzzle_inv1);
 	OFF(sv_main_hw_facts_t, max_serverinfo_string, SvMainHwFacts, max_serverinfo_string);
 	/* slice H4b */
-	OFF(sv_main_hw_facts_t, netadr_size, SvMainHwFacts, netadr_size);
+	OFF(sv_main_hw_facts_t, client_spawn_parms, SvMainHwFacts, client_spawn_parms);
 	OFF(sv_main_hw_facts_t, whensaid_count, SvMainHwFacts, whensaid_count);
 	/* slice H4c */
 	OFF(sv_main_hw_facts_t, stats_latched_packets, SvMainHwFacts, stats_latched_packets);
 	OFF(sv_main_hw_facts_t, statframes, SvMainHwFacts, statframes);
 	/* slice I1: the last size_t and the last int */
-	OFF(sv_main_hw_facts_t, netadr_port, SvMainHwFacts, netadr_port);
+	OFF(sv_main_hw_facts_t, svs_heartbeat_sequence, SvMainHwFacts, svs_heartbeat_sequence);
 	OFF(sv_main_hw_facts_t, port_server, SvMainHwFacts, port_server);
 	OFF(sv_main_hw_facts_t, engine_version, SvMainHwFacts, engine_version);
 	OFF(sv_main_hw_facts_t, print_termonly, SvMainHwFacts, print_termonly);

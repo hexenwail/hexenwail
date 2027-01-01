@@ -31,8 +31,6 @@
  * cvar on if HexenWorld ever wants one. */
 int		sv_max_edicts = MAX_EDICTS;
 
-netadr_t	master_adr[MAX_MASTERS];	// address of group servers
-
 client_t	*host_client;			// current client
 
 /* The timeout, zombietime, password and spectator_password cvars are
@@ -42,9 +40,6 @@ client_t	*host_client;			// current client
  * too since slice I2) registers the cvars, SVC_DirectConnect (since slice
  * H4b) reads the two passwords and SV_Frame (since slice H4c) calls the
  * three.  SV_DropClient keeps its server.h prototype. */
-
-FILE	*sv_logfile;
-FILE	*sv_fraglogfile;
 
 //============================================================================
 

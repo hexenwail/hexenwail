@@ -17,6 +17,7 @@ _Static_assert (sizeof (client_state_t) == sizeof (int) && sizeof (redirect_t) =
 		sizeof (server_state_t) == sizeof (int), "client, server and redirect states are ints");
 _Static_assert (sizeof (qboolean) == sizeof (int) && sizeof (func_t) == sizeof (int), "qboolean and func_t are ints");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, port) == 4, "netadr_t: ip[4], port, pad");
+_Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (sizeof (((server_static_t *) 0)->stats.latched_active) == sizeof (double) &&
 		sizeof (((server_static_t *) 0)->stats.latched_packets) == sizeof (int) &&
 		sizeof (((server_static_t *) 0)->last_heartbeat) == sizeof (double), "stats and heartbeat widths");
@@ -37,13 +38,10 @@ _Static_assert (A2A_PING >= 0 && A2A_PING < 256 && PORT_MASTER < 65536, "ping by
 typedef struct {
 	client_t	*clients, **host_client;
 	edict_t		**sv_player, **edicts;
-	netadr_t	*master_adr;
 	double		*last_heartbeat;
-	FILE		**logfile, **fraglogfile;
 	qboolean	*allow_cheats;
 	const double	*latched_active, *latched_idle;
 	const int	*latched_packets;
-	const netadr_t	*local_adr;
 	const double	*time;
 	const char	*name;
 	const int	*state;
@@ -57,7 +55,7 @@ typedef struct {
 	size_t		siege_team, userinfo, remote_address, frame_rate, drop_count;
 	size_t		incoming_sequence, old_health, old_flags2;
 	size_t		v_flags, v_movetype, v_items, v_health, v_frags, cvar_string;
-	int		max_clients, max_masters, master_port, a2a_ping, max_qpath, max_ospath;
+	int		max_clients, master_port, a2a_ping, max_qpath, max_ospath;
 	int		max_serverinfo, max_localinfo, fs_userdir;
 	int		cs_zombie, cs_connected, cs_spawned, ss_active, rd_none, dm_siege;
 	int		print_high, print_chat, it_shotgun;
@@ -66,10 +64,10 @@ typedef struct {
 } sv_ccmds_hw_facts_t;
 
 const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
-	svs.clients, &host_client, &sv_player, &sv.edicts, master_adr, &svs.last_heartbeat,
-	&sv_logfile, &sv_fraglogfile, &sv_allow_cheats,
+	svs.clients, &host_client, &sv_player, &sv.edicts, &svs.last_heartbeat,
+	&sv_allow_cheats,
 	&svs.stats.latched_active, &svs.stats.latched_idle, &svs.stats.latched_packets,
-	&net_local_adr, &sv.time, sv.name, (const int *) &sv.state,
+	&sv.time, sv.name, (const int *) &sv.state,
 	(const int *) &sv_redirected, svs.info, localinfo,
 	&fp_messages, &fp_persecond, &fp_secondsdead, fp_msg,
 	GLOBAL(time), GLOBAL(self), GLOBAL(SmitePlayer),
@@ -79,7 +77,7 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	CL(netchan.drop_count), CL(netchan.incoming_sequence), CL(old_v.health), CL(old_v.flags2),
 	V(flags), V(movetype), V(items), V(health), V(frags),
 	offsetof (cvar_t, string),
-	MAX_CLIENTS, MAX_MASTERS, PORT_MASTER, A2A_PING, MAX_QPATH, MAX_OSPATH,
+	MAX_CLIENTS, PORT_MASTER, A2A_PING, MAX_QPATH, MAX_OSPATH,
 	MAX_SERVERINFO_STRING, MAX_LOCALINFO_STRING, FS_USERDIR,
 	cs_zombie, cs_connected, cs_spawned, ss_active, RD_NONE, DM_SIEGE,
 	PRINT_HIGH, PRINT_CHAT, IT_SHOTGUN,

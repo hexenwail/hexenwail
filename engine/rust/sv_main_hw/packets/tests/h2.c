@@ -934,8 +934,7 @@ int main (int argc, char **argv)
 		SV_FilterPacket, SvMainHw_TestIpFilters (), SvMainHw_TestNumIpFilters (), &filterban };
 #endif
 
-	if (SvMainHw_TargetFacts.netadr_ip != offsetof (netadr_t, ip)
-	 || SvMainHw_TargetFacts.print_normal != _PRINT_NORMAL
+	if (SvMainHw_TargetFacts.print_normal != _PRINT_NORMAL
 	 || SvMainHw_TargetFacts.fs_userdir != FS_USERDIR
 	 || SvMainHw_TargetFacts.a2c_print != A2C_PRINT
 #ifdef ORACLE

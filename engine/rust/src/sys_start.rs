@@ -55,8 +55,11 @@ extern "C" {
 #[cfg(any(feature = "sys_unix_hw", feature = "hwsv_target"))]
 extern "C" {
     static HW_SysRelease: Str;
+    #[cfg(not(feature = "sv_main_hw"))]
     static mut sv_logfile: *mut c_void;
 }
+#[cfg(all(feature = "sv_main_hw", any(feature = "sys_unix_hw", feature = "hwsv_target")))]
+use crate::hw_server::sv_logfile;
 #[cfg(any(feature = "sys_unix_hw", feature = "hwsv_target"))]
 use crate::libc_ffi::fprintf;
 

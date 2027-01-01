@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+extern netadr_t master_adr[MAX_MASTERS];
 
 #define REF_CAT2(a, b)	a##b
 #define REF_CAT(a, b)	REF_CAT2(a, b)
