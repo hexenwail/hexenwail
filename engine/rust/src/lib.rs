@@ -481,6 +481,11 @@ pub(crate) mod libc_ffi {
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;
         #[cfg(feature = "msg_io")]
         pub fn SV_FullClientUpdate(client: *mut u8, buf: *mut crate::sizebuf::SizeBufC);
+        pub fn COM_Init();
+        pub fn PR_Init();
+        pub fn Mod_Init();
+        #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw"))]
+        pub fn SV_DebugMoveStep_Changed(var: *mut crate::cvar::CvarC);
         pub fn Host_Init();
         pub fn SV_Init();
         pub fn Host_WaitForSaveThread();

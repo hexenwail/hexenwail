@@ -203,7 +203,7 @@ const HW_VERSION_NUM: c_int = include!(concat!(env!("OUT_DIR"), "/version_num.rs
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_inv.rs
 /// spell it so the crate's declarations of the same functions agree.
 use crate::CFile;
-use crate::libc_ffi::{atoi, fclose};
+use crate::libc_ffi::{atoi, fclose, SV_DebugMoveStep_Changed};
 
 /// `qboolean`'s true.
 const TRUE: c_int = 1;
@@ -267,9 +267,6 @@ extern "C" {
 
     #[cfg(not(feature = "engine_storage"))]
     fn Host_Callback_Notify(var: *mut CvarC);
-    fn SV_DebugMoveStep_Changed(var: *mut CvarC);
-
-
 }
 
 use crate::libc_ffi::{host_parms, COM_CheckParm, CON_Printf, EDICT_NUM, fprintf, PR_GetString, Sys_Error, Sys_fopen};
