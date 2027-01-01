@@ -831,7 +831,7 @@ use crate::msg_io::{
     MSG_WriteShort, MSG_WriteString,
 };
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
-use crate::shared_consts::HW_MAX_CLIENTS as MAX_CLIENTS;
+use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::svc_ops::{
     HW_SVC_UPDATEDMINFO, HW_SVC_UPDATEENTERTIME, HW_SVC_UPDATEPING, HW_SVC_UPDATESIEGEINFO,
@@ -913,7 +913,6 @@ pub struct SvMainHwFacts {
     pub svs_last_heartbeat: usize,
     pub svs_heartbeat_sequence: usize,
     pub cs_spawned: c_int,
-    pub update_backup: c_int,
     pub max_info_string: c_int,
     pub dm_siege: c_int,
     pub class_paladin: c_int,
@@ -1388,8 +1387,8 @@ unsafe fn v_float(ent: *mut u8, member: usize) -> *mut f32 {
 #[no_mangle]
 pub unsafe extern "C" fn SV_CalcPing(cl: *mut u8) -> c_int {
     let h = f();
-    crate::ping::hw((0..h.update_backup).map(|i| {
-        let ofs = h.client_frames + i as usize * h.frame_size + h.frame_ping_time;
+    crate::ping::hw((0..HW_UPDATE_BACKUP).map(|i| {
+        let ofs = h.client_frames + i * h.frame_size + h.frame_ping_time;
         // SAFETY: i ranges over the target frame ring and ping_time is an aligned float.
         unsafe { *cl.add(ofs).cast::<f32>() }
     }))
