@@ -129,7 +129,7 @@ pub unsafe extern "C" fn Host_WriteConfiguration(name: *const c_char) {
     // and receive the caller's terminated name.
     unsafe {
         if !crate::cfgshare::shared_config_path(name, true, &mut path) {
-            crate::quakefs::FS_MakePath_BUF(3, &mut error, path.as_mut_ptr(), path.len(), name);
+            crate::quakefs::FS_MakePath_BUF(crate::fs_bases::MAKEPATH_USERDIR, &mut error, path.as_mut_ptr(), path.len(), name);
         }
     }
     if error != 0 || !paths::temporary(&path, &mut temp) {

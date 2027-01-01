@@ -33,19 +33,20 @@ use policy::*;
 
 /// # Safety
 /// Run on the engine thread with the filesystem initialized. `name` must
-/// be null or a stable C string disjoint from `out` and FS scratch storage.
+/// be null or a stable C string disjoint from `path` and FS scratch storage.
+/// Use `path` only on success; a failed probe can leave a rejected candidate.
 #[cfg(not(test))]
 pub(crate) unsafe fn shared_config_path(
     name: *const core::ffi::c_char,
     write: bool,
-    out: &mut [core::ffi::c_char],
+    path: &mut crate::OsPath,
 ) -> bool {
     use crate::file_kind::FS_ENT_FILE;
     use crate::fs_bases::{MAKEPATH_BASEDIR, MAKEPATH_USERBASE};
     use crate::quakefs::{
         file_from_pak, fs_gamedir_nopath, FS_LastFileSource, FS_MakePath_BUF, FS_OpenFile_Silent,
     };
-    use core::ffi::{c_char, CStr};
+    use core::ffi::CStr;
     use core::ptr::null_mut;
     use crate::libc_ffi::Sys_FileType;
     use crate::libc_ffi::CON_Printf;
@@ -61,10 +62,9 @@ pub(crate) unsafe fn shared_config_path(
     if write && !is_portals {
         return false;
     }
-    let mut path = [0; crate::quakestore::PATH_MAX];
     let mut error = 0;
     let file = c"data1/config.cfg".as_ptr();
-    // SAFETY: Both path builders receive the full writable local buffer,
+    // SAFETY: Both path builders receive the full writable caller buffer,
     // a separate error slot and a static filename.
     unsafe { FS_MakePath_BUF(MAKEPATH_USERBASE, &mut error, path.as_mut_ptr(), path.len(), file) };
     if error != 0 {
@@ -105,8 +105,6 @@ pub(crate) unsafe fn shared_config_path(
             }
         }
     }
-    // SAFETY: The successful path is terminated and disjoint from `out`.
-    unsafe { crate::strlcpy::q_strlcpy(out.as_mut_ptr(), path.as_ptr(), out.len()) };
     true
 }
 
