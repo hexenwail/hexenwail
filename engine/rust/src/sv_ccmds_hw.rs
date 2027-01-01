@@ -121,7 +121,7 @@ use core::ptr;
 use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_MSG_SIZE, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::hw_localinfo::{LOCALINFO, MAX_LOCALINFO_STRING};
-use crate::player_commands::cheats::{self, Give};
+use crate::player_commands::cheats;
 use crate::vm_callback::{execute, VmResult};
 
 #[cfg(feature = "engine_storage")]
@@ -383,15 +383,16 @@ unsafe fn con(fmt: &CStr) {
 }
 
 /// # Safety
-/// Called during a server command with the cheat flag and console live.
-unsafe fn no_cheats() -> bool {
+/// Server dispatch owns the console, command arguments and client selection.
+unsafe fn select_cheat_player() -> bool {
     // SAFETY: startup and command dispatch run on the same server thread.
     if unsafe { ALLOW_CHEATS } == 0 {
         // SAFETY: plain literal on the server console.
         unsafe { con(c"You must run the server with -cheats to enable this command.\n") };
-        return true;
+        return false;
     }
-    false
+    // SAFETY: only enabled cheats may look up and publish the target player.
+    unsafe { set_player() }
 }
 
 /// SV_SetMaster_f: make a master server current.
@@ -600,23 +601,28 @@ unsafe fn set_player() -> bool {
     false
 }
 
+/// # Safety
+/// Dispatch owns the client slots. `offset` selects a live QC float and
+/// `apply` makes no engine calls and returns a message without conversions.
+unsafe fn toggle(offset: usize, apply: impl FnOnce(&mut f32) -> &'static CStr) {
+    // SAFETY: the cheat gate must precede any access to the target edict.
+    if !unsafe { select_cheat_player() } {
+        return;
+    }
+
+    // SAFETY: the exclusive borrow ends before the client print callback.
+    let msg = apply(unsafe { &mut *at::<c_float>(player(), offset) });
+    // SAFETY: print the plain message to the current selected client.
+    unsafe { SV_ClientPrintf(host(), facts().print_high, msg.as_ptr()) };
+}
+
 /// SV_God_f.
 ///
 /// # Safety
 /// The server thread owns command arguments, client slots and their edicts.
 unsafe extern "C" fn god_f() {
-    let f = facts();
-    // SAFETY: dispatch permits selection; cheats must be checked first.
-    if unsafe { no_cheats() || !set_player() } {
-        return;
-    }
-
-    // SAFETY: the selected edict owns this float; the borrow ends before printing.
-    let flags = unsafe { &mut *at::<c_float>(player(), f.v_flags) };
-    let on = cheats::toggle_flag(flags, crate::world_consts::FL_GODMODE, cvt_c);
-    let msg = if on { c"godmode ON\n" } else { c"godmode OFF\n" };
-    // SAFETY: the selected client is live, and neither message takes arguments.
-    unsafe { SV_ClientPrintf(host(), f.print_high, msg.as_ptr()) };
+    // SAFETY: flags is a QC float; the shared rule returns a plain literal.
+    unsafe { toggle(facts().v_flags, |flags| cheats::god(flags, cvt_c)) };
 }
 
 /// SV_Noclip_f.
@@ -624,18 +630,8 @@ unsafe extern "C" fn god_f() {
 /// # Safety
 /// The server thread owns command arguments, client slots and their edicts.
 unsafe extern "C" fn noclip_f() {
-    let f = facts();
-    // SAFETY: dispatch permits selection; cheats must be checked first.
-    if unsafe { no_cheats() || !set_player() } {
-        return;
-    }
-
-    // SAFETY: only this non-reentrant calculation borrows the selected field.
-    let movetype = unsafe { &mut *at::<c_float>(player(), f.v_movetype) };
-    let on = cheats::noclip(movetype);
-    let msg = if on { c"noclip ON\n" } else { c"noclip OFF\n" };
-    // SAFETY: the selected client is live, with a plain format string.
-    unsafe { SV_ClientPrintf(host(), f.print_high, msg.as_ptr()) };
+    // SAFETY: movetype is a QC float; the shared rule returns a plain literal.
+    unsafe { toggle(facts().v_movetype, cheats::noclip) };
 }
 
 /// SV_Give_f.
@@ -645,24 +641,21 @@ unsafe extern "C" fn noclip_f() {
 unsafe extern "C" fn give_f() {
     let f = facts();
     // SAFETY: dispatch permits selection; cheats must be checked first.
-    if unsafe { no_cheats() || !set_player() } {
+    if !unsafe { select_cheat_player() } {
         return;
     }
 
     // SAFETY: Cmd_Argv supplies terminated strings, including "" if missing.
     let (key, v) = unsafe { (*Cmd_Argv(2) as u8, arg_int(3)) };
-    match cheats::give(key, f.it_shotgun) {
-        Give::Item(mask) => {
-            // SAFETY: exclusive float field of the selected live edict.
-            let items = unsafe { &mut *at::<c_float>(player(), f.v_items) };
-            *items = (cvt_c(*items) | mask) as c_float;
-        }
-        Give::Health => {
-            // SAFETY: selected edict has writable health at the target offset.
-            unsafe { *at::<c_float>(player(), f.v_health) = v as c_float };
-        }
-        Give::Ignore => {}
-    }
+    cheats::give(
+        key,
+        f.it_shotgun,
+        cvt_c,
+        // SAFETY: borrow the selected items field only for the weapon update.
+        || unsafe { &mut *at::<c_float>(player(), f.v_items) },
+        // SAFETY: the selected edict has writable health at the target offset.
+        || unsafe { *at::<c_float>(player(), f.v_health) = v as c_float },
+    );
 }
 
 /// SV_Map_f: map <levelname> [startspot].
