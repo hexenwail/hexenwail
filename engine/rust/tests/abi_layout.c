@@ -407,7 +407,7 @@ RUST_ACCESSOR(SvMainSpawnFacts_offsetof_flush_textures)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts, ints and VM binding slots */
 RUST_ACCESSOR(SvEntsHwFacts_sizeof)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_scale)
-RUST_ACCESSOR(SvEntsHwFacts_offsetof_contents_solid)
+RUST_ACCESSOR(WorldTargetFacts_offsetof_model_numleafs)
 /* slice G2: the last size_t and the last int it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_ddef_s_name)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_protocol_hexenwail_1)
@@ -799,7 +799,7 @@ int main (void)
 	/* slice G1 */
 	SIZE(sv_ents_hw_facts_t, SvEntsHwFacts);
 	OFF(sv_ents_hw_facts_t, v_scale, SvEntsHwFacts, v_scale);
-	OFF(sv_ents_hw_facts_t, contents_solid, SvEntsHwFacts, contents_solid);
+	OFF(world_target_facts_t, model_numleafs, WorldTargetFacts, model_numleafs);
 	/* slice G2 */
 	OFF(sv_ents_hw_facts_t, ddef_s_name, SvEntsHwFacts, ddef_s_name);
 	OFF(sv_ents_hw_facts_t, protocol_hexenwail_1, SvEntsHwFacts, protocol_hexenwail_1);
