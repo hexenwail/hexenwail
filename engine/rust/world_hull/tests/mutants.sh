@@ -56,6 +56,7 @@ while IFS='|' read -r variant name file from to; do
 done <<'MUTANTS'
 both|box-plane|world_trace|maxs[i] - mover_mins[i];|maxs[i] - mover_maxs[i];
 both|box-child|world_trace|let side = i & 1;|let side = (i + 1) & 1;
+both|push-type|world_hull|!= MOVETYPE_PUSH as f32|> MOVETYPE_PUSH as f32
 both|explicit-hull|world_hull|cvt_c(hull_field - 1.0);|cvt_c(hull_field - 1.0).max(0);
 both|point-width|world_hull|if size[0] < 3.0 {|if size[0] <= 3.0 {
 both|half-height|world_hull|size[2] <= 28.0 {|size[2] < 28.0 {

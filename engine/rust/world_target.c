@@ -13,6 +13,11 @@
 #include "quakedef.h"
 #include "world_target.h"
 
+/* Shared Rust world_consts and movetypes, checked with each target's headers. */
+COMPILE_TIME_ASSERT(world_entity_flags, FL_FLY == 1 && FL_SWIM == 2 &&
+	FL_MONSTER == 32 && FL_ITEM == 256 && FL_ONGROUND == 512 && FL_PARTIALGROUND == 1024);
+COMPILE_TIME_ASSERT(world_movetype_push, MOVETYPE_PUSH == 7);
+
 #define V(member)	offsetof (entvars_t, member)
 
 const world_target_facts_t World_TargetFacts =
@@ -31,15 +36,14 @@ const world_target_facts_t World_TargetFacts =
 	offsetof (qmodel_t, nodes), offsetof (qmodel_t, leafs),
 	V(size), V(owner), V(classname),
 	V(enemy), V(view_ofs), V(groundentity), V(ideal_yaw), V(goalentity),
-	SOLID_BSP, MOVETYPE_PUSH, mod_brush, FL_MONSTER,
-	SOLID_TRIGGER, SOLID_NOT, FL_ITEM, MAX_ENT_LEAFS, AREA_DEPTH, AREA_NODES,
+	SOLID_BSP, mod_brush,
+	SOLID_TRIGGER, SOLID_NOT, MAX_ENT_LEAFS, AREA_DEPTH, AREA_NODES,
 	MOVE_NOMONSTERS, MOVE_MISSILE, MOVE_WATER, MOVE_PHASE,
 #ifdef SOLID_GHOST
 	SOLID_GHOST,
 #else
 	-1,
 #endif
-	FL_SWIM, FL_FLY, FL_ONGROUND, FL_PARTIALGROUND,
 #ifdef FL_HUNTFACE
 	FL_HUNTFACE, FL_NOZ, FL_SET_TRACE
 #else

@@ -390,6 +390,7 @@ mod motion {
 
     use super::*;
     use crate::movetypes::qc;
+    use crate::world_consts::FL_ONGROUND;
 
     fn add(a: Vec3, b: Vec3) -> Vec3 {
         core::array::from_fn(|i| a[i] + b[i])
@@ -431,7 +432,7 @@ mod motion {
         }
 
         fn riding(self, pusher: Self) -> bool {
-            self.slot().flags() & self.layout().0.fl_onground != 0 && self.on(pusher)
+            self.slot().flags() & FL_ONGROUND != 0 && self.on(pusher)
         }
 
         fn unground_nonplayer(self) {

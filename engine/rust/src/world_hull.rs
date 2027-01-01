@@ -67,6 +67,9 @@ use core::ffi::{c_int, CStr};
 
 use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
+use crate::movetypes::MOVETYPE_PUSH;
+#[cfg(not(feature = "world_trace_hw"))]
+use crate::world_consts::FL_MONSTER;
 use crate::world_trace::{BoxHull, Hull};
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h: Con_Printf's flags.
@@ -113,12 +116,9 @@ pub struct WorldTargetFacts {
     pub v_ideal_yaw: usize,
     pub v_goalentity: usize,
     pub solid_bsp: c_int,
-    pub movetype_push: c_int,
     pub mod_brush: c_int,
-    pub fl_monster: c_int,
     pub solid_trigger: c_int,
     pub solid_not: c_int,
-    pub fl_item: c_int,
     pub max_ent_leafs: c_int,
     pub area_depth: c_int,
     pub area_nodes: c_int,
@@ -127,10 +127,6 @@ pub struct WorldTargetFacts {
     pub move_water: c_int,
     pub move_phase: c_int,
     pub solid_ghost: c_int,
-    pub fl_swim: c_int,
-    pub fl_fly: c_int,
-    pub fl_onground: c_int,
-    pub fl_partialground: c_int,
     pub fl_huntface: c_int,
     pub fl_noz: c_int,
     pub fl_set_trace: c_int,
@@ -365,7 +361,7 @@ pub unsafe extern "C" fn SV_HullForEntity(
     }
 
     // SAFETY: v_movetype and v_modelindex are scalar fields on this edict.
-    if unsafe { *v(ent, f.v_movetype) } != f.movetype_push as f32 {
+    if unsafe { *v(ent, f.v_movetype) } != MOVETYPE_PUSH as f32 {
         // SAFETY: Literal with no conversions.
         unsafe { fatal(c"SOLID_BSP without MOVETYPE_PUSH") };
     }
@@ -399,7 +395,7 @@ pub unsafe extern "C" fn SV_HullForEntity(
         |i| unsafe { *offset.add(i) },
         |i, x| unsafe { *offset.add(i) = x },
         #[cfg(not(feature = "world_trace_hw"))]
-        || (unsafe { flags(move_ent) } & f.fl_monster) != 0,
+        || (unsafe { flags(move_ent) } & FL_MONSTER) != 0,
     );
     hull
 }
@@ -419,8 +415,8 @@ pub extern "C" fn WorldTargetFacts_offsetof_solid_bsp() -> usize {
     core::mem::offset_of!(WorldTargetFacts, solid_bsp)
 }
 #[no_mangle]
-pub extern "C" fn WorldTargetFacts_offsetof_fl_monster() -> usize {
-    core::mem::offset_of!(WorldTargetFacts, fl_monster)
+pub extern "C" fn WorldTargetFacts_offsetof_mod_brush() -> usize {
+    core::mem::offset_of!(WorldTargetFacts, mod_brush)
 }
 #[no_mangle]
 pub extern "C" fn WorldTargetFacts_offsetof_model_leafs() -> usize {

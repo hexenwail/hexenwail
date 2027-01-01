@@ -1499,7 +1499,11 @@ int main (void)
 	int	iw, k;
 
 	if (World_TargetFacts.v_goalentity != offsetof (entvars_t, goalentity) ||
-	    World_TargetFacts.fl_partialground != FL_PARTIALGROUND)
+#ifdef FL_SET_TRACE
+	    World_TargetFacts.fl_set_trace != FL_SET_TRACE)
+#else
+	    World_TargetFacts.fl_set_trace != 0)
+#endif
 	{
 		fprintf (stderr, "harness bug: world_target.c is not this build's\n");
 		return 2;
