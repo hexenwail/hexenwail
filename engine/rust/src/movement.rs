@@ -150,6 +150,25 @@ mod algorithm {
         core::array::from_fn(|i| forward[i] * front + right[i] * side)
     }
 
+    // An idle swimmer sinks. HW crouch adds a second sink while idle
+    // and overrides vertical input even while moving.
+    #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+    #[inline]
+    pub(crate) fn swim_lift(idle: bool, crouched: bool, up: f32) -> f32 {
+        match (idle, crouched) {
+            (true, true) => -120.0,
+            (false, false) => up,
+            _ => -60.0,
+        }
+    }
+
+    #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+    #[inline]
+    pub(crate) fn friction_speed(speed: f32, stop: f32) -> f32 {
+        // Unlike f32::max, preserve the incoming speed for unordered inputs.
+        if speed < stop { stop } else { speed }
+    }
+
     // The hosts calculate speed loss at different precisions. Both scale by
     // the remaining float speed, preserving a NaN rather than clamping it to zero.
     #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
@@ -163,8 +182,10 @@ mod algorithm {
 
     #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
     #[inline]
-    pub(crate) fn air_target(speed: f32) -> f32 {
-        if speed > 30.0 { 30.0 } else { speed }
+    pub(crate) fn accelerate_along(v: &mut Vec3, dir: Vec3, speed: f32, air: bool, amount: f32) -> bool {
+        // The air cap limits the projected speed, never the acceleration budget.
+        let target = if air && speed > 30.0 { 30.0 } else { speed };
+        accelerate(v, dir, target - dot(*v, dir), amount)
     }
 
     #[cfg(any(feature = "sv_user_h2", feature = "sv_user_hw"))]

@@ -14,5 +14,5 @@ water ledge timer|self.waterjumptime = 2.0;|self.waterjumptime = 1.0;
 spectator friction|friction as f64 * 1.5|friction as f64 * 1.0
 freeze buttons|self.cmd.buttons = 0;|self.cmd.buttons = 1;
 nudge conversion|x * 8.0) as f32|x * 4.0) as f32
-flight axis|up[i] * u|up[i] * s
+flight axis|advance(wish, u, up)|advance(wish, s, up)
 CONTROLS

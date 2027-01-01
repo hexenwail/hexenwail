@@ -53,7 +53,7 @@ for VARIANT in client h2ded; do
     mutant edge 's/factor \*= edge/factor += edge/'
     mutant aot 's/^            6\.0$/            5.0/'
     mutant paladin 's/1.0 => 0.75/1.0 => 0.70/'
-    mutant sinking 's/-60.0/-50.0/'
+    mutant sinking 's/swim_lift(cmd == \[0.0; 3\]/swim_lift(false/'
     mutant noclip 's/cmd\[2\] \* 2.0/cmd[2] * 1.0/'
     mutant teleport 's/cmd\[0\] < 0.0/cmd[0] > 0.0/'
     mutant punch 's/10.0 \* dt/9.0 * dt/'

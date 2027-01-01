@@ -123,6 +123,7 @@ derived_map() {
 	engine/rust/src/net_udp_hw.rs        engine/hexenworld/shared/net_udp.c
 	engine/rust/src/net_ipv4.rs          engine/hexenworld/shared/net_udp.c
 	engine/rust/src/movement.rs          engine/hexenworld/shared/pmove.c
+	engine/rust/src/movement.rs           engine/rust/sv_user_h2/tests/original.c
 	engine/rust/src/pmove.rs             engine/hexenworld/shared/pmove.c
 	engine/rust/src/byteorder.rs         common/q_endian.c
 	engine/rust/src/bspx.rs              engine/h2shared/bspx.h
