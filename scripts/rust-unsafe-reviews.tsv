@@ -68,6 +68,7 @@ engine/rust/src/pr_records.rs	#2113: The host serializes VM image changes. Read 
 engine/rust/src/pr_strings.rs	#2113: VM handles resolve against the loaded program or current host storage. Copy ephemeral text before a callback can recycle its backing buffer.
 engine/rust/src/pr_validate.rs	#2113: Only inspect the loaded image within its declared extents and publish validation outputs into caller-provided live storage.
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
+engine/rust/src/fs_unix.rs	#2108: Stat takes a live path and optional writable outputs. Each open directory owns one non-null handle; a name borrows it until the next read or close, and only a live error slot enables errno reporting.
 engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
 engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
 engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Copy directory entries during the visitor call and keep the path and pattern live for enumeration.
@@ -133,7 +134,7 @@ engine/rust/src/strlcat.rs	#2114: The destination is writable through its capaci
 engine/rust/src/strlcpy.rs	#2114: The caller provides a terminated readable source and a disjoint writable destination only for the declared capacity; zero capacity writes no bytes.
 engine/rust/src/sys_files.rs	#2114: The caller supplies a terminated path and mode. Converted path buffers live through each file call and only successful opens transfer a stream to the caller.
 engine/rust/src/sys_start.rs	#2114: Startup argument pointers refer to persistent terminated strings. Publish argument state before engine initialization and retain no borrow into the event loop.
-engine/rust/src/sys_unix.rs	#2114: Each search owns its private directory allocation until close. Access priv only as the original Search pointer, then clear it. Respect read lengths and terminate returned strings before handing them to the host.
+engine/rust/src/sys_unix.rs	#2114: Initialize the owned directory in fresh search storage without dropping uninitialized bytes. Drop it before freeing the allocation and clearing priv. Respect read lengths and terminate returned strings before handing them to the host.
 engine/rust/src/sys_win.rs	#2114: Windows owns the command line and handles through synchronous conversions. Store only a live search handle or null in fsfind_t, bound names by the Windows capacity and release each acquired resource after its last use.
 engine/rust/src/zone.rs	#2114: The arena, block headers and cache handles belong to the engine allocator. Check extents and alignment against the live partition; no view survives relocation or free.
 engine/rust/audio/src/effects.rs	#2107: Render only into the allocated cache span; lookup callbacks may invalidate earlier cache pointers.

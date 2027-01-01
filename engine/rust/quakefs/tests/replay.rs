@@ -60,6 +60,8 @@ mod cmd {
 #[path = "../../src/cvar.rs"] mod cvar;
 #[path = "../../src/fs_bases.rs"]
 pub mod fs_bases;
+#[cfg(not(windows))]
+#[path = "../../src/fs_unix.rs"] mod fs_unix;
 #[path = "../../hashindex/src/ffi.rs"] mod hashindex;
 #[path = "../../src/info_str.rs"] mod info_str;
 #[path = "../../src/quakefs.rs"] mod quakefs;
