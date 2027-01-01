@@ -17,6 +17,7 @@ use core::ffi::c_int;
 use crate::cvar::CvarC;
 use crate::edict_h2::EntVars;
 use crate::player_h2::{cl_rollangle, cl_rollspeed, sv_player};
+use crate::pr_records::progs;
 use crate::server_client_h2::sv;
 use crate::server_client_h2::host_client;
 use crate::world_trace::Trace;
@@ -47,7 +48,6 @@ const PROGS_V112_CRC: i32 = 26905;
 #[cfg(feature = "world_move")]
 use crate::world_move::SV_Move;
 extern "C" {
-    static mut progs: *const crate::pr_exec::Program;
     static mut sv_friction: CvarC;
     static mut sv_stopspeed: CvarC;
     static sv_aot_friction: c_int;

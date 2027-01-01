@@ -9,11 +9,10 @@ use crate::server_client_h2::{sv, sv_globals, svs, ServerClient, MAX_CLIENTS};
 use core::ffi::{c_char, c_int, CStr};
 
 use crate::sv_stats;
-use crate::pr_exec::Program;
+use crate::pr_records::{progs, Program};
 use crate::edict_h2::Edict;
 
 extern "C" {
-    static mut progs: *const Program;
     static mut pr_qplayer_image: *const Program;
 }
 use crate::libc_ffi::GetEdictFieldValue;

@@ -13,6 +13,7 @@ use crate::libc_ffi::{CON_Printf, EDICT_NUM, Sys_DoubleTime};
 use crate::msg_io::{
     MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort, MSG_WriteString,
 };
+use crate::pr_records::progs;
 use crate::server_client_h2::{
     host_client, is_js19, sv, sv_globals, sv_protocol, svs, write_angle, PRINT_NORMAL,
     PRINT_TERMONLY,
@@ -44,7 +45,6 @@ extern "C" {
 use crate::libc_ffi::cmd_source;
 
 extern "C" {
-    static mut progs: *const crate::pr_records::Program;
     fn PR_InitSpawnParms();
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
     fn Host_TryUpdateEffects(msg: *mut SizeBufC) -> i32;
