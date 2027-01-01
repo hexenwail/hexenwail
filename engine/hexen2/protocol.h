@@ -195,10 +195,6 @@
 /* Entities a packed (ent<<3)|channel short can name. */
 #define	SND_MAX_PACKED_ENTITY	8192
 
-// gonna use the rest of the bits to pack the ent+channel
-#define DEFAULT_SOUND_PACKET_VOLUME		255
-#define DEFAULT_SOUND_PACKET_ATTENUATION	1.0
-
 /* Hexen II rendering and savegame conversions (johnfitz). */
 #define ENTALPHA_OPAQUE(a)	((byte)((a)-1) >= 254) //true if alpha is fully opaque or default
 #define ENTALPHA_TOSAVE(a)	(((a)==ENTALPHA_DEFAULT)?0.0f:(((a)==ENTALPHA_ZERO)?-1.0f:((float)(a)-1)/(254))) //server convert to float for savegame
