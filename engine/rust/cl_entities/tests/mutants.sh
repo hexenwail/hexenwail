@@ -13,8 +13,8 @@ ln -s "$here/../../../hexenworld" ../hexenworld
 ln -s "$here/../../"{hashindex,mathlib} .
 cp "$here/../../"{Cargo.toml,build.rs} .
 ln -s "$here/../../src/"*.rs src/
-rm src/{cl_entities,cl_clock}.rs
-cp "$here/../../src/"{cl_entities,cl_clock}.rs src/
+rm src/{cl_entities,cl_clock,brush_types}.rs
+cp "$here/../../src/"{cl_entities,cl_clock,brush_types}.rs src/
 export CARGO_TARGET_DIR=$work/target
 
 replay() {
@@ -74,7 +74,7 @@ mutants=(
     'decay@dl.radius += frame * dl.decay;@dl.radius -= frame * dl.decay;'
     'near-band@distance(org, self.eye) > 600.0@distance(org, self.eye) > 1000.0'
     'far-band@far < 1200.0@far < 10.0'
-    'style@* 22) as f32@* 23) as f32'
+    'style@* 22@* 23'
     'profile-jitter@p.jitter != 0@p.jitter == 0'
     'muzzle-reject@if applied == 0@if applied == 2'
     'quake@effects & (DARK | FIELD)@effects & DARK'
@@ -101,6 +101,7 @@ for mutation in "${mutants[@]}"; do
     IFS=@ read -r name from to <<< "$mutation"
     case "$name" in
         tick-cap|extrapolation) source_file=cl_clock.rs ;;
+        style) source_file=brush_types.rs ;;
         *) source_file=cl_entities.rs ;;
     esac
     original=$here/../../src/$source_file

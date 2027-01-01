@@ -992,6 +992,30 @@ pub(crate) mod entity_update {
         // jsHexen2 sends a deadline before scale, not alpha after it.
         pub const U_LERPFINISH: i32 = super::BIT20;
 
+        #[forbid(unsafe_code)]
+        pub mod lerp_finish {
+            const TICKS_PER_SECOND: f32 = u8::MAX as f32;
+
+            // Test the full think interval in QC float precision. The usual
+            // 100 ms cadence rounds to 25 or 26 ticks and needs no deadline.
+            pub fn send_interval(thinktime: f32, next: f32, changed: bool) -> bool {
+                let ticks = (next - thinktime) * TICKS_PER_SECOND;
+                changed && next > 0.0 && (0.0..TICKS_PER_SECOND + 0.5).contains(&ticks)
+                    && !(24.5..26.5).contains(&ticks)
+            }
+
+            // The packet clock is double precision. Round only the remaining
+            // time, saturating expired or rescheduled thinks at the byte limits.
+            pub fn encode(now: f64, next: f32) -> u8 {
+                ((next as f64 - now) * TICKS_PER_SECOND as f64 + 0.5) as u8
+            }
+
+            // MSG_ReadByte returns -1 on truncation, not 255.
+            pub fn decode(msgtime: f64, byte: i32) -> f64 {
+                msgtime + byte as f64 / TICKS_PER_SECOND as f64
+            }
+        }
+
         pub const EXTENSIONS: super::Extensions = super::Extensions {
             first: U_MOREBITS, shift: 8, mask: 0xff00, second: U_MOREBITS2,
         };
