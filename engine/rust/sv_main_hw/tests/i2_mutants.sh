@@ -33,9 +33,9 @@ mutants=(
 	'CONTROL|a comment changes|s/\Q    \/\/ init fraglog stuff\E\n/    \/\/ init the fraglog stuff\n/'
 	# SV_Callback_Serverinfo
 	'KILL|the callback does not broadcast|s/\Q    SV_BroadcastCommand(c"fullserverinfo\E[^\n]*\n//'
-	'KILL|the callback broadcasts before it sets|s/\Q        Info_SetValueForKey(info, (*var).name, (*var).string, h.max_serverinfo_string as usize);\E\n\Q        SV_BroadcastCommand(c"fullserverinfo \"%s\"\n".as_ptr(), info);\E\n\Q\E/        SV_BroadcastCommand(c"fullserverinfo \\"%s\\"\\n".as_ptr(), info);\n        Info_SetValueForKey(info, (*var).name, (*var).string, h.max_serverinfo_string as usize);\n/'
+	'KILL|the callback broadcasts before it sets|s/\Q        Info_SetValueForKey(info, (*var).name, (*var).string, HW_MAX_SERVERINFO_STRING);\E\n\Q        SV_BroadcastCommand(c"fullserverinfo \"%s\"\n".as_ptr(), info);\E\n\Q\E/        SV_BroadcastCommand(c"fullserverinfo \\"%s\\"\\n".as_ptr(), info);\n        Info_SetValueForKey(info, (*var).name, (*var).string, HW_MAX_SERVERINFO_STRING);\n/'
 	'KILL|the callback sets a star key|s/\Q    Info_SetValueForKey(info, (*var).name,\E/    Info_SetValueForStarKey(info, (*var).name,/'
-	'KILL|the callback with one byte less|s/\Q(*var).string, h.max_serverinfo_string as usize);\E/(*var).string, h.max_serverinfo_string as usize - 1);/'
+	'KILL|the callback with one byte less|s/\Q(*var).string, HW_MAX_SERVERINFO_STRING);\E/(*var).string, HW_MAX_SERVERINFO_STRING - 1);/'
 	'KILL|the broadcast unquoted|s/\Qc"fullserverinfo \"%s\"\E/c"fullserverinfo %s/'
 	'KILL|the callback broadcasts the value|s/(\Q    SV_BroadcastCommand(c"fullserverinfo\E[^\n]*)\Qinfo);\E/$1(*var).string);/'
 	# SV_InitLocal: the first calls and -developer
@@ -72,8 +72,8 @@ mutants=(
 	'MODELS:KILL|localmodel slots overlap|s/mut names\[i\]/mut names[i \& !1]/'
 	'KILL|*version without its star|s/\Qc"*version".as_ptr()\E/c"version".as_ptr()/'
 	'KILL|*version to one decimal|s/\Qva(c"%4.2f".as_ptr(), h.engine_version)\E/va(c"%4.1f".as_ptr(), h.engine_version)/'
-	'KILL|*version with one byte less|s/\Q            va(c"%4.2f".as_ptr(), h.engine_version),\E\n\Q            h.max_serverinfo_string as usize,\E\n\Q\E/            va(c"%4.2f".as_ptr(), h.engine_version),\n            h.max_serverinfo_string as usize - 1,\n/'
-	'KILL|*version written before the commands|s/\Q        Info_SetValueForStarKey(\E\n\Q            h.svs.add(h.svs_info).cast::<c_char>(),\E\n\Q            c"*version".as_ptr(),\E\n\Q            va(c"%4.2f".as_ptr(), h.engine_version),\E\n\Q            h.max_serverinfo_string as usize,\E\n\Q        );\E\n\Q\E//; s/\Q        Cmd_AddCommand(c"addip".as_ptr(), Some(SV_AddIP_f));\E\n\Q\E/        Info_SetValueForStarKey(\n            h.svs.add(h.svs_info).cast::<c_char>(),\n            c"*version".as_ptr(),\n            va(c"%4.2f".as_ptr(), h.engine_version),\n            h.max_serverinfo_string as usize,\n        );\n        Cmd_AddCommand(c"addip".as_ptr(), Some(SV_AddIP_f));\n/'
+	'KILL|*version with one byte less|s/\Q            va(c"%4.2f".as_ptr(), h.engine_version),\E\n\Q            HW_MAX_SERVERINFO_STRING,\E\n\Q\E/            va(c"%4.2f".as_ptr(), h.engine_version),\n            HW_MAX_SERVERINFO_STRING - 1,\n/'
+	'KILL|*version written before the commands|s/\Q        Info_SetValueForStarKey(\E\n\Q            h.svs.add(h.svs_info).cast::<c_char>(),\E\n\Q            c"*version".as_ptr(),\E\n\Q            va(c"%4.2f".as_ptr(), h.engine_version),\E\n\Q            HW_MAX_SERVERINFO_STRING,\E\n\Q        );\E\n\Q\E//; s/\Q        Cmd_AddCommand(c"addip".as_ptr(), Some(SV_AddIP_f));\E\n\Q\E/        Info_SetValueForStarKey(\n            h.svs.add(h.svs_info).cast::<c_char>(),\n            c"*version".as_ptr(),\n            va(c"%4.2f".as_ptr(), h.engine_version),\n            HW_MAX_SERVERINFO_STRING,\n        );\n        Cmd_AddCommand(c"addip".as_ptr(), Some(SV_AddIP_f));\n/'
 	'KILL|logsequence 0|s/\Q    *logsequence() = 1;\E/    *logsequence() = 0;/'
 	'KILL|logtime not set|s/\Q        *logsequence() = 1;\E\n\Q        *logtime() = realtime;\E/        *logsequence() = 1;/'
 	'KILL|realtime read before the registrations|s/\Q        *logsequence() = 1;\E\n\Q        *logtime() = realtime;\E\n\Q\E/        *logsequence() = 1;\n        *logtime() = rt0;\n/; s/\Q    \/\/ SAFETY: Command registries are initialized and callbacks have static lifetime.\E\n\Q    unsafe {\E\n\Q\E/    let rt0 = unsafe { realtime };\n    \/\/ SAFETY: Command registries are initialized and callbacks have static lifetime.\n    unsafe {\n/'

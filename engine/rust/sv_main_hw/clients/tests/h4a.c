@@ -1038,8 +1038,6 @@ int main (int argc, char **argv)
 	 || h->client_download != offsetof (client_t, download)
 	 || h->v_frags != offsetof (entvars_t, frags) || h->v_puzzle_inv1 != offsetof (entvars_t, puzzle_inv1)
 	 || h->cvar_changed != (int) CVAR_CHANGED
-	 || h->max_serverinfo_string != MAX_SERVERINFO_STRING
-	 || h->userinfo_size != sizeof (svs.clients[0].userinfo)
 	 || h->reliable_datagram != &sv.reliable_datagram || *h->global_self != sv_globals.self
 	 || h->svs != (unsigned char *) &svs)
 	{

@@ -18,6 +18,8 @@ _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (MAX_MODELS == 512 && MAX_SOUNDS == 256, "Rust HW precache limits");
 _Static_assert (MAX_DATAGRAM == 1400, "Rust HW datagram limit");
 _Static_assert (MAX_INFO_STRING == 196 && MAX_SERVERINFO_STRING == 512, "Rust HW info limits");
+_Static_assert (sizeof (svs.clients[0].userinfo) == MAX_INFO_STRING &&
+	sizeof (svs.info) == MAX_SERVERINFO_STRING, "Rust HW info storage");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
 _Static_assert (sizeof (server_state_t) == sizeof (int), "Rust HW server state");
 _Static_assert (svc_disconnect == 2 && svc_time == 7 && svc_print == 8, "shared server opcodes");
@@ -39,7 +41,7 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	C(next_playerclass), C(messagelevel),
 	C(connection_started), C(old_frags), C(frames),
 	C(netchan.rate), sizeof (client_t),
-	sizeof (((client_t *) 0)->name), sizeof (((client_t *) 0)->userinfo),
+	sizeof (((client_t *) 0)->name),
 	sizeof (client_frame_t), offsetof (client_frame_t, ping_time),
 	offsetof (edict_t, v), V(level), V(health), V(next_playerclass),
 	C(spectator),
@@ -60,10 +62,9 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (svstats_t, latched_packets),
 	offsetof (server_static_t, last_heartbeat),
 	offsetof (server_static_t, heartbeat_sequence),
-	MAX_INFO_STRING,
 	FS_USERDIR,
-	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM,
-	CVAR_CHANGED, MAX_SERVERINFO_STRING,
+	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO,
+	CVAR_CHANGED,
 	S2C_CONNECTION, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
 	PROTOCOL_VERSION_HEXENWAIL_1, NUM_SPAWN_PARMS,
 	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0]),

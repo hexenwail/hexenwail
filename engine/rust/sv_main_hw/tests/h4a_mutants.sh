@@ -66,7 +66,7 @@ mutants=(
 	'KILL|edict frags cleared before the progs|s/\Q        *v_float(edict_of(drop), h.v_frags) = 0.0;\E\n\Q\E//; s/\Q    \/\/ add the disconnect\E\n\Q\E/    unsafe { *v_float(edict_of(drop), h.v_frags) = 0.0 };\n    \/\/ add the disconnect\n/'
 	'KILL|the name kept|s/\Q    *name = 0;\E\n//'
 	'KILL|the whole name cleared|s/\Q    *name = 0;\E/    core::ptr::write_bytes(name, 0, h.name_size);/'
-	'KILL|userinfo only begun|s/\Qcore::ptr::write_bytes(drop.add(h.client_userinfo), 0, h.userinfo_size);\E/core::ptr::write_bytes(drop.add(h.client_userinfo), 0, 1);/'
+	'KILL|userinfo only begun|s/\Qcore::ptr::write_bytes(drop.add(h.client_userinfo), 0, HW_MAX_INFO_STRING);\E/core::ptr::write_bytes(drop.add(h.client_userinfo), 0, 1);/'
 	'KILL|the scoreboard to the client alone|s/\QSV_FullClientUpdate(drop, h.reliable_datagram) };\E/SV_FullClientUpdate(drop, drop.add(h.client_netchan_message).cast()) };/'
 	'KILL|no scoreboard update|s/\Q    unsafe { SV_FullClientUpdate(drop, h.reliable_datagram) };\E\n\Q\E//'
 	'KILL|the scoreboard before the clearing|s/\Q    unsafe { SV_FullClientUpdate(drop, h.reliable_datagram) };\E\n\Q\E//; s/\Q        *drop.add(h.client_state).cast::<c_int>() = CS_ZOMBIE; \/\/ become free in a few seconds\E\n\Q\E/        SV_FullClientUpdate(drop, h.reliable_datagram);\n        *drop.add(h.client_state).cast::<c_int>() = CS_ZOMBIE; \/\/ become free in a few seconds\n/'
@@ -99,7 +99,7 @@ mutants=(
 	'KILL|the spectator bit as 1|s/\Q        v |= 2;\E/        v |= 1;/'
 	'KILL|needpass not announced|s/\Q    unsafe { CON_Printf(PRINT_NORMAL, c"Updated needpass.\n".as_ptr()) };\E\n\Q\E//'
 	'KILL|needpass 0, not removed|s/\QInfo_SetValueForKey(info, c"needpass".as_ptr(), c"".as_ptr(), size);\E/Info_SetValueForKey(info, c"needpass".as_ptr(), c"0".as_ptr(), size);/'
-	'KILL|the info a byte smaller|s/\Qlet size = h.max_serverinfo_string as usize;\E/let size = h.max_serverinfo_string as usize - 1;/'
+	'KILL|the info a byte smaller|s/\Qlet size = HW_MAX_SERVERINFO_STRING;\E/let size = HW_MAX_SERVERINFO_STRING - 1;/'
 	'KILL|needpass under another key|s/\QInfo_SetValueForKey(info, c"needpass".as_ptr(), va(\E/Info_SetValueForKey(info, c"needpas".as_ptr(), va(/'
 )
 
