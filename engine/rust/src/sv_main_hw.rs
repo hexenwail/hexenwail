@@ -1098,24 +1098,7 @@ extern "C" {
     fn Netchan_Process(chan: *mut u8) -> c_int;
     fn Netchan_Init();
 }
-#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
-use crate::net_udp_hw::{
-    HWNET_Init as NET_Init,
-    HWNET_Shutdown as NET_Shutdown,
-    HWNET_SendPacket as NET_SendPacket,
-    HWNET_AdrToString as NET_AdrToString,
-    HWNET_CompareAdr as NET_CompareAdr,
-    HWNET_GetPacket as NET_GetPacket,
-};
-#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
-extern "C" {
-    fn NET_Init(port: c_int);
-    fn NET_Shutdown();
-    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const NetAdrC);
-    fn NET_AdrToString(a: *const NetAdrC) -> *const c_char;
-    fn NET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
-    fn NET_GetPacket() -> c_int;
-}
+use crate::hw_transport::{NET_AdrToString, NET_CompareAdr, NET_GetPacket, NET_Init, NET_SendPacket, NET_Shutdown};
 #[cfg(feature = "pmove")]
 use crate::pmove::Pmove_Init;
 #[cfg(not(feature = "pmove"))]
@@ -3233,22 +3216,10 @@ pub unsafe extern "C" fn Master_Heartbeat() {
         );
     }
 
-    // send to group master
-    let mut i: c_int = 0;
-    while i < h.max_masters {
-        // SAFETY: The loop bounds i by the target master count.
-        let adr = unsafe { master_adr(i) };
-        // SAFETY: adr denotes the initialized ith target address.
-        if unsafe { master_port(adr) } != 0 {
-            // SAFETY: The formatted address is consumed immediately and the
-            // synchronous send reads only initialized bytes of text.
-            unsafe {
-                CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));
-                NET_SendPacket(strlen(text.as_ptr()) as c_int, text.as_mut_ptr().cast(), adr);
-            }
-        }
-        i += 1;
-    }
+    // SAFETY: q_snprintf terminated this local buffer. Heartbeats omit the NUL.
+    let len = unsafe { strlen(text.as_ptr()) };
+    // SAFETY: the server thread owns the transport and initialized masters.
+    unsafe { send_masters(&mut text[..len]) };
 }
 
 /// Master_Shutdown: tells each master the server is going down.
@@ -3257,25 +3228,26 @@ pub unsafe extern "C" fn Master_Heartbeat() {
 /// Run on the server thread before closing the socket, with master_adr live.
 unsafe fn master_shutdown() {
     let h = f();
-    // The C sends a static array; NET_SendPacket only reads it.
-    let mut text: [c_char; 4] = [h.s2m_shutdown as c_char, b'\n' as c_char, 0, 0];
+    // Shutdown includes the trailing NUL, unlike a heartbeat.
+    let mut text = [h.s2m_shutdown as c_char, b'\n' as c_char, 0];
+    // SAFETY: the caller keeps the transport and master table live.
+    unsafe { send_masters(&mut text) };
+}
 
-    // send to group master
-    let mut i: c_int = 0;
-    while i < h.max_masters {
-        // SAFETY: The loop bounds i by the target master count.
+/// # Safety
+/// Run with the live server transport and a short, stack-owned packet.
+unsafe fn send_masters(text: &mut [c_char]) {
+    for i in 0..f().max_masters {
+        // SAFETY: read each port on its turn; earlier sends may change it.
         let adr = unsafe { master_adr(i) };
-        // SAFETY: adr denotes the initialized ith target address.
-        if unsafe { master_port(adr) } != 0 {
-            // SAFETY: The formatted address is consumed immediately and the
-            // synchronous send reads only initialized bytes of text.
-            unsafe {
-                // "heartbeat", as the C prints it
-                CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));
-                NET_SendPacket(3, text.as_mut_ptr().cast(), adr);
-            }
+        // SAFETY: the current address has an initialized port field.
+        if unsafe { master_port(adr) } == 0 { continue; }
+        // SAFETY: consume the formatted address immediately. The transport
+        // reads the packet synchronously. Shutdown uses the same diagnostic.
+        unsafe {
+            CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));
+            NET_SendPacket(text.len() as c_int, text.as_mut_ptr().cast(), adr);
         }
-        i += 1;
     }
 }
 

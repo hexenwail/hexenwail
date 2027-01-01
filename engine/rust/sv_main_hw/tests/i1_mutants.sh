@@ -52,18 +52,16 @@ mutants=(
 	'KILL|the sequence saturates|s/\Q*sequence = (*sequence).wrapping_add(1);\E/*sequence = (*sequence).saturating_add(1);/'
 	'KILL|the sequence counted after the text|s/\Q        *sequence = (*sequence).wrapping_add(1);\E\n\Q\E//; s/\Q            active,\E\n\Q        );\E\n\Q\E/            active,\n        );\n        *sequence = (*sequence).wrapping_add(1);\n/'
 	'KILL|the sequence and the count swapped|s/\Q            *sequence,\E\n\Q            active,\E\n\Q\E/            active,\n            *sequence,\n/'
-	'KILL|the text sent with its NUL|s/\QNET_SendPacket(strlen(text.as_ptr()) as c_int,\E/NET_SendPacket(strlen(text.as_ptr()) as c_int + 1,/'
+	'KILL|the text sent with its NUL|s/\Qsend_masters(&mut text[..len])\E/send_masters(\&mut text[..len + 1])/'
 	'KILL|the text cut to 12 bytes|s/\Q        text.len(),\E/        12,/'
-	# Master_Heartbeat: the masters
-	'KILL|the heartbeat stops at the first master without a port|s/\Q                NET_SendPacket(strlen(text.as_ptr()) as c_int, text.as_mut_ptr().cast(), adr);\E\n\Q            }\E\n\Q        }\E\n\Q\E/                NET_SendPacket(strlen(text.as_ptr()) as c_int, text.as_mut_ptr().cast(), adr);\n            }\n        } else { break; }\n/'
-	'KILL|the heartbeat skips the last master|s/\Q    \/\/ send to group master\E\n\Q    let mut i: c_int = 0;\E\n\Q    while i < h.max_masters {\E\n\Q\E/    \/\/ send to group master\n    let mut i: c_int = 0;\n    while i < h.max_masters - 1 {\n/'
-	'KILL|the heartbeat not printed|s/\Q                CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));\E\n\Q\E//'
-	'KILL|the heartbeat to masters by ip|s/\Q        if unsafe { master_port(adr) } != 0 {\E\n\Q\E/        if unsafe { (*adr).ip[0] } != 0 {\n/'
+	# Both master packets visit live addresses in order.
+	'KILL|stop at the first master without a port|s/\Qif unsafe { master_port(adr) } == 0 { continue; }\E/if unsafe { master_port(adr) } == 0 { break; }/'
+	'KILL|skip the last master|s/\Qfor i in 0..f().max_masters {\E/for i in 0..f().max_masters - 1 {/'
+	'KILL|master address not printed|s/\Q            CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));\E\n//'
+	'KILL|select masters by ip|s/\Qif unsafe { master_port(adr) } == 0\E/if unsafe { (*adr).ip[0] } == 0/'
 	# Master_Shutdown
-	'KILL|the shutdown sends 4 bytes|s/\QNET_SendPacket(3, text.as_mut_ptr().cast(), adr);\E/NET_SendPacket(4, text.as_mut_ptr().cast(), adr);/'
+	'KILL|the shutdown sends 4 bytes|s/(\Qlet mut text = [h.s2m_shutdown as c_char,\E.*?), 0\];/$1, 0, 0];/'
 	'KILL|the shutdown says heartbeat|s/\Q[h.s2m_shutdown as c_char,\E/[h.s2m_heartbeat as c_char,/'
-	'KILL|the shutdown stops at the first master without a port|s/\Q                NET_SendPacket(3, text.as_mut_ptr().cast(), adr);\E\n\Q            }\E\n\Q        }\E\n\Q\E/                NET_SendPacket(3, text.as_mut_ptr().cast(), adr);\n            }\n        } else { break; }\n/'
-	'KILL|the shutdown not printed|s/\Q                \/\/ "heartbeat", as the C prints it\E\n\Q                CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));\E\n\Q\E//'
 	'KILL|the masters not told|s/\Q    unsafe { master_shutdown() };\E\n\Q\E//'
 	'KILL|the masters told after the logs|s/\Q    unsafe { master_shutdown() };\E\n\Q\E//; s/\Q    unsafe { NET_Shutdown() };\E\n\Q\E/    unsafe { master_shutdown() };\n    unsafe { NET_Shutdown() };\n/'
 	# SV_FinalMessage

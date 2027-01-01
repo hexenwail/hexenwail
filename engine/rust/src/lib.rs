@@ -1355,6 +1355,41 @@ mod net_ipv4;
 #[cfg(feature = "net_udp_hw")]
 pub mod net_udp_hw;
 
+// The integrated transport exports HWNET_*; isolated hwsv hosts supply
+// the original NET_* symbols, distinct from the H2 socket interface.
+#[cfg(any(feature = "sv_main_hw", feature = "sv_ccmds_hw"))]
+#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
+mod hw_transport {
+    pub use crate::net_udp_hw::{HWNET_AdrToString as NET_AdrToString, HWNET_SendPacket as NET_SendPacket};
+    #[cfg(feature = "sv_main_hw")]
+    pub use crate::net_udp_hw::{HWNET_CompareAdr as NET_CompareAdr, HWNET_GetPacket as NET_GetPacket,
+        HWNET_Init as NET_Init, HWNET_Shutdown as NET_Shutdown};
+    #[cfg(feature = "sv_ccmds_hw")]
+    pub use crate::net_udp_hw::{HWNET_BaseAdrToString as NET_BaseAdrToString, HWNET_StringToAdr as NET_StringToAdr};
+}
+#[cfg(any(feature = "sv_main_hw", feature = "sv_ccmds_hw"))]
+#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
+mod hw_transport {
+    use crate::NetAdrC;
+    use core::ffi::{c_char, c_int, c_void};
+    extern "C" {
+        pub fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const NetAdrC);
+        pub fn NET_AdrToString(a: *const NetAdrC) -> *const c_char;
+    }
+    #[cfg(feature = "sv_main_hw")]
+    extern "C" {
+        pub fn NET_Init(port: c_int);
+        pub fn NET_Shutdown();
+        pub fn NET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
+        pub fn NET_GetPacket() -> c_int;
+    }
+    #[cfg(feature = "sv_ccmds_hw")]
+    extern "C" {
+        pub fn NET_StringToAdr(s: *const c_char, a: *mut NetAdrC) -> c_int;
+        pub fn NET_BaseAdrToString(a: *const NetAdrC) -> *const c_char;
+    }
+}
+
 // HexenWorld's channel layer: the packet header, the reliable queue and the
 // bandwidth choke above the transport.  It shares the sizebuf ABI (net_message
 // and the channel's own buffers) and the cvar ABI (its two cvars), and like the
