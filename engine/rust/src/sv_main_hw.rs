@@ -1023,15 +1023,13 @@ pub struct SvMainHwInitFacts {
     pub sv_highchars: *mut CvarC,
     pub sv_phs: *mut CvarC,
     pub sv_namedistance: *mut CvarC,
-    pub sv_ce_scale: *mut CvarC,
-    pub sv_ce_max_size: *mut CvarC,
 }
 
 accessor!(SvMainHwInitFacts_sizeof, core::mem::size_of::<SvMainHwInitFacts>());
 accessor!(SvMainHwInitFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwInitFacts, engine_version));
 accessor!(SvMainHwInitFacts_offsetof_print_termonly, core::mem::offset_of!(SvMainHwInitFacts, print_termonly));
 accessor!(SvMainHwInitFacts_offsetof_sys_nostdout, core::mem::offset_of!(SvMainHwInitFacts, sys_nostdout));
-accessor!(SvMainHwInitFacts_offsetof_sv_ce_max_size, core::mem::offset_of!(SvMainHwInitFacts, sv_ce_max_size));
+accessor!(SvMainHwInitFacts_offsetof_sv_namedistance, core::mem::offset_of!(SvMainHwInitFacts, sv_namedistance));
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{
@@ -3491,8 +3489,8 @@ unsafe fn sv_init_local() {
         g.sv_highchars,
         g.sv_phs,
         g.sv_namedistance,
-        g.sv_ce_scale,
-        g.sv_ce_max_size,
+        &raw mut game::sv_ce_scale,
+        &raw mut game::sv_ce_max_size,
     ] {
         // SAFETY: Each policy and target cvar has distinct static storage.
         unsafe { Cvar_RegisterVariable(var) };

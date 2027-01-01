@@ -28,7 +28,6 @@ pub(super) struct Runtime {
     effect_size: usize,
     pub(super) time: *const f64,
     pub(super) globals: *const *mut f32,
-    pub(super) ce_scale: *const f32,
     pub(super) edict_origin: usize,
     start_effect: c_int,
 }

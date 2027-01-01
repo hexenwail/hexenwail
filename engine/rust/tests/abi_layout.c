@@ -491,7 +491,7 @@ RUST_ACCESSOR(SvMainHwInitFacts_sizeof)
 RUST_ACCESSOR(SvMainHwInitFacts_offsetof_engine_version)
 RUST_ACCESSOR(SvMainHwInitFacts_offsetof_print_termonly)
 RUST_ACCESSOR(SvMainHwInitFacts_offsetof_sys_nostdout)
-RUST_ACCESSOR(SvMainHwInitFacts_offsetof_sv_ce_max_size)
+RUST_ACCESSOR(SvMainHwInitFacts_offsetof_sv_namedistance)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -891,7 +891,7 @@ int main (void)
 	OFF(sv_main_hw_init_facts_t, engine_version, SvMainHwInitFacts, engine_version);
 	OFF(sv_main_hw_init_facts_t, print_termonly, SvMainHwInitFacts, print_termonly);
 	OFF(sv_main_hw_init_facts_t, sys_nostdout, SvMainHwInitFacts, sys_nostdout);
-	OFF(sv_main_hw_init_facts_t, sv_ce_max_size, SvMainHwInitFacts, sv_ce_max_size);
+	OFF(sv_main_hw_init_facts_t, sv_namedistance, SvMainHwInitFacts, sv_namedistance);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

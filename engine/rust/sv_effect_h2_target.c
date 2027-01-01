@@ -47,11 +47,8 @@ typedef struct {
 	size_t		client_size, client_active, client_datagram, client_edict;
 	int		*protocol;
 	qboolean	*js_protocol19;
-	float		*ce_max_size;
 	int		raven_111, raven_112;
 } sv_effect_h2_facts_t;
-
-extern cvar_t	sv_ce_scale, sv_ce_max_size;
 
 const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
 	SV_EFFECT_RUNTIME, MAX_LIGHTSTYLES,
@@ -63,7 +60,6 @@ const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
 	sizeof (client_t), offsetof (client_t, active), offsetof (client_t, datagram),
 	offsetof (client_t, edict),
 	&sv_protocol, &svs.js_protocol19,
-	&sv_ce_max_size.value,
 	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112
 };
 

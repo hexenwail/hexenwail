@@ -50,8 +50,6 @@ void SV_LoadEffects (FILE *fh)
 	SV_Error ("%s", effect_file_error (result, 0, NULL));
 }
 
-extern cvar_t sv_ce_scale;
-
 /* sv_effect_hw.rs matches on these numbers: the effect types are wire values
  * the client switches on, so a change here is a protocol change. */
 _Static_assert (CE_HWMISSILESTAR == 42 && CE_HWEIDOLONSTAR == 43 && CE_HWSHEEPINATOR == 44 &&

@@ -148,6 +148,7 @@ use self::init::{EffectStatus, Params};
 use self::kinds::*;
 use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
+use crate::cvar::game::sv_ce_scale;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 
 /// sv_effect_hw_target.c's SvEffectHw_TargetFacts, field for field.
@@ -468,8 +469,8 @@ pub unsafe extern "C" fn SvEffect_Send(sb: *mut SizeBufC, idx: c_int) -> EffectS
 /// As for SvEffect_Send, with e the live slot at idx.
 unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus {
     let f = facts();
-    // SAFETY: the target points at the server cvar's live float value.
-    let scale = unsafe { *f.runtime.ce_scale };
+    // SAFETY: the server thread owns the registered effect scale.
+    let scale = unsafe { sv_ce_scale.value };
     let visibility = logic::visibility(e, scale,
         // SAFETY: the server maintains the count for its live edict table.
         || unsafe { *f.num_edicts },

@@ -185,7 +185,7 @@ typedef struct sv_main_hw_init_facts_s
 	struct cvar_s	*sv_airaccelerate, *sv_wateraccelerate, *sv_friction;
 	struct cvar_s	*sv_waterfriction, *sv_aim, *sv_debugmovestep, *filterban;
 	struct cvar_s	*sv_highchars, *sv_phs;
-	struct cvar_s	*sv_namedistance, *sv_ce_scale, *sv_ce_max_size;
+	struct cvar_s	*sv_namedistance;
 } sv_main_hw_init_facts_t;
 
 extern const sv_main_hw_init_facts_t	SvMainHw_InitFacts;
