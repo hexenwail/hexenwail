@@ -75,7 +75,7 @@ mutants=(
 	'KILL|num_entities not reset|s~\Qunsafe { (*pack).num_entities = 0 };\E~~'
 	'KILL|packed lists not cleared|s~\Qunsafe { SV_ClearPackedEntities() };\E~~'
 	'KILL|the loop from MAX_CLIENTS|s/let mut e = h\.max_clients \+ 1;/let mut e = h.max_clients;/'
-	'KILL|EDICT_NUM only when the loop runs|s~\Qlet mut ent = unsafe { EDICT_NUM(e) };\E~let mut ent = unsafe { if e < SvEntsHw_NumEdicts() { EDICT_NUM(e) } else { core::ptr::null_mut() } };~'
+	'KILL|EDICT_NUM only when the loop runs|s~\Qlet mut ent = unsafe { EDICT_NUM(e) };\E~let mut ent = unsafe { if e < *h.num_edicts { EDICT_NUM(e) } else { core::ptr::null_mut() } };~'
 	'KILL|EDICT_NUM per step, not NEXT_EDICT|s~\Qent = ent.wrapping_offset(edict_size);\E~ent = unsafe { EDICT_NUM(e) };~'
 	'PVS|modelindex 0 kept|s/\Qmodelindex != 0.0 && \E//'
 	'PVS|empty model names kept|s~\Q && unsafe { *PR_GetString(model()) != 0 }\E~~'
@@ -99,6 +99,7 @@ mutants=(
 	# the PVS test
 	'PVS|leaf bits high first|s/& \(1 << \(l & 7\)\) != 0/\& (0x80 >> (l \& 7)) != 0/'
 	'PVS|a negative leaf count invisible|s/        i != n\n    \}/        i < n\n    }/'
+	'KILL|edict count cached across model lookups|s~\Qwhile e < unsafe { *h.num_edicts } {\E~let end = unsafe { *h.num_edicts }; while e < end {~'
 )
 
 # shellcheck source=engine/rust/sv_ents_hw/tests/mutants.sh

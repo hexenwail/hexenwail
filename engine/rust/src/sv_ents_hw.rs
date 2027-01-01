@@ -95,8 +95,8 @@
 // size, the entvars members not already listed, cs_spawned, EF_NODRAW,
 // DM_SIEGE, CLASS_DWARF, HULL_CROUCH, MAX_CLIENTS, MAX_PACKET_ENTITIES,
 // ENTALPHA_DEFAULT, the two svc numbers and the PF_ bits come from
-// sv_ents_hw_target.c, and so do svs.clients, sv.num_edicts and the live
-// defLosses binding slot. The VM supplies pr_edict_size directly.
+// sv_ents_hw_target.c, along with the addresses of svs.clients, sv.num_edicts
+// and the defLosses binding slot. The VM supplies pr_edict_size directly.
 // usercmd_t is msg_io.rs's UsercmdC. SV_WritePlayersToClient compares all
 // MAX_PLAYER_CLASS entries in sv_send_hw's player model table.
 //
@@ -252,6 +252,8 @@ const MAX_MISSILES: usize = 32;
 /// sv_ents_hw_target.h's `sv_ents_hw_facts_t`.
 #[repr(C)]
 pub struct SvEntsHwFacts {
+    clients: *mut u8,
+    num_edicts: *const c_int,
     pub model_numleafs: usize,
     pub v_frame: usize,
     pub v_scale: usize,
@@ -535,9 +537,6 @@ extern "C" {
     // slice G2
     fn ED_NumFieldDefs() -> c_int;
     fn ED_FieldDefAt(i: c_int) -> *mut u8;
-    // slice G4
-    fn SvEntsHw_Clients() -> *mut u8;
-    fn SvEntsHw_NumEdicts() -> c_int;
 }
 
 #[inline(always)]
@@ -1445,8 +1444,9 @@ mod player {
 /// writable `msg`. Model indices and progs must belong to this map.
 unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u8, msg: *mut SizeBufC) {
     let h = hf();
-    // SAFETY: The active server supplies the client array and world offsets.
-    let (w, clients) = unsafe { (facts(), SvEntsHw_Clients()) };
+    let clients = h.clients;
+    // SAFETY: The active server supplies the world offsets.
+    let w = unsafe { facts() };
     // Declared once for the whole loop in the C and never reset, so once any
     // client matches a player model every later one counts as matching.
     let mut playermodel = false;
@@ -1741,9 +1741,9 @@ pub unsafe extern "C" fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut Siz
     let mut e = h.max_clients + 1;
     // SAFETY: The checked lookup returns the arena slot or reports an error.
     let mut ent = unsafe { EDICT_NUM(e) };
-    // SAFETY: Packet assembly preserves the edict arena and active count.
-    let end = unsafe { SvEntsHw_NumEdicts() };
-    while e < end {
+    // SAFETY: The server owns the count slot throughout this pass. Recheck
+    // it after model lookups, just as the C loop does.
+    while e < unsafe { *h.num_edicts } {
         // SAFETY: e is within the active arena at the VM stride.
         unsafe { add_to_frame(pack, e, ent, pvs) };
         e += 1;
