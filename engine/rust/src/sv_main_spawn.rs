@@ -86,6 +86,7 @@ use crate::cvar::game::{coop, deathmatch, max_temp_edicts, randomclass};
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
 use crate::edict_h2::Edict;
 use crate::h2_protocol::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
+use crate::inventory_h2::default_artifacts;
 use crate::server_client_h2::{INVENTORY_PAGES, MAX_ITEMS};
 use crate::sv_model_h2::{self as brush, TextureHeader};
 use crate::server_client_h2::map::{MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, SV_ClientInventoryPage};
@@ -1195,21 +1196,19 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
                 c"ex_items".as_ptr(),
             ).cast();
         }
-        let mut i: c_int = 0;
-        while i < 15 {
+        for (i, id) in default_artifacts() {
             // SAFETY: the 15 default items fit MAX_ITEMS. Consume va's
             // transient string immediately into the fixed-size icon array.
             unsafe {
                 sv.map.num_ex_items += 1;
                 let item = sv.map.ex_items.add(i as usize);
-                (*item).id = i + 1;
+                (*item).id = id;
                 q_strlcpy(
                     (&raw mut (*item).icon).cast(),
                     va(c"gfx/arti%02d.lmp".as_ptr(), i),
                     MAX_QPATH,
                 );
             }
-            i += 1;
         }
     }
 

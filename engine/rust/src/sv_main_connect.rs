@@ -62,6 +62,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::inventory_bits::ARTIFACT_COUNT;
+use crate::inventory_h2::{default_icon, fmt_02d};
 use crate::cvar::game::{coop, deathmatch};
 use crate::server_client_h2::map::{MAX_MODELS, MAX_SOUNDS, SIGNON_BUFFERS, SIGNON_SIZE, SV_ClientInventoryPage};
 use crate::h2_protocol::{
@@ -285,16 +287,6 @@ fn fmt_int(buf: &mut [u8], v: c_int) -> usize {
     write_str(buf, &digits[start..])
 }
 
-/// `%02d`: decimal int, minimum width 2, zero-padded; the sign counts
-/// toward the width (`5` -> `"05"`, `-5` -> `"-5"`, `123` -> `"123"`).
-/// `buf` must hold at least 12 bytes.  Returns bytes written.
-#[forbid(unsafe_code)]
-fn fmt_02d(buf: &mut [u8], v: c_int) -> usize {
-    let mut digits = [b'0'; 11];
-    let start = crate::prepend_decimal(&mut digits, v).min(digits.len() - 2);
-    write_str(buf, &digits[start..])
-}
-
 // Test hooks for the differential harness: the formatters above, callable
 // from C.  Each writes into the caller's buffer (32 bytes for %4.2f, 12
 // for the ints) and returns the bytes written, NUL-terminated.
@@ -373,14 +365,6 @@ fn banner(message: &mut [u8; 2048], crc: c_ushort) {
     message[n] = 0;
 }
 
-#[forbid(unsafe_code)]
-fn default_icon(tmp: &mut [u8; 64], id: c_int) {
-    let mut n = write_str(tmp, b"gfx/arti");
-    n += fmt_02d(&mut tmp[n..], id);
-    n += write_str(&mut tmp[n..], b".lmp");
-    tmp[n] = 0;
-}
-
 /// # Safety
 /// `list` must have `limit` readable slots up to the first null, with
 /// terminated names retained by the map. `msg` must be writable and disjoint.
@@ -434,16 +418,17 @@ unsafe fn send_extensions(msg: *mut SizeBufC) {
         MSG_WriteByte(msg, 0);
         (sv.map.num_ex_items, sv.map.ex_items)
     };
-    let mut tmp = [0u8; 64];
+    let mut tmp = [0u8; 24];
     for i in 0..count {
         // SAFETY: i is below the allocated item count; the icon stays in the map.
         let (id, icon) = unsafe {
             let item = items.add(i as usize);
             ((*item).id, (&raw const (*item).icon).cast::<c_char>())
         };
-        default_icon(&mut tmp, id);
+        // Signon compares against the ID itself, not the zero-based spawn index.
+        let path = default_icon(&mut tmp, id);
         // SAFETY: Both paths are NUL-terminated and live for the comparison.
-        if unsafe { strcmp(tmp.as_ptr().cast(), icon) } == 0 || id > 15 {
+        if unsafe { strcmp(path.as_ptr().cast(), icon) } == 0 || id > ARTIFACT_COUNT {
             // SAFETY: The retained icon is disjoint from the reliable buffer.
             unsafe {
                 MSG_WriteByte(msg, id);

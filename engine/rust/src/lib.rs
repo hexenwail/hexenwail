@@ -697,6 +697,29 @@ pub(crate) mod inventory_h2 {
         pub icon: crate::QPath,
     }
 
+    // Artifact IDs are one-based; the initial icon paths start at zero.
+    pub fn default_artifacts() -> impl Iterator<Item = (i32, i32)> {
+        (0..super::inventory_bits::ARTIFACT_COUNT).map(|index| (index, index + 1))
+    }
+
+    // %02d counts the sign toward its minimum width.
+    pub fn fmt_02d(buf: &mut [u8], value: i32) -> usize {
+        let mut digits = [b'0'; 11];
+        let start = crate::prepend_decimal(&mut digits, value).min(digits.len() - 2);
+        let len = digits.len() - start;
+        buf[..len].copy_from_slice(&digits[start..]);
+        len
+    }
+
+    pub fn default_icon(buf: &mut [u8; 24], number: i32) -> &[u8] {
+        const PREFIX: &[u8] = b"gfx/arti";
+        const SUFFIX: &[u8] = b".lmp\0";
+        buf[..PREFIX.len()].copy_from_slice(PREFIX);
+        let end = PREFIX.len() + fmt_02d(&mut buf[PREFIX.len()..], number);
+        buf[end..end + SUFFIX.len()].copy_from_slice(SUFFIX);
+        &buf[..end + SUFFIX.len()]
+    }
+
     // Slot 31 is the sign bit of both C change masks.
     pub fn slot_bit(slot: usize) -> i32 {
         (1u32 << slot) as i32
@@ -804,6 +827,8 @@ pub(crate) mod inventory_bits {
     pub const fn artifact_id(slot: usize) -> i32 {
         (slot + 1 - sc_index(SC1_CNT_TORCH)) as i32
     }
+
+    pub const ARTIFACT_COUNT: i32 = artifact_id(sc_index(SC1_CNT_INVINCIBILITY));
 }
 
 // engine/h2shared/entity_alpha.h and the two server protocol headers.
