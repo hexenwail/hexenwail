@@ -8,6 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::*;
+use crate::libc_ffi::Key_IsDown;
 
 cvars!(in_gamepad, joy_device, joy_led, joy_rumble, joy_always_active, joystick,
        in_gyro_cfgver);
@@ -54,7 +55,6 @@ extern "C" {
     fn SDL_DetachVirtualJoystick(id: u32) -> bool;
     fn IN_AttachVirtual(kind: i32) -> u32;
     fn IN_ReadLED(s: Text, rgb: *mut i32) -> i32;
-    fn Key_IsDown(key: i32) -> i32;
     static mut joy_altmodifier_pressed: i32;
 }
 use crate::libc_ffi::atoi;

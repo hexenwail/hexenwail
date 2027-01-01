@@ -16,7 +16,7 @@ use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakeP
 use crate::quakestore::{Path, PATH_MAX};
 use crate::vm_callback::invoke;
 use crate::sizebuf::SizeBufC;
-use crate::libc_ffi::{CON_Printf, Key_GetDest, NET_GetMessage, Sys_Error, Sys_fopen};
+use crate::libc_ffi::{CON_Printf, Key_GetDest, Key_IsDown, NET_GetMessage, Sys_Error, Sys_fopen};
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::MaybeUninit;
 use core::{ptr, slice};
@@ -35,7 +35,6 @@ pub static mut intro_playing: c_int = 0;
 
 extern "C" {
     static mut host_framecount: c_int;
-    fn Key_IsDown(key: c_int) -> c_int;
     #[cfg(not(feature = "engine_storage"))]
     static CL_TEnts_Regions: [Region; 3];
     #[cfg(not(feature = "engine_storage"))]
