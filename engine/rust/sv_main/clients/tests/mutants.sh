@@ -18,13 +18,14 @@ run() {
 	bash "$here/target.sh" "$part"
 }
 
-if (($# == 0)); then set -- ents datagram datagram-mask datagram-page connect; fi
+if (($# == 0)); then set -- ents datagram datagram-clientdata datagram-mask datagram-page connect; fi
 for mutant in "$@"; do
 	part=${mutant%%-*}
 	file=src/sv_main_$part.rs
 	case $mutant in
 		ents) file=src/sv_cleanup.rs; change='s/1\.\.count/2..count/' ;;
 		datagram) change='s/sv_datagram_dropped = 0/sv_datagram_dropped = 1/' ;;
+		datagram-clientdata) file=src/lib.rs; change='s/SU_IDEALROLL: i32 = 1 << 8/SU_IDEALROLL: i32 = 1 << 9/' ;;
 		datagram-mask) file=src/sv_artifacts.rs; change='s/presence(sc2) << 4/presence(sc2) << 3/' ;;
 		datagram-page)
 			# $id is a literal Rust macro metavariable, not a shell variable.
