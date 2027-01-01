@@ -5,7 +5,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 rust=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/src" "$work/render_state"
+mkdir "$work/src" "$work/render_state" "$work/tests"
+cp "$rust"/tests/{shared_abi,replay_build}.rs "$work/tests/"
 cp "$rust/src/lib.rs" "$work/src"
 if [[ ${1:-} == -- ]]; then
     shift

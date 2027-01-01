@@ -192,6 +192,7 @@ mod live {
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
     use crate::cl_debris::{material, ChunkTrails};
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    use crate::shared_consts::{DRF_TRANSLUCENT, MLS_ABSLIGHT, SCALE_TYPE_XYONLY};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
 
@@ -912,13 +913,13 @@ mod live {
                         let model = unsafe { required_model(c"models/telesmk2.spr") }?;
                         let ent = unsafe { &mut EFFECT_ENTITIES[slot] };
                         ent.model = model;
-                        ent.drawflags = 128;
+                        ent.drawflags = DRF_TRANSLUCENT;
                     } else {
                         // SAFETY: reacquire the body only after loading.
                         let model = unsafe { required_model(c"models/teleport.mdl") }?;
                         let ent = unsafe { &mut EFFECT_ENTITIES[slot] };
                         ent.model = model;
-                        ent.drawflags = 8 | 128;
+                        ent.drawflags = DRF_TRANSLUCENT | SCALE_TYPE_XYONLY;
                         ent.scale = 100;
                         ent.skin = crate::c_cast::cvt_c(skin);
                     }
@@ -1006,7 +1007,7 @@ mod live {
                         let model = unsafe { required_model(name) }?;
                         let ent = unsafe { &mut EFFECT_ENTITIES[slot] };
                         ent.model = model;
-                        ent.drawflags = 7;
+                        ent.drawflags = MLS_ABSLIGHT;
                         ent.absolute_light = 127;
                     }
                 }
@@ -1069,22 +1070,20 @@ mod live {
         ent: &mut RenderEntity,
         random: impl FnOnce() -> i32,
     ) -> &'static core::ffi::CStr {
-        const TRANSLUCENT: i32 = 128;
-        const ABS_LIGHT: i32 = 7;
         const TORCH: i32 = 3;
         match kind {
-            4 | 10..=14 | 20..=23 | 26 | 27 | 60 => ent.drawflags = TRANSLUCENT,
+            4 | 10..=14 | 20..=23 | 26 | 27 | 60 => ent.drawflags = DRF_TRANSLUCENT,
             35 | 46 => {
-                ent.drawflags = TRANSLUCENT | ABS_LIGHT;
+                ent.drawflags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
                 ent.absolute_light = if kind == 35 { 127 } else { 51 };
             }
             42 | 62 => {
-                ent.drawflags = TRANSLUCENT | if kind == 42 { ABS_LIGHT } else { 0 };
+                ent.drawflags = DRF_TRANSLUCENT | if kind == 42 { MLS_ABSLIGHT } else { 0 };
                 ent.absolute_light = 255;
                 ent.frame = crate::c_cast::cvt_c(frame);
             }
             53 => {
-                ent.drawflags = ABS_LIGHT;
+                ent.drawflags = MLS_ABSLIGHT;
                 ent.absolute_light = 255;
             }
             58 => {
@@ -1093,7 +1092,7 @@ mod live {
                 ent.scale = 255;
             }
             75 => {
-                ent.drawflags = TRANSLUCENT;
+                ent.drawflags = DRF_TRANSLUCENT;
                 ent.angles[0] = 90.0;
             }
             _ => (),
@@ -1706,7 +1705,7 @@ mod live {
                         let ent = unsafe { &mut EFFECT_ENTITIES[slot as usize] };
                         ent.model = model;
                         ent.frame = 0;
-                        ent.drawflags = 128;
+                        ent.drawflags = DRF_TRANSLUCENT;
                         return Ok(());
                     }
                     c.state = 1;

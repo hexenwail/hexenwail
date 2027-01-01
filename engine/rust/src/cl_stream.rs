@@ -227,6 +227,7 @@ pub(crate) use draw::{beam, generated_stream, wire_stream};
 mod draw {
     use super::*;
     use crate::cl_storage::{cl, cl_entities, publish_temp_entity, RenderEntity};
+    use crate::shared_consts::{DRF_TRANSLUCENT, MLS_ABSLIGHT};
 
     fn valid(entity: i32) -> bool {
         (entity as usize) < crate::server_client_h2::map::MAX_EDICTS as usize
@@ -383,9 +384,6 @@ mod draw {
         Ok(())
     }
 
-    const ABSOLUTE: i32 = 7;
-    const TRANSLUCENT: i32 = 128;
-
     use crate::c_rand as rand;
     use crate::libc_ffi::AngleVectors;
 
@@ -428,7 +426,7 @@ mod draw {
                 e.colormap = colormap;
                 e.origin = origin;
                 e.angles = angles;
-                e.drawflags = ABSOLUTE;
+                e.drawflags = MLS_ABSLIGHT;
                 e.absolute_light = 128;
                 STREAM_ENTITY_COUNT += 1;
                 ptr::from_mut(e)
@@ -499,13 +497,13 @@ mod draw {
                         // SAFETY: SUNSTAFF1 requires layer one at install.
                         let layer = unsafe { &mut *emit(map, s.models[1], pos, angles)? };
                         layer.angles[2] = ((now * 50.0) as i32 % 360) as f32;
-                        layer.drawflags |= TRANSLUCENT;
+                        layer.drawflags |= DRF_TRANSLUCENT;
                     } else {
                         e.frame = tick % 8;
                     }
                 }
                 LIGHTNING | SMALL if !active => {
-                    e.drawflags |= TRANSLUCENT;
+                    e.drawflags |= DRF_TRANSLUCENT;
                     e.absolute_light = (128.0 + (s.end as f64 - now) * 192.0) as i32;
                 }
                 LIGHTNING | SMALL | ICE => {
@@ -538,7 +536,7 @@ mod draw {
                 // each emission consumes a different slot.
                 let cap = unsafe { &mut *emit(map, s.models[index], s.dest, [0.0; 3])? };
                 if index == 3 {
-                    cap.drawflags |= TRANSLUCENT;
+                    cap.drawflags |= DRF_TRANSLUCENT;
                 }
                 // SAFETY: scalar RNG call on the client thread.
                 cap.scale = scale + (unsafe { rand() } & 15);

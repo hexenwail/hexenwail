@@ -1337,7 +1337,7 @@ pub extern "C" fn h2_cl_visible(renderer: i32, kind: i32, alpha: i32, draw: &mut
     if renderer != 0 && kind != 0 {
         if alpha == 1 { return 0; }
         // WEBSOFT reads the alpha itself and must not inherit a drawflag.
-        if renderer == 2 && alpha != 0 && alpha < 255 { *draw |= 128; }
+        if renderer == 2 && alpha != 0 && alpha < 255 { *draw |= crate::shared_consts::DRF_TRANSLUCENT; }
     }
     1
 }
