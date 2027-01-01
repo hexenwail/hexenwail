@@ -277,6 +277,12 @@ pub(crate) mod vector {
         normalize_with_length(v, length);
         length
     }
+
+    // VectorMA with a double scale rounds only when storing the component.
+    #[inline]
+    pub fn ma_component(base: f32, scale: f64, delta: f32) -> f32 {
+        (f64::from(base) + scale * f64::from(delta)) as f32
+    }
 }
 
 // Safe libm scalar math wrappers shared across H2 and HW modules.
