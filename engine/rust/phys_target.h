@@ -41,11 +41,6 @@ typedef struct phys_target_facts_s
 
 extern const phys_target_facts_t	Phys_TargetFacts;
 
-/* sv_maxvelocity.value */
-float		Phys_MaxVelocity (void);
-/* Hexen II: sv_gravity.value.  HexenWorld: movevars.gravity, which
- * SV_AddGravity reads there in place of the cvar. */
-float		Phys_Gravity (void);
 /* pr_edict_size and sv.num_edicts, for the entity walk */
 int		Phys_EdictSize (void);
 int		Phys_NumEdicts (void);
