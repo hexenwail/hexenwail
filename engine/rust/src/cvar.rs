@@ -182,6 +182,7 @@ extern "C" {
     pub fn Cvar_FindVarAfter(prev_name: *const c_char, with_flags: c_uint) -> *mut CvarC;
     pub fn Cvar_RegisterVariable(variable: *mut CvarC);
     pub fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
+    pub fn Cvar_SetValueQuick(var: *mut CvarC, value: c_float);
     pub fn Cvar_SetCallback(var: *mut CvarC, func: CvarCallback);
 }
 

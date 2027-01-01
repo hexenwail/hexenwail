@@ -13,7 +13,7 @@
 use super::*;
 use crate::{
     cfgfile::CFG_ReadCvarOverrides,
-    cvar::{CvarC, Cvar_FindVar, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetQuick},
+    cvar::{CvarC, Cvar_FindVar, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetQuick, Cvar_SetValueQuick},
     hashindex::HashIndexC,
     snd_mix::Cache,
     host_args::QuakeParmsC,
@@ -34,7 +34,6 @@ use crate::libc_ffi::{host_frametime, host_parms, safemode, vec3_origin};
 extern "C" {
     fn hw_snd_viewentity() -> i32;
     fn Con_ShowReport(category: i32);
-    fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
     fn Cvar_UnlockVar(name: Text);
     fn Cache_Check(cache: *mut CacheUserC) -> *mut c_void;
     fn Cache_Free(cache: *mut CacheUserC);
