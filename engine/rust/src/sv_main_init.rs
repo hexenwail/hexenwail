@@ -123,22 +123,6 @@ pub unsafe extern "C" fn Host_GetConsoleCommands() {
     }
 }
 
-/// # Safety
-/// `i` must be a COM_CheckParm result for the live host argument vector.
-unsafe fn option_value(i: c_int) -> Option<c_int> {
-    if i == 0 {
-        return None;
-    }
-    // SAFETY: A found switch implies initialized host parameters.
-    let argc = unsafe { (*host_parms).argc };
-    if i < argc.wrapping_sub(1) {
-        // SAFETY: The word following the switch exists and is NUL-terminated.
-        Some(unsafe { atoi(*(*host_parms).argv.add(i as usize + 1)) })
-    } else {
-        None
-    }
-}
-
 // A missing count, another switch or a count below two selects eight players.
 #[cfg(feature = "engine_storage")]
 #[forbid(unsafe_code)]
@@ -258,7 +242,7 @@ extern "C" {
     fn Host_Callback_Notify(var: *mut CvarC);
 }
 
-use crate::libc_ffi::{host_parms, COM_CheckParm, CON_Printf, EDICT_NUM, fprintf, PR_GetString, Sys_Error, Sys_fopen};
+use crate::libc_ffi::{option_value, COM_CheckParm, CON_Printf, EDICT_NUM, fprintf, PR_GetString, Sys_Error, Sys_fopen};
 /// `Max_Edicts_f`: the max_edicts callback.  sv.edicts is sized at map load,
 /// so a change made with a map up waits for the next one, and says so.
 ///

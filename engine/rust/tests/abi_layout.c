@@ -216,7 +216,6 @@ const char *Sys_ConsoleInput (void) { abort (); }
  * Netchan_Setup and Netchan_OutOfBand
  * (EDICT_NUM, ED_ClearEdict and PR_ExecuteProgram are stubbed below, and
  * Cvar_SetValueQuick is the crate's); none is ever used. */
-int SvMainHw_Protocol (void) { return 0; }
 cvar_t sv_highchars, maxclients, maxspectators;
 int SvMainHw_SetNewParms (void) { return 0; }
 float *SvMainHw_Parms (void) { return NULL; }
@@ -241,8 +240,6 @@ void SV_ExecuteClientMessage (void *cl) { (void) cl; abort (); }
  * stubbed below, and SZ_Clear is the crate's); none is ever used. */
 unsigned char *SvMainHw_MasterAdr (void) { return NULL; }
 FILE **SvMainHw_LogFileAddr (void) { return NULL; }
-int SvMainHw_Argc (void) { return 0; }
-char **SvMainHw_Argv (void) { return NULL; }
 void NET_Init (int port) { (void) port; abort (); }
 void NET_Shutdown (void) { abort (); }
 void Netchan_Init (void) { abort (); }
@@ -254,10 +251,7 @@ qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data) { (void) cha
 cvar_t sys_nostdout;
 cvar_t sv_spectatormaxspeed, sv_airaccelerate, sv_wateraccelerate, sv_waterfriction;
 char *SvMainHw_LocalModels (void) { return NULL; }
-int *SvMainHw_ProtocolAddr (void) { return NULL; }
-void *SvMainHw_MemBase (void) { return NULL; }
-int SvMainHw_MemSize (void) { return 0; }
-int *SvMainHw_HostHunkLevel (void) { return NULL; }
+int host_hunklevel;
 int SvMainHw_SvState (void) { return 0; }
 const char *SvMainHw_ExeStamp (void) { return NULL; }
 void SV_BroadcastCommand (const char *fmt, ...) { (void) fmt; abort (); }

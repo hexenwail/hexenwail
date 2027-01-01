@@ -136,10 +136,7 @@ int		*SvMainHw_GlobalSelf (void);
 int		SvMainHw_ClientDisconnect (void);
 int		SvMainHw_SpectatorDisconnect (void);
 
-/* H4b: what SVC_DirectConnect reads, at call time: sv_main.c's sv_protocol
- * (0 unless -protocol set it),
- * *sv_globals.SetNewParms, and sv_globals.parm, the progs' spawn parms. */
-int		SvMainHw_Protocol (void);
+/* H4b: read the live VM spawn function and parameter slots at connection time. */
 int		SvMainHw_SetNewParms (void);
 float		*SvMainHw_Parms (void);
 
@@ -148,24 +145,14 @@ double		*SvMainHw_SvTimeAddr (void);
 
 /* I1: master_adr, the masters Master_Heartbeat and Master_Shutdown send to
  * (sv_ccmds.c's setmaster fills it); &sv_logfile, which SV_Shutdown closes
- * and clears (it reads sv_fraglogfile through SvMainHw_FragLogFile); and
- * com_argc and com_argv, the command line SV_InitNet reads -port from. */
+ * and clears (it reads sv_fraglogfile through SvMainHw_FragLogFile). */
 unsigned char	*SvMainHw_MasterAdr (void);
 FILE		**SvMainHw_LogFileAddr (void);
-int		SvMainHw_Argc (void);
-char		**SvMainHw_Argv (void);
 
-/* I2: the server globals SV_Init and SV_InitLocal read and write, at call
- * time: localmodels; &sv_protocol, which -protocol sets;
- * host_parms->membase and host_parms->memsize; &host_hunklevel;
- * sv.state; and "Exe: " __TIME__ " " __DATE__ "\n", the
+/* I2: localmodels, sv.state, and "Exe: " __TIME__ " " __DATE__ "\n", the
  * line SV_Init prints as its own format, compiled here: it is this file's
  * build stamp, where the C's was sv_main.c's. */
 char		*SvMainHw_LocalModels (void);
-int		*SvMainHw_ProtocolAddr (void);
-void		*SvMainHw_MemBase (void);
-int		SvMainHw_MemSize (void);
-int		*SvMainHw_HostHunkLevel (void);
 int		SvMainHw_SvState (void);
 const char	*SvMainHw_ExeStamp (void);
 

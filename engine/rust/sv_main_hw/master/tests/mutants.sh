@@ -11,8 +11,6 @@ crate=$OUT/engine/rust
 mkdir -p "$crate" "$OUT/engine/hexenworld/shared"
 cp "$engine/hexenworld/shared/hufffreq.h" "$OUT/engine/hexenworld/shared/"
 cp -r "$rust_root"/{Cargo.toml,build.rs,src} "$crate/"
-orig=$rust_root/src/sv_main_hw.rs
-src=$crate/src/sv_main_hw.rs
 RUST_LIB=$OUT/target/release/libengine_rs.a
 features=sv_main_hw
 if [[ $part == i2 ]]; then features+=,vm_callbacks; fi
@@ -30,6 +28,10 @@ for n in "${selected[@]}"; do
 	m=${mutants[n - 1]}
 	kind=${m%%|*}; rest=${m#*|}
 	name=${rest%%|*}; sub=${rest#*|}
+	file=sv_main_hw.rs
+	if [[ $kind == ARGS:KILL ]]; then file=lib.rs; kind=KILL; fi
+	orig=$rust_root/src/$file
+	src=$crate/src/$file
 	# Require each step of a multi-edit mutation, not just any source diff.
 	if ! perl -0pe "${sub//'; s/'/' or die; s/'} or die" "$orig" >"$src"; then
 		echo "BROKEN MUTANT #$n (stale substitution): $name" >&2
@@ -59,6 +61,7 @@ for n in "${selected[@]}"; do
 		CONTROL:survived) echo "control #$n: $name (survives)" ;;
 		*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict" ;;
 	esac
+	cp "$orig" "$src"
 done
 echo "mutants: ${#selected[@]} run, $killed killed, $bad unexpected"
 (( bad == 0 )) || exit 1

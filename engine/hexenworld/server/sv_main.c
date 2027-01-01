@@ -23,10 +23,6 @@
 #include "quakedef.h"
 #include "huffman.h"
 
-/* Not static: SVC_DirectConnect, engine/rust/src/sv_main_hw.rs (#469 slice
- * H4b), reads it through engine/rust/sv_main_hw_target.c; SV_Init sets it. */
-int	sv_protocol = 0;
-
 /* The shared progs code (h2shared/pr_edict.c) allocates edicts against a
  * RUNTIME limit now, not the compile-time MAX_EDICTS it used to -- Hexen II
  * grew a max_edicts cvar and ED_Alloc follows it.  HexenWorld has no such
@@ -34,8 +30,6 @@ int	sv_protocol = 0;
  * the shared file free of #ifdefs and leaves the obvious place to hang a
  * cvar on if HexenWorld ever wants one. */
 int		sv_max_edicts = MAX_EDICTS;
-
-int			host_hunklevel;
 
 netadr_t	master_adr[MAX_MASTERS];	// address of group servers
 
@@ -187,7 +181,7 @@ two.
 
 /* SV_Init is engine/rust/src/sv_main_hw.rs (#469 slice I2), and keeps its
  * host.h prototype: sys_unix.c and sys_win.c call it.  It sets sv_protocol
- * from -protocol and host_hunklevel here, then publishes host_initialized
+ * from -protocol and host_hunklevel, then publishes host_initialized
  * in shared host storage. Its "Exe:" line prints sv_main_hw_target.c's __TIME__ and
  * __DATE__, the build stamp of that file rather than of this one.  The C
  * original moved verbatim into engine/rust/sv_main_hw/tests/sv_main_hw_i2.c.

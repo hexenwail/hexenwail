@@ -65,7 +65,8 @@ use core::ptr;
 
 use crate::c_cast::cvt_c;
 use crate::cvar::{game, hw_game};
-use crate::libc_ffi::{host_frametime, pr_edict_size, realtime};
+use crate::libc_ffi::{host_frametime, host_string_count, pr_edict_size, realtime};
+use crate::HOST_HUNKLEVEL;
 use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
 use crate::vm_callback::{spawn_error, VmResult};
@@ -138,8 +139,6 @@ struct TargetFacts {
     client_edict: usize,
     client_old_frags: usize,
     client_spawn_parms: usize,
-    hunklevel: *const c_int,
-    string_count: *const c_int,
     model_name: usize,
     model_submodels: usize,
     model_entities: usize,
@@ -410,7 +409,7 @@ pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
     unsafe {
         levelname::resolve(
             *at::<f32>(world, f.v_message),
-            || *f.string_count,
+            || host_string_count,
             || *at::<c_int>(world, f.v_netname),
         )
     }
@@ -635,7 +634,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // survive the reset. The target supplies the full per-level structure size.
     unsafe {
         Mod_ClearAll();
-        Hunk_FreeToLowMark(*f.hunklevel);
+        Hunk_FreeToLowMark(HOST_HUNKLEVEL);
         memset(f.sv.cast(), 0, f.sv_size);
     }
 
