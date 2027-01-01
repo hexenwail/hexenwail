@@ -273,7 +273,6 @@ extern	cvar_t	easyFourth;
 extern	cvar_t	patternRunner;
 extern	cvar_t	noexit;
 
-extern	char		localinfo[MAX_LOCALINFO_STRING+1];
 
 extern	FILE		*sv_logfile;
 extern	FILE		*sv_fraglogfile;

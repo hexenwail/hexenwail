@@ -25,7 +25,6 @@
 server_static_t	svs;			// persistant server info
 server_t		sv;		// local server
 
-char	localinfo[MAX_LOCALINFO_STRING+1]; // local game info
 
 
 /* SV_ModelIndex, SV_FlushSignon, SV_CreateBaseline, SV_GetLevelname,
