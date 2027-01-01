@@ -84,6 +84,8 @@ for target in hexenwail h2ded hwsv; do
         done
         check_count "$file" W_LoadWadFile "$wad"
         check_count "$file" Info_ValueForKey "$info"
+        check_count "$file" VM_InfoKey "$info"
+        check_count "$file" localinfo 0
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; hwspawn=1; else h2=1; hwspawn=0; fi
         check_count "$file" net_message 1

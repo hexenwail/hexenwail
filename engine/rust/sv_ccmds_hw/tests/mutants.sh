@@ -70,7 +70,7 @@ mutants=(
 	'KILL|serverinfo writes the cvar string past its flags (#1180 undone)|s/Cvar_SetQuick\(var, Cmd_Argv\(2\)\);/*at::<*const c_char>(var.cast(), f.cvar_string) = Cmd_Argv(2);/'
 	'KILL|serverinfo key gets the asked value, not the cvar'"'"'s (#1180)|s/\*at::<\*const c_char>\(var\.cast\(\), f\.cvar_string\)/Cmd_Argv(2)/'
 	'KILL|serverinfo sets the key before the cvar (#1180)|s/(    let var = unsafe \{ Cvar_FindVar)/    unsafe { Info_SetValueForKey(f.info, Cmd_Argv(1), Cmd_Argv(2), f.max_serverinfo as usize) };\n$1/'
-	'KILL|localinfo capped at the serverinfo size|s/f\.max_localinfo as usize/f.max_serverinfo as usize/'
+	'KILL|localinfo capped at the serverinfo size|s/, MAX_LOCALINFO_STRING\)/, facts().max_serverinfo as usize)/'
 	'KILL|sv_gamedir allows a drive colon|s/ \| b.:.//'
 	'KILL|floodprot tracks 11|s/if arg1 > 10 \{/if arg1 > 11 {/'
 	'KILL|floodprot prints the usage after "No floodprots enabled." again (#1180 undone)|s/(con\(c"No floodprots enabled\.\\n"\) \};)\n        return;/$1/'

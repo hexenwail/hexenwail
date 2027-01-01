@@ -3,8 +3,7 @@
 // Rust replacement for the functions of engine/hexenworld/server/sv_init.c:
 // SV_ModelIndex, SV_FlushSignon, SV_CreateBaseline, SV_GetLevelname,
 // SV_SaveSpawnparms, SV_CalcPHS and SV_SpawnServer (#1136, Phase 7 of #294).
-// sv_init.c keeps only the server's globals (sv, svs, localmodels,
-// localinfo).  The C originals are frozen in
+// sv_init.c keeps sv, svs and localmodels. The C originals are frozen in
 // engine/rust/sv_spawn_hw/tests/original.c, the source of the frozen
 // signon and VM callback records.
 //

@@ -255,25 +255,28 @@ pub unsafe extern "C" fn VM_LogFrag(
 }
 
 /// # Safety
-/// For non-null `info`, it, `key` and any fallback must be readable C
-/// strings across both lookups. The hook must return normally with a live
-/// C string; its next call may invalidate the preceding result.
+/// For non-null `info`, it and `key` must be readable C strings. The server
+/// thread serializes localinfo updates and lookups. Consume a hit before
+/// Info_ValueForKey reuses its result slot.
+#[cfg(feature = "info_str")]
 #[no_mangle]
 pub unsafe extern "C" fn VM_InfoKey(
-    lookup: unsafe extern "C" fn(*const c_char, *const c_char) -> *const c_char,
     key: *const c_char,
     info: *const c_char,
-    fallback: *const c_char,
+    world: c_int,
 ) -> *const c_char {
+    use crate::hw_localinfo::LOCALINFO;
+    use crate::info_str::Info_ValueForKey;
+
     if info.is_null() {
         return c"".as_ptr();
     }
     // SAFETY: the primary info string is present and the key is live.
-    let result = unsafe { lookup(info, key) };
+    let result = unsafe { Info_ValueForKey(info, key) };
     // SAFETY: inspect only the first byte before any subsequent lookup.
-    if !fallback.is_null() && unsafe { *result == 0 } {
-        // SAFETY: the fallback is present; no borrow of `result` survives.
-        unsafe { lookup(fallback, key) }
+    if world != 0 && unsafe { *result == 0 } {
+        // SAFETY: localinfo is terminated; no borrow of the first result survives.
+        unsafe { Info_ValueForKey((&raw const LOCALINFO).cast(), key) }
     } else {
         result
     }

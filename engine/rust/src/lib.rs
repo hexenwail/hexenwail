@@ -1513,6 +1513,23 @@ mod hw_flood {
     }
 }
 
+// HW operator settings persist across maps. The server thread writes them
+// through localinfo and reads them on a world infokey miss. Detached command
+// and VM hosts each supply the original C array.
+#[cfg(any(feature = "sv_ccmds_hw", all(feature = "pr_exec_live", feature = "info_str")))]
+mod hw_localinfo {
+    use core::ffi::c_char;
+
+    pub const MAX_LOCALINFO_STRING: usize = 32768;
+    #[cfg(feature = "engine_storage")]
+    pub static mut LOCALINFO: [c_char; MAX_LOCALINFO_STRING + 1] = [0; MAX_LOCALINFO_STRING + 1];
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        #[link_name = "localinfo"]
+        pub static mut LOCALINFO: [c_char; MAX_LOCALINFO_STRING + 1];
+    }
+}
+
 // #1151: HexenWorld's client string commands and message execution (hwsv only).
 #[cfg(feature = "sv_ucmd_hw")]
 pub mod sv_ucmd_hw;

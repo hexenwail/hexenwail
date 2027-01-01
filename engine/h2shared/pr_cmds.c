@@ -4331,8 +4331,7 @@ static void PF_cos (void)
 
 #ifdef H2W
 extern const char *VM_LogFrag (sizebuf_t *, int, const char *, const char *);
-extern const char *VM_InfoKey (const char *(*)(const char *, const char *),
-			       const char *, const char *, const char *);
+extern const char *VM_InfoKey (const char *key, const char *info, int world);
 extern int VM_NetInt (float);
 
 static void PF_logfrag (void)
@@ -4356,7 +4355,7 @@ static void PF_infokey (void)
 	int client = VM_ClientIndex (entity, SV_MAXCLIENTS);
 	const char *key = G_STRING(OFS_PARM1);
 	const char *info = !entity ? svs.info : client >= 0 ? svs.clients[client].userinfo : NULL;
-	RETURN_STRING (VM_InfoKey (Info_ValueForKey, key, info, entity ? NULL : localinfo));
+	RETURN_STRING (VM_InfoKey (key, info, entity == 0));
 }
 
 static void PF_multicast (void)
