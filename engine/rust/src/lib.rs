@@ -691,21 +691,41 @@ pub(crate) mod entity_update {
     pub const BIT20: i32 = 1 << 20;
     pub const U_ALPHA: i32 = BIT20;
 
-    // C subtracts as floats, then compares with unsuffixed double literals.
-    #[inline]
-    pub fn origin_changed(miss: f32) -> bool {
-        (miss as f64) < -0.1 || (miss as f64) > 0.1
+    pub struct PoseBits([(i32, i32); 3]);
+
+    pub enum PoseField {
+        Origin(usize),
+        Angle(usize),
     }
 
-    // Both servers interleave origin and angle by axis. Read each live
-    // component at its write, not before a possible buffer callback.
-    #[inline]
-    pub fn write_pose(
-        bits: i32, masks: [(i32, i32); 3], mut coord: impl FnMut(usize), mut angle: impl FnMut(usize),
-    ) {
-        for (axis, (pos, rot)) in masks.into_iter().enumerate() {
-            if bits & pos != 0 { coord(axis); }
-            if bits & rot != 0 { angle(axis); }
+    impl PoseBits {
+        #[inline]
+        pub fn changes(
+            &self, old_origin: &crate::Vec3, old_angles: &crate::Vec3,
+            origin: &crate::Vec3, angles: &crate::Vec3,
+        ) -> i32 {
+            let mut bits = 0;
+            for (i, &(pos, rot)) in self.0.iter().enumerate() {
+                // C subtracts as floats, then compares with unsuffixed double literals.
+                let miss = origin[i] - old_origin[i];
+                if (miss as f64) < -0.1 || (miss as f64) > 0.1 {
+                    bits |= pos;
+                }
+                if angles[i] != old_angles[i] {
+                    bits |= rot;
+                }
+            }
+            bits
+        }
+
+        // Visit only transmitted fields, interleaved by axis. Pass indices,
+        // not values: a server buffer callback may change the next component.
+        #[inline]
+        pub fn visit(&self, bits: i32, mut field: impl FnMut(PoseField)) {
+            for (i, &(pos, rot)) in self.0.iter().enumerate() {
+                if bits & pos != 0 { field(PoseField::Origin(i)); }
+                if bits & rot != 0 { field(PoseField::Angle(i)); }
+            }
         }
     }
 
@@ -732,9 +752,9 @@ pub(crate) mod entity_update {
         // jsHexen2 sends a deadline before scale, not alpha after it.
         pub const U_LERPFINISH: i32 = super::BIT20;
 
-        pub const POSE_BITS: [(i32, i32); 3] = [
+        pub const POSE_BITS: super::PoseBits = super::PoseBits([
             (U_ORIGIN1, U_ANGLE1), (U_ORIGIN2, U_ANGLE2), (U_ORIGIN3, U_ANGLE3),
-        ];
+        ]);
     }
 
     // HW uses the low nine bits of the first short for the entity number.
@@ -761,9 +781,9 @@ pub(crate) mod entity_update {
         pub const U_DRAWFLAGS: i32 = 1 << 18;
         pub const U_ABSLIGHT: i32 = 1 << 19;
 
-        pub const POSE_BITS: [(i32, i32); 3] = [
+        pub const POSE_BITS: super::PoseBits = super::PoseBits([
             (U_ORIGIN1, U_ANGLE1), (U_ORIGIN2, U_ANGLE2), (U_ORIGIN3, U_ANGLE3),
-        ];
+        ]);
 
         // Playerinfo is a separate 16-bit record, not an entity delta.
         pub const PF_MSEC: i32 = 1 << 0;
