@@ -221,8 +221,9 @@ struct TargetFacts {
 const NAME_SIZE: usize = 32;
 /// At least MAX_OSPATH, pinned by sv_ucmd_hw_target.c.
 const OSPATH_BUF: usize = 4096;
+use crate::chat_tail::{open, Ending, Message};
 use crate::print_flags::{PRINT_NORMAL, PRINT_TERMONLY};
-use crate::libc_ffi::{atoi, fclose, fread, memset, q_snprintf, realtime, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, fread, memset, realtime, strcmp, strlen};
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
@@ -238,10 +239,6 @@ use crate::quakefs::FS_OpenFile;
 extern "C" {
     fn FS_OpenFile(filename: *const c_char, file: *mut *mut c_void, path_id: *mut c_uint) -> core::ffi::c_long;
 }
-#[cfg(feature = "strlcat")]
-use crate::strlcat::q_strlcat;
-#[cfg(not(feature = "strlcat"))]
-use crate::libc_ffi::q_strlcat;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
@@ -1063,9 +1060,8 @@ unsafe fn say(team: bool) {
     if unsafe { Cmd_Argc() } < 2 {
         return;
     }
-    let mut text = [0 as c_char; 2048];
+    let mut text = [0; 2048];
     let mut t1 = [0 as c_char; 32];
-    let size = text.len();
     if team {
         // SAFETY: copy the temporary info result before the next engine call.
         unsafe {
@@ -1076,13 +1072,14 @@ unsafe fn say(team: bool) {
     let audience = unsafe {
         rules::audience(is_spectator(host()), sv_spectalk.integer != 0, team)
     };
-    let prefix = match audience {
-        rules::Audience::Spectators => c"[SPEC] %s: ",
-        rules::Audience::Team => c"(%s): ",
-        rules::Audience::Everyone => c"%s: ",
+    // SAFETY: copy the current client's terminated name into the local
+    // prefix before flood protection can call back into the engine.
+    let name = unsafe { CStr::from_ptr(at(host(), f.name)) }.to_bytes();
+    let message = match audience {
+        rules::Audience::Spectators => Message::new(&mut text, &[b"[SPEC] ", name, b": "]),
+        rules::Audience::Team => Message::new(&mut text, &[b"(", name, b"): "]),
+        rules::Audience::Everyone => Message::new(&mut text, &[name, b": "]),
     };
-    // SAFETY: each prefix takes one client name; text has size bytes.
-    unsafe { q_snprintf(text.as_mut_ptr(), size, prefix.as_ptr(), at::<c_char>(host(), f.name)) };
     // SAFETY: check the active host's flood window after formatting the prefix.
     if unsafe { chat_blocked() } {
         return;
@@ -1090,38 +1087,31 @@ unsafe fn say(team: bool) {
 
     // SAFETY: argc >= 2 supplies a terminated argument tail. Consume it
     // before any console or client callback can replace the command.
-    let (p, quoted) = unsafe { crate::chat_tail::open(Cmd_Args()) };
-    // SAFETY: p points at the first byte (possibly NUL) inside that tail.
-    let taunt = if unsafe { *p == b'`' as c_char && !is_spectator(host()) && sv_allowtaunts.integer != 0 } {
-        // SAFETY: the backtick is non-NUL, so the suffix is a C string.
-        rules::taunt(unsafe { atoi(p.add(1)) }, f.print_sound)
+    let tail = open(unsafe { CStr::from_ptr(Cmd_Args()) });
+    // SAFETY: inspect the current sender and policy without a callback.
+    let taunt = if tail.body.to_bytes().starts_with(b"`")
+        && unsafe { !is_spectator(host()) && sv_allowtaunts.integer != 0 }
+    {
+        // SAFETY: skip the backtick; atoi reads only the terminated suffix.
+        rules::taunt(unsafe { atoi(tail.body[1..].as_ptr()) }, f.print_sound)
     } else {
         None
     };
     if taunt.is_some() {
-        // SAFETY: the prefix ends with ": " even for an empty name and a
-        // 32-byte client name cannot truncate it in the 2048-byte buffer.
-        unsafe {
-            let len = strlen(text.as_ptr());
-            *text.as_mut_ptr().add(len - 2) = 0;
-            q_strlcat(text.as_mut_ptr(), c" speaks!\n".as_ptr(), size);
-        }
+        message.speak();
     } else {
-        // SAFETY: text is a terminated local buffer distinct from the command.
-        unsafe {
-            crate::chat_tail::append(&mut text, p, quoted);
-            q_strlcat(text.as_mut_ptr(), c"\n".as_ptr(), size);
-        }
+        message.finish(tail, Ending::Client);
     }
 
     // SAFETY: text remains terminated for the diagnostic and all recipients.
-    unsafe { CON_Printf(PRINT_TERMONLY, c"%s".as_ptr(), text.as_ptr()) };
+    let text = text.as_ptr().cast::<c_char>();
+    unsafe { CON_Printf(PRINT_TERMONLY, c"%s".as_ptr(), text) };
     // SAFETY: each spawned slot has live chat state. Recheck the audience
     // for each recipient; both local strings remain valid across prints.
     unsafe {
         for_each_spawned(|_, cl| {
             if receives_chat(cl, team, &t1) {
-                SV_ClientPrintf(cl, taunt.unwrap_or(f.print_chat), c"%s".as_ptr(), text.as_ptr());
+                SV_ClientPrintf(cl, taunt.unwrap_or(f.print_chat), c"%s".as_ptr(), text);
             }
         });
     }

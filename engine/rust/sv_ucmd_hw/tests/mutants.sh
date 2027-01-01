@@ -58,6 +58,8 @@ mutants=(
 	'KILL|effects sent without a type|s/\Qe.kind() != 0\E/e.kind() != 1/'
 	'KILL|flood lock on the IEEE side of NaN|s/if realtime < locked \{/if !(realtime >= locked) {/'
 	'KILL|maps policy before lowercasing only|s/Some\(is_map\)/Some(false)/'
+	'KILL|client say loses the newline like operator chat|s/finish\(tail, Ending::Client\)/finish(tail, Ending::Operator)/'
+	'KILL|taunt keeps the name separator|chat_tail.rs:s/self\.len -= 2;/self.len -= 0;/'
 )
 
 pick=()
