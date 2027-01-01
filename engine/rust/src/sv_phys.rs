@@ -60,7 +60,7 @@ use crate::movement::hw::movevars;
 use crate::mathlib::Vec3;
 use crate::movement::clip_component;
 use crate::movetypes::qc;
-use crate::world_consts::{FL_MONSTER, FL_ONGROUND, SOLID_BSP, SOLID_NOT};
+use crate::world_consts::{FL_MONSTER, FL_ONGROUND, MOVE_NORMAL, MOVE_PHASE, SOLID_BSP, SOLID_NOT};
 use crate::world_hull::{edict_to_prog, facts, flags, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_Move;
@@ -190,8 +190,7 @@ mod motion {
 
     use super::{c_int, qc, Trace, Vec3, VmResult};
     use crate::movement::{dot, length_f32, Slide, GROUND_NORMAL_Z};
-    use crate::world_consts::{SOLID_NOT, SOLID_PHASE, SOLID_TRIGGER};
-    use crate::world_hull::WorldTargetFacts;
+    use crate::world_consts::{MOVE_MISSILE, MOVE_NOMONSTERS, MOVE_NORMAL, MOVE_WATER, SOLID_NOT, SOLID_PHASE, SOLID_TRIGGER};
 
     // mathlib.h's IS_NAN includes infinities.
     pub(super) fn is_nan(x: f32) -> bool {
@@ -332,16 +331,16 @@ mod motion {
     }
 
     pub(super) fn push(
-        f: &WorldTargetFacts, origin: Vec3, push: Vec3, mt: f32, solid: f32,
+        origin: Vec3, push: Vec3, mt: f32, solid: f32,
     ) -> (Vec3, c_int) {
         let mode = if mt == qc::FLYMISSILE || mt == qc::BOUNCEMISSILE {
-            f.move_missile
+            MOVE_MISSILE
         } else if solid == SOLID_TRIGGER || solid == SOLID_NOT {
-            f.move_nomonsters // only clip against bmodels
+            MOVE_NOMONSTERS // only clip against bmodels
         } else if mt == qc::SWIM {
-            f.move_water
+            MOVE_WATER
         } else {
-            0
+            MOVE_NORMAL
         };
         (core::array::from_fn(|i| origin[i] + push[i]), mode)
     }
@@ -690,7 +689,7 @@ pub(crate) unsafe fn fly_move(ent: *mut u8, time: f32, steptrace: *mut Trace) ->
         let end = slide.endpoint(unsafe { *origin }, current);
         // SAFETY: the world and mover are current; end is local to this trace.
         let trace = unsafe {
-            SV_Move(origin.cast(), v(ent, f.v_mins), v(ent, f.v_maxs), end.as_ptr(), 0, ent)
+            SV_Move(origin.cast(), v(ent, f.v_mins), v(ent, f.v_maxs), end.as_ptr(), MOVE_NORMAL, ent)
         };
         if trace.allsolid != 0 {
             return Ok(Bump::Trapped);
@@ -828,7 +827,7 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
     };
     // SAFETY: both input vectors and the mover's scalar fields are readable.
     let (end, mode) = unsafe {
-        motion::push(f, *origin.cast(), *push.cast(), *v(ent, f.v_movetype), *v(ent, f.v_solid))
+        motion::push(*origin.cast(), *push.cast(), *v(ent, f.v_movetype), *v(ent, f.v_solid))
     };
     // SAFETY: bounds and start are in the active world, end is local.
     let mut trace = unsafe { SV_Move(origin, mins, maxs, end.as_ptr(), mode, ent) };
@@ -860,7 +859,7 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
                 // SAFETY: the first trace hit a monster or player. Retrace
                 // through it, but run touch at the first impact position.
                 unsafe {
-                    trace = SV_Move(origin, mins, maxs, end.as_ptr(), f.move_phase, ent);
+                    trace = SV_Move(origin, mins, maxs, end.as_ptr(), MOVE_PHASE, ent);
                     *origin.cast::<Vec3>() = impact_pos;
                     impact(ent, tent)?;
                 }

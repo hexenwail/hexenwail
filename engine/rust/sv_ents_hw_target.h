@@ -25,8 +25,6 @@ typedef struct sv_ents_hw_facts_s
 	/* G4: fixed addresses of the client array and live edict count. */
 	unsigned char *clients;
 	const int *num_edicts;
-	/* qmodel_t: the world model's visible leaf count */
-	size_t	model_numleafs;
 	/* entvars_t members, relative to v */
 	size_t	v_frame, v_scale;
 	/* G2: entvars_t's model, relative to v; edict_t's baseline */
@@ -64,7 +62,6 @@ typedef struct sv_ents_hw_facts_s
 	 * model and health above) */
 	size_t	v_velocity, v_skin, v_effects, v_drawflags, v_abslight;
 	size_t	v_weaponframe, v_playerclass, v_colormap, v_wpn_sound;
-	int	contents_solid;
 	/* G2: UPDATE_MASK and PROTOCOL_VERSION_HEXENWAIL_1 */
 	int	update_mask, protocol_hexenwail_1;
 	/* G4: cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,

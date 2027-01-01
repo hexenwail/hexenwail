@@ -45,7 +45,7 @@ use crate::mathlib::Vec3;
 use crate::movement::{local_segment, trace_angles};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, AreaNode};
 use crate::world_area::tree::Bounds;
-use crate::world_consts::SOLID_BSP;
+use crate::world_consts::{MOVE_NORMAL, MOVE_WATER, SOLID_BSP};
 use crate::world_hull::{facts, flags, prog_to_edict, v, WorldTargetFacts, SV_HullForEntity};
 use crate::world_trace::{Hull, Trace, CONTENTS_WATER, SV_HullPointContents, SV_RecursiveHullCheck};
 
@@ -80,7 +80,7 @@ mod collision {
         CONTENTS_CURRENT_DOWN, CONTENTS_WATER,
     };
     use super::edicts::Edict;
-    use crate::world_consts::{FL_MONSTER, SOLID_BSP, SOLID_NOT, SOLID_TRIGGER};
+    use crate::world_consts::{FL_MONSTER, MOVE_MISSILE, MOVE_NOMONSTERS, MOVE_PHASE, SOLID_BSP, SOLID_NOT, SOLID_TRIGGER};
 
     #[inline]
     pub(super) fn contents(cont: c_int) -> c_int {
@@ -129,10 +129,8 @@ mod collision {
         !(now >= last && now - last < 5.0)
     }
 
-    pub(super) fn monster_box(
-        f: &WorldTargetFacts, type_: c_int, normal: impl FnOnce() -> Bounds,
-    ) -> Bounds {
-        if type_ == f.move_missile || type_ == f.move_phase {
+    pub(super) fn monster_box(type_: c_int, normal: impl FnOnce() -> Bounds) -> Bounds {
+        if matches!(type_, MOVE_MISSILE | MOVE_PHASE) {
             Bounds { min: [-15.0; 3], max: [15.0; 3] }
         } else {
             normal()
@@ -179,7 +177,7 @@ mod collision {
         best: &mut Trace, contacts: impl Iterator<Item = Edict>,
         mut sweep: impl FnMut(Edict, bool) -> Trace,
     ) -> bool {
-        let bsp_only = type_ == f.move_nomonsters || type_ == f.move_phase;
+        let bsp_only = matches!(type_, MOVE_NOMONSTERS | MOVE_PHASE);
         for touch in contacts {
             let solid = touch.solid();
             if solid == SOLID_NOT || Some(touch) == pass {
@@ -209,7 +207,7 @@ mod collision {
             }
             #[cfg(not(feature = "world_trace_hw"))]
             if solid == f.solid_ghost as f32
-                && (type_ != f.move_missile || !pass.is_some_and(Edict::ghost_damage))
+                && (type_ != MOVE_MISSILE || !pass.is_some_and(Edict::ghost_damage))
             {
                 continue;
             }
@@ -342,7 +340,7 @@ pub unsafe extern "C" fn SV_TestEntityPosition(ent: *mut u8) -> *mut u8 {
         (v(ent, f.v_origin), v(ent, f.v_mins), v(ent, f.v_maxs))
     };
     // SAFETY: a zero-length move may use the same input vector twice.
-    let trace = unsafe { SV_Move(origin, mins, maxs, origin, 0, ent) };
+    let trace = unsafe { SV_Move(origin, mins, maxs, origin, MOVE_NORMAL, ent) };
     collision::blocker(&trace, || {
         // SAFETY: the active arena's first slot is worldspawn.
         unsafe { World_SvEdicts() }
@@ -390,7 +388,7 @@ unsafe fn sv_clip_move_to_entity(
         );
     }
     // SAFETY: the trace owns its endpoint; the world point hull is live.
-    let left_water = type_ == f.move_water
+    let left_water = type_ == MOVE_WATER
         && unsafe { SV_PointContents(trace.endpos.as_mut_ptr()) } != CONTENTS_WATER;
     collision::finish(&mut trace, ent, offset, model_angles(), start_l, left_water);
     trace
@@ -500,10 +498,10 @@ pub unsafe extern "C" fn SV_Move(
 ) -> Trace {
     // SAFETY: the server's first edict is the world. The query owns the
     // scratch hull for this trace and all subsequent linked contacts.
-    let (f, world) = unsafe { (facts(), World_SvEdicts()) };
+    let world = unsafe { World_SvEdicts() };
     // SAFETY: the caller supplies all inputs for world hull selection.
     let trace = unsafe { sv_clip_move_to_entity(world, start, mins, maxs, end, passedict, type_) };
-    let monster = collision::monster_box(f, type_, || {
+    let monster = collision::monster_box(type_, || {
         // SAFETY: both caller corners contain three readable floats.
         unsafe { Bounds { min: *mins.cast::<Vec3>(), max: *maxs.cast::<Vec3>() } }
     });

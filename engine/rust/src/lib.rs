@@ -584,7 +584,7 @@ pub(crate) mod entity_update {
     }
 }
 
-// common/bspfile.h and engine/h2shared/server_defs.h: shared H2 and HW values.
+// Shared H2 and HW values from common/bspfile.h and h2shared/{server_defs,world}.h.
 #[allow(dead_code)]
 pub(crate) mod world_consts {
     pub const CONTENTS_SOLID: i32 = -2;
@@ -610,6 +610,12 @@ pub(crate) mod world_consts {
     pub const FL_ONGROUND: i32 = 512;
     pub const FL_PARTIALGROUND: i32 = 1024;
     pub const FL_WATERJUMP: i32 = 2048;
+
+    pub const MOVE_NORMAL: i32 = 0;
+    pub const MOVE_NOMONSTERS: i32 = 1;
+    pub const MOVE_MISSILE: i32 = 2;
+    pub const MOVE_WATER: i32 = 3;
+    pub const MOVE_PHASE: i32 = 4;
 }
 
 #[allow(dead_code)]

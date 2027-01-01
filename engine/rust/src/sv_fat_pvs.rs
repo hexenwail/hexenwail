@@ -10,6 +10,7 @@
 use core::ffi::{c_char, c_int};
 
 use super::{Mod_LeafPVS, PR_GetString, FAT_PVS};
+use crate::world_consts::CONTENTS_SOLID;
 use crate::world_hull::facts;
 
 // MAX_MAP_LEAFS from bspfile.h; each server owns a separate scratch row.
@@ -73,10 +74,12 @@ pub(super) unsafe fn has_model(modelindex: f32, model: impl FnOnce() -> c_int) -
 pub(super) unsafe fn build(
     org: *const f32,
     world: *mut u8,
-    numleafs: c_int,
-    solid: c_int,
     error: unsafe extern "C" fn(*const c_char, ...) -> !,
 ) -> *mut u8 {
+    // SAFETY: The count and root use the same linked qmodel_t layout.
+    let layout = unsafe { facts() };
+    // SAFETY: The loaded BSP supplies its initialized visible leaf count.
+    let numleafs = unsafe { *world.add(layout.model_numleafs).cast::<c_int>() };
     // Both engines use +31, not +7. Bound the active prefix; the replay
     // checks the untouched tail.
     let n = numleafs.wrapping_add(31) >> 3;
@@ -93,9 +96,9 @@ pub(super) unsafe fn build(
     let base = (&raw mut FAT_PVS).cast::<u8>();
     let fat = core::ptr::slice_from_raw_parts_mut(base, n as usize);
     // SAFETY: The target facts describe this world and its BSP root.
-    let root = unsafe { *world.add(facts().model_nodes).cast::<*mut u8>() };
+    let root = unsafe { *world.add(layout.model_nodes).cast::<*mut u8>() };
     // SAFETY: The row was bounded above and only this traversal writes it.
-    if !unsafe { walk(org, world, solid, root, fat, false) } {
+    if !unsafe { walk(org, world, root, fat, false) } {
         // SAFETY: No non-solid leaf filled the active prefix.
         unsafe { (&mut *fat).fill(0) };
     }
@@ -108,7 +111,6 @@ pub(super) unsafe fn build(
 unsafe fn walk(
     org: *const f32,
     world: *mut u8,
-    solid: c_int,
     mut node: *mut u8,
     fat: *mut [u8],
     mut filled: bool,
@@ -119,7 +121,7 @@ unsafe fn walk(
         // SAFETY: Leaf and internal nodes share this header.
         let contents = unsafe { *node.add(f.node_contents).cast::<c_int>() };
         if contents < 0 {
-            if contents != solid {
+            if contents != CONTENTS_SOLID {
                 // SAFETY: A non-solid leaf of this model supplies one full
                 // scratch row. Borrow neither row across a host callback.
                 let pvs = unsafe { Mod_LeafPVS(node, world) };
@@ -146,7 +148,7 @@ unsafe fn walk(
             node = unsafe { *children.add(1) };
         } else {
             // SAFETY: Visit the two subtrees serially, reusing the same row.
-            filled = unsafe { walk(org, world, solid, *children, fat, filled) };
+            filled = unsafe { walk(org, world, *children, fat, filled) };
             // SAFETY: The BSP stays live through the front traversal.
             node = unsafe { *children.add(1) };
         }

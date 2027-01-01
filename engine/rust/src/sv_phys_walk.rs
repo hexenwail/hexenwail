@@ -536,13 +536,14 @@ mod sweep {
     #![forbid(unsafe_code)]
 
     use super::Trace;
+    use crate::world_consts::{MOVE_NOMONSTERS, MOVE_NORMAL};
 
-    pub(super) fn client(mut sweep: impl FnMut(bool) -> Trace, bouncing: impl FnOnce() -> bool) -> Option<Trace> {
-        let trace = sweep(true);
+    pub(super) fn client(mut sweep: impl FnMut(i32) -> Trace, bouncing: impl FnOnce() -> bool) -> Option<Trace> {
+        let trace = sweep(MOVE_NOMONSTERS);
         if trace.fraction < 1.0 {
             return None;
         }
-        let trace = sweep(false);
+        let trace = sweep(MOVE_NORMAL);
         if bouncing() && (trace.allsolid != 0 || trace.startsolid != 0) {
             return None;
         }
@@ -559,8 +560,7 @@ crate::vm_export!(SV_Physics_Client, Phys_TryPhysics_ClientHw, physics_client_hw
 pub(crate) unsafe fn physics_client_hw(ent: *mut u8) -> VmResult<()> {
     // SAFETY: the server owns this player and its layout across both sweeps.
     let (slot, f, p) = unsafe { (Slot::new(ent), facts(), pf()) };
-    let sweep = |ignore_monsters| {
-        let mode = if ignore_monsters { f.move_nomonsters } else { 0 };
+    let sweep = |mode| {
         // SAFETY: all four vectors belong to the live player. SV_Move
         // reads their addresses only for this call.
         unsafe {
