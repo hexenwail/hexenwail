@@ -822,6 +822,7 @@ use crate::cvar::{
     download, game, host, hw_game, movement, tick, visibility, CvarC, Cvar_RegisterVariable,
     Cvar_SetCallback, Cvar_SetValueQuick,
 };
+use crate::hw_print_levels::PRINT_HIGH;
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
     Info_ValueForKey,
@@ -929,7 +930,6 @@ pub struct SvMainHwFacts {
     pub max_datagram: c_int,
     pub cs_free: c_int,
     pub cs_zombie: c_int,
-    pub print_high: c_int,
     pub cvar_changed: c_int,
     pub max_serverinfo_string: c_int,
     pub s2c_connection: c_int,
@@ -2330,7 +2330,7 @@ unsafe fn check_timeouts() -> VmResult<()> {
             // SAFETY: The active name is terminated. No references to this
             // slot survive the drop; only free it on success.
             unsafe {
-                SV_BroadcastPrintf(h.print_high, c"%s timed out\n".as_ptr(), cl.add(h.client_name).cast::<c_char>());
+                SV_BroadcastPrintf(PRINT_HIGH, c"%s timed out\n".as_ptr(), cl.add(h.client_name).cast::<c_char>());
                 drop_client(cl)?;
                 *cl.add(h.client_state).cast::<c_int>() = h.cs_free; // don't bother with zombie state
             }
@@ -3034,7 +3034,7 @@ pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
     unsafe {
         SZ_Clear(msg);
         MSG_WriteByte(msg, SVC_PRINT);
-        MSG_WriteByte(msg, h.print_high);
+        MSG_WriteByte(msg, PRINT_HIGH);
         MSG_WriteString(msg, message);
         MSG_WriteByte(msg, SVC_DISCONNECT);
     }

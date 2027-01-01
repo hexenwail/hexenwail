@@ -24,6 +24,7 @@ _Static_assert (sizeof (((dprograms_t *) 0)->entityfields) == sizeof (int), "ent
 _Static_assert (sizeof (((server_t *) 0)->cd_track) == 1, "cd track byte");
 _Static_assert (sizeof (((client_t *) 0)->name) == 32, "sv_ucmd_hw.rs: client name size");
 _Static_assert (MAX_OSPATH <= 4096, "sv_ucmd_hw.rs: download name buffer");
+_Static_assert (PRINT_HIGH == 2 && PRINT_CHAT == 3 && PRINT_SOUND == 4, "Rust HW print levels");
 _Static_assert (svc_serverdata == 11 && svc_cdtrack == 32 && svc_midi_name == 65 &&
                 svc_stufftext == 9 && svc_soundlist == 46 && svc_modellist == 45 &&
                 svc_download == 41 && svc_updateping == 36, "HW signon and command opcodes");
@@ -70,7 +71,7 @@ typedef struct {
 	int		cs_connected, cs_spawned, protocol_ext, max_sounds, max_models, max_datagram;
 	int		max_lightstyles, spawn_parms_count;
 	int		max_ospath, max_info_string, dm_siege, dead_no;
-	int		print_high, print_chat, print_sound, rd_client;
+	int		rd_client;
 } sv_ucmd_hw_facts_t;
 
 const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
@@ -103,5 +104,5 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	cs_connected, cs_spawned, PROTOCOL_VERSION_EXT, MAX_SOUNDS, MAX_MODELS, MAX_DATAGRAM,
 	MAX_LIGHTSTYLES, NUM_SPAWN_PARMS,
 	MAX_OSPATH, MAX_INFO_STRING, DM_SIEGE, DEAD_NO,
-	PRINT_HIGH, PRINT_CHAT, PRINT_SOUND, RD_CLIENT
+	RD_CLIENT
 };

@@ -12,6 +12,7 @@
 _Static_assert (MAX_CLIENTS == 32 && MAX_PLAYER_CLASS == 6, "Rust HW client and class limits");
 _Static_assert (UPDATE_BACKUP == 64, "Rust HW client frame history");
 _Static_assert (_PRINT_NORMAL == 0 && _PRINT_TERMONLY == 1 && _PRINT_DEVEL == 2, "Rust console print flags");
+_Static_assert (PRINT_HIGH == 2, "Rust HW high print level");
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
@@ -61,7 +62,7 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	FS_USERDIR, A2C_PRINT,
 	cs_connected, RD_PACKET, src_command,
 	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM,
-	cs_free, cs_zombie, PRINT_HIGH,
+	cs_free, cs_zombie,
 	CVAR_CHANGED, MAX_SERVERINFO_STRING,
 	S2C_CONNECTION, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
 	PROTOCOL_VERSION_HEXENWAIL_1, NUM_SPAWN_PARMS,

@@ -86,6 +86,7 @@ use crate::svc_ops::{
     HW_SVC_SOUNDLIST, HW_SVC_UPDATEPING, SVC_CDTRACK, SVC_STUFFTEXT,
 };
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_PERSECOND, FP_SECONDSDEAD};
+use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
 use crate::movement::hw::movevars;
 use crate::msg_io::{
     msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
@@ -202,9 +203,6 @@ struct TargetFacts {
     max_info_string: c_int,
     dm_siege: c_int,
     dead_no: c_int,
-    print_high: c_int,
-    print_chat: c_int,
-    print_sound: c_int,
     rd_client: c_int,
 }
 
@@ -271,6 +269,7 @@ mod rules {
     #![forbid(unsafe_code)]
 
     use crate::c_cast::cvt_c_f64;
+    use crate::hw_print_levels::PRINT_SOUND;
 
     pub(super) enum Command {
         New, Models, Sounds, Prespawn, Spawn, Begin, Drop, Pings, Rate, Kill,
@@ -377,11 +376,11 @@ mod rules {
         said != 0.0 && now - said < window as f64
     }
 
-    pub(super) fn taunt(speaknum: i32, print_sound: i32) -> Option<i32> {
-        if speaknum <= 0 || speaknum > 255 - print_sound {
+    pub(super) fn taunt(speaknum: i32) -> Option<i32> {
+        if speaknum <= 0 || speaknum > 255 - PRINT_SOUND {
             None
         } else {
-            Some(print_sound + speaknum - 1)
+            Some(PRINT_SOUND + speaknum - 1)
         }
     }
 
@@ -951,7 +950,7 @@ unsafe fn chat_blocked() -> bool {
     };
     if let Some(left) = rules::lock_remaining(now, locked) {
         // SAFETY: %d takes the remaining seconds as a C int.
-        unsafe { SV_ClientPrintf(hc, f.print_chat, c"You can't talk for %d more seconds\n".as_ptr(), left) };
+        unsafe { SV_ClientPrintf(hc, PRINT_CHAT, c"You can't talk for %d more seconds\n".as_ptr(), left) };
         return true;
     }
     // SAFETY: whensaidhead is the initialized history cursor.
@@ -965,11 +964,11 @@ unsafe fn chat_blocked() -> bool {
         unsafe {
             *at::<c_double>(hc, f.lockedtill) = now + FP_SECONDSDEAD as c_double;
             if FP_MSG[0] != 0 {
-                SV_ClientPrintf(hc, f.print_chat, c"FloodProt: %s\n".as_ptr(), (&raw const FP_MSG).cast::<c_char>());
+                SV_ClientPrintf(hc, PRINT_CHAT, c"FloodProt: %s\n".as_ptr(), (&raw const FP_MSG).cast::<c_char>());
             } else {
                 SV_ClientPrintf(
                     hc,
-                    f.print_chat,
+                    PRINT_CHAT,
                     c"FloodProt: You can't talk for %d seconds.\n".as_ptr(),
                     FP_SECONDSDEAD,
                 );
@@ -1064,15 +1063,17 @@ unsafe fn say(team: bool) {
         && unsafe { !is_spectator(host()) && sv_allowtaunts.integer != 0 }
     {
         // SAFETY: skip the backtick; atoi reads only the terminated suffix.
-        rules::taunt(unsafe { atoi(tail.body[1..].as_ptr()) }, f.print_sound)
+        rules::taunt(unsafe { atoi(tail.body[1..].as_ptr()) })
     } else {
         None
     };
-    if taunt.is_some() {
+    let level = if let Some(level) = taunt {
         message.speak();
+        level
     } else {
         message.finish(tail, Ending::Client);
-    }
+        PRINT_CHAT
+    };
 
     // SAFETY: text remains terminated for the diagnostic and all recipients.
     let text = text.as_ptr().cast::<c_char>();
@@ -1082,7 +1083,7 @@ unsafe fn say(team: bool) {
     unsafe {
         for_each_spawned(|_, cl| {
             if receives_chat(cl, team, &t1) {
-                SV_ClientPrintf(cl, taunt.unwrap_or(f.print_chat), c"%s".as_ptr(), text);
+                SV_ClientPrintf(cl, level, c"%s".as_ptr(), text);
             }
         });
     }
@@ -1116,7 +1117,7 @@ unsafe fn kill_f() -> VmResult<()> {
     };
     if crate::player_commands::already_dead(health, deadflag, f.dead_no as f32) {
         // SAFETY: the client is active and the print takes no arguments.
-        unsafe { SV_ClientPrintf(host(), f.print_high, c"Can't suicide -- already dead!\n".as_ptr()) };
+        unsafe { SV_ClientPrintf(host(), PRINT_HIGH, c"Can't suicide -- already dead!\n".as_ptr()) };
         return Ok(());
     }
     // SAFETY: the bound ClientKill slot and current player belong to this VM.
@@ -1132,7 +1133,7 @@ unsafe fn drop_f() -> VmResult<()> {
     // SAFETY: reload the active client after ending the redirect.
     if !unsafe { is_spectator(host()) } {
         // SAFETY: %s receives the live client's terminated name.
-        unsafe { SV_BroadcastPrintf(f.print_high, c"%s dropped\n".as_ptr(), at::<c_char>(host(), f.name)) };
+        unsafe { SV_BroadcastPrintf(PRINT_HIGH, c"%s dropped\n".as_ptr(), at::<c_char>(host(), f.name)) };
     }
     // SAFETY: no client data is borrowed through the disconnect callback.
     unsafe { drop_client(host()) }
@@ -1153,7 +1154,7 @@ unsafe fn ptrack_f() {
             i + 1 // tracking numbers are one-based
         } else {
             // SAFETY: the requester is live and the diagnostic takes no arguments.
-            unsafe { SV_ClientPrintf(host(), f.print_high, c"Invalid client to track\n".as_ptr()) };
+            unsafe { SV_ClientPrintf(host(), PRINT_HIGH, c"Invalid client to track\n".as_ptr()) };
             0
         }
     } else {
@@ -1172,14 +1173,14 @@ unsafe fn rate_f() {
         // SAFETY: netchan.rate is a double in the current host.
         let rate = rules::current_rate(unsafe { *at::<c_double>(host(), f.rate) });
         // SAFETY: the rate is a C int for %i.
-        unsafe { SV_ClientPrintf(host(), f.print_high, c"Current rate is %i\n".as_ptr(), rate) };
+        unsafe { SV_ClientPrintf(host(), PRINT_HIGH, c"Current rate is %i\n".as_ptr(), rate) };
         return;
     }
     // SAFETY: argument 1 is present in the active command.
     let rate = rules::rate(unsafe { arg_int(1) });
     // SAFETY: print the int, then update the live host's double interval.
     unsafe {
-        SV_ClientPrintf(host(), f.print_high, c"Net rate set to %i\n".as_ptr(), rate);
+        SV_ClientPrintf(host(), PRINT_HIGH, c"Net rate set to %i\n".as_ptr(), rate);
         *at::<c_double>(host(), f.rate) = 1.0 / rate as c_double;
     }
 }
@@ -1197,7 +1198,7 @@ unsafe fn msg_f() {
         c"Msg level set to %i\n"
     };
     // SAFETY: both formats take the current host's int message level.
-    unsafe { SV_ClientPrintf(host(), f.print_high, fmt.as_ptr(), int_of(host(), f.messagelevel)) };
+    unsafe { SV_ClientPrintf(host(), PRINT_HIGH, fmt.as_ptr(), int_of(host(), f.messagelevel)) };
 }
 
 /// # Safety
