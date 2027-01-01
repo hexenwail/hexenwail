@@ -100,6 +100,23 @@ pub(crate) mod player_class {
     }
 }
 
+// HexenWorld svc_updatedminfo and svc_updatepclass share one scoreboard byte.
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod hw_class_level {
+    const LEVEL_BITS: u32 = 5;
+    const LEVEL_MASK: i32 = (1 << LEVEL_BITS) - 1;
+
+    // MSG_WriteByte takes the full shifted int, even for out-of-range classes.
+    pub fn pack(class: i32, level: i32) -> i32 {
+        class.wrapping_shl(LEVEL_BITS) | (level & LEVEL_MASK)
+    }
+
+    pub fn unpack(byte: u8) -> (i32, i32) {
+        ((byte >> LEVEL_BITS) as i32, byte as i32 & LEVEL_MASK)
+    }
+}
+
 // HexenWorld has a separate dead state; H2 numbers loading and active
 // from zero instead (sv_main_spawn).
 #[allow(dead_code)]
@@ -2854,7 +2871,7 @@ mod hw_score {
 
     #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
     pub(super) fn class_level(class: i32, level: f32) -> i32 {
-        class.wrapping_shl(5) | (cvt_c(level) & 31)
+        crate::hw_class_level::pack(class, cvt_c(level))
     }
 
     /// Append a scoreboard opcode and two byte fields. A write can roll the

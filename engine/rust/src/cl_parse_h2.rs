@@ -481,11 +481,13 @@ pub(crate) unsafe fn hw_identity(
             (p as *mut Presentation, score)
         }
         HW_SVC_UPDATEPCLASS => {
-            let packed = wire.byte();
+            // A short read still decodes as 0xff and leaves msg_badread set.
+            let packed = wire.byte() as u8;
             let (Some(p), Some(score)) = (player, score) else { return 0; };
-            p.set_class((packed >> 5) & 7);
+            let (class, level) = crate::hw_class_level::unpack(packed);
+            p.set_class(class);
             // SAFETY: the matching player index also bounds the level table.
-            unsafe { (*levels)[slot as usize] = packed & 31; }
+            unsafe { (*levels)[slot as usize] = level; }
             (p as *mut Presentation, score)
         }
         _ => unreachable!(),
