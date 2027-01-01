@@ -1840,14 +1840,7 @@ pub unsafe extern "C" fn FS_UserdirHasFile(
 // the searchpath and gamedir machinery
 //============================================================================
 
-/// `fsfind_t` from engine/h2shared/sys.h:49-52 -- the platform's directory
-/// enumeration state plus the current name.  Passed by address to Sys_Find*,
-/// which is why its layout matters.
-#[repr(C)]
-pub struct FSFindC {
-    pub priv_: *mut c_void,
-    pub name: [c_char; MAX_OSPATH],
-}
+use crate::quakestore::{any_file, FSFindC};
 
 const _: () = {
     assert!(core::mem::offset_of!(FSFindC, priv_) == 0);
@@ -1882,19 +1875,6 @@ pub extern "C" fn FSFindC_offsetof_name() -> usize {
 #[no_mangle]
 pub extern "C" fn QuakeFS_MAX_OSPATH() -> usize {
     MAX_OSPATH
-}
-
-#[cfg(feature = "sys_win")]
-use crate::sys_win::{Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
-#[cfg(not(feature = "sys_win"))]
-extern "C" {
-    fn Sys_FindClose(ctx: *mut FSFindC);
-    fn Sys_FindFirstFile(
-        ctx: *mut FSFindC,
-        path: *const c_char,
-        pattern: *const c_char,
-    ) -> *const c_char;
-    fn Sys_FindNextFile(ctx: *mut FSFindC) -> *const c_char;
 }
 
 use crate::libc_ffi::Sys_mkdir;
@@ -2023,11 +2003,9 @@ unsafe fn fs_list_zips(
     scandir: *const c_char,
     names: &mut [[c_char; MAX_QPATH]; MAX_PK3_PER_DIR],
 ) -> usize {
-    let mut find = FSFindC { priv_: core::ptr::null_mut(), name: [0; MAX_OSPATH] };
     let mut count = 0;
-    // SAFETY: find is local, and both directory and pattern are terminated.
-    let mut name = unsafe { Sys_FindFirstFile((&raw mut find).cast(), scandir, c"*.pk3".as_ptr()) };
-    while !name.is_null() {
+    // SAFETY: the caller supplies a live, terminated directory path.
+    any_file(unsafe { CStr::from_ptr(scandir) }, c"*.pk3", |name| {
         if count == MAX_PK3_PER_DIR {
             // SAFETY: the count and live directory match the diagnostic's format.
             unsafe {
@@ -2038,17 +2016,13 @@ unsafe fn fs_list_zips(
                     scandir,
                 );
             }
-            break;
+            return true;
         }
         // SAFETY: the current name lives until FindNext, and the row has MAX_QPATH bytes.
-        unsafe {
-            q_strlcpy(names[count].as_mut_ptr(), name, MAX_QPATH);
-            name = Sys_FindNextFile((&raw mut find).cast());
-        }
+        unsafe { q_strlcpy(names[count].as_mut_ptr(), name.as_ptr(), MAX_QPATH) };
         count += 1;
-    }
-    // SAFETY: close exactly the context passed to FindFirst, including on early exit.
-    unsafe { Sys_FindClose((&raw mut find).cast()) };
+        false
+    });
     count
 }
 
@@ -3313,7 +3287,6 @@ unsafe fn fs_scan_files_ex(
             });
         }
 
-        let mut find = FSFindC { priv_: core::ptr::null_mut(), name: [0; MAX_OSPATH] };
         // SAFETY: a loose node owns a terminated directory string.
         let root = unsafe { (&raw const (*search).filename).cast::<c_char>() };
         let dir = if subdir.is_null() {
@@ -3322,19 +3295,13 @@ unsafe fn fs_scan_files_ex(
             // SAFETY: use va's result immediately, before the next formatter call.
             unsafe { va(c"%s/%s".as_ptr(), root, subdir) as *const c_char }
         };
-        // SAFETY: the context is private, both search strings are live and terminated.
-        let mut name = unsafe { Sys_FindFirstFile((&raw mut find).cast(), dir, glob) };
-        while !name.is_null() {
-            // SAFETY: name lives until the next step or close of this context.
-            if unsafe { add_file_name(name, None, prefix, pre_len, ext) } < 0 {
-                break;
-            }
-            // SAFETY: FindFirst initialized this still-open context.
-            name = unsafe { Sys_FindNextFile((&raw mut find).cast()) };
-        }
-        // SAFETY: close once on exhaustion and also on early list overflow.
-        unsafe { Sys_FindClose((&raw mut find).cast()) };
-        name.is_null()
+        // SAFETY: the node or formatter supplies a terminated directory and
+        // the pattern is a literal or a terminated local buffer.
+        let (dir, glob) = unsafe { (CStr::from_ptr(dir), CStr::from_ptr(glob)) };
+        !any_file(dir, glob, |name| {
+            // SAFETY: the current name is live through the bounded copy.
+            unsafe { add_file_name(name.as_ptr(), None, prefix, pre_len, ext) < 0 }
+        })
     };
     // SAFETY: enumeration only reads mounted nodes and never retains them.
     unsafe { walk_search_paths(visit) };
@@ -4220,15 +4187,8 @@ pub unsafe extern "C" fn FS_IsGamedir(basedir: *const c_char, dir: *const c_char
         if !suffix.is_empty() && unsafe { Sys_FileType(path.as_ptr()) } != FS_ENT_DIRECTORY {
             return false;
         }
-        let mut find = FSFindC { priv_: core::ptr::null_mut(), name: [0; MAX_OSPATH] };
-        // SAFETY: The initialized search is private to this probe; no
-        // pointer into it is used after the matching close, even on miss.
-        unsafe {
-            let name = Sys_FindFirstFile((&raw mut find).cast(), path.as_ptr(), glob.as_ptr());
-            let found = !name.is_null();
-            Sys_FindClose((&raw mut find).cast());
-            found
-        }
+        // SAFETY: q_snprintf terminated the local path above.
+        any_file(unsafe { CStr::from_ptr(path.as_ptr()) }, glob, |_| true)
     }) as c_int
 }
 

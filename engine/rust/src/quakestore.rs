@@ -62,17 +62,17 @@ use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
 /// `MAX_OSPATH` from common/q_stdinc.h, which is the C library's PATH_MAX:
 /// 4096 on glibc and emscripten's musl, 260 on mingw-w64, 1024 on Apple
-/// and the BSDs. The standalone store fixture also needs this size for
-/// sys.h's `fsfind_t` when compiled without the filesystem module.
-#[cfg(windows)]
-pub const PATH_MAX: usize = 260;
-#[cfg(any(target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
-          target_os = "openbsd", target_os = "dragonfly"))]
+/// and the BSDs. The Win32 replay also targets the Windows ABI.
+#[cfg(any(windows, feature = "sys_win"))]
+pub const PATH_MAX: usize = crate::shared_consts::WIN_MAX_PATH;
+#[cfg(all(not(feature = "sys_win"), any(target_vendor = "apple", target_os = "freebsd",
+          target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
 pub const PATH_MAX: usize = 1024;
-#[cfg(not(any(windows, target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
+#[cfg(not(any(windows, feature = "sys_win", target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
               target_os = "openbsd", target_os = "dragonfly")))]
 pub const PATH_MAX: usize = 4096;
 pub type Path = [c_char; PATH_MAX];
+pub type FSFindC = crate::FileSearch<PATH_MAX>;
 
 /// steam.h `QUAKE_STEAM_APPID`, as the text the VDF files hold.
 const QUAKE_STEAM_APPID: &[u8] = b"2310";
@@ -143,11 +143,13 @@ const SEEK_END: c_int = 2;
 
 #[cfg(feature = "sys_win")]
 use crate::sys_win::{Sys_FileType, Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
-#[cfg(not(feature = "sys_win"))]
+#[cfg(feature = "sys_unix")]
+use crate::sys_unix::{Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
+#[cfg(not(any(feature = "sys_win", feature = "sys_unix")))]
 extern "C" {
-    fn Sys_FindClose(ctx: *mut FindC);
-    fn Sys_FindFirstFile(ctx: *mut FindC, path: *const c_char, pattern: *const c_char) -> *const c_char;
-    fn Sys_FindNextFile(ctx: *mut FindC) -> *const c_char;
+    fn Sys_FindClose(ctx: *mut FSFindC);
+    fn Sys_FindFirstFile(ctx: *mut FSFindC, path: *const c_char, pattern: *const c_char) -> *const c_char;
+    fn Sys_FindNextFile(ctx: *mut FSFindC) -> *const c_char;
 }
 #[cfg(not(feature = "sys_win"))]
 use crate::libc_ffi::Sys_FileType;
@@ -159,14 +161,31 @@ extern "C" {
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
 }
 
-#[cfg(feature = "quakefs")]
-use crate::quakefs::FSFindC as FindC;
-#[cfg(not(feature = "quakefs"))]
-/// sys.h's `fsfind_t`: `name` is MAX_OSPATH, which is PATH_MAX above.
-#[repr(C)]
-pub(crate) struct FindC {
-    priv_: *mut c_void,
-    name: [c_char; PATH_MAX],
+struct Search(core::mem::MaybeUninit<FSFindC>);
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        // SAFETY: FindFirst initializes a closeable handle even on a miss.
+        unsafe { Sys_FindClose(self.0.as_mut_ptr()) };
+    }
+}
+
+/// Test names in platform order, stopping at the first match. Each name
+/// borrows the caller-owned scratch buffer only for the predicate call.
+pub(crate) fn any_file(dir: &CStr, pattern: &CStr, mut matches: impl FnMut(&CStr) -> bool) -> bool {
+    let mut search = Search(core::mem::MaybeUninit::uninit());
+    let ctx = search.0.as_mut_ptr();
+    // SAFETY: the strings are terminated and ctx is private and stationary.
+    let mut name = unsafe { Sys_FindFirstFile(ctx, dir.as_ptr(), pattern.as_ptr()) };
+    while !name.is_null() {
+        // SAFETY: the platform terminates each name before publishing it.
+        if matches(unsafe { CStr::from_ptr(name) }) {
+            return true;
+        }
+        // SAFETY: the last borrow ended and ctx is still open.
+        name = unsafe { Sys_FindNextFile(ctx) };
+    }
+    false
 }
 
 //============================================================================
@@ -425,29 +444,9 @@ pub unsafe fn find_pak0(dir: *const c_char, out: &mut Path) -> bool {
     records::first_pak(dir.to_bytes(), out)
 }
 
-// The find API reuses its name buffer. Finish each visit before advancing
-// and close even an empty search, as on the C side.
 fn visit_manifests(dir: &Path, mut visit: impl FnMut(&[u8]) -> bool) -> bool {
     let Some(dir) = path_cstr(dir) else { return false };
-    let mut find = FindC { priv_: core::ptr::null_mut(), name: [0; PATH_MAX] };
-    // SAFETY: find has the platform fsfind_t layout; both paths are terminated.
-    let mut name = unsafe {
-        Sys_FindFirstFile((&raw mut find).cast(), dir.as_ptr(), c"*.item".as_ptr())
-    };
-    let mut found = false;
-    while !name.is_null() {
-        // SAFETY: this result lives until the next advance or close.
-        let current = unsafe { CStr::from_ptr(name) };
-        if visit(current.to_bytes()) {
-            found = true;
-            break;
-        }
-        // SAFETY: the visitor cannot retain current or access the find state.
-        name = unsafe { Sys_FindNextFile((&raw mut find).cast()) };
-    }
-    // SAFETY: this search is closed exactly once on either exit.
-    unsafe { Sys_FindClose((&raw mut find).cast()) };
-    found
+    any_file(dir, c"*.item", |name| visit(name.to_bytes()))
 }
 
 mod records {

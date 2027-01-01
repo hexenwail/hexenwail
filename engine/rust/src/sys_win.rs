@@ -27,7 +27,7 @@ use core::ptr::{self, null, null_mut};
 use crate::Handle;
 use crate::{Buf, Text as Str};
 const INVALID: Handle = usize::MAX as Handle;
-const MAX_PATH: usize = 260;
+use crate::shared_consts::WIN_MAX_PATH as MAX_PATH;
 const MAX_ARGS: usize = 50;
 const CP_UTF8: u32 = 65001;
 const CP_ACP: u32 = 0;
@@ -364,11 +364,7 @@ pub unsafe extern "C" fn Sys_filesize(path: Str) -> c_long {
 
 // sys.h fsfind_t. FindNextFileW needs only the handle between calls: keep
 // that in priv and let each call supply its own stack record.
-#[repr(C)]
-pub struct Find {
-    handle: Handle,
-    name: [c_char; MAX_PATH],
-}
+type Find = crate::FileSearch<MAX_PATH>;
 
 /// # Safety
 /// Supply readable C strings and separate aligned writable FindData storage.
@@ -397,7 +393,7 @@ unsafe fn file_name(ctx: *mut Find, data: *mut FindData) -> Str {
     // SAFETY: a successful find initialized attrs. Advance only with the
     // owning handle and stop before touching data after a failed read.
     while unsafe { (*data).attrs } & DIRECTORY != 0 {
-        if unsafe { FindNextFileW((*ctx).handle, data) } == 0 {
+        if unsafe { FindNextFileW((*ctx).priv_, data) } == 0 {
             return null();
         }
     }
@@ -413,7 +409,7 @@ unsafe fn file_name(ctx: *mut Find, data: *mut FindData) -> Str {
 pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: Str) -> Str {
     // SAFETY: initialize a closable context without reading any caller bytes.
     unsafe {
-        (*ctx).handle = null_mut();
+        (*ctx).priv_ = null_mut();
         (*ctx).name[0] = 0;
     }
     let mut record = MaybeUninit::uninit();
@@ -424,7 +420,7 @@ pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: S
     }
     // SAFETY: the search succeeded; transfer its handle to the caller
     // before filtering the current record.
-    unsafe { (*ctx).handle = handle; }
+    unsafe { (*ctx).priv_ = handle; }
     unsafe { file_name(ctx, record.as_mut_ptr()) }
 }
 
@@ -435,7 +431,7 @@ pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: S
 pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
     let mut record = MaybeUninit::uninit();
     // SAFETY: ctx has a null or live handle, and record accepts one result.
-    let handle = unsafe { (*ctx).handle };
+    let handle = unsafe { (*ctx).priv_ };
     if handle.is_null() || unsafe { FindNextFileW(handle, record.as_mut_ptr()) } == 0 {
         return null();
     }
@@ -448,11 +444,11 @@ pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
 #[no_mangle]
 pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
     // SAFETY: the context owns this handle until it is closed and cleared.
-    let handle = unsafe { (*ctx).handle };
+    let handle = unsafe { (*ctx).priv_ };
     if !handle.is_null() {
         unsafe {
             FindClose(handle);
-            (*ctx).handle = null_mut();
+            (*ctx).priv_ = null_mut();
         }
     }
 }
