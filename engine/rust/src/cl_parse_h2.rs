@@ -3891,8 +3891,9 @@ unsafe fn hw_static() -> i32 {
         numbers!(Host_TryPacketPrint, (b"HexenWorld static has bad model index ", state.model); b"\n");
         return 0;
     }
+    let [frame, _, _, scale, _, _] = state.fields;
     numbers!(Host_TryPacketDebug, (b"HexenWorld static ", slot + 1), (b": model ", state.model),
-        (b" frame ", state.frame), (b" scale ", state.scale); b"\n");
+        (b" frame ", frame), (b" scale ", scale); b"\n");
     // SAFETY: The fixed pool survives the diagnostic. Activation rechecks the
     // model index in the live record before dispatching to the renderer.
     unsafe { activate_static(e, true) }
