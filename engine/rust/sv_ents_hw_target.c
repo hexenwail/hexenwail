@@ -17,6 +17,22 @@ _Static_assert (svc_playerinfo == 42 && svc_nails == 43 &&
 		svc_update_inv == 58 && svc_packmissile == 67 &&
 		svc_player_sound == 73, "HW entity and inventory opcodes");
 
+_Static_assert (U_ORIGIN1 == (1 << 9) && U_ORIGIN2 == (1 << 10) && U_ORIGIN3 == (1 << 11) &&
+		U_ANGLE2 == (1 << 12) && U_FRAME == (1 << 13) && U_REMOVE == (1 << 14) &&
+		U_MOREBITS == (1 << 15) && U_ANGLE1 == (1 << 0) && U_ANGLE3 == (1 << 1) &&
+		U_SCALE == (1 << 2) && U_COLORMAP == (1 << 3) && U_SKIN == (1 << 4) &&
+		U_EFFECTS == (1 << 5) && U_MODEL16 == (1 << 6) && U_MOREBITS2 == (1 << 7) &&
+		U_MODEL == (1 << 16) && U_SOUND == (1 << 17) && U_DRAWFLAGS == (1 << 18) &&
+		U_ABSLIGHT == (1 << 19) && U_ALPHA == (1 << 20),
+		"HW entity delta flags");
+_Static_assert (PF_MSEC == (1 << 0) && PF_COMMAND == (1 << 1) && PF_VELOCITY1 == (1 << 2) &&
+		PF_VELOCITY2 == (1 << 3) && PF_VELOCITY3 == (1 << 4) && PF_MODEL == (1 << 5) &&
+		PF_SKINNUM == (1 << 6) && PF_EFFECTS == (1 << 7) && PF_WEAPONFRAME == (1 << 8) &&
+		PF_DEAD == (1 << 9) && PF_CROUCH == (1 << 10) && PF_EFFECTS2 == (1 << 11) &&
+		PF_DRAWFLAGS == (1 << 12) && PF_SCALE == (1 << 13) && PF_ABSLIGHT == (1 << 14) &&
+		PF_SOUND == (1 << 15),
+		"HW playerinfo flags");
+
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 {
 	(unsigned char *) svs.clients, &sv.num_edicts,
@@ -53,14 +69,7 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	CONTENTS_SOLID, UPDATE_MASK,
 	FL_CLASS_DEPENDENT, MAX_PLAYER_CLASS, MAX_QPATH,
 	PROTOCOL_VERSION_HEXENWAIL_1,
-	U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_ANGLE1, U_ANGLE2, U_ANGLE3,
-	U_FRAME, U_REMOVE, U_MOREBITS, U_MOREBITS2, U_SCALE, U_COLORMAP,
-	U_SKIN, U_EFFECTS, U_MODEL16, U_MODEL, U_SOUND, U_DRAWFLAGS,
-	U_ABSLIGHT, U_ALPHA,
 	cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
 	MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT,
-	PF_MSEC, PF_COMMAND, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3,
-	PF_MODEL, PF_SKINNUM, PF_EFFECTS, PF_WEAPONFRAME, PF_DEAD,
-	PF_CROUCH, PF_EFFECTS2, PF_DRAWFLAGS, PF_SCALE, PF_ABSLIGHT,
-	PF_SOUND, &sv_globals.defLosses
+	&sv_globals.defLosses
 };

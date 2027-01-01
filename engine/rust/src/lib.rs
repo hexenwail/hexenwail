@@ -471,12 +471,30 @@ pub(crate) mod inventory_bits {
     }
 }
 
-// engine/h2shared/entity_alpha.h and engine/hexen2/protocol.h.
+// engine/h2shared/entity_alpha.h and the two server protocol headers.
 #[allow(dead_code)]
 pub(crate) mod entity_update {
     // Only the negotiated Hexenwail protocols share the alpha flag.
     pub const BIT20: i32 = 1 << 20;
     pub const U_ALPHA: i32 = BIT20;
+
+    // C subtracts as floats, then compares with unsuffixed double literals.
+    #[inline]
+    pub fn origin_changed(miss: f32) -> bool {
+        (miss as f64) < -0.1 || (miss as f64) > 0.1
+    }
+
+    // Both servers interleave origin and angle by axis. Read each live
+    // component at its write, not before a possible buffer callback.
+    #[inline]
+    pub fn write_pose(
+        bits: i32, masks: [(i32, i32); 3], mut coord: impl FnMut(usize), mut angle: impl FnMut(usize),
+    ) {
+        for (axis, (pos, rot)) in masks.into_iter().enumerate() {
+            if bits & pos != 0 { coord(axis); }
+            if bits & rot != 0 { angle(axis); }
+        }
+    }
 
     // H2 fast updates. HW packetentities use a different header and masks.
     pub mod h2 {
@@ -504,6 +522,53 @@ pub(crate) mod entity_update {
         pub const POSE_BITS: [(i32, i32); 3] = [
             (U_ORIGIN1, U_ANGLE1), (U_ORIGIN2, U_ANGLE2), (U_ORIGIN3, U_ANGLE3),
         ];
+    }
+
+    // HW uses the low nine bits of the first short for the entity number.
+    // Extension bytes carry the low and high flag groups, not more ID bits.
+    pub mod hw {
+        pub const ENTITY_MASK: i32 = (1 << 9) - 1;
+        pub const U_ORIGIN1: i32 = 1 << 9;
+        pub const U_ORIGIN2: i32 = 1 << 10;
+        pub const U_ORIGIN3: i32 = 1 << 11;
+        pub const U_ANGLE2: i32 = 1 << 12;
+        pub const U_FRAME: i32 = 1 << 13;
+        pub const U_REMOVE: i32 = 1 << 14;
+        pub const U_MOREBITS: i32 = 1 << 15;
+        pub const U_ANGLE1: i32 = 1 << 0;
+        pub const U_ANGLE3: i32 = 1 << 1;
+        pub const U_SCALE: i32 = 1 << 2;
+        pub const U_COLORMAP: i32 = 1 << 3;
+        pub const U_SKIN: i32 = 1 << 4;
+        pub const U_EFFECTS: i32 = 1 << 5;
+        pub const U_MODEL16: i32 = 1 << 6;
+        pub const U_MOREBITS2: i32 = 1 << 7;
+        pub const U_MODEL: i32 = 1 << 16;
+        pub const U_SOUND: i32 = 1 << 17;
+        pub const U_DRAWFLAGS: i32 = 1 << 18;
+        pub const U_ABSLIGHT: i32 = 1 << 19;
+
+        pub const POSE_BITS: [(i32, i32); 3] = [
+            (U_ORIGIN1, U_ANGLE1), (U_ORIGIN2, U_ANGLE2), (U_ORIGIN3, U_ANGLE3),
+        ];
+
+        // Playerinfo is a separate 16-bit record, not an entity delta.
+        pub const PF_MSEC: i32 = 1 << 0;
+        pub const PF_COMMAND: i32 = 1 << 1;
+        pub const PF_VELOCITY1: i32 = 1 << 2;
+        pub const PF_VELOCITY2: i32 = 1 << 3;
+        pub const PF_VELOCITY3: i32 = 1 << 4;
+        pub const PF_MODEL: i32 = 1 << 5;
+        pub const PF_SKINNUM: i32 = 1 << 6;
+        pub const PF_EFFECTS: i32 = 1 << 7;
+        pub const PF_WEAPONFRAME: i32 = 1 << 8;
+        pub const PF_DEAD: i32 = 1 << 9;
+        pub const PF_CROUCH: i32 = 1 << 10;
+        pub const PF_EFFECTS2: i32 = 1 << 11;
+        pub const PF_DRAWFLAGS: i32 = 1 << 12;
+        pub const PF_SCALE: i32 = 1 << 13;
+        pub const PF_ABSLIGHT: i32 = 1 << 14;
+        pub const PF_SOUND: i32 = 1 << 15;
     }
 }
 
