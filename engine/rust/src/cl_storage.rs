@@ -9,9 +9,10 @@
 
 use crate::brush_types::Style;
 use crate::cl_entities::{Efrag, Light};
-use crate::cl_parse_h2::{Base, Frame, Page, Score, MAX_STATICS};
+use crate::cl_parse_h2::{Base, Frame, Score, MAX_STATICS};
 use crate::edict_h2::EntVars;
-use crate::server_client_h2::{UserCommand, INVENTORY_PAGES};
+use crate::inventory_h2::InventoryPool;
+use crate::server_client_h2::UserCommand;
 use crate::server_client_h2::map::effect_types::Effect;
 use crate::server_client_h2::map::{MAX_CLIENT_STATES, MAX_EDICTS, MAX_MODELS, MAX_SOUNDS};
 use crate::shared_consts::{H2_MAX_LIGHTSTYLES, MAX_DLIGHTS, MAX_VISEDICTS};
@@ -218,7 +219,7 @@ pub(crate) struct ClientState {
     pub last_received: f32,
     pub models: [*mut u8; MAX_MODELS],
     pub(crate) sounds: [*mut u8; MAX_SOUNDS],
-    pub inventory: [Page; INVENTORY_PAGES as usize],
+    pub inventory: InventoryPool,
     pub extra_items: *mut u8,
     pub extra_count: i32,
     pub next_page: i32,

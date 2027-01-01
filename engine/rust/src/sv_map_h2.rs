@@ -123,11 +123,7 @@ pub struct MapChecks {
     pub skill_ents: [i32; 3],
 }
 
-#[repr(C)]
-pub struct Item {
-    pub id: i32,
-    pub icon: [c_char; MAX_QPATH],
-}
+pub use crate::inventory_h2::Item;
 
 // server_t after name. The prefix is also used by standalone network and
 // movement replays, which have no filesystem or map storage of their own.

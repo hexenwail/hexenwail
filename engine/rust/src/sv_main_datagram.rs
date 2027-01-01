@@ -83,6 +83,7 @@ use crate::c_cast::cvt_c;
 use crate::sv_artifacts as inventory;
 
 use crate::clientdata_bits::*;
+use crate::inventory_h2::slot_bit;
 use crate::inventory_bits::*;
 use crate::svc_ops::{SVC_CLIENTDATA, SVC_NOP, SVC_UPDATEFRAGS, SVC_UPDATE_INV};
 
@@ -456,7 +457,7 @@ unsafe fn write_pages(msg: *mut SizeBufC, mut page: *mut InventoryPage) {
             // SAFETY: mask and item writes all use the same live stream.
             unsafe { inventory::write_mask_bytes(msg, changed, test) };
             for i in changed_slots(changed) {
-                let is_new = new & (1 << i) != 0;
+                let is_new = new & slot_bit(i) != 0;
                 // SAFETY: the mask has one bit per item slot. Read the ID
                 // only after the count write, with no outstanding page borrow.
                 unsafe {

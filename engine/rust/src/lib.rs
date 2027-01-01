@@ -668,6 +668,41 @@ pub(crate) mod clientdata_bits {
     pub const VELOCITY_SCALE: i32 = 16;
 }
 
+// ex_item_t and ex_inventory_page_t are shared by the client and server.
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod inventory_h2 {
+    pub const INVENTORY_SLOTS: usize = u32::BITS as usize;
+    pub const INVENTORY_PAGES: i32 = 8;
+    pub const MAX_ITEMS: usize = INVENTORY_SLOTS * INVENTORY_PAGES as usize;
+
+    #[repr(C)]
+    pub struct InventoryPage {
+        pub id: i32,
+        pub client_id: i32,
+        pub changed_items: i32,
+        pub new_items: i32,
+        pub item_id: [i32; INVENTORY_SLOTS],
+        pub item_cnt: [i32; INVENTORY_SLOTS],
+        inv_order: [i32; INVENTORY_SLOTS],
+        item_gettime: [f32; INVENTORY_SLOTS],
+        pub next: *mut InventoryPage,
+    }
+
+    pub type InventoryPool = [InventoryPage; INVENTORY_PAGES as usize];
+
+    #[repr(C)]
+    pub struct Item {
+        pub id: i32,
+        pub icon: crate::QPath,
+    }
+
+    // Slot 31 is the sign bit of both C change masks.
+    pub fn slot_bit(slot: usize) -> i32 {
+        (1u32 << slot) as i32
+    }
+}
+
 // svc_update_inv (engine/h2shared/inventory_delta.h and each protocol.h).
 #[allow(dead_code)]
 pub(crate) mod inventory_bits {

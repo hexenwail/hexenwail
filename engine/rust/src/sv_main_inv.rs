@@ -116,6 +116,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::inventory_h2::slot_bit;
 use crate::server_client_h2::{map::SKYBOX_SIZE, INVENTORY_PAGES, INVENTORY_SLOTS, MAX_CLIENTS};
 use crate::sv_model_h2::entities;
 use crate::server_client_h2::{host_client, sv, sv_globals, svs, InventoryPage};
@@ -144,13 +145,6 @@ use crate::strlcpy::q_strlcpy;
 use crate::libc_ffi::q_strlcpy;
 
 use crate::libc_ffi::{abort, host_string_count, com_token, COM_Parse, fgetc, fprintf, fscanf, Host_GetString, PR_GetString};
-
-/// `1 << i`, i in 0..32: slot 31 gives INT_MIN, as the compiled C does.
-#[forbid(unsafe_code)]
-#[inline(always)]
-fn bit(i: c_int) -> c_int {
-    1i32.wrapping_shl(i as u32)
-}
 
 // ---- the worldspawn sky -------------------------------------------------------
 
@@ -304,7 +298,7 @@ fn update(page: &mut InventoryPage, inv_id: c_int, inv_cnt: c_int, inc: c_int) -
         if page.item_id[i] == inv_id {
             let cnt = &mut page.item_cnt[i];
             *cnt = if inc != 0 { cnt.wrapping_add(inv_cnt) } else { inv_cnt };
-            page.changed_items |= bit(i as c_int);
+            page.changed_items |= slot_bit(i);
             result = Some(*cnt);
             break;
         }
@@ -319,8 +313,8 @@ fn insert(page: &mut InventoryPage, inv_id: c_int, inv_cnt: c_int, inc: c_int) -
             page.item_id[i] = inv_id;
             let cnt = &mut page.item_cnt[i];
             *cnt = if inc != 0 { cnt.wrapping_add(inv_cnt) } else { inv_cnt };
-            page.changed_items |= bit(i as c_int);
-            page.new_items |= bit(i as c_int);
+            page.changed_items |= slot_bit(i);
+            page.new_items |= slot_bit(i);
             return Some(*cnt);
         }
     }
@@ -481,8 +475,8 @@ fn item_pending(c: c_int, item_idx: c_int) -> Result<bool, *const c_char> {
 fn load_item(page: &mut InventoryPage, item_idx: c_int, item_id: c_int, item_cnt: c_int) {
     page.item_id[item_idx as usize] = item_id;
     page.item_cnt[item_idx as usize] = item_cnt;
-    page.changed_items |= bit(item_idx);
-    page.new_items |= bit(item_idx);
+    page.changed_items |= slot_bit(item_idx as usize);
+    page.new_items |= slot_bit(item_idx as usize);
 }
 
 /// `SV_LoadInventory`: read INV_SavePages' "Pages:" count and that many
