@@ -175,6 +175,7 @@ extern "C" {
 unsafe fn disconnect() -> VmResult<()> { invoke(CL_Disconnect) }
 #[path = "@JOIN@"] mod cl_join;
 #[path = "@CONNECT@"] mod connection;
+#[path = "@COLORS@"] mod cl_colors;
 #[no_mangle]
 unsafe extern "C" fn join(name: *const c_char) -> i32 { connection::establish(name).is_err() as i32 }
 '''
@@ -425,6 +426,7 @@ def main():
         source = DRAIN.replace("@CONNECT@", str(ROOT / "engine/rust/src/cl_connect.rs"))
         source = source.replace("@JOIN@", str(ROOT / "engine/rust/src/cl_join.rs"))
         source = source.replace("@FRAME@", str(ROOT / "engine/rust/src/cl_receive.rs"))
+        source = source.replace("@COLORS@", str(ROOT / "engine/rust/src/cl_colors.rs"))
         source += RUST_PRELUDE
         source += function("engine/rust/src/cl_demo.rs", 'unsafe extern "C" fn CL_MessageReceived(') + "\n"
         source += function("engine/rust/src/cl_demo.rs", "unsafe fn drain()")
