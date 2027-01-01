@@ -22,9 +22,10 @@ if [[ ${1:-} == -- ]]; then
 	shift
 	kill_cmd=("$@")
 else
-	mkdir "$work/cvar"
-	cp -r "$here/../"{Cargo.toml,src,tests} "$work/cvar/"
-	cp "$here/../../src/strlcpy.rs" "$work/src/"
+	mkdir "$work/cvar" "$work/tests"
+	cp -r "$here/../"{Cargo.toml,build.rs,src,tests} "$work/cvar/"
+	cp "$here/../../src/"{lib,strlcpy}.rs "$work/src/"
+	cp "$here/../../tests/shared_abi.rs" "$work/tests/"
 	kill_cmd=(replay)
 fi
 log=$work/log

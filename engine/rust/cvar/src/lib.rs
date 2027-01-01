@@ -2,6 +2,8 @@
 // Test-only: use the engine's own cvar and bounded string copy unchanged.
 // The engine callbacks and zone observations live in tests/replay.rs.
 
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 #[path = "../../src/cvar.rs"]
 pub mod cvar;
 #[path = "../../src/strlcpy.rs"]

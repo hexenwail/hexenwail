@@ -34,7 +34,8 @@ if [[ ${1:-} == -- && $# -gt 1 ]]; then
     shift
     kill_cmd=("$@")
 else
-    mkdir "$work/engine/rust/quakefs"
+    mkdir "$work/engine/rust/"{quakefs,tests}
+    cp tests/shared_abi.rs "$work/engine/rust/tests/"
     cp -R quakefs/{Cargo.toml,build.rs,tests} "$work/engine/rust/quakefs/"
     kill_cmd=(replay)
 fi

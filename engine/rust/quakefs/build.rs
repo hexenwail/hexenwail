@@ -2,7 +2,11 @@
 // Copyright (C) 2026 Hexenwail contributors.
 use std::{env, process::Command};
 
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
+
 fn main() {
+    shared_abi::generate();
     let arm = if cfg!(feature = "h2w") {
         "h2w"
     } else if cfg!(feature = "serveronly") {
