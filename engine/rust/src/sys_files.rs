@@ -135,9 +135,8 @@ mod platform {
         ctime: i64,
     }
 
-    use crate::libc_ffi::{free, malloc};
+    use crate::libc_ffi::{free, malloc, set_errno};
     extern "C" {
-        fn _errno() -> *mut c_int;
         fn _wfopen(path: *const u16, mode: *const u16) -> File;
         fn _wopen(path: *const u16, flags: c_int, ...) -> c_int;
         fn _stat64(path: Str, st: *mut Stat64) -> c_int;
@@ -166,8 +165,7 @@ mod platform {
             // SAFETY: len is a positive signed 32-bit count including the NUL.
             let p = unsafe { malloc(len as usize * size_of::<u16>()) }.cast::<u16>();
             if p.is_null() {
-                // SAFETY: _errno returns the current thread's writable slot.
-                unsafe { *_errno() = ENOMEM; }
+                set_errno(ENOMEM);
                 return failure;
             }
             p
@@ -197,8 +195,7 @@ mod platform {
             let wmode = buf.as_mut_ptr().cast();
             // SAFETY: mode is terminated and the stack buffer holds 16 units.
             if unsafe { MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, 16) } == 0 {
-                // SAFETY: _errno returns the current thread's writable slot.
-                unsafe { *_errno() = EINVAL; }
+                set_errno(EINVAL);
                 return null_mut();
             }
             // SAFETY: with_path and the conversion above supplied terminated inputs.

@@ -81,7 +81,7 @@ mod backend {
         cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv},
         cvar::CvarC,
         sys_files::Sys_open,
-        libc_ffi::{atoi, host_parms, Sys_DoubleTime},
+        libc_ffi::{atoi, errno, host_parms, Sys_DoubleTime},
     };
     use core::ffi::{c_ulong, c_void, CStr};
     extern "C" {
@@ -89,13 +89,6 @@ mod backend {
         fn close(fd: i32) -> i32;
         fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
         fn strerror(err: i32) -> *mut c_char;
-        #[cfg_attr(target_os = "linux", link_name = "__errno_location")]
-        #[cfg_attr(target_os = "freebsd", link_name = "__error")]
-        #[cfg_attr(
-            any(target_os = "netbsd", target_os = "openbsd"),
-            link_name = "__errno"
-        )]
-        fn errno_location() -> *mut i32;
     }
 
     #[derive(Clone, Copy)]
@@ -118,8 +111,7 @@ mod backend {
             if unsafe { ioctl(self.fd, op.0, value.cast::<c_void>()) } != -1 {
                 return true;
             }
-            // SAFETY: libc exposes this thread's errno through a live pointer.
-            let err = unsafe { *errno_location() };
+            let err = errno();
             // SAFETY: The static request name and libc error text are C
             // strings consumed immediately, with an int for %d.
             unsafe {
@@ -590,8 +582,8 @@ mod backend {
         // SAFETY: The selected path is a live C string; no create flag is set.
         let fd = unsafe { Sys_open(path, os::NONBLOCK, 0) };
         if fd < 0 {
-            // SAFETY: Use this thread's errno before any other libc call.
-            let error = unsafe { strerror(*errno_location()) };
+            // SAFETY: strerror takes the error code captured directly after open.
+            let error = unsafe { strerror(errno()) };
             // SAFETY: Both %s arguments remain live for the diagnostic.
             unsafe { probe_failure!(i != 0, "cannot open %s (%s)", path, error) };
             return -1;
