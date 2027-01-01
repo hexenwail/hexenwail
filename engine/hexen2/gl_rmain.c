@@ -6457,6 +6457,13 @@ static void R_SetupGL (void)
 	GL_Translatef(-r_refdef.vieworg[0], -r_refdef.vieworg[1], -r_refdef.vieworg[2]);
 
 	GL_GetModelview(r_world_matrix);
+	if (!mirror && !r_waterpass && !r_envmap)
+	{
+		float	ssr_proj[16];
+
+		GL_GetProjection (ssr_proj);
+		GL_PostProcess_SetSsrView (ssr_proj, r_world_matrix);
+	}
 
 	R_SetCull (gl_cull.integer != 0);
 	R_SetBlend (false);

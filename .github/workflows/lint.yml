@@ -249,3 +249,6 @@ jobs:
 
       - name: Dynamic cubemap reflections math and wiring (#185)
         run: python3 tools/test_envmap_dynamic.py
+
+      - name: Screen-space reflections math and wiring (#200)
+        run: python3 tools/test_ssr.py
