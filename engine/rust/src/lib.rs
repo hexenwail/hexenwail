@@ -1384,6 +1384,35 @@ mod player_hw;
 pub mod server_client_h2;
 #[cfg(feature = "sv_user_h2")]
 pub mod sv_user_h2;
+
+// Only the target descriptor is immutable. Its raw pointers address live
+// engine state and must never be borrowed across callbacks.
+#[allow(unused_macros)]
+macro_rules! server_facts {
+    ($table:ident $(, $layout:ident, $a:ident, $b:ident, $c:ident, $d:ident)?) => {
+        extern "C" {
+            static $table: TargetFacts;
+        }
+
+        #[inline(always)]
+        fn facts() -> &'static TargetFacts {
+            // SAFETY: The matching C adapter provides a process-lifetime
+            // const table with this module's repr(C) layout.
+            unsafe { &$table }
+        }
+
+        $(
+            #[cfg(feature = "server_layout")]
+            #[no_mangle]
+            pub static $layout: [usize; 6] = [
+                core::mem::size_of::<TargetFacts>(), core::mem::align_of::<TargetFacts>(),
+                core::mem::offset_of!(TargetFacts, $a), core::mem::offset_of!(TargetFacts, $b),
+                core::mem::offset_of!(TargetFacts, $c), core::mem::offset_of!(TargetFacts, $d),
+            ];
+        )?
+    };
+}
+
 // #1152: Hexen II's sv_effect.c, the server side of the client effects.
 #[cfg(feature = "sv_effect_h2")]
 pub mod sv_effect_h2;

@@ -595,9 +595,14 @@ for target in hexenwail h2ded hwsv; do
     # #1152: Hexen II's effect update and light styles are H2-only.
     check_count "$archive" SV_LoadLightstyles 0
     check_count "$binary" SV_LoadLightstyles 0
-    for sym in SvEffect_Update SvEffect_LoadLightstyles SvEffectH2_RustFactsSize; do
+    for sym in SvEffect_Update SvEffect_LoadLightstyles; do
         check_count "$archive" "$sym" "$h2"
         check_count "$binary" "$sym" "$h2"
+    done
+    # Test-only C/Rust layout probes must not ship in engine builds.
+    for sym in '(SvEffectH2|SvCcmdsHw|SvUcmdHw|SvSpawnHw)_(RustLayout|RustFactsSize|TargetFactsSize)' ServerLayoutMatches; do
+        check_count "$archive" "$sym" 0
+        check_count "$binary" "$sym" 0
     done
     check_count "$archive" SvEffectH2_TargetFacts 0
     check_count "$binary" SvEffectH2_TargetFacts "$h2"

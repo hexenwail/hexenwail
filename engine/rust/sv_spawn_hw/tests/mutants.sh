@@ -18,7 +18,7 @@ ln -s "$crate/../hexenworld" "$work/hexenworld"
 export VARIANT=hwsv HARNESS_SKIP_COVERAGE=1 HARNESS_SKIP_BENCH=1 HARNESS_FASTMATH=0
 unset HARNESS_MISMATCH_EXIT
 export RUST_LIB="$work/target/release/libengine_rs.a"
-features=sv_spawn_hw
+features=sv_spawn_hw,server_layout
 if [[ ${VM_CALLBACKS:-0} == 1 ]]; then features+=,vm_callbacks; fi
 
 # kind|name|perl -0 substitution

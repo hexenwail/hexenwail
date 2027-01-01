@@ -86,7 +86,7 @@ for i in "${!mutants[@]}"; do
 		echo "FAIL: mutant $i ($name) did not apply" >&2; exit 1
 	fi
 	cargo build -q --release --offline --manifest-path "$private/Cargo.toml" \
-		--features sv_ucmd_hw 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
+		--features sv_ucmd_hw,server_layout 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
 	status=0
 	"${run[@]}" >"$work/run-$i.log" 2>&1 || status=$?
 	if [ "$kind" = CONTROL ]; then

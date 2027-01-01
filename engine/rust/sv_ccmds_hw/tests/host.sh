@@ -30,7 +30,7 @@ prepare_replay() {
 		export VM_HOST_CHECK
 	fi
 	cc "${flags[@]}" "${ieee[@]}" -O2 -c "$here/replay_host.c" -o "$OUT/replay_host.o"
-	cc "${flags[@]}" "${ieee[@]}" -O2 -c "$engine/rust/sv_ccmds_hw_target.c" -o "$OUT/target.o"
+	cc "${flags[@]}" "${ieee[@]}" -O2 -c -DSV_CCMDS_HW_LAYOUT "$engine/rust/tests/server_layout.c" -o "$OUT/target.o"
 	if [[ -z ${HARNESS_SKIP_BENCH+x} ]]; then
 		timeout -k 10 "$LIMIT" "$OUT/opt/generate" --bench >"$OUT/cpu"
 	fi

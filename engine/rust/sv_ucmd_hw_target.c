@@ -111,8 +111,3 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	STAT_TOTALSECRETS, STAT_TOTALMONSTERS, STAT_SECRETS, STAT_MONSTERS,
 	clc_nop, clc_move, clc_stringcmd, clc_delta, clc_tmove, clc_inv_select, clc_get_effect
 };
-
-size_t SvUcmdHw_TargetFactsSize (void)
-{
-	return sizeof (SvUcmdHw_TargetFacts);
-}

@@ -189,9 +189,7 @@ extern "C" {
     fn SV_Multicast(origin: *const f32, to: c_int);
 }
 
-extern "C" {
-    static SvEffectHw_TargetFacts: TargetFacts;
-}
+server_facts!(SvEffectHw_TargetFacts);
 use crate::HW_RECIPIENTS;
 use crate::libc_ffi::{CON_Printf, EDICT_NUM, NUM_FOR_EDICT};
 
@@ -232,12 +230,6 @@ static mut MULTI_EFFECT_IDS: [c_float; 10] = [0.0; 10];
 static mut MULTI_EFFECT_ID_COUNT: c_int = 0;
 static mut FLOOR_EXPLOSION3_WARNED: bool = false;
 
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: the matching target exports this immutable repr(C) table for
-    // the process lifetime. Its pointers do not borrow any mutable storage.
-    unsafe { &SvEffectHw_TargetFacts }
-}
 
 #[path = "sv_effect_init.rs"]
 mod init;

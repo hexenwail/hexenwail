@@ -100,8 +100,3 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	svc_spawnbaseline, _PRINT_NORMAL, _PRINT_DEVEL,
 	HX_FRAME_TIME
 };
-
-size_t SvSpawnHw_TargetFactsSize (void)
-{
-	return sizeof (SvSpawnHw_TargetFacts);
-}

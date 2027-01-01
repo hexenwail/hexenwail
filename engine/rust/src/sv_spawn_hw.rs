@@ -258,7 +258,6 @@ crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_
     SV_ProgStartFrame, Phys_TryProgStartFrame, ());
 
 extern "C" {
-    static SvSpawnHw_TargetFacts: TargetFacts;
     // The checked C providers return null after recording a fatal error.
     #[cfg(feature = "vm_callbacks")]
     fn SvSpawnHw_TryBaselineEdict(n: c_int) -> *mut u8;
@@ -268,12 +267,8 @@ extern "C" {
     fn Mod_ClearAll();
 }
 use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_GetString, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_LoadProgs, PR_SetEngineString, q_snprintf, strcmp};
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: the linked C target provides an immutable, layout-matched
-    // descriptor. Only the storage behind its raw pointers can change.
-    unsafe { &*ptr::addr_of!(SvSpawnHw_TargetFacts) }
-}
+server_facts!(SvSpawnHw_TargetFacts, SvSpawnHw_RustLayout,
+    datagram, g_self, max_signon, frame_time);
 
 use crate::ptr_at as at;
 
@@ -595,11 +590,6 @@ unsafe fn calc_phs() -> VmResult<()> {
 crate::vm_export!(SvSpawnHw_CalcPHS, SvSpawnHw_TryCalcPHS, calc_phs());
 crate::vm_export!(SvSpawnHw_CreateBaseline, SvSpawnHw_TryCreateBaseline, create_baseline());
 
-/// The layout check the harness makes against sv_spawn_hw_target.c.
-#[no_mangle]
-pub extern "C" fn SvSpawnHw_RustFactsSize() -> usize {
-    core::mem::size_of::<TargetFacts>()
-}
 
 /// # Safety
 /// The descriptor must identify a writable sizebuf and `size` bytes of

@@ -159,9 +159,7 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::model_index,
     SV_ModelIndex, SV_TryModelIndex, (name: *const c_char) -> c_int);
 
 use crate::libc_ffi::hw_print::SV_BroadcastPrintf;
-extern "C" {
-    static SvSendHw_TargetFacts: TargetFacts;
-}
+server_facts!(SvSendHw_TargetFacts);
 use crate::libc_ffi::{pr_edict_size, strcmp, CON_Printf, GetEdictFieldValue, PR_GetString};
 
 use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_MAX_PLAYER_CLASS};
@@ -213,12 +211,6 @@ mod frame {
     }
 }
 
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: sv_send_hw_target.c defines a process-lifetime const table.
-    // This reference does not borrow any of its mutable pointer targets.
-    unsafe { &SvSendHw_TargetFacts }
-}
 
 use crate::ptr_at as at;
 

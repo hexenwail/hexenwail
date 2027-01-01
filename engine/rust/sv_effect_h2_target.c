@@ -62,8 +62,3 @@ const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
 	&sv_protocol, &svs.js_protocol19,
 	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112
 };
-
-size_t SvEffectH2_TargetFactsSize (void)
-{
-	return sizeof (SvEffectH2_TargetFacts);
-}

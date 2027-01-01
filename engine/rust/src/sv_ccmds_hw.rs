@@ -257,18 +257,11 @@ crate::vm_import!(feature = "sv_send_hw", sv_send_hw::send_messages_to_all,
 crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::spawn_server,
     SV_SpawnServer, SV_TrySpawnServer, (server: *const c_char, startspot: *const c_char));
 
-extern "C" {
-    static SvCcmdsHw_TargetFacts: TargetFacts;
-}
+server_facts!(SvCcmdsHw_TargetFacts, SvCcmdsHw_RustLayout,
+    g_time, client_size, max_clients, st_attacker);
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
 
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: the C target supplies a const table with this exact layout.
-    // Only the addresses are immutable, not the objects they point at.
-    unsafe { &SvCcmdsHw_TargetFacts }
-}
 
 #[path = "sv_command_fields_hw.rs"]
 mod fields;
@@ -1350,8 +1343,3 @@ pub unsafe extern "C" fn SV_InitOperatorCommands() {
     }
 }
 
-/// The layout check the harness makes against sv_ccmds_hw_target.c.
-#[no_mangle]
-pub extern "C" fn SvCcmdsHw_RustFactsSize() -> usize {
-    core::mem::size_of::<TargetFacts>()
-}

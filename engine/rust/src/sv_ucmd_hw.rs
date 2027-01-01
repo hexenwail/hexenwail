@@ -278,7 +278,6 @@ crate::vm_import!(feature = "sv_user_hw", sv_user_hw::replay_commands,
     SV_ReplayCommands, SV_TryReplayCommands, (cl: *mut u8, oldest: *const UsercmdC, oldcmd: *const UsercmdC, newcmd: *const UsercmdC));
 
 extern "C" {
-    static SvUcmdHw_TargetFacts: TargetFacts;
     #[cfg(not(feature = "vm_callbacks"))]
     fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int);
     #[cfg(feature = "vm_callbacks")]
@@ -286,13 +285,8 @@ extern "C" {
 }
 use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
-// Only this table is immutable. Its pointees are live C storage, not
-// references: callbacks may change host_client, sv_player and QC globals.
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: the matching C target exports a const table for the whole process.
-    unsafe { &*ptr::addr_of!(SvUcmdHw_TargetFacts) }
-}
+server_facts!(SvUcmdHw_TargetFacts, SvUcmdHw_RustLayout,
+    g_time, client_size, cs_connected, clc_get_effect);
 
 mod rules {
     #![forbid(unsafe_code)]
@@ -1480,8 +1474,3 @@ pub unsafe extern "C" fn SV_UserInit() {
     }
 }
 
-/// The layout check the harness makes against sv_ucmd_hw_target.c.
-#[no_mangle]
-pub extern "C" fn SvUcmdHw_RustFactsSize() -> usize {
-    core::mem::size_of::<TargetFacts>()
-}

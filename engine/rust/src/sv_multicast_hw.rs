@@ -64,9 +64,7 @@ struct TargetFacts {
     terminal: c_uint,
 }
 
-extern "C" {
-    static SvMulticastHw_TargetFacts: TargetFacts;
-}
+server_facts!(SvMulticastHw_TargetFacts);
 
 const ALL: c_int = 0;
 const PHS: c_int = 1;
@@ -120,12 +118,6 @@ mod routing {
         }
         field
     }
-}
-
-fn facts() -> &'static TargetFacts {
-    // SAFETY: sv_multicast_hw_target.c defines this const table for the
-    // process lifetime. Its pointer targets are not borrowed here.
-    unsafe { &SvMulticastHw_TargetFacts }
 }
 
 /// # Safety
