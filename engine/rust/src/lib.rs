@@ -408,8 +408,6 @@ pub(crate) mod libc_ffi {
         pub fn CDAudio_Stop();
         pub fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
         pub fn MSG_ReadByte() -> c_int;
-        pub fn MSG_ReadLong() -> c_int;
-        pub fn MSG_ReadString() -> *const c_char;
         pub fn NET_GetMessage(sock: *mut u8) -> c_int;
         pub fn NET_CanSendMessage(sock: *mut u8) -> c_int;
         #[cfg(feature = "msg_io")]
@@ -513,6 +511,29 @@ pub(crate) mod libc_ffi {
         pub fn strtol(s: *const c_char, end: *mut *mut c_char, base: c_int) -> c_long;
         pub fn abort() -> !;
         pub fn exit(status: c_int) -> !;
+    }
+}
+
+// Network and shutdown replays can link the C message cursor and writers
+// instead of the Rust port. Both implementations use the same sizebuf ABI.
+#[cfg(all(not(feature = "msg_io"), any(feature = "net_dgrm_control",
+          feature = "net_chan", feature = "sv_main_init")))]
+#[allow(dead_code)]
+pub(crate) mod msg_io {
+    #[cfg(feature = "net_dgrm_control")]
+    pub use crate::libc_ffi::MSG_ReadByte;
+    use crate::sizebuf::SizeBufC;
+    use core::ffi::{c_char, c_int};
+
+    extern "C" {
+        pub fn MSG_BeginReading();
+        pub fn MSG_BeginReadingFrom(buf: *mut SizeBufC);
+        pub fn MSG_ReadLong() -> c_int;
+        pub fn MSG_ReadString() -> *const c_char;
+        pub fn MSG_WriteByte(buf: *mut SizeBufC, value: c_int);
+        pub fn MSG_WriteShort(buf: *mut SizeBufC, value: c_int);
+        pub fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
+        pub fn MSG_WriteString(buf: *mut SizeBufC, value: *const c_char);
     }
 }
 

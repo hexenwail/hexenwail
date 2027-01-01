@@ -94,20 +94,10 @@ mod protocol {
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, cmd_source};
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{cmd_source, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
-#[cfg(not(feature = "msg_io"))]
-use crate::libc_ffi::{MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
-#[cfg(feature = "msg_io")]
 use crate::msg_io::{
     MSG_BeginReading, MSG_ReadByte, MSG_ReadLong, MSG_ReadString, MSG_WriteByte, MSG_WriteLong,
     MSG_WriteString,
 };
-#[cfg(not(feature = "msg_io"))]
-extern "C" {
-    fn MSG_BeginReading();
-    fn MSG_WriteByte(buf: *mut SizeBufC, value: c_int);
-    fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
-    fn MSG_WriteString(buf: *mut SizeBufC, value: *const c_char);
-}
 #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
 use crate::net_bsd_h2::net_numlandrivers;
 #[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
