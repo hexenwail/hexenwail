@@ -11,11 +11,11 @@
 
 use crate::c_cast::cvt_c;
 use crate::msg_io::{
-    write_coords, MSG_WriteAngle, MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat,
-    MSG_WriteLong, MSG_WriteShort,
+    write_coords, MSG_WriteAngle, MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat, MSG_WriteLong,
+    MSG_WriteShort,
 };
 use crate::sizebuf::{SizeBufC, SZ_Print};
-use crate::sv_appearance::{light_byte, percent_byte};
+use crate::sv_baseline as baseline;
 use core::ffi::{c_char, c_int};
 use crate::libc_ffi::va;
 use core::ptr;
@@ -152,23 +152,15 @@ pub unsafe extern "C" fn VM_WriteStatic(
     angles: *const f32,
     wide: c_int,
 ) {
-    // SAFETY: append individual fields to the reserved signon buffer.
+    let [frame, skin] = baseline::frame_skin(frame, skin);
+    let [scale, drawflags, abslight] = baseline::appearance(scale, drawflags, abslight);
+    // SAFETY: Both live edict vectors stay separate from the signon buffer
+    // through all writes, including the selected native or JS angle writer.
     unsafe {
-        MSG_WriteShort(buf, index);
-        MSG_WriteByte(buf, cvt_c(frame));
-        MSG_WriteByte(buf, cvt_c(colormap));
-        MSG_WriteByte(buf, cvt_c(skin));
-        MSG_WriteByte(buf, percent_byte(scale));
-        MSG_WriteByte(buf, cvt_c(drawflags));
-        MSG_WriteByte(buf, light_byte(abslight));
-    }
-    for i in 0..3 {
-        // SAFETY: both edict vectors have three components. Keep the writes
-        // interleaved, without borrowing the edict over a writer.
-        unsafe {
-            MSG_WriteCoord(buf, *origin.add(i));
-            VM_WriteAngle(buf, *angles.add(i), wide);
-        }
+        baseline::write_payload(
+            buf, index, [frame, cvt_c(colormap), skin, scale, drawflags, abslight],
+            origin, angles, |a| VM_WriteAngle(buf, a, wide),
+        );
     }
 }
 
