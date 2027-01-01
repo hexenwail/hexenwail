@@ -55,8 +55,8 @@ mutants=(
 	# the lists
 	'KILL|raven2s not cleared|s~\QNUMRAVEN2S = 0;\E~~'
 	'KILL|missiles not cleared|s~\Qunsafe { NUMMISSILES = 0 };\E~~'
-	'EQUIVALENT|list full at >= 32|s/if \*count == MAX_MISSILES as c_int \{/if *count >= MAX_MISSILES as c_int {/'
-	'KILL|list full at 31|s/if \*count == MAX_MISSILES as c_int \{/if *count == MAX_MISSILES as c_int - 1 {/'
+	'EQUIVALENT|list full at >= 32|s/if \*count == list\.len\(\) as c_int \{/if *count >= list.len() as c_int {/'
+	'KILL|list full at 31|s/if \*count == list\.len\(\) as c_int \{/if *count == list.len() as c_int - 1 {/'
 	'KILL|ravens tested before missiles|s/(        if modelindex == missile as f32 \{\n[^\n]*\n        \}\n)(        if modelindex == raven as f32 \{\n[^\n]*\n        \}\n)/$2$1/'
 	'KILL|model index compared as an int|s~\Qif modelindex == missile as f32\E~if cvt_c(modelindex) == missile~'
 	'KILL|raven2 not taken|s/return Some\(PackedModel::Raven2\);/return None;/'
@@ -74,7 +74,7 @@ mutants=(
 	'KILL|ice mace test in float|s/\(\(scale as f64\) - 0.1\).abs\(\) < 0.05/(scale - 0.1f32).abs() < 0.05f32/'
 	'KILL|ice mace test without fabs|s/\(\(scale as f64\) - 0.1\).abs\(\) < 0.05/((scale as f64) - 0.1) < 0.05/'
 	'EQUIVALENT|ice mace window closed|s/\(\(scale as f64\) - 0.1\).abs\(\) < 0.05/((scale as f64) - 0.1).abs() <= 0.05/'
-	'KILL|types swapped|s/            1 \/\/ assume ice mace/            2 \/\/ assume ice mace/'
+	'KILL|types swapped|s/            MISSILE_ICE_MACE\n/            MISSILE_MAGIC\n/'
 	# the ravens
 	'KILL|ravens skipped when only raven2s|s/if nr == 0 && nr2 == 0 \{/if nr == 0 {/'
 	'KILL|raven count not written|s~\Qunsafe { MSG_WriteByte(msg, n) };\E~if !first { unsafe { MSG_WriteByte(msg, n) }; }~'

@@ -249,9 +249,6 @@ use crate::svc_ops::{
 use crate::world_hull::facts;
 use crate::libc_ffi::{pr_edict_size, EDICT_NUM, Mod_LeafPVS, PR_GetString, SV_Error, Sys_Error, World_SvTime, World_SvWorldModel};
 
-/// sv_ents.c's `MAX_MISSILES`: the length of each of the three lists.
-const MAX_MISSILES: usize = 32;
-
 /// sv_ents_hw_target.h's `sv_ents_hw_facts_t`.
 #[repr(C)]
 pub struct SvEntsHwFacts {
@@ -450,11 +447,14 @@ pub unsafe extern "C" fn SV_FatPVS(org: *const f32) -> *mut u8 {
 
 // --- the packed missiles and ravens -------------------------------------------
 
+type PackedList = [*mut u8; MAX_PACKED_PROJECTILES];
+const EMPTY_PACKED_LIST: PackedList = [core::ptr::null_mut(); MAX_PACKED_PROJECTILES];
+
 /// sv_ents.c's `static edict_t *missiles[MAX_MISSILES]`, `*ravens[...]`,
 /// `*raven2s[...]` and `static int nummissiles, numravens, numraven2s`.
-static mut MISSILES: [*mut u8; MAX_MISSILES] = [core::ptr::null_mut(); MAX_MISSILES];
-static mut RAVENS: [*mut u8; MAX_MISSILES] = [core::ptr::null_mut(); MAX_MISSILES];
-static mut RAVEN2S: [*mut u8; MAX_MISSILES] = [core::ptr::null_mut(); MAX_MISSILES];
+static mut MISSILES: PackedList = EMPTY_PACKED_LIST;
+static mut RAVENS: PackedList = EMPTY_PACKED_LIST;
+static mut RAVEN2S: PackedList = EMPTY_PACKED_LIST;
 static mut NUMMISSILES: c_int = 0;
 static mut NUMRAVENS: c_int = 0;
 static mut NUMRAVEN2S: c_int = 0;
@@ -478,12 +478,13 @@ pub unsafe extern "C" fn SV_ClearPackedEntities() {
 mod packed {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, cvt_c, MAX_MISSILES};
+    use super::{c_int, cvt_c, PackedList};
+    use crate::entity_update::hw::{PackedRaven, PackedXyz, MISSILE_ICE_MACE, MISSILE_MAGIC};
 
     /// Append `ent` to `list` unless it is full.
     #[inline(always)]
-    pub(super) fn add_to(list: &mut [*mut u8; MAX_MISSILES], count: &mut c_int, ent: *mut u8) {
-        if *count == MAX_MISSILES as c_int {
+    pub(super) fn add_to(list: &mut PackedList, count: &mut c_int, ent: *mut u8) {
+        if *count == list.len() as c_int {
             return;
         }
         list[*count as usize] = ent;
@@ -513,7 +514,7 @@ mod packed {
     /// Each origin is three 12-bit axes at two-unit resolution. The high
     /// nibble of the fifth byte is a missile kind or a raven pitch.
     #[inline(always)]
-    fn pack_xyz(o: &[f32; 3], top: c_int) -> [u8; 5] {
+    fn pack_xyz(o: &[f32; 3], top: c_int) -> PackedXyz {
         let x = cvt_c(o[0] + 4096.0) >> 1;
         let y = cvt_c(o[1] + 4096.0) >> 1;
         let z = cvt_c(o[2] + 4096.0) >> 1;
@@ -526,16 +527,16 @@ mod packed {
         ]
     }
 
-    pub(super) fn missile(origin: &[f32; 3], scale: f32) -> [u8; 5] {
+    pub(super) fn missile(origin: &[f32; 3], scale: f32) -> PackedXyz {
         let kind = if ((scale as f64) - 0.1).abs() < 0.05 {
-            1 // assume ice mace
+            MISSILE_ICE_MACE
         } else {
-            2 // assume magic missile
+            MISSILE_MAGIC
         };
         pack_xyz(origin, kind)
     }
 
-    pub(super) fn raven(origin: &[f32; 3], angles: &[f32; 3], frame: Option<f32>) -> [u8; 6] {
+    pub(super) fn raven(origin: &[f32; 3], angles: &[f32; 3], frame: Option<f32>) -> PackedRaven {
         let p = cvt_c(16.0 * angles[0] / 360.0) & 15;
         let last = if let Some(frame) = frame {
             let frame = cvt_c(frame) & 7;
@@ -642,7 +643,7 @@ unsafe fn emit_missile_update(msg: *mut SizeBufC) {
 /// `msg` is writable; the server owns the lists and queued edicts as in
 /// `SV_EmitPackedEntities`.
 unsafe fn emit_raven_update(msg: *mut SizeBufC) {
-    // SAFETY: Both counts are server-owned and bounded by MAX_MISSILES.
+    // SAFETY: Each server-owned count is bounded by its own list.
     let (nr, nr2) = unsafe { (NUMRAVENS, NUMRAVEN2S) };
     if nr == 0 && nr2 == 0 {
         return;

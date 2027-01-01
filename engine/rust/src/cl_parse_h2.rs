@@ -2120,7 +2120,9 @@ unsafe fn packed_pose(e: *mut u8, model: Model, colors: *mut u8, origin: Vec3) {
 }
 
 #[cfg(feature = "cl_entities_hw")]
-use crate::cl_packed_hw::{flyers, Flyer, Missile, Raven, CAPACITY as PACKED};
+use crate::cl_packed_hw::{flyers, Flyer, Missile, Raven};
+#[cfg(feature = "cl_entities_hw")]
+use crate::entity_update::hw::MAX_PACKED_PROJECTILES as PACKED;
 
 /// # Safety
 /// On the client thread, supply two initialized 32-slot pools with counts

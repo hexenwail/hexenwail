@@ -20,6 +20,8 @@ use crate::msg_io::{
 };
 use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_PacketError};
 #[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
+use crate::entity_update::hw::MAX_PACKED_PROJECTILES;
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
 use crate::shared_consts::HW_MAX_CLIENTS;
 
 #[path = "info_pair.rs"]
@@ -856,9 +858,9 @@ pub struct CommandFields {
     flags: *mut c_int,
     clock: *mut crate::cl_clock::Clock,
     now: *const f64,
-    ravens: *mut [crate::cl_packed_hw::Raven; crate::cl_packed_hw::CAPACITY],
+    ravens: *mut [crate::cl_packed_hw::Raven; MAX_PACKED_PROJECTILES],
     raven_count: *mut c_int,
-    missiles: *mut [crate::cl_packed_hw::Missile; crate::cl_packed_hw::CAPACITY],
+    missiles: *mut [crate::cl_packed_hw::Missile; MAX_PACKED_PROJECTILES],
     missile_count: *mut c_int,
     baselines: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
     entities: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
