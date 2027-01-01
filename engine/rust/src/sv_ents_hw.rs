@@ -77,7 +77,7 @@
 // G2: entity_state_t and packet_entities_t hold ints, floats and one byte,
 // so they are mirrored below as #[repr(C)]; g2_harness.c checks them against
 // HexenWorld's protocol.h.  The client_t, client_frame_t, ddef_t, edict
-// baseline and entvars model members, the U_ bits,
+// baseline and entvars model members,
 // UPDATE_MASK, FL_CLASS_DEPENDENT, MAX_PLAYER_CLASS, MAX_QPATH and
 // PROTOCOL_VERSION_HEXENWAIL_1 come from sv_ents_hw_target.c.  EDICT_NUM,
 // SV_ModelIndex, PR_GetString, ED_NumFieldDefs and ED_FieldDefAt are the
@@ -94,7 +94,7 @@
 // lastcmd, localtime, edict, spec_track, netchan.incoming_sequence) and its
 // size, the entvars members not already listed, cs_spawned, EF_NODRAW,
 // DM_SIEGE, CLASS_DWARF, HULL_CROUCH, MAX_CLIENTS, MAX_PACKET_ENTITIES,
-// ENTALPHA_DEFAULT and the PF_ bits come from
+// and ENTALPHA_DEFAULT come from
 // sv_ents_hw_target.c, along with the addresses of svs.clients, sv.num_edicts
 // and the defLosses binding slot. The VM supplies pr_edict_size directly.
 // usercmd_t is msg_io.rs's UsercmdC. SV_WritePlayersToClient compares all
@@ -241,6 +241,7 @@ use crate::msg_io::{
     MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
 };
 use crate::sizebuf::SizeBufC;
+use crate::entity_update::{hw::*, U_ALPHA};
 use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::sv_artifacts as inventory;
@@ -352,26 +353,6 @@ pub struct SvEntsHwFacts {
     pub max_player_class: c_int,
     pub max_qpath: c_int,
     pub protocol_hexenwail_1: c_int,
-    pub u_origin1: c_int,
-    pub u_origin2: c_int,
-    pub u_origin3: c_int,
-    pub u_angle1: c_int,
-    pub u_angle2: c_int,
-    pub u_angle3: c_int,
-    pub u_frame: c_int,
-    pub u_remove: c_int,
-    pub u_morebits: c_int,
-    pub u_morebits2: c_int,
-    pub u_scale: c_int,
-    pub u_colormap: c_int,
-    pub u_skin: c_int,
-    pub u_effects: c_int,
-    pub u_model16: c_int,
-    pub u_model: c_int,
-    pub u_sound: c_int,
-    pub u_drawflags: c_int,
-    pub u_abslight: c_int,
-    pub u_alpha: c_int,
     // slice G4
     pub cs_spawned: c_int,
     pub ef_nodraw: c_int,
@@ -381,22 +362,6 @@ pub struct SvEntsHwFacts {
     pub max_clients: c_int,
     pub max_packet_entities: c_int,
     pub entalpha_default: c_int,
-    pub pf_msec: c_int,
-    pub pf_command: c_int,
-    pub pf_velocity1: c_int,
-    pub pf_velocity2: c_int,
-    pub pf_velocity3: c_int,
-    pub pf_model: c_int,
-    pub pf_skinnum: c_int,
-    pub pf_effects: c_int,
-    pub pf_weaponframe: c_int,
-    pub pf_dead: c_int,
-    pub pf_crouch: c_int,
-    pub pf_effects2: c_int,
-    pub pf_drawflags: c_int,
-    pub pf_scale: c_int,
-    pub pf_abslight: c_int,
-    pub pf_sound: c_int,
     pub def_losses: *const *mut f32,
 }
 
@@ -426,10 +391,10 @@ accessor!(SvEntsHwFacts_sizeof, core::mem::size_of::<SvEntsHwFacts>());
 accessor!(SvEntsHwFacts_offsetof_v_scale, core::mem::offset_of!(SvEntsHwFacts, v_scale));
 accessor!(SvEntsHwFacts_offsetof_ddef_s_name, core::mem::offset_of!(SvEntsHwFacts, ddef_s_name));
 accessor!(SvEntsHwFacts_offsetof_contents_solid, core::mem::offset_of!(SvEntsHwFacts, contents_solid));
-accessor!(SvEntsHwFacts_offsetof_u_alpha, core::mem::offset_of!(SvEntsHwFacts, u_alpha));
+accessor!(SvEntsHwFacts_offsetof_protocol_hexenwail_1, core::mem::offset_of!(SvEntsHwFacts, protocol_hexenwail_1));
 accessor!(SvEntsHwFacts_offsetof_v_max_mana, core::mem::offset_of!(SvEntsHwFacts, v_max_mana));
 accessor!(SvEntsHwFacts_offsetof_v_wpn_sound, core::mem::offset_of!(SvEntsHwFacts, v_wpn_sound));
-accessor!(SvEntsHwFacts_offsetof_pf_sound, core::mem::offset_of!(SvEntsHwFacts, pf_sound));
+accessor!(SvEntsHwFacts_offsetof_entalpha_default, core::mem::offset_of!(SvEntsHwFacts, entalpha_default));
 // The mirrored entity_state_t and packet_entities_t, for g2_harness.c.
 accessor!(SvEntsHw_EntityState_sizeof, core::mem::size_of::<EntityStateHw>());
 accessor!(SvEntsHw_EntityState_offsetof_origin, core::mem::offset_of!(EntityStateHw, origin));
@@ -832,42 +797,35 @@ mod delta {
     #![forbid(unsafe_code)]
 
     use super::{c_int, EntityStateHw, SvEntsHwFacts};
+    use crate::entity_update::{hw::*, U_ALPHA};
 
     #[inline]
-    pub(super) fn changes(h: &SvEntsHwFacts, from: &EntityStateHw, to: &EntityStateHw) -> c_int {
+    pub(super) fn changes(from: &EntityStateHw, to: &EntityStateHw) -> c_int {
         // send an update
         let mut bits: c_int = 0;
 
-        for i in 0..3 {
-            let miss: f32 = to.origin[i] - from.origin[i];
-            if (miss as f64) < -0.1 || (miss as f64) > 0.1 {
-                bits |= h.u_origin1 << i;
+        for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
+            if crate::entity_update::origin_changed(to.origin[i] - from.origin[i]) {
+                bits |= origin;
+            }
+            if to.angles[i] != from.angles[i] {
+                bits |= angle;
             }
         }
-
-        if to.angles[0] != from.angles[0] {
-            bits |= h.u_angle1;
-        }
-        if to.angles[1] != from.angles[1] {
-            bits |= h.u_angle2;
-        }
-        if to.angles[2] != from.angles[2] {
-            bits |= h.u_angle3;
-        }
         if to.colormap != from.colormap {
-            bits |= h.u_colormap;
+            bits |= U_COLORMAP;
         }
         if to.skinnum != from.skinnum {
-            bits |= h.u_skin;
+            bits |= U_SKIN;
         }
         if to.drawflags != from.drawflags {
-            bits |= h.u_drawflags;
+            bits |= U_DRAWFLAGS;
         }
         if to.frame != from.frame {
-            bits |= h.u_frame;
+            bits |= U_FRAME;
         }
         if to.effects != from.effects {
-            bits |= h.u_effects;
+            bits |= U_EFFECTS;
         }
         bits
     }
@@ -878,34 +836,34 @@ mod delta {
         mut bits: c_int, temp_index: c_int, protocol: c_int,
     ) -> c_int {
         if temp_index != from.modelindex {
-            bits |= h.u_model;
+            bits |= U_MODEL;
             if temp_index > 255 {
-                bits |= h.u_model16;
+                bits |= U_MODEL16;
             }
         }
         if to.scale != from.scale {
-            bits |= h.u_scale;
+            bits |= U_SCALE;
         }
         if to.abslight != from.abslight {
-            bits |= h.u_abslight;
+            bits |= U_ABSLIGHT;
         }
 
         // Protocols 24-26 have no U_ALPHA.  The gate is on the bit, so a client
         // on them gets exactly the bits it always did.
         if protocol >= h.protocol_hexenwail_1 && to.alpha != from.alpha {
-            bits |= h.u_alpha;
+            bits |= U_ALPHA;
         }
 
         if to.wpn_sound != 0 {
             // not delta'ed, sound gets cleared after send
-            bits |= h.u_sound;
+            bits |= U_SOUND;
         }
 
         if bits & 0xff0000 != 0 {
-            bits |= h.u_morebits2;
+            bits |= U_MOREBITS2;
         }
-        if bits & 511 != 0 {
-            bits |= h.u_morebits;
+        if bits & ENTITY_MASK != 0 {
+            bits |= U_MOREBITS;
         }
         bits
     }
@@ -928,7 +886,7 @@ unsafe fn write_delta(
 ) {
     let h = hf();
     // SAFETY: Only borrow these records for the initial pure comparison.
-    let bits = unsafe { delta::changes(h, &*from, &*to) };
+    let bits = unsafe { delta::changes(&*from, &*to) };
     // SAFETY: The live entity and its state use the current target tables.
     let (mut temp_index, model, flags) = unsafe {
         ((*to).modelindex, vi(ent, h.v_model), cvt_c(vf(ent, facts().v_flags)))
@@ -950,7 +908,7 @@ unsafe fn write_delta(
         // SAFETY: Literal format with no conversion arguments.
         unsafe { SV_Error(c"Unset entity number".as_ptr()) };
     }
-    if number >= 512 {
+    if number > ENTITY_MASK {
         // SAFETY: Literal format with no conversion arguments.
         unsafe { SV_Error(c"Entity number >= 512".as_ptr()) };
     }
@@ -958,8 +916,8 @@ unsafe fn write_delta(
     if bits == 0 && !force {
         return; // nothing to send!
     }
-    let i = number | (bits & !511);
-    if i & h.u_remove != 0 {
+    let i = number | (bits & !ENTITY_MASK);
+    if i & U_REMOVE != 0 {
         // SAFETY: Literal format with no conversion arguments.
         unsafe { Sys_Error(c"U_REMOVE".as_ptr()) };
     }
@@ -967,14 +925,14 @@ unsafe fn write_delta(
     unsafe {
         MSG_WriteShort(msg, i & 0xffff);
 
-        if bits & h.u_morebits != 0 {
+        if bits & U_MOREBITS != 0 {
             MSG_WriteByte(msg, bits & 255);
         }
-        if bits & h.u_morebits2 != 0 {
+        if bits & U_MOREBITS2 != 0 {
             MSG_WriteByte(msg, (bits >> 16) & 0xff);
         }
-        if bits & h.u_model != 0 {
-            if bits & h.u_model16 != 0 {
+        if bits & U_MODEL != 0 {
+            if bits & U_MODEL16 != 0 {
                 MSG_WriteShort(msg, temp_index);
             } else {
                 MSG_WriteByte(msg, temp_index);
@@ -983,57 +941,43 @@ unsafe fn write_delta(
     }
     // SAFETY: Read the live output fields at their corresponding wire positions.
     unsafe {
-        if bits & h.u_frame != 0 {
+        if bits & U_FRAME != 0 {
             MSG_WriteByte(msg, (*to).frame);
         }
-        if bits & h.u_colormap != 0 {
+        if bits & U_COLORMAP != 0 {
             MSG_WriteByte(msg, (*to).colormap);
         }
-        if bits & h.u_skin != 0 {
+        if bits & U_SKIN != 0 {
             MSG_WriteByte(msg, (*to).skinnum);
         }
-        if bits & h.u_drawflags != 0 {
+        if bits & U_DRAWFLAGS != 0 {
             MSG_WriteByte(msg, (*to).drawflags);
         }
-        if bits & h.u_effects != 0 {
+        if bits & U_EFFECTS != 0 {
             MSG_WriteLong(msg, (*to).effects);
         }
     }
     // SAFETY: Each vector has three components; read them between writes.
     unsafe {
-        if bits & h.u_origin1 != 0 {
-            MSG_WriteCoord(msg, (*to).origin[0]);
-        }
-        if bits & h.u_angle1 != 0 {
-            MSG_WriteAngle(msg, (*to).angles[0]);
-        }
-        if bits & h.u_origin2 != 0 {
-            MSG_WriteCoord(msg, (*to).origin[1]);
-        }
-        if bits & h.u_angle2 != 0 {
-            MSG_WriteAngle(msg, (*to).angles[1]);
-        }
-        if bits & h.u_origin3 != 0 {
-            MSG_WriteCoord(msg, (*to).origin[2]);
-        }
-        if bits & h.u_angle3 != 0 {
-            MSG_WriteAngle(msg, (*to).angles[2]);
-        }
+        crate::entity_update::write_pose(bits, POSE_BITS,
+            |i| MSG_WriteCoord(msg, (*to).origin[i]),
+            |i| MSG_WriteAngle(msg, (*to).angles[i]),
+        );
     }
     // SAFETY: The state and disjoint output both remain live for the record tail.
     unsafe {
-        if bits & h.u_scale != 0 {
+        if bits & U_SCALE != 0 {
             MSG_WriteByte(msg, (*to).scale);
         }
-        if bits & h.u_abslight != 0 {
+        if bits & U_ABSLIGHT != 0 {
             MSG_WriteByte(msg, (*to).abslight);
         }
         // Between U_ABSLIGHT and U_SOUND: this order defines the wire format
         // for the alpha byte (sv_ents_hw_g2.c's comment says why).
-        if bits & h.u_alpha != 0 {
+        if bits & U_ALPHA != 0 {
             MSG_WriteByte(msg, (*to).alpha as c_int);
         }
-        if bits & h.u_sound != 0 {
+        if bits & U_SOUND != 0 {
             MSG_WriteShort(msg, (*to).wpn_sound);
         }
     }
@@ -1137,7 +1081,7 @@ pub unsafe extern "C" fn SV_EmitPacketEntities(client: *mut u8, to: *const Packe
 
         // the old entity isn't present in the new message
         // SAFETY: The old entry needs only a removal short in the live packet.
-        unsafe { MSG_WriteShort(msg, oldnum | h.u_remove) };
+        unsafe { MSG_WriteShort(msg, oldnum | U_REMOVE) };
         oldindex += 1;
     }
 
@@ -1279,6 +1223,7 @@ mod player {
     #![forbid(unsafe_code)]
 
     use super::{c_int, SvEntsHwFacts, UsercmdC, PLAYER_MODELS};
+    use crate::entity_update::hw::*;
     use core::ffi::c_long;
 
     // Keep the model-match latch across clients, including spectators.
@@ -1290,59 +1235,59 @@ mod player {
         personal: bool, weaponframe: f32, drawflags: f32, scale: f32,
         abslight: f32, wpn_sound: f32,
     ) -> c_int {
-        let mut pflags = h.pf_msec | h.pf_command;
+        let mut pflags = PF_MSEC | PF_COMMAND;
         if pm.iter().all(|&m| modelindex != m as f32) {
-            pflags |= h.pf_model;
+            pflags |= PF_MODEL;
         } else {
             *playermodel = true;
         }
 
         for i in 0..3 {
             if velocity[i] != 0.0 {
-                pflags |= h.pf_velocity1 << i;
+                pflags |= PF_VELOCITY1 << i;
             }
         }
         if effects & 0xff != 0 {
-            pflags |= h.pf_effects;
+            pflags |= PF_EFFECTS;
         }
         if effects & 0xff00 != 0 {
-            pflags |= h.pf_effects2;
+            pflags |= PF_EFFECTS2;
         }
         if skin != 0.0 {
             // in siege, don't send skin if 2nd skin and using playermodel,
             // it will know on other side
             if !(siege && *playermodel && skin == 1.0) {
-                pflags |= h.pf_skinnum;
+                pflags |= PF_SKINNUM;
             }
         }
         if health <= 0.0 {
-            pflags |= h.pf_dead;
+            pflags |= PF_DEAD;
         }
         if hull == h.hull_crouch as f32 {
-            pflags |= h.pf_crouch;
+            pflags |= PF_CROUCH;
         }
 
         if spectator {
             // only sent origin and velocity to spectators
-            pflags &= h.pf_velocity1 | h.pf_velocity2 | h.pf_velocity3;
+            pflags &= PF_VELOCITY1 | PF_VELOCITY2 | PF_VELOCITY3;
         } else if personal {
             // don't send a lot of data on personal entity
-            pflags &= !(h.pf_msec | h.pf_command);
+            pflags &= !(PF_MSEC | PF_COMMAND);
             if weaponframe != 0.0 {
-                pflags |= h.pf_weaponframe;
+                pflags |= PF_WEAPONFRAME;
             }
         }
         if drawflags != 0.0 {
-            pflags |= h.pf_drawflags;
+            pflags |= PF_DRAWFLAGS;
         }
         if scale != 0.0 && scale as f64 != 1.0 {
-            pflags |= h.pf_scale;
+            pflags |= PF_SCALE;
         }
         if abslight != 0.0 {
-            pflags |= h.pf_abslight;
+            pflags |= PF_ABSLIGHT;
         }
         if wpn_sound != 0.0 {
-            pflags |= h.pf_sound;
+            pflags |= PF_SOUND;
         }
         pflags
     }
@@ -1463,7 +1408,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
             MSG_WriteByte(msg, cvt_c(vf(ent, h.v_frame)));
         }
 
-        if pflags & h.pf_msec != 0 {
+        if pflags & PF_MSEC != 0 {
             // SAFETY: The spawned client stores localtime as a double.
             let localtime = unsafe { *cl.add(h.client_localtime).cast::<f64>() };
             // SAFETY: The linked server supplies the active map's time.
@@ -1475,7 +1420,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
             unsafe { MSG_WriteByte(msg, msec) };
         }
 
-        if pflags & h.pf_command != 0 {
+        if pflags & PF_COMMAND != 0 {
             // SAFETY: The target offset selects a full initialized usercmd_t.
             let mut cmd = unsafe { core::ptr::read(cl.add(h.client_lastcmd).cast::<UsercmdC>()) };
             // SAFETY: The corpse's angles vector supplies the second component.
@@ -1486,7 +1431,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
         }
 
         for i in 0..3 {
-            if pflags & (h.pf_velocity1 << i) != 0 {
+            if pflags & (PF_VELOCITY1 << i) != 0 {
                 // SAFETY: i is a velocity component and msg remains live.
                 unsafe { MSG_WriteShort(msg, cvt_c(vf3(ent, h.v_velocity, i))) };
             }
@@ -1494,34 +1439,34 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
 
         // SAFETY: Write selected scalar fields into the live player record.
         unsafe {
-            if pflags & h.pf_model != 0 {
+            if pflags & PF_MODEL != 0 {
                 MSG_WriteShort(msg, cvt_c(modelindex));
             }
-            if pflags & h.pf_skinnum != 0 {
+            if pflags & PF_SKINNUM != 0 {
                 MSG_WriteByte(msg, cvt_c(skin));
             }
-            if pflags & h.pf_effects != 0 {
+            if pflags & PF_EFFECTS != 0 {
                 MSG_WriteByte(msg, (effects & 0xff) as c_int);
             }
-            if pflags & h.pf_effects2 != 0 {
+            if pflags & PF_EFFECTS2 != 0 {
                 MSG_WriteByte(msg, ((effects & 0xff00) >> 8) as c_int);
             }
         }
         // SAFETY: The edict stays live for weapon and draw fields and the packet tail.
         unsafe {
-            if pflags & h.pf_weaponframe != 0 {
+            if pflags & PF_WEAPONFRAME != 0 {
                 MSG_WriteByte(msg, cvt_c(vf(ent, h.v_weaponframe)));
             }
-            if pflags & h.pf_drawflags != 0 {
+            if pflags & PF_DRAWFLAGS != 0 {
                 MSG_WriteByte(msg, cvt_c(vf(ent, h.v_drawflags)));
             }
-            if pflags & h.pf_scale != 0 {
+            if pflags & PF_SCALE != 0 {
                 MSG_WriteByte(msg, percent_byte(scale));
             }
-            if pflags & h.pf_abslight != 0 {
+            if pflags & PF_ABSLIGHT != 0 {
                 MSG_WriteByte(msg, percent_byte(abslight));
             }
-            if pflags & h.pf_sound != 0 {
+            if pflags & PF_SOUND != 0 {
                 MSG_WriteShort(msg, cvt_c(wpn_sound));
             }
         }

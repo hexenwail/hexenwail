@@ -7,6 +7,7 @@
 use core::ffi::c_int;
 use core::mem::MaybeUninit;
 
+use crate::entity_update::{hw::*, U_ALPHA};
 pub use crate::cl_clock::Clock;
 use crate::cl_parse_h2::{hw_baseline, Baseline};
 use crate::msg_io::{
@@ -263,26 +264,26 @@ pub unsafe extern "C" fn HWCL_ReadBaseline(table: &mut [Entity; ENTITIES]) {
 
 #[forbid(unsafe_code)]
 fn delta_fields(msg: &mut Reader, to: &mut Entity, word: c_int) {
-    let mut bits = word & !511;
-    if bits & (1 << 15) != 0 { bits |= msg.byte(); }
-    if bits & (1 << 7) != 0 { bits |= msg.byte() << 16; }
-    if bits & (1 << 16) != 0 {
-        to.model = if bits & (1 << 6) != 0 { msg.short() } else { msg.byte() };
+    let mut bits = word & !ENTITY_MASK;
+    if bits & U_MOREBITS != 0 { bits |= msg.byte(); }
+    if bits & U_MOREBITS2 != 0 { bits |= msg.byte() << 16; }
+    if bits & U_MODEL != 0 {
+        to.model = if bits & U_MODEL16 != 0 { msg.short() } else { msg.byte() };
     }
-    if bits & (1 << 13) != 0 { to.frame = msg.byte(); }
-    if bits & (1 << 3) != 0 { to.colormap = msg.byte(); }
-    if bits & (1 << 4) != 0 { to.skin = msg.byte(); }
-    if bits & (1 << 18) != 0 { to.drawflags = msg.byte(); }
-    if bits & (1 << 5) != 0 { to.effects = msg.long(); }
-    for (axis, angle_bit) in [0, 12, 1].into_iter().enumerate() {
-        if bits & (1 << (9 + axis)) != 0 { to.origin[axis] = msg.coord(); }
-        if bits & (1 << angle_bit) != 0 { to.angles[axis] = msg.angle(); }
+    if bits & U_FRAME != 0 { to.frame = msg.byte(); }
+    if bits & U_COLORMAP != 0 { to.colormap = msg.byte(); }
+    if bits & U_SKIN != 0 { to.skin = msg.byte(); }
+    if bits & U_DRAWFLAGS != 0 { to.drawflags = msg.byte(); }
+    if bits & U_EFFECTS != 0 { to.effects = msg.long(); }
+    for (axis, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
+        if bits & origin != 0 { to.origin[axis] = msg.coord(); }
+        if bits & angle != 0 { to.angles[axis] = msg.angle(); }
     }
-    if bits & (1 << 2) != 0 { to.scale = msg.byte(); }
-    if bits & (1 << 19) != 0 { to.abslight = msg.byte(); }
+    if bits & U_SCALE != 0 { to.scale = msg.byte(); }
+    if bits & U_ABSLIGHT != 0 { to.abslight = msg.byte(); }
     // SV_WriteDelta sends the protocol 100 alpha extension BEFORE sound.
-    if bits & crate::entity_update::U_ALPHA != 0 { to.alpha = msg.byte(); }
-    if bits & (1 << 17) != 0 { msg.short(); }
+    if bits & U_ALPHA != 0 { to.alpha = msg.byte(); }
+    if bits & U_SOUND != 0 { msg.short(); }
     to.active = 1;
 }
 
@@ -324,9 +325,9 @@ fn merge(
         let word = msg.short() & 0xffff;
         if msg.failed() { return false; }
         if word == 0 { break; }
-        let id = (word & 511) as usize;
+        let id = (word & ENTITY_MASK) as usize;
         let to = if apply { &mut entities[id] } else { &mut discard };
-        if word & (1 << 14) != 0 {
+        if word & U_REMOVE != 0 {
             to.active = 0;
         } else {
             if let Some(baselines) = full { *to = baselines[id]; }
@@ -364,21 +365,21 @@ fn player<'a>(
     state.playerflags = flags;
     state.origin = [msg.coord(), msg.coord(), msg.coord()];
     state.frame = msg.byte();
-    if flags & 1 != 0 { msg.byte(); }
-    if flags & 2 != 0 { msg.skip_command(); }
+    if flags & PF_MSEC != 0 { msg.byte(); }
+    if flags & PF_COMMAND != 0 { msg.skip_command(); }
     for (axis, value) in state.velocity.iter_mut().enumerate() {
-        *value = if flags & (4 << axis) != 0 { msg.short() as f32 } else { 0.0 };
+        *value = if flags & (PF_VELOCITY1 << axis) != 0 { msg.short() as f32 } else { 0.0 };
     }
     // Model and skin persist; the remaining omitted fields reset each frame.
-    if flags & (1 << 5) != 0 { state.model = msg.short(); }
-    if flags & (1 << 6) != 0 { state.skin = msg.byte(); }
-    state.effects = if flags & (1 << 7) != 0 { msg.byte() } else { 0 };
-    if flags & (1 << 11) != 0 { state.effects |= msg.byte() << 8; }
-    state.weaponframe = if flags & (1 << 8) != 0 { msg.byte() } else { 0 };
-    state.drawflags = if flags & (1 << 12) != 0 { msg.byte() } else { 0 };
-    state.scale = if flags & (1 << 13) != 0 { msg.byte() } else { 0 };
-    state.abslight = if flags & (1 << 14) != 0 { msg.byte() } else { 0 };
-    if flags & (1 << 15) != 0 { msg.short(); }
+    if flags & PF_MODEL != 0 { state.model = msg.short(); }
+    if flags & PF_SKINNUM != 0 { state.skin = msg.byte(); }
+    state.effects = if flags & PF_EFFECTS != 0 { msg.byte() } else { 0 };
+    if flags & PF_EFFECTS2 != 0 { state.effects |= msg.byte() << 8; }
+    state.weaponframe = if flags & PF_WEAPONFRAME != 0 { msg.byte() } else { 0 };
+    state.drawflags = if flags & PF_DRAWFLAGS != 0 { msg.byte() } else { 0 };
+    state.scale = if flags & PF_SCALE != 0 { msg.byte() } else { 0 };
+    state.abslight = if flags & PF_ABSLIGHT != 0 { msg.byte() } else { 0 };
+    if flags & PF_SOUND != 0 { msg.short(); }
     (slot, state)
 }
 
@@ -422,8 +423,8 @@ unsafe fn read_sample(
         return false;
     }
     // A short tail still changes the local hull, but cannot advance the ack.
-    flags.dead = (state.playerflags >> 9) & 1;
-    flags.crouched = (state.playerflags >> 10) & 1;
+    flags.dead = (state.playerflags & PF_DEAD != 0) as c_int;
+    flags.crouched = (state.playerflags & PF_CROUCH != 0) as c_int;
     // SAFETY: the record reader has not yielded the cursor.
     if unsafe { msg_badread } != 0 {
         return false;

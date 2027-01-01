@@ -13,6 +13,7 @@ use crate::Vec3;
 const RING: usize = 128;
 const MAX_SOLIDS: usize = 256;
 use crate::movetypes::MOVETYPE_WALK;
+use crate::entity_update::hw::{PF_CROUCH, PF_DEAD};
 // Candidate input cannot exceed the HW packet table.
 const MAX_CANDIDATES: c_int = crate::shared_consts::HW_MAX_EDICTS as c_int;
 
@@ -388,7 +389,7 @@ impl Solid {
         &mut self, slot: c_int, local: c_int, flags: c_int, origin: &Vec3,
         mins: &Vec3, maxs: &Vec3, crouch: &Vec3,
     ) -> bool {
-        if slot == local || flags & (1 << 9) != 0 {
+        if slot == local || flags & PF_DEAD != 0 {
             return false;
         }
         self.info = slot + 1;
@@ -396,7 +397,7 @@ impl Solid {
         self.origin = *origin;
         self.angles = [0.0; 3];
         self.mins = *mins;
-        self.maxs = if flags & (1 << 10) != 0 { *crouch } else { *maxs };
+        self.maxs = if flags & PF_CROUCH != 0 { *crouch } else { *maxs };
         self.bounds(self.mins, self.maxs);
         true
     }

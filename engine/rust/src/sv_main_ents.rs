@@ -351,7 +351,7 @@ mod update {
         let mut bits = 0;
         for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
             let miss = v.origin[i] - state.origin[i];
-            if (miss as f64) < -0.1 || miss as f64 > 0.1 {
+            if crate::entity_update::origin_changed(miss) {
                 bits |= origin;
                 state.origin[i] = v.origin[i];
             }
@@ -865,14 +865,10 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             }
             // SAFETY: Read one component per write, without borrowing a vector across writes.
             unsafe {
-                for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
-                    if bits & origin != 0 {
-                        MSG_WriteCoord(msg, (*ent).v.origin[i]);
-                    }
-                    if bits & angle != 0 {
-                        write_angle(msg, (*ent).v.angles[i], js);
-                    }
-                }
+                crate::entity_update::write_pose(bits, POSE_BITS,
+                    |i| MSG_WriteCoord(msg, (*ent).v.origin[i]),
+                    |i| write_angle(msg, (*ent).v.angles[i], js),
+                );
             }
             // SAFETY: The checked tail uses the live edict or the initialized build slot.
             unsafe {

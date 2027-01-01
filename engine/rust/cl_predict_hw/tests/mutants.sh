@@ -85,8 +85,8 @@ reach margin|return (age, 256.0 + msec|return (age, 255.0 + msec
 stable ties|ranks[pos - 1].0 > distance|ranks[pos - 1].0 >= distance
 selection ceiling|const MAX_SOLIDS: usize = 256|const MAX_SOLIDS: usize = 255
 rotated brush|self.bounds([-radius; 3], [radius; 3]);|self.bounds(mins, maxs);
-corpse filter|flags & (1 << 9)|flags & (1 << 8)
-crouch bounds|flags & (1 << 10)|flags & (1 << 11)
+corpse filter|flags & PF_DEAD|flags & PF_CROUCH
+crouch bounds|flags & PF_CROUCH|flags & PF_DEAD
 MUTANTS
 (( survived == 0 )) || { echo "FAIL: $survived of $count survived"; exit 1; }
 echo "PASS: all $count killed"

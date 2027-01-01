@@ -1051,7 +1051,7 @@ int main (int argc, char **argv)
 	 || SvEntsHw_TargetFacts.client_incoming_sequence != offsetof (client_t, netchan.incoming_sequence)
 	 || SvEntsHw_TargetFacts.v_wpn_sound != offsetof (entvars_t, wpn_sound)
 	 || SvEntsHw_TargetFacts.max_packet_entities != MAX_PACKET_ENTITIES || MAX_PACKET_ENTITIES != 64
-	 || SvEntsHw_TargetFacts.pf_sound != PF_SOUND
+	 || SvEntsHw_TargetFacts.entalpha_default != ENTALPHA_DEFAULT
 	 || MAX_PLAYER_CLASS != 6
 	 || sizeof (usercmd_t) != 28)
 	{

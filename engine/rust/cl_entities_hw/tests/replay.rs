@@ -32,7 +32,7 @@ fn state(mut h: u64, table: &[Entity]) -> u64 {
 #[repr(align(4))]
 struct Wire([u8; 72]);
 
-// Both tests hold READER for the entire sequence. No MSG pointer outlives
+// Tests hold READER for the entire sequence. No MSG pointer outlives
 // the temporary packet and the guard bytes aren't part of the readable span.
 fn read<T>(wire: &[u8], offset: usize, parse: impl FnOnce() -> T) -> (T, i32, i32) {
     let mut storage = Wire([0xa5; 72]);
@@ -194,4 +194,22 @@ fn delta_source_and_clock() {
             assert_eq!(words(entities[511]), expected);
         }
     }
+}
+
+#[test]
+fn sparse_pose_axes() {
+    let _guard = READER.lock().unwrap();
+    let baselines = [Entity::default(); 768];
+    let mut entities = [Entity::default(); 768];
+    let mut sequence = -1;
+    let mut clock = Clock { pending: 0, update_time: 0.0, server_time_offset: 0.0 };
+    // Entity 7: only angle X, origin Y and angle Z. Leave the next opcode unread.
+    let wire = [7, 0x84, 3, 64, 16, 0, 192, 0, 0, 9];
+    let result = read(&wire, 1, || unsafe {
+        HWCL_ReadPacketEntities(&mut entities, &baselines, &mut sequence, 5, 0, &mut clock, 1.0)
+    });
+    assert_eq!(result, ((), 9, 0));
+    let fields = words(entities[7]);
+    assert_eq!(fields[11..14], [0, 2.0f32.to_bits(), 0]);
+    assert_eq!(fields[14..17], [90.0f32.to_bits(), 0, (-90.0f32).to_bits()]);
 }

@@ -41,6 +41,7 @@ mutate() {
 		case $kind in
 			PVS|WALK) src=sv_fat_pvs.rs; kind=KILL ;;
 			APPEARANCE) src=sv_appearance.rs; kind=KILL ;;
+			POSE) src=lib.rs; kind=KILL ;;
 			INVENTORY) src=sv_artifacts.rs; kind=KILL ;;
 			DIFF|PUT)
 				# Override just one visit, not both uses of the shared row.

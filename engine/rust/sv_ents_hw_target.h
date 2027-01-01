@@ -69,20 +69,10 @@ typedef struct sv_ents_hw_facts_s
 	 * PROTOCOL_VERSION_HEXENWAIL_1 */
 	int	update_mask;
 	int	fl_class_dependent, max_player_class, max_qpath, protocol_hexenwail_1;
-	/* G2: the U_ bits, protocol.h */
-	int	u_origin1, u_origin2, u_origin3, u_angle1, u_angle2, u_angle3;
-	int	u_frame, u_remove, u_morebits, u_morebits2, u_scale, u_colormap;
-	int	u_skin, u_effects, u_model16, u_model, u_sound, u_drawflags;
-	int	u_abslight, u_alpha;
 	/* G4: cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
-	 * MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT and the PF_ bits,
-	 * protocol.h */
+	 * MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT */
 	int	cs_spawned, ef_nodraw, dm_siege, class_dwarf, hull_crouch;
 	int	max_clients, max_packet_entities, entalpha_default;
-	int	pf_msec, pf_command, pf_velocity1, pf_velocity2, pf_velocity3;
-	int	pf_model, pf_skinnum, pf_effects, pf_weaponframe, pf_dead;
-	int	pf_crouch, pf_effects2, pf_drawflags, pf_scale, pf_abslight;
-	int	pf_sound;
 	float **def_losses;
 } sv_ents_hw_facts_t;
 

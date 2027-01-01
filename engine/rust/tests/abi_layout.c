@@ -410,12 +410,12 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_scale)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_contents_solid)
 /* slice G2: the last size_t and the last int it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_ddef_s_name)
-RUST_ACCESSOR(SvEntsHwFacts_offsetof_u_alpha)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_protocol_hexenwail_1)
 /* slice G3: the last size_t it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_max_mana)
 /* slice G4: the last size_t and the last int it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_wpn_sound)
-RUST_ACCESSOR(SvEntsHwFacts_offsetof_pf_sound)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_entalpha_default)
 /* slice H1: sv_main_hw.rs's facts table, size_ts, ints and VM binding slots */
 RUST_ACCESSOR(SvMainHwFacts_sizeof)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
@@ -802,12 +802,12 @@ int main (void)
 	OFF(sv_ents_hw_facts_t, contents_solid, SvEntsHwFacts, contents_solid);
 	/* slice G2 */
 	OFF(sv_ents_hw_facts_t, ddef_s_name, SvEntsHwFacts, ddef_s_name);
-	OFF(sv_ents_hw_facts_t, u_alpha, SvEntsHwFacts, u_alpha);
+	OFF(sv_ents_hw_facts_t, protocol_hexenwail_1, SvEntsHwFacts, protocol_hexenwail_1);
 	/* slice G3 */
 	OFF(sv_ents_hw_facts_t, v_max_mana, SvEntsHwFacts, v_max_mana);
 	/* slice G4 */
 	OFF(sv_ents_hw_facts_t, v_wpn_sound, SvEntsHwFacts, v_wpn_sound);
-	OFF(sv_ents_hw_facts_t, pf_sound, SvEntsHwFacts, pf_sound);
+	OFF(sv_ents_hw_facts_t, entalpha_default, SvEntsHwFacts, entalpha_default);
 	/* slice H1 */
 	SIZE(sv_main_hw_facts_t, SvMainHwFacts);
 	OFF(sv_main_hw_facts_t, v_next_playerclass, SvMainHwFacts, v_next_playerclass);
