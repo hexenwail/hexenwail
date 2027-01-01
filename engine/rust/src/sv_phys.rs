@@ -128,7 +128,6 @@ pub struct PhysTargetFacts {
     pub v_avelocity: usize,
     pub v_watertype: usize,
     pub v_blocked: usize,
-    pub max_edicts: c_int,
     pub v_oldorigin: usize,
     pub v_waterlevel: usize,
     pub v_v_angle: usize,
@@ -136,8 +135,6 @@ pub struct PhysTargetFacts {
     pub v_chainmoved: usize,
     pub v_lastruntime: usize,
     pub edict_spawnwalk: usize,
-    pub fl_movechain_angle: c_int,
-    pub max_clients: c_int,
     pub v_frame: usize,
     pub edict_sendinterval: usize,
 }
@@ -155,8 +152,8 @@ pub extern "C" fn PhysTargetFacts_offsetof_v_blocked() -> usize {
     core::mem::offset_of!(PhysTargetFacts, v_blocked)
 }
 #[no_mangle]
-pub extern "C" fn PhysTargetFacts_offsetof_max_edicts() -> usize {
-    core::mem::offset_of!(PhysTargetFacts, max_edicts)
+pub extern "C" fn PhysTargetFacts_offsetof_v_oldorigin() -> usize {
+    core::mem::offset_of!(PhysTargetFacts, v_oldorigin)
 }
 #[no_mangle]
 pub extern "C" fn PhysTargetFacts_offsetof_v_v_angle() -> usize {
@@ -171,8 +168,8 @@ pub extern "C" fn PhysTargetFacts_offsetof_edict_spawnwalk() -> usize {
     core::mem::offset_of!(PhysTargetFacts, edict_spawnwalk)
 }
 #[no_mangle]
-pub extern "C" fn PhysTargetFacts_offsetof_max_clients() -> usize {
-    core::mem::offset_of!(PhysTargetFacts, max_clients)
+pub extern "C" fn PhysTargetFacts_offsetof_v_frame() -> usize {
+    core::mem::offset_of!(PhysTargetFacts, v_frame)
 }
 
 /// printsys.h: Hexen II's NaN reports are Con_DPrintf (_PRINT_DEVEL),

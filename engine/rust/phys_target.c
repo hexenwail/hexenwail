@@ -17,8 +17,13 @@ _Static_assert (MOVETYPE_NONE == 0 && MOVETYPE_WALK == 3 && MOVETYPE_STEP == 4 &
 		MOVETYPE_BOUNCEMISSILE == 11 && MOVETYPE_FOLLOW == 12 &&
 		MOVETYPE_PUSHPULL == 13 && MOVETYPE_SWIM == 14, "Rust physics movetypes");
 _Static_assert (FL_WATERJUMP == 2048, "Rust water jump flag");
+_Static_assert (FL_MOVECHAIN_ANGLE == 32768, "Rust movechain angle flag");
 
-#ifndef H2W
+#ifdef H2W
+_Static_assert (MAX_EDICTS == 768, "Rust HexenWorld pusher capacity");
+_Static_assert (MAX_CLIENTS == 32, "Rust HexenWorld client slots");
+#else
+_Static_assert (MAX_EDICTS == 32000, "Rust Hexen II pusher capacity");
 const int sv_aot_friction = USE_AOT_FRICTION;
 #endif
 
@@ -28,7 +33,6 @@ const phys_target_facts_t Phys_TargetFacts =
 {
 	V(velocity), V(nextthink), V(think), V(hoverz),
 	V(ltime), V(avelocity), V(watertype), V(blocked),
-	MAX_EDICTS,
 	V(oldorigin), V(waterlevel), V(v_angle),
 	V(movechain), V(chainmoved),
 #ifdef H2W
@@ -37,11 +41,10 @@ const phys_target_facts_t Phys_TargetFacts =
 	0,
 #endif
 	offsetof (edict_t, spawnwalk),
-	FL_MOVECHAIN_ANGLE,
 #ifdef H2W
-	MAX_CLIENTS, 0, 0
+	0, 0
 #else
-	0, V(frame), offsetof (edict_t, sendinterval)
+	V(frame), offsetof (edict_t, sendinterval)
 #endif
 };
 
