@@ -38,7 +38,7 @@ mutants=(
 	'KILL|PHS expands by the bit past leaf num|s/\Qrows.clone().nth(idx)\E/rows.clone().nth(if idx == n + 1 { 0 } else { idx })/'
 	'KILL|PVS padding bit kept|s/\(1u8 << \(n & 7\)\) - 1;/(1u8 << (n \& 7)) | ((1u8 << (n \& 7)) - 1);/'
 	'KILL|visible count includes row 0|s/if i != 0 \{\n            \*vcount/if i < usize::MAX {\n            *vcount/'
-	'KILL|spawn parms go to the old host_client|s/let client = \*f\.host_client;\n(\s*)let parms/let parms/'
+	'KILL|spawn parms go to the old host_client|s/let client = host_client;\n\s*let parms/let parms/'
 	'KILL|skill clamped to 4|s/clamp\(0, 3\)/clamp(0, 4)/'
 	'EDICTS|realtime moves once|s/\Qrules::settle(\E/let mut advanced = false;\n    rules::settle(/; s/\Q*clock += step;\E/if !advanced { *clock += step; advanced = true; }/'
 	'KILL|changelevel_issued left set|s/    \*f\.changelevel_issued = 0;/    *f.changelevel_issued = 1;/'

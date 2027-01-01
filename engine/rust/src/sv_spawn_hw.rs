@@ -68,6 +68,7 @@ use crate::cvar::{game, hw_game};
 use crate::libc_ffi::{host_frametime, host_string_count, pr_edict_size, realtime};
 use crate::HOST_HUNKLEVEL;
 use crate::msg_io::MSG_WriteAngle;
+use crate::player_hw::host_client;
 use crate::sizebuf::SizeBufC;
 use crate::vm_callback::{spawn_error, VmResult};
 
@@ -133,7 +134,6 @@ struct TargetFacts {
     serverflags: *mut c_int,
     changelevel_issued: *mut c_int,
     clients: *mut u8,
-    host_client: *mut *mut u8,
     client_size: usize,
     client_state: usize,
     client_edict: usize,
@@ -429,13 +429,13 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
     // SAFETY: progs are loaded and the persistent server fields are writable.
     unsafe {
         *f.serverflags = cvt_c(**f.g_serverflags);
-        *f.host_client = f.clients;
+        host_client = f.clients;
     }
     let mut i = 0;
     while i < f.max_clients {
         // SAFETY: the cursor starts in the client array and the previous
         // callback left it valid for this iteration.
-        let client = unsafe { *f.host_client };
+        let client = unsafe { host_client };
         // SAFETY: client_state is an initialized integer at the target offset.
         if unsafe { *at::<c_int>(client, f.client_state) } == f.spawned {
             // SAFETY: spawned clients have a live edict. The VM uses a byte
@@ -449,7 +449,7 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
             // SAFETY: SetChangeParms may move host_client. Both parameter
             // arrays have the target's spawn_parms floats after it returns.
             unsafe {
-                let client = *f.host_client;
+                let client = host_client;
                 let parms = at::<f32>(client, f.client_spawn_parms);
                 for j in 0..f.spawn_parms as usize {
                     *parms.add(j) = *(*f.g_parm).add(j);
@@ -458,7 +458,7 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
         }
         i += 1;
         // SAFETY: advance the live cursor, leaving it one past the last slot.
-        unsafe { *f.host_client = (*f.host_client).wrapping_add(f.client_size); }
+        unsafe { host_client = host_client.wrapping_add(f.client_size); }
     }
     Ok(())
 }

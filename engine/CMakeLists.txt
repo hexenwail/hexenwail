@@ -1720,9 +1720,6 @@ else()
         ${HW_TOP}/server/sv_send.c
         ${RUST_ENGINE_RS_DIR}/sv_multicast_hw_target.c
         ${RUST_ENGINE_RS_DIR}/sv_send_hw_target.c
-        # sv_player and four cvars. sv_ucmd_hw.rs executes client commands;
-        # sv_user_hw.rs owns command replay and the pmove area walk.
-        ${HW_TOP}/server/sv_user.c
         ${RUST_ENGINE_RS_DIR}/sv_ucmd_hw_target.c
     )
     if(WIN32)

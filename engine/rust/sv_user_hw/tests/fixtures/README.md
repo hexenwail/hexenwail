@@ -13,8 +13,8 @@ Omit `--check` to regenerate. The audit compiles `tests/sv_user_replay.c`
 (the extracted server command path also used by the keepalive and pmove
 carry tools), `hexenworld/shared/pmove.c` and `pmovetst.c` unchanged. Its
 archive enables **only** mathlib and link_ops, shared dependencies of the
-old two-sided test. Both processes use `hexenworld/server/sv_user.c` for
-player storage. The audit host supplies the area tree; replay uses Rust storage. Both use `H2W`,
+old two-sided test. The host supplies both client and player cursors in both
+processes. The audit host supplies the area tree; replay uses the Rust
 archive's tree. Both use `H2W`, `SERVERONLY`, `-O2 -fno-fast-math -ffp-contract=off`.
 
 `replay.sh` checks the audit first, then drives the supplied release archive

@@ -25,7 +25,6 @@ _Static_assert (sizeof (string_t) == sizeof (int) && sizeof (((edict_t *)0)->v.d
 #define V(member) offsetof (edict_t, v.member)
 const struct {
 	client_t *clients;
-	client_t **host_client;
 	edict_t **edicts;
 	int *num_edicts;
 	const char **models;
@@ -43,7 +42,7 @@ const struct {
 	int high;
 	unsigned int normal;
 } SvSendHw_TargetFacts = {
-	svs.clients, &host_client, &sv.edicts, &sv.num_edicts, sv.model_precache,
+	svs.clients, &sv.edicts, &sv.num_edicts, sv.model_precache,
 	sv_playermodel, &sv_magicmissmodel, &sv_ravenmodel, &sv_raven2model,
 	&sv.time, &sv.next_PIV_time, &sv_globals.defLosses, &sv_globals.attLosses,
 	&sv.datagram, &sv.reliable_datagram,

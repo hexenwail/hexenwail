@@ -479,14 +479,14 @@ for target in hexenwail h2ded hwsv; do
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
     check_count "$archive" Host_CopyFiles 0
-    for sym in host_parms host_initialized realtime host_frametime developer hostname \
+    for sym in host_client sv_player host_parms host_initialized realtime host_frametime developer hostname \
                fraglimit timelimit teamplay samelevel noexit skill coop deathmatch randomclass sv_aim sv_ce_scale sv_ce_max_size \
                max_temp_edicts sv_gameplayfix_random pr_checkextension; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1
     done
     if [[ $h2 == 1 ]]; then
-        for sym in host_client Host_PrintClient Host_PrintAll Host_StuffClient \
+        for sym in Host_PrintClient Host_PrintAll Host_StuffClient \
                    Host_God_f Host_Notarget_f Host_Noclip_f Host_Fly_f Host_Give_f Host_Pause_f \
                    Host_Say_f Host_Say_Team_f Host_Tell_f Host_Kick_f Host_Kill_f Host_Map_f Host_PreSpawn_f Host_Spawn_f Host_Begin_f \
                    Host_Restart_f Host_Changelevel_f Host_Changelevel2_f \
