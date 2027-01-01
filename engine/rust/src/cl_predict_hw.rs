@@ -19,7 +19,7 @@ use crate::entity_update::hw::{PF_CROUCH, PF_DEAD};
 const MAX_CANDIDATES: c_int = crate::shared_consts::HW_MAX_EDICTS as c_int;
 
 use crate::libm_math::exp;
-use crate::vector::{length, sub};
+use crate::vector::{add, length, sub};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -204,9 +204,7 @@ impl Predictor {
             self.offset = [0.0; 3];
             return;
         }
-        for k in 0..3 {
-            self.offset[k] += self.error[k];
-        }
+        self.offset = add(self.offset, self.error);
         if length(self.offset) > snap {
             self.offset = [0.0; 3];
         }
@@ -398,10 +396,8 @@ impl Solid {
     }
 
     fn bounds(&mut self, mins: Vec3, maxs: Vec3) {
-        for k in 0..3 {
-            self.absmin[k] = self.origin[k] + mins[k];
-            self.absmax[k] = self.origin[k] + maxs[k];
-        }
+        self.absmin = add(self.origin, mins);
+        self.absmax = add(self.origin, maxs);
     }
 
     fn distance(&self, center: Vec3, reach: f32) -> Option<f32> {
@@ -846,9 +842,7 @@ mod ffi {
             }
         }
         p.decay(dt, tau);
-        for k in 0..3 {
-            replay.state.origin[k] += p.offset[k];
-        }
+        replay.state.origin = add(replay.state.origin, p.offset);
         0
     }
 

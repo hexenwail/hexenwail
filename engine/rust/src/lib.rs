@@ -220,8 +220,18 @@ pub(crate) mod vector {
     use crate::Vec3;
 
     #[inline]
+    pub fn add(a: Vec3, b: Vec3) -> Vec3 {
+        [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+    }
+
+    #[inline]
     pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
         [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    #[inline]
+    pub fn advance(start: Vec3, scale: f32, delta: Vec3) -> Vec3 {
+        core::array::from_fn(|i| start[i] + scale * delta[i])
     }
 
     #[inline]

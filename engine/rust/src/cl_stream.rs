@@ -226,6 +226,7 @@ mod draw {
     use crate::cl_storage::{cl, cl_entities, publish_temp_entity, RenderEntity};
     use crate::host_stats;
     use crate::shared_consts::{DRF_TRANSLUCENT, MLS_ABSLIGHT};
+    use crate::vector::{add, advance, sub};
 
     fn valid(entity: i32) -> bool {
         (entity as usize) < crate::server_client_h2::map::MAX_EDICTS as usize
@@ -444,9 +445,9 @@ mod draw {
         if active && s.flags & ATTACHED != 0 {
             // SAFETY: only validated entity streams can be attached.
             let owner = unsafe { cl_entities[s.entity as usize].origin };
-            s.source = core::array::from_fn(|i| owner[i] + s.offset[i]);
+            s.source = add(owner, s.offset);
         }
-        let mut delta: Vec3 = core::array::from_fn(|i| s.dest[i] - s.source[i]);
+        let mut delta = sub(s.dest, s.source);
         if aim
             && active
             && s.fixed_dest == 0
@@ -467,19 +468,15 @@ mod draw {
                     ptr::null_mut(),
                 );
             }
-            for i in 0..3 {
-                s.dest[i] = s.source[i] + length * forward[i];
-                delta[i] = s.dest[i] - s.source[i];
-            }
+            s.dest = advance(s.source, length, forward);
+            delta = sub(s.dest, s.source);
         }
         let angles = orientation.angles(delta);
         let mut pos = s.source;
         let mut distance = direction(&mut delta);
         if s.kind == ICE {
             let offset = ((now * 40.0) as i32 % 30) as f32;
-            for i in 0..3 {
-                pos[i] += delta[i] * offset;
-            }
+            pos = advance(pos, offset, delta);
         }
         // Every iteration consumes at least one render slot. Even if
         // a large distance rounds back to itself, emit stops at exhaustion.
@@ -520,9 +517,7 @@ mod draw {
                     e.absolute_light = 0;
                 }
             }
-            for i in 0..3 {
-                pos[i] += delta[i] * 30.0;
-            }
+            pos = advance(pos, 30.0, delta);
             distance -= 30.0;
         }
         if matches!(s.kind, SUNSTAFF1 | SUNSTAFF2) {

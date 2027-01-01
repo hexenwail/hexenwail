@@ -19,7 +19,7 @@ pub(crate) mod diagnostics;
 use crate::Vec3;
 use crate::lerp_flags::{FINISH, FLASH_HELD, MOVESTEP, RESETANIM, RESETMOVE};
 use crate::libc_ffi::Glow;
-use crate::vector::{distance, distance_f32, sub};
+use crate::vector::{add, advance, distance, distance_f32, sub};
 
 // Match the engine pools and the standalone C replay (cl_entities.h).
 use crate::shared_consts::{H2_MAX_LIGHTSTYLES, MAX_DLIGHTS};
@@ -969,7 +969,7 @@ impl Lights<'_> {
         let die = (self.now + 0.001) as f32;
         let dl = self.alloc(key, Some(org));
         dl.die = die;
-        dl.origin = core::array::from_fn(|i| org[i] + gs[i + 4]);
+        dl.origin = add(org, [gs[4], gs[5], gs[6]]);
         dl.radius = if gs[9] >= 1.0 { gs[9] } else { 200.0 };
         for (i, c) in dl.color.iter_mut().enumerate() {
             if gs[i] != 0.0 { *c = gs[i]; }
@@ -1084,9 +1084,7 @@ fn jitter(radius: i32) -> f32 { (radius + (random() & 31)) as f32 }
 #[forbid(unsafe_code)]
 impl Light {
     fn muzzle(&mut self, origin: Vec3, forward: &Vec3, now: f64, intensity: f32, rgb: Vec3) {
-        for i in 0..3 {
-            self.origin[i] = origin[i] + 18.0 * forward[i];
-        }
+        self.origin = advance(origin, 18.0, *forward);
         self.radius = jitter(200) * intensity;
         self.minlight = 32.0;
         self.die = (now + 0.1) as f32;

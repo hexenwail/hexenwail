@@ -9,8 +9,8 @@
 use crate::cmd::Cmd_AddCommand;
 use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_Set};
 use crate::mathlib::Vec3;
-use crate::movement::{advance, basis};
-use crate::vector::{dot, squared};
+use crate::movement::basis;
+use crate::vector::{advance, dot, squared};
 use crate::world_trace::{Hull, Trace, DIST_EPSILON, SV_RecursiveHullCheck};
 
 extern "C" {

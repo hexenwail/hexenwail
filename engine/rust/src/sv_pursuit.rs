@@ -10,7 +10,7 @@
 
 use super::{edict_to_prog, server::trig, steps, Actor, Point, Trace, VmResult};
 use crate::movement::STEP_SIZE;
-use crate::vector::{distance_f32, length_f32, sub};
+use crate::vector::{self, add, distance_f32, length_f32, sub};
 use core::ffi::c_int;
 
 use crate::libc_ffi::World_SvTime;
@@ -55,10 +55,6 @@ mod search {
         (actor as u32).wrapping_mul(0x9e37_79b9) as usize >> (32 - SLOTS.ilog2())
     }
 
-    fn along(p: Point, d: Point, scale: f32) -> Point {
-        [p[0] + d[0] * scale, p[1] + d[1] * scale, p[2] + d[2] * scale]
-    }
-
     fn clear(t: &Trace) -> bool {
         t.fraction == 1.0 && t.startsolid == 0 && t.allsolid == 0
     }
@@ -67,11 +63,11 @@ mod search {
     // Cross a riser only if there is room to step up and across.
     fn walk(actor: Actor, step: Point, publish: bool) -> VmResult<bool> {
         let a = actor.slot().origin();
-        let b = along(a, step, 1.0);
+        let b = add(a, step);
         let hit = actor.sweep(a, b);
         if !clear(&hit) {
             let up = [a[0], a[1], a[2] + STEP_SIZE];
-            if !clear(&actor.sweep(a, up)) || !clear(&actor.sweep(up, along(up, step, 1.0))) {
+            if !clear(&actor.sweep(a, up)) || !clear(&actor.sweep(up, add(up, step))) {
                 if publish {
                     actor.publish(&hit);
                 }
@@ -234,8 +230,8 @@ mod search {
         for reach in [24.0, 48.0, 80.0, 128.0] {
             for axis in [up, side] {
                 for sign in [1.0, -1.0] {
-                    let bend = along(pos, axis, reach * sign);
-                    if clear(&actor.sweep(pos, bend)) && clear(&actor.sweep(bend, along(bend, dir, ahead))) {
+                    let bend = vector::advance(pos, reach * sign, axis);
+                    if clear(&actor.sweep(pos, bend)) && clear(&actor.sweep(bend, vector::advance(bend, ahead, dir))) {
                         return Some(bend);
                     }
                 }
@@ -255,7 +251,7 @@ mod search {
         }
         let dir = d.map(|x| x / remaining);
         let ahead = remaining.min(dist.max(64.0));
-        let direct = actor.sweep(pos, along(pos, dir, ahead));
+        let direct = actor.sweep(pos, vector::advance(pos, ahead, dir));
         if !clear(&direct) && route.count == 0 {
             let Some(bend) = flight_bend(actor, pos, dir, ahead) else {
                 if slot.flags() & actor.layout().fl_set_trace != 0 {
@@ -269,7 +265,7 @@ mod search {
         let target = if route.count == 0 { route.goal } else { route.points[0] };
         let d = sub(target, pos);
         let len = length_f32(d);
-        let end = if len <= dist { target } else { along(pos, d, dist / len) };
+        let end = if len <= dist { target } else { vector::advance(pos, dist / len, d) };
         let t = actor.sweep(pos, end);
         if slot.flags() & actor.layout().fl_set_trace != 0 {
             actor.publish(&t);
