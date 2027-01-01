@@ -351,7 +351,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         // after any previous write and use the target's client_t offsets.
         let client = unsafe { (*f.clients).add(i as usize * f.client_size) };
         // SAFETY: active is an initialized int-sized qboolean.
-        let active = unsafe { *client.add(f.client_active).cast::<c_int>() };
+        let active = unsafe { crate::int_at(client, f.client_active) };
         if active == 0 {
             continue;
         }

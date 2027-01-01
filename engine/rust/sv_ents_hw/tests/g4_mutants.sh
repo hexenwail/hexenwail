@@ -69,7 +69,7 @@ mutants=(
 	'KILL|player scale in float|s~\Qpercent_byte(scale)\E~cvt_c(scale * 100.0) \& 255~'
 	'KILL|sound before abslight|s/(            if pflags & PF_ABSLIGHT != 0 \{\n.*?\n            \}\n)(            if pflags & PF_SOUND != 0 \{\n.*?\n            \}\n)/$2$1/s'
 	# the entity frame
-	'KILL|the frame of the delta sequence|s/let sequence = \*client\.add\(h\.client_incoming_sequence\)/let sequence = *client.add(h.client_delta_sequence)/'
+	'KILL|the frame of the delta sequence|s/\Qlet sequence = crate::int_at(client, h.client_incoming_sequence)\E/let sequence = crate::int_at(client, h.client_delta_sequence)/'
 	'PVS|the eye without view_ofs|s/\Q + *view_ofs.add(i)\E//'
 	'KILL|players after the entities|s/(    unsafe \{ write_players_to_client\(client, clent, pvs, msg\) \};\n)(.*?    unsafe \{ SV_EmitPacketEntities\(client, pack, msg\) \};\n)/$2$1/s'
 	'KILL|num_entities not reset|s~\Qunsafe { (*pack).num_entities = 0 };\E~~'
