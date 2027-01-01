@@ -239,6 +239,23 @@ pub(crate) mod vector {
     pub fn length_f32(v: Vec3) -> f32 {
         length(v) as f32
     }
+
+    // VectorNormalize rounds both the length and the reciprocal to float.
+    // Spatialization already needs the length before its inaudible early exit.
+    #[inline]
+    pub fn normalize_with_length(v: &mut Vec3, length: f32) {
+        if length != 0.0 {
+            let inverse = (1.0 / f64::from(length)) as f32;
+            *v = v.map(|x| x * inverse);
+        }
+    }
+
+    #[inline]
+    pub fn normalize(v: &mut Vec3) -> f32 {
+        let length = length_f32(*v);
+        normalize_with_length(v, length);
+        length
+    }
 }
 
 // Safe libm scalar math wrappers shared across H2 and HW modules.

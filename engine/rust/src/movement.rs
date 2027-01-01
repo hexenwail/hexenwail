@@ -93,16 +93,6 @@ mod algorithm {
         }
     }
 
-    #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
-    pub(crate) fn normalize(v: &mut Vec3) -> f32 {
-        let speed = crate::vector::length_f32(*v);
-        if speed != 0.0 {
-            let inverse = (1.0 / speed as f64) as f32;
-            *v = v.map(|x| x * inverse);
-        }
-        speed
-    }
-
     #[inline]
     pub(crate) fn basis(angles: Vec3) -> (Vec3, Vec3, Vec3) {
         let mut up = [0.0; 3];

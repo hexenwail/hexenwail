@@ -313,16 +313,9 @@ mod aim {
     #![forbid(unsafe_code)]
     use super::{Aim, Vec3};
     use crate::sv_center::{center_axis, center_axis_f64};
-    use crate::vector::{dot, length_f32};
+    use crate::vector::{dot, normalize};
     use core::array;
 
-    // Unlike QC normalize(), aim uses mathlib.h's float VectorNormalize.
-    fn direction(v: Vec3) -> Vec3 {
-        let len = length_f32(v);
-        if len == 0.0 { return v; }
-        let scale = (1.0 / f64::from(len)) as f32;
-        v.map(|x| x * scale)
-    }
 
     pub(super) fn in_radius(point: Vec3, (org, lo, hi): (Vec3, Vec3, Vec3), limit: f32) -> bool {
         let mut sum = 0.0;
@@ -343,7 +336,9 @@ mod aim {
         a: &mut Aim, i: i32, (org, lo, hi): (Vec3, Vec3, Vec3), forward: Vec3,
     ) -> bool {
         let end: Vec3 = array::from_fn(|j| center_axis(org[j], lo[j], hi[j]));
-        let dir = direction(array::from_fn(|j| end[j] - a.start[j]));
+        // Aim uses float VectorNormalize, not the double QC normalize builtin.
+        let mut dir = array::from_fn(|j| end[j] - a.start[j]);
+        normalize(&mut dir);
         let score = dot(dir, forward);
         if score < a.best_score { return false; }
         a.candidate = i;
@@ -356,7 +351,9 @@ mod aim {
         if a.center != 0 { org[2] = (org[2] as f64 + 0.5 * hi[2] as f64) as f32; }
         let dir = array::from_fn(|i| org[i] - shot[i]);
         let dist = dot(dir, forward);
-        direction([forward[0] * dist, forward[1] * dist, dir[2]])
+        let mut aim = [forward[0] * dist, forward[1] * dist, dir[2]];
+        normalize(&mut aim);
+        aim
     }
 }
 
