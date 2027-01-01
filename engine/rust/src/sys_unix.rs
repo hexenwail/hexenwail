@@ -199,9 +199,7 @@ pub unsafe extern "C" fn Sys_CopyFile(from: Str, to: Str) -> c_int {
     0
 }
 
-// fsfind_t lives in the caller. The save worker must not touch zone storage
-// or va's shared ring, even when the foreground is scanning the same folder.
-use crate::quakestore::FSFindC as Find;
+pub(crate) use crate::quakestore::FSFindC as Find;
 
 struct Search {
     dir: Directory,
@@ -210,15 +208,9 @@ struct Search {
 }
 
 /// # Safety
-/// Supply an exclusive, unopened fsfind_t and separate readable C strings.
-/// Close the context even if the first search result is null.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: Str) -> Str {
-    // SAFETY: initialize a closable caller record without reading any of it.
-    unsafe {
-        (*ctx).priv_ = null_mut();
-        (*ctx).name[0] = 0;
-    }
+/// Supply C strings, an empty handle slot and PATH_MAX writable bytes,
+/// all disjoint. Close any published handle even if no name matches.
+pub(crate) unsafe fn find_first(path: Str, pattern: Str, slot: &mut Handle, name: Buf) -> Str {
     // SAFETY: malloc supplies suitably aligned private search storage.
     let state = unsafe { malloc(size_of::<Search>()) }.cast::<Search>();
     if state.is_null() {
@@ -226,7 +218,7 @@ pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: S
     }
     // SAFETY: path is a terminated input.
     let Some(dir) = Directory::open(unsafe { CStr::from_ptr(path) }) else {
-        // SAFETY: ownership has not been transferred to ctx yet.
+        // SAFETY: ownership has not been transferred to the caller yet.
         unsafe { free(state.cast()); }
         return null();
     };
@@ -236,22 +228,17 @@ pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: S
         (&raw mut (*state).dir).write(dir);
         q_strlcpy((&raw mut (*state).path).cast(), path, PATH_MAX);
         q_strlcpy((&raw mut (*state).pattern).cast(), pattern, PATH_MAX);
-        (*ctx).priv_ = state.cast();
+        *slot = state.cast();
     }
-    // SAFETY: ctx now owns a live search.
-    unsafe { Sys_FindNextFile(ctx) }
+    // SAFETY: the new search owns its directory and both copied strings.
+    unsafe { find_next(*slot, name) }
 }
 
 /// # Safety
-/// Pass the exclusive context initialized by FindFirst. Consume the
-/// borrowed result before advancing or closing it.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
-    // SAFETY: FindFirst initialized state on every path.
-    let state = unsafe { (*ctx).priv_.cast::<Search>() };
-    if state.is_null() {
-        return null();
-    }
+/// Supply an exclusively owned live search and PATH_MAX separate writable
+/// bytes. Never use zone storage or va's shared ring on the save worker.
+pub(crate) unsafe fn find_next(handle: Handle, result: Buf) -> Str {
+    let state = handle.cast::<Search>();
     let mut full = MaybeUninit::<Path>::uninit();
     // SAFETY: the initialized directory is owned exclusively by this search.
     let dir = unsafe { &mut (*state).dir };
@@ -270,7 +257,6 @@ pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
             && unsafe { Sys_FileType(dst) } == FILE
         {
             // SAFETY: copy into caller storage before readdir can reuse name.
-            let result = unsafe { (&raw mut (*ctx).name).cast() };
             unsafe { q_strlcpy(result, name, PATH_MAX); }
             return result;
         }
@@ -279,18 +265,13 @@ pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
 }
 
 /// # Safety
-/// Pass an exclusive context previously initialized by FindFirst.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
-    // SAFETY: the context owns the search or has a null state.
-    let state = unsafe { (*ctx).priv_.cast::<Search>() };
-    if !state.is_null() {
-        // SAFETY: release the directory and allocation once, then disarm ctx.
-        unsafe {
-            (&raw mut (*state).dir).drop_in_place();
-            free(state.cast());
-            (*ctx).priv_ = null_mut();
-        }
+/// Transfer sole ownership of the live search returned by find_first.
+pub(crate) unsafe fn find_close(handle: Handle) {
+    // SAFETY: only the directory needs dropping; the path buffers may have
+    // uninitialized tails. Release the backing allocation after closedir.
+    unsafe {
+        (&raw mut (*handle.cast::<Search>()).dir).drop_in_place();
+        free(handle);
     }
 }
 

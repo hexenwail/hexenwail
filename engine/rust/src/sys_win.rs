@@ -349,7 +349,7 @@ pub unsafe extern "C" fn Sys_filesize(path: Str) -> c_long {
 
 // sys.h fsfind_t. FindNextFileW needs only the handle between calls: keep
 // that in priv and let each call supply its own stack record.
-type Find = crate::FileSearch<MAX_PATH>;
+pub(crate) type Find = crate::FileSearch<MAX_PATH>;
 
 /// # Safety
 /// Supply readable C strings and separate aligned writable FindData storage.
@@ -372,70 +372,52 @@ unsafe fn search(path: Str, pattern: Str, data: *mut FindData) -> Handle {
 }
 
 /// # Safety
-/// ctx exclusively owns a live search. data holds its current record and
-/// remains writable for the next one.
-unsafe fn file_name(ctx: *mut Find, data: *mut FindData) -> Str {
+/// Supply a live exclusive handle, its writable current record and MAX_PATH
+/// separate writable bytes for the converted name.
+unsafe fn file_name(handle: Handle, data: *mut FindData, name: Buf) -> Str {
     // SAFETY: a successful find initialized attrs. Advance only with the
     // owning handle and stop before touching data after a failed read.
     while unsafe { (*data).attrs } & DIRECTORY != 0 {
-        if unsafe { FindNextFileW((*ctx).priv_, data) } == 0 {
+        if unsafe { FindNextFileW(handle, data) } == 0 {
             return null();
         }
     }
-    // SAFETY: the current name is terminated and separate from ctx.name.
-    let name = unsafe { (&raw mut (*ctx).name).cast() };
+    // SAFETY: the current name is terminated and separate from the output.
     if unsafe { utf8((&raw const (*data).name).cast(), name, MAX_PATH) } == 0 { null() } else { name }
 }
 
 /// # Safety
-/// Supply an exclusive unopened context and separate C strings. Close the
-/// context even if the first result is null. Names borrow ctx until advancement.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: Str) -> Str {
-    // SAFETY: initialize a closable context without reading any caller bytes.
-    unsafe {
-        (*ctx).priv_ = null_mut();
-        (*ctx).name[0] = 0;
-    }
+/// Supply C strings, an empty handle slot and MAX_PATH writable bytes,
+/// all disjoint. Close any published handle even if conversion fails.
+pub(crate) unsafe fn find_first(path: Str, pattern: Str, slot: &mut Handle, name: Buf) -> Str {
     let mut record = MaybeUninit::uninit();
     // SAFETY: the caller's inputs and the stack output are disjoint.
     let handle = unsafe { search(path, pattern, record.as_mut_ptr()) };
     if handle == INVALID {
         return null();
     }
-    // SAFETY: the search succeeded; transfer its handle to the caller
-    // before filtering the current record.
-    unsafe { (*ctx).priv_ = handle; }
-    unsafe { file_name(ctx, record.as_mut_ptr()) }
+    *slot = handle;
+    // SAFETY: FindFirstFileW already filled the first record.
+    unsafe { file_name(handle, record.as_mut_ptr(), name) }
 }
 
 /// # Safety
-/// Supply the exclusive context initialized by FindFirst. Consume any
-/// returned name before advancing or closing it.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
+/// Supply an exclusive live search and MAX_PATH separate writable bytes.
+pub(crate) unsafe fn find_next(handle: Handle, name: Buf) -> Str {
     let mut record = MaybeUninit::uninit();
-    // SAFETY: ctx has a null or live handle, and record accepts one result.
-    let handle = unsafe { (*ctx).priv_ };
-    if handle.is_null() || unsafe { FindNextFileW(handle, record.as_mut_ptr()) } == 0 {
+    // SAFETY: the handle is live and record accepts one result.
+    if unsafe { FindNextFileW(handle, record.as_mut_ptr()) } == 0 {
         return null();
     }
     // SAFETY: FindNextFileW initialized the current record.
-    unsafe { file_name(ctx, record.as_mut_ptr()) }
+    unsafe { file_name(handle, record.as_mut_ptr(), name) }
 }
 
 /// # Safety
-/// Supply the exclusive context initialized by FindFirst.
-#[no_mangle]
-pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
-    // SAFETY: the context owns this handle until it is closed and cleared.
-    let handle = unsafe { (*ctx).priv_ };
-    if !handle.is_null() {
-        unsafe {
-            FindClose(handle);
-            (*ctx).priv_ = null_mut();
-        }
-    }
+/// Transfer sole ownership of the live search returned by find_first.
+pub(crate) unsafe fn find_close(handle: Handle) {
+    // SAFETY: successful FindFirstFileW handles are closed once.
+    unsafe { FindClose(handle); }
 }
 
 /// # Safety

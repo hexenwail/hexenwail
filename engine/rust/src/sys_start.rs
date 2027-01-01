@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Shared process startup and dedicated scheduling from sys_unix.c and sys_win.c.
+// Shared system services, startup and scheduling from sys_unix.c and sys_win.c.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2001 contributors of the Anvil of Thyrion project
 // Copyright (C) 2004-2005  Steven Atkinson <stevenaaus@yahoo.com>
@@ -11,6 +11,7 @@
 use crate::cvar::CvarC;
 use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ptr::{null, null_mut};
 
 #[no_mangle]
 pub static mut sys_nostdout: CvarC = CvarC::new(c"sys_nostdout", c"0", 0);
@@ -36,7 +37,7 @@ use crate::print_flags::PRINT_TERMONLY as TERM;
 use crate::sys_win as platform;
 #[cfg(not(feature = "sys_win"))]
 use crate::sys_unix as platform;
-use platform::Sys_PrintTerm;
+use platform::{Find, Sys_PrintTerm};
 
 extern "C" {
     static HW_SysPlatform: Str;
@@ -60,6 +61,48 @@ extern "C" {
     static mut con_debuglog: u32;
     fn LOG_Print(text: Str);
     fn Host_Shutdown();
+}
+
+// Each caller owns its fsfind_t, including the save worker. A null name
+// result need not mean a failed open: only the handle determines ownership.
+/// # Safety
+/// Supply an exclusive unopened context and separate readable C strings.
+/// Consume names before advancing and close even after a null first result.
+#[no_mangle]
+pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: Str) -> Str {
+    // SAFETY: initialize both outputs without reading caller bytes. Only the
+    // initialized handle is borrowed; the rest of the name may be unwritten.
+    unsafe {
+        (*ctx).priv_ = null_mut();
+        let name = (&raw mut (*ctx).name).cast::<c_char>();
+        *name = 0;
+        platform::find_first(path, pattern, &mut (*ctx).priv_, name)
+    }
+}
+
+/// # Safety
+/// Supply the exclusive context initialized by FindFirst. Consume the
+/// borrowed name before advancing or closing the search.
+#[no_mangle]
+pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
+    // SAFETY: FindFirst left a null or exclusively owned live handle.
+    let handle = unsafe { (*ctx).priv_ };
+    if handle.is_null() {
+        return null();
+    }
+    // SAFETY: the caller's name buffer has the target's full path capacity.
+    unsafe { platform::find_next(handle, (&raw mut (*ctx).name).cast()) }
+}
+
+/// # Safety
+/// Supply an exclusive context previously initialized by FindFirst.
+#[no_mangle]
+pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
+    // SAFETY: take ownership once, leaving failed and repeated closes inert.
+    let handle = unsafe { core::mem::replace(&mut (*ctx).priv_, null_mut()) };
+    if !handle.is_null() {
+        unsafe { platform::find_close(handle); }
+    }
 }
 
 // Neither fatal errors nor quits use the host's recoverable abort protocol.
