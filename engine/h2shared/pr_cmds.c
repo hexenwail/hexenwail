@@ -3703,7 +3703,7 @@ Pick a vector for the player to shoot along
 vector aim(entity, missilespeed)
 =============
 */
-cvar_t	sv_aim = {"sv_aim", "0.93", CVAR_NONE};
+extern cvar_t	sv_aim;
 static void PF_aim (void)
 {
 #ifdef PR_EXEC_LIVE
