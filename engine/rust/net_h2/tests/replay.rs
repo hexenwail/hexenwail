@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Hexen II's Unix transport, using the same modules as the engine archive.
 #![allow(dead_code, non_snake_case)]
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 #[path = "../../src/edict_h2.rs"]
 mod edict_h2;
 #[path = "../../src/server_client_h2.rs"]

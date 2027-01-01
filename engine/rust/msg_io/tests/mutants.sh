@@ -33,9 +33,10 @@ if [[ ${1:-} == -- ]]; then
 	ln -s "$rust"/{hashindex,mathlib} .
 else
 	kill_cmd=(replay)
-	cp "$rust/src/sizebuf.rs" src/
-	mkdir msg_io
-	cp -R "$rust/msg_io"/{Cargo.toml,src,tests} msg_io/
+	cp "$rust"/src/{sizebuf,lib}.rs src/
+	mkdir msg_io tests
+	cp "$rust/tests/shared_abi.rs" tests/
+	cp -R "$rust/msg_io"/{Cargo.toml,build.rs,src,tests} msg_io/
 fi
 "${kill_cmd[@]}" || { echo 'FAIL: unmutated baseline failed' >&2; exit 2; }
 

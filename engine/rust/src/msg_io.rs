@@ -50,15 +50,7 @@
 
 use core::ffi::{c_char, c_float, c_int};
 
-use crate::sizebuf::SizeBufC;
-
-#[cfg(feature = "sizebuf")]
-use crate::sizebuf::{SZ_GetSpace, SZ_Write};
-#[cfg(not(feature = "sizebuf"))]
-extern "C" {
-    fn SZ_GetSpace(buf: *mut SizeBufC, length: c_int) -> *mut core::ffi::c_void;
-    fn SZ_Write(buf: *mut SizeBufC, data: *const core::ffi::c_void, length: c_int);
-}
+use crate::sizebuf::{SizeBufC, SZ_GetSpace, SZ_Write};
 
 use crate::libc_ffi::{memset, net_message, strlen};
 

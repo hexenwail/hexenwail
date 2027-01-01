@@ -14,16 +14,9 @@ use crate::net_dispatch_h2::{driver, visit_drivers, NET_Close};
 use crate::net_state_h2::*;
 use crate::server_client_h2::svs;
 use crate::net_main_h2::{NET_InitSocketPool, SetNetTime};
-use crate::sizebuf::SizeBufC;
+use crate::sizebuf::SZ_Init;
 use core::ffi::{c_char, c_int};
 use core::ptr;
-
-#[cfg(feature = "sizebuf")]
-use crate::sizebuf::SZ_Init;
-#[cfg(not(feature = "sizebuf"))]
-extern "C" {
-    fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
-}
 
 use crate::libc_ffi::{atoi, host_parms, COM_CheckParm, CON_Printf, q_snprintf, Sys_DoubleTime, Sys_Error};
 

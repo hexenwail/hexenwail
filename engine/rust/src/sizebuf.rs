@@ -11,18 +11,19 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int};
-#[cfg(feature = "sizebuf")]
-use core::ffi::c_void;
+use core::ffi::{c_char, c_int, c_void};
 
-// This module is compiled whenever either the sizebuf or the msg_io feature is
-// on, because msg_io needs SizeBufC.  Only the struct, its layout assertions
-// and the accessors below are unconditional: the SZ_* entry points stay behind
-// the sizebuf feature, so a harness that links msg_io against the C
-// sizebuf.c keeps that as the single definition.  (The engine always builds
-// both features.)  The consolidated crate lands in one codegen unit, so an
-// accidental second definition would be a link error in every target, not a
-// silently preferred one.
+// Standalone ports can use the same descriptor and calls while linking the
+// C implementation. Each replay needs only a subset of these declarations.
+#[cfg(not(feature = "sizebuf"))]
+#[allow(dead_code)]
+extern "C" {
+    pub(crate) fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
+    pub(crate) fn SZ_Clear(buf: *mut SizeBufC);
+    pub(crate) fn SZ_GetSpace(buf: *mut SizeBufC, length: c_int) -> *mut c_void;
+    pub(crate) fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
+}
+
 #[cfg(feature = "sizebuf")]
 use crate::print_flags::PRINT_TERMONLY;
 #[cfg(feature = "sizebuf")]

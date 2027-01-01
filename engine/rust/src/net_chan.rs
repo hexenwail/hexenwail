@@ -41,7 +41,7 @@ pub(crate) mod imp {
     use core::ffi::{c_char, c_int, c_uint, c_void};
 
     use crate::cvar::{CvarC, Cvar_RegisterVariable};
-    use crate::sizebuf::SizeBufC;
+    use crate::sizebuf::{SizeBufC, SZ_Init, SZ_Write};
 
     /// `HWNET_MAX_MSGLEN` from net.h.
     use crate::shared_consts::HWNET_MAX_MSGLEN;
@@ -72,13 +72,6 @@ pub(crate) mod imp {
         static mut FROM: NetAdrC;
         #[link_name = "net_message"]
         static mut MESSAGE: SizeBufC;
-    }
-    #[cfg(feature = "sizebuf")]
-    use crate::sizebuf::{SZ_Init, SZ_Write};
-    #[cfg(not(feature = "sizebuf"))]
-    extern "C" {
-        fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
-        fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
     }
     use crate::libc_ffi::{realtime, CON_Printf};
     #[cfg(not(feature = "msg_io"))]

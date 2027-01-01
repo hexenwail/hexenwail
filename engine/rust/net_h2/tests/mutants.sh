@@ -19,6 +19,8 @@ if [[ ${1:-} == -- ]]; then
     cp "$rust"/{Cargo.toml,build.rs} .
     run=("$@")
 else
+    mkdir tests
+    cp "$rust/tests/shared_abi.rs" tests/
     cp -R "$rust/net_h2"/{Cargo.toml,build.rs,tests} net_h2/
     run=(replay)
 fi

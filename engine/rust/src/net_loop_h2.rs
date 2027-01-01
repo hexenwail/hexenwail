@@ -123,20 +123,13 @@ use crate::server_client_h2::{sv, svs};
 use super::{HostCache, QSocket, NET_MAXMESSAGE};
 use core::ffi::{c_char, c_int, CStr};
 use core::ptr;
-use crate::sizebuf::SizeBufC;
+use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 
 #[cfg(feature = "net_main_h2")]
 use crate::net_main_h2::NET_NewQSocket;
 #[cfg(not(feature = "net_main_h2"))]
 extern "C" {
     fn NET_NewQSocket() -> *mut QSocket;
-}
-#[cfg(feature = "sizebuf")]
-use crate::sizebuf::{SZ_Clear, SZ_Write};
-#[cfg(not(feature = "sizebuf"))]
-extern "C" {
-    fn SZ_Clear(buf: *mut SizeBufC);
-    fn SZ_Write(buf: *mut SizeBufC, data: *const core::ffi::c_void, len: c_int);
 }
 
 extern "C" {

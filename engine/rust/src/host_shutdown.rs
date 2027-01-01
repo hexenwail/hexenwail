@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::server_client_h2::{host_client, svs, PRINT_NORMAL};
-use crate::sizebuf::SizeBufC;
+use crate::sizebuf::{SizeBufC, SZ_Clear};
 use crate::libc_ffi::{isDedicated, net_activeconnections, CON_Printf, ED_ClearEdict, Sys_DoubleTime};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::libc_ffi::Host_WaitForSaveThread;
@@ -29,12 +29,6 @@ extern "C" {
     fn NET_GetMessage(sock: *mut QSocket) -> c_int;
     fn NET_SendMessage(sock: *mut QSocket, msg: *mut SizeBufC) -> c_int;
     fn NET_SendToAll(msg: *mut SizeBufC, timeout: f64) -> c_int;
-}
-#[cfg(feature = "sizebuf")]
-use crate::sizebuf::SZ_Clear;
-extern "C" {
-    #[cfg(not(feature = "sizebuf"))]
-    fn SZ_Clear(msg: *mut SizeBufC);
 }
 
 const SVC_DISCONNECT: u8 = 2;

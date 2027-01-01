@@ -13,7 +13,7 @@
 use crate::server_client_h2::{is_js19, sv_protocol};
 use crate::net_bsd_h2::NetLandriver;
 use crate::net_loop_h2::{QSockAddr, QSocket, MAX_DATAGRAM, MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
-use crate::sizebuf::SizeBufC;
+use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use core::ffi::{c_char, c_int, CStr};
 use core::mem::{offset_of, size_of};
 
@@ -60,14 +60,6 @@ const _: () = {
         assert!(offset_of!(QSocket, ack_sequence) == 72);
     }
 };
-
-#[cfg(feature = "sizebuf")]
-use crate::sizebuf::{SZ_Clear, SZ_Write};
-#[cfg(not(feature = "sizebuf"))]
-extern "C" {
-    fn SZ_Clear(buf: *mut SizeBufC);
-    fn SZ_Write(buf: *mut SizeBufC, data: *const core::ffi::c_void, len: c_int);
-}
 
 #[no_mangle]
 static mut h2_dgram: DatagramState = DatagramState {
