@@ -13,11 +13,21 @@ pub mod pr_records;
 pub mod c_cast;
 #[path = "../../src/quakestore.rs"]
 pub mod quakestore;
+#[path = "../../src/sv_localmodels.rs"]
+mod sv_localmodels;
 #[path = "../../src/sv_stats.rs"]
 mod sv_stats;
+#[path = "../../src/sv_signon.rs"]
+mod sv_signon;
 #[path = "../../src/host_spawn.rs"]
 pub mod host_spawn;
 #[path = "../../src/host_reentry.rs"]
 pub mod host_reentry;
 #[path = "../../src/host_restart.rs"]
 pub mod host_restart;
+
+#[test]
+fn js_signon() {
+    extern "C" { fn run_js_signon(); }
+    isolated("js_signon", || unsafe { run_js_signon() });
+}

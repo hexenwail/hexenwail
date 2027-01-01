@@ -175,6 +175,7 @@ pub(crate) mod svc_ops {
     pub const SVC_PRINT: i32 = 8;
     pub const SVC_STUFFTEXT: i32 = 9;
     pub const SVC_SETANGLE: i32 = 10;
+    pub const SVC_LIGHTSTYLE: i32 = 12;
     pub const SVC_UPDATENAME: i32 = 13;
     pub const SVC_UPDATEFRAGS: i32 = 14;
     pub const SVC_UPDATECOLORS: i32 = 17;
@@ -1644,6 +1645,12 @@ pub mod cl_content;
 pub mod chase;
 #[cfg(feature = "cdaudio")]
 pub mod cdaudio;
+#[cfg(any(
+    feature = "sv_ucmd_hw",
+    feature = "host_spawn_replay",
+    all(feature = "engine_storage", feature = "sv_main_init")
+))]
+mod sv_signon;
 #[cfg(any(
     feature = "sv_quakestats",
     feature = "sv_send_hw",
