@@ -6,7 +6,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::CvarC;
+use crate::cvar::Cvar_RegisterVariable;
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_BeginReading, MSG_ReadAngle, MSG_ReadByte, MSG_ReadChar,
     MSG_ReadFloat, MSG_ReadShort, MSG_ReadString,
@@ -22,12 +22,6 @@ use crate::player_h2::{cl_rollangle, cl_rollspeed, sv_player};
 
 const FL2_CROUCHED: c_int = 4096;
 
-#[cfg(feature = "cvar")]
-use crate::cvar::Cvar_RegisterVariable;
-#[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_RegisterVariable(variable: *mut CvarC);
-}
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::NET_GetMessage;
 #[cfg(not(feature = "net_dispatch_h2"))]

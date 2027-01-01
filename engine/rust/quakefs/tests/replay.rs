@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 #![allow(dead_code, non_snake_case)]
 
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 // The production crate has its own panic handler. Compile the same modules
 // here, with the command ABI for a build without recoverable VM callbacks.
 mod vm_callback {

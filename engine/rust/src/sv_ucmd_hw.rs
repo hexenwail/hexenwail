@@ -248,12 +248,7 @@ use crate::libc_ffi::{atoi, fclose, fread, memset, q_snprintf, strcmp, strlen};
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
-#[cfg(feature = "cvar")]
 use crate::cvar::Cvar_RegisterVariable;
-#[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_RegisterVariable(variable: *mut crate::cvar::CvarC);
-}
 #[cfg(feature = "info_str")]
 use crate::info_str::{Info_Print, Info_SetValueForKey, Info_ValueForKey};
 #[cfg(not(feature = "info_str"))]

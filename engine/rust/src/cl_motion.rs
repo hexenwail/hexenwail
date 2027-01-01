@@ -10,7 +10,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cl_buttons::*;
-use crate::cvar::{CvarC, CVAR_ARCHIVE};
+use crate::cvar::{CvarC, Cvar_RegisterVariable, CVAR_ARCHIVE};
 use core::ffi::c_char;
 use crate::server_client_h2::UserCommand;
 
@@ -46,11 +46,10 @@ pub static mut cl_anglespeedkey: CvarC = CvarC::new(c"cl_anglespeedkey", c"1.5",
 pub static mut cl_mwheelpitch: CvarC = CvarC::new(c"cl_mwheelpitch", c"5", CVAR_ARCHIVE);
 
 #[cfg(feature = "cvar")]
-use crate::cvar::{Cvar_HasValue, Cvar_RegisterVariable};
+use crate::cvar::Cvar_HasValue;
 #[cfg(not(feature = "cvar"))]
 extern "C" {
     fn Cvar_HasValue(var: *const CvarC, value: *const c_char) -> i32;
-    fn Cvar_RegisterVariable(var: *mut CvarC);
 }
 
 /// # Safety

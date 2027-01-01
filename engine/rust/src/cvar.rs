@@ -175,6 +175,12 @@ pub extern "C" fn CvarC_offsetof_default_string() -> usize {
     core::mem::offset_of!(CvarC, default_string)
 }
 
+// Standalone consumers register the same caller-owned nodes with their host.
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    pub fn Cvar_RegisterVariable(variable: *mut CvarC);
+}
+
 //============================================================================
 // the port proper
 //============================================================================

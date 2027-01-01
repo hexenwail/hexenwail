@@ -14,7 +14,8 @@ use super::super::{
     },
 };
 use super::*;
-use crate::{cvar::CvarC, quakefs::FSHandleC};
+use crate::cvar::{CvarC, Cvar_RegisterVariable};
+use crate::quakefs::FSHandleC;
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 use crate::Text;
@@ -52,7 +53,6 @@ pub struct Stream {
 }
 
 extern "C" {
-    fn Cvar_RegisterVariable(var: *mut CvarC);
     fn COM_FileGetExtension(name: Text) -> Text;
 
     fn hw_bgm_disconnected() -> i32;

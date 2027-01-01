@@ -7,7 +7,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::CvarC;
+use crate::cvar::Cvar_RegisterVariable;
 use crate::net_loop_h2::NET_MAXMESSAGE;
 use crate::net_bsd_h2::NetDriver;
 use crate::net_dispatch_h2::{driver, visit_drivers, NET_Close};
@@ -18,12 +18,6 @@ use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 use core::ptr;
 
-#[cfg(feature = "cvar")]
-use crate::cvar::Cvar_RegisterVariable;
-#[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_RegisterVariable(var: *mut CvarC);
-}
 #[cfg(feature = "sizebuf")]
 use crate::sizebuf::SZ_Init;
 #[cfg(not(feature = "sizebuf"))]
