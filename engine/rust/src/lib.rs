@@ -326,6 +326,13 @@ pub(crate) mod libc_ffi {
     // model.h: GLOW_SETTINGS_COUNT floats in both model and override records.
     pub type Glow = [f32; 10];
 
+    // Only contents is common to the client and dedicated mleaf_t layouts.
+    // Use the target's sizeof(mleaf_t), never this prefix, for array strides.
+    #[repr(C)]
+    pub struct LeafPrefix {
+        pub contents: c_int,
+    }
+
     // r_part.h: decal_kind_t and its renderer entry point are GL-only.
     #[cfg(not(feature = "platform_web_soft"))]
     pub mod decal {
@@ -384,6 +391,7 @@ pub(crate) mod libc_ffi {
         pub fn ED_ClearEdict(e: *mut u8);
         pub fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut crate::CFile;
         pub fn Mod_ForName(name: *const c_char, crash: c_int) -> *mut u8;
+        pub fn Mod_PointInLeaf(point: *const crate::Vec3, world: crate::ModelPtr) -> *const LeafPrefix;
         pub fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
         pub fn Host_Error(fmt: *const c_char, ...) -> !;
         pub fn SV_Error(fmt: *const c_char, ...) -> !;

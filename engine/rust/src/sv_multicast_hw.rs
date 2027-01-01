@@ -13,18 +13,19 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
+use crate::libc_ffi::{clients_multicast, strcmp, CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_event_wire as wire;
 use wire::SoundResult;
 
-use crate::Vec3;
+use crate::{ModelPtr, Vec3};
 
 #[repr(C)]
 struct TargetFacts {
     multicast: *mut SizeBufC,
     clients: *mut u8,
-    world: *const *mut u8,
+    world: *const ModelPtr,
     pvs: *const *const u8,
     phs: *const *const u8,
     sounds: *const *const c_char,
@@ -62,12 +63,9 @@ struct TargetFacts {
     terminal: c_uint,
 }
 
-use crate::libc_ffi::{clients_multicast, strcmp};
 extern "C" {
     static SvMulticastHw_TargetFacts: TargetFacts;
-    fn Mod_PointInLeaf(point: *const f32, world: *mut u8) -> *const u8;
 }
-use crate::libc_ffi::{CON_Printf, NUM_FOR_EDICT, SV_Error};
 
 const ALL: c_int = 0;
 const PHS: c_int = 1;
@@ -132,7 +130,7 @@ fn facts() -> &'static TargetFacts {
 /// # Safety
 /// `origin` covers three floats. `world` and its leaf array must remain live;
 /// Mod_PointInLeaf must return null or a pointer into that same array.
-unsafe fn leaf_number(origin: *const f32, world: *mut u8) -> Option<usize> {
+unsafe fn leaf_number(origin: *const Vec3, world: ModelPtr) -> Option<usize> {
     let f = facts();
     // SAFETY: both inputs are valid for the synchronous BSP query.
     let leaf = unsafe { Mod_PointInLeaf(origin, world) };
@@ -140,7 +138,7 @@ unsafe fn leaf_number(origin: *const f32, world: *mut u8) -> Option<usize> {
         return None;
     }
     // SAFETY: the target offset locates the base of the queried leaf array.
-    let bytes = unsafe { leaf.offset_from(*world.add(f.leafs).cast::<*const u8>()) };
+    let bytes = unsafe { leaf.byte_offset_from(*world.add(f.leafs).cast::<*const u8>()) };
     Some(bytes as usize / f.leaf_size)
 }
 
@@ -184,7 +182,7 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
         (world, *world.add(f.numleafs).cast::<c_int>() as usize)
     };
     // SAFETY: the origin and loaded world meet the query contract.
-    let leaf = unsafe { leaf_number(origin, world) };
+    let leaf = unsafe { leaf_number(origin.cast(), world) };
     let Some((hearable, offset)) = routing::row(to, leaf, count) else {
         // SAFETY: the literal matches the static function name and integer.
         unsafe { SV_Error(c"%s: bad to: %i".as_ptr(), c"SV_Multicast".as_ptr(), to) }
@@ -199,7 +197,7 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
         };
         point[2] += 16.0;
         // SAFETY: the stack copy and loaded world survive this BSP query.
-        let leaf = unsafe { leaf_number(point.as_ptr(), world) };
+        let leaf = unsafe { leaf_number(&point, world) };
         let Some(bit) = routing::listener_bit(leaf, count)
         else {
             return true;
