@@ -14,6 +14,7 @@ _Static_assert (sizeof (client_state_t) == sizeof (int) && sizeof (redirect_t) =
 _Static_assert (sizeof (qboolean) == sizeof (int) && sizeof (func_t) == sizeof (int), "qboolean and func_t are ints");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, port) == 4, "netadr_t: ip[4], port, pad");
 _Static_assert (MAX_CLIENTS == 32, "HW client slots");
+_Static_assert (PRINT_HIGH == 2 && PRINT_CHAT == 3, "Rust HW print levels");
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (MAX_LOCALINFO_STRING == 32768, "Rust HW localinfo limit");
 _Static_assert (sizeof (((server_static_t *) 0)->stats.latched_active) == sizeof (double) &&
@@ -52,7 +53,7 @@ typedef struct {
 	int		master_port, a2a_ping, max_qpath, max_ospath;
 	int		max_serverinfo, fs_userdir;
 	int		cs_zombie, cs_connected, cs_spawned, ss_active, rd_none, dm_siege;
-	int		print_high, print_chat, it_shotgun;
+	int		it_shotgun;
 	int		class_paladin, class_cleric, class_necromancer, class_theif, class_demon, class_dwarf;
 	int		st_defender, st_attacker;
 } sv_ccmds_hw_facts_t;
@@ -72,7 +73,7 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	PORT_MASTER, A2A_PING, MAX_QPATH, MAX_OSPATH,
 	MAX_SERVERINFO_STRING, FS_USERDIR,
 	cs_zombie, cs_connected, cs_spawned, ss_active, RD_NONE, DM_SIEGE,
-	PRINT_HIGH, PRINT_CHAT, IT_SHOTGUN,
+	IT_SHOTGUN,
 	CLASS_PALADIN, CLASS_CLERIC, CLASS_NECROMANCER, CLASS_THEIF, CLASS_DEMON, CLASS_DWARF,
 	ST_DEFENDER, ST_ATTACKER
 };

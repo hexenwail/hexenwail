@@ -1614,12 +1614,14 @@ unsafe fn display(service: i32, hw: bool) -> i32 {
 /// only supported print opcodes, with synchronous host text consumption.
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn hw_print(service: i32) -> i32 {
+    use crate::hw_print_levels::PRINT_CHAT;
+
     extern "C" {
-        fn Host_TryHWPrint(level: i32, text: *const c_char, index: i32) -> i32;
+        fn Host_TryHWPrint(chat: i32, text: *const c_char, index: i32) -> i32;
     }
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
-    let level = wire.byte();
+    let chat = wire.byte() == PRINT_CHAT;
     let (text, index) = match service {
         svc::PRINT => (wire.string() as *const c_char, -1),
         HW_SVC_INDEXED_PRINT => {
@@ -1637,7 +1639,7 @@ unsafe fn hw_print(service: i32) -> i32 {
     };
     if wire.failed() { return 0; }
     // SAFETY: The chosen text or string ID remains valid through synchronous printing.
-    unsafe { Host_TryHWPrint(level, text, index) }
+    unsafe { Host_TryHWPrint(chat as i32, text, index) }
 }
 
 // The full byte range names valid styles. H2 treats a missing index as

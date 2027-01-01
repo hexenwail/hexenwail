@@ -82,6 +82,7 @@ mutants=(
 	'KILL|restart prints a line (#1149)|s/fn restart_f\(\) \{\}/fn restart_f() { unsafe { con(c"restart\\n") } }/'
 	'KILL|restart reloads the map (#1149)|s/fn restart_f\(\) \{\}/fn restart_f() { unsafe { map_f() } }/'
 	'KILL|restart registered under another name (#1149)|s/c"restart"\.as_ptr\(\)/c"restart_hw".as_ptr()/'
+	'KILL|operator chat sent as a high priority message|s/\QSV_ClientPrintf(cl, PRINT_CHAT,\E/SV_ClientPrintf(cl, PRINT_HIGH,/'
 )
 
 pick=()

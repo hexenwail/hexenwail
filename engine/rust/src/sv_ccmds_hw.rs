@@ -122,6 +122,7 @@ use core::ptr;
 use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_MSG_SIZE, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::hw_localinfo::{LOCALINFO, MAX_LOCALINFO_STRING};
+use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
 use crate::player_commands::cheats;
 use crate::vm_callback::{execute, VmResult};
 
@@ -185,8 +186,6 @@ struct TargetFacts {
     ss_active: c_int,
     rd_none: c_int,
     dm_siege: c_int,
-    print_high: c_int,
-    print_chat: c_int,
     it_shotgun: c_int,
     class_paladin: c_int,
     class_cleric: c_int,
@@ -614,7 +613,7 @@ unsafe fn toggle(offset: usize, apply: impl FnOnce(&mut f32) -> &'static CStr) {
     // SAFETY: the exclusive borrow ends before the client print callback.
     let msg = apply(unsafe { &mut *at::<c_float>(player(), offset) });
     // SAFETY: print the plain message to the current selected client.
-    unsafe { SV_ClientPrintf(host(), facts().print_high, msg.as_ptr()) };
+    unsafe { SV_ClientPrintf(host(), PRINT_HIGH, msg.as_ptr()) };
 }
 
 /// SV_God_f.
@@ -747,8 +746,8 @@ unsafe fn kick() -> VmResult<()> {
         // SAFETY: populated slot with terminated name. Print directly too:
         // the dropped client won't receive the broadcast.
         unsafe {
-            SV_BroadcastPrintf(f.print_high, c"%s was kicked\n".as_ptr(), at::<c_char>(cl, f.cl_name));
-            SV_ClientPrintf(cl, f.print_high, c"You were kicked from the game\n".as_ptr());
+            SV_BroadcastPrintf(PRINT_HIGH, c"%s was kicked\n".as_ptr(), at::<c_char>(cl, f.cl_name));
+            SV_ClientPrintf(cl, PRINT_HIGH, c"You were kicked from the game\n".as_ptr());
         }
         // SAFETY: the slot is live through drop; do not access it afterwards
         // or run ClientKill on the unrelated sv_player (#1180).
@@ -793,7 +792,7 @@ unsafe fn smite() -> VmResult<()> {
             return Ok(());
         }
         // SAFETY: the same client name is live for the broadcast.
-        unsafe { SV_BroadcastPrintf(f.print_high, c"%s was Smitten by GOD!\n".as_ptr(), name) };
+        unsafe { SV_BroadcastPrintf(PRINT_HIGH, c"%s was Smitten by GOD!\n".as_ptr(), name) };
 
         // SAFETY: resolve the live QC globals after printing. The spawned
         // client's edict belongs to this VM. Keep only scalar values across QC.
@@ -996,7 +995,6 @@ unsafe fn status_siege(cl: *mut u8) {
 /// # Safety
 /// The server thread owns command text, siege bindings and client queues.
 unsafe extern "C" fn consay_f() {
-    let f = facts();
     let mut text = [0; SAY_SIZE];
 
     // SAFETY: the command frame is live.
@@ -1015,7 +1013,7 @@ unsafe extern "C" fn consay_f() {
     // SAFETY: each spawned slot is live for its print; text is terminated.
     unsafe {
         for_each_spawned(|_, cl| {
-            SV_ClientPrintf(cl, f.print_chat, c"%s\n".as_ptr(), text.as_ptr().cast::<c_char>());
+            SV_ClientPrintf(cl, PRINT_CHAT, c"%s\n".as_ptr(), text.as_ptr().cast::<c_char>());
         });
     }
 }

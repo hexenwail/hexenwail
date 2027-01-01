@@ -34,7 +34,7 @@ mutants=(
 	'KILL|spectator player number bit 64|s/playernum \|= 128;/playernum |= 64;/'
 	'KILL|level stats by a saturating cast|sv_signon.rs:s/\Qcvt_c(read(global))\E/read(global) as i32/'
 	'KILL|flood window wraps by nine|s/tmp \+= 10;/tmp += 9;/'
-	'KILL|taunt 251 refused|s/speaknum > 255 - print_sound/speaknum >= 255 - print_sound/'
+	'KILL|taunt 251 refused|s/speaknum > 255 - PRINT_SOUND/speaknum >= 255 - PRINT_SOUND/'
 	'KILL|kill allowed at zero health|s/if crate::player_commands::already_dead/if health != 0.0 \&\& crate::player_commands::already_dead/'
 	'KILL|rate floor 501|s/clamp\(500, 10000\)/clamp(501, 10000)/'
 	'KILL|current rate by a saturating cast|s{\Qcvt_c_f64(1.0 / interval + 0.5)\E}{(1.0 / interval + 0.5) as i32}'

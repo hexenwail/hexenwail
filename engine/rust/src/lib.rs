@@ -28,6 +28,15 @@ pub(crate) mod print_flags {
     pub const PRINT_NONOTIFY: u32 = 8;
 }
 
+// HexenWorld svc_print levels (engine/hexenworld/shared/quakedef.h),
+// distinct from the console routing flags above. Taunts start at PRINT_SOUND.
+#[allow(dead_code)]
+pub(crate) mod hw_print_levels {
+    pub const PRINT_HIGH: i32 = 2;
+    pub const PRINT_CHAT: i32 = 3;
+    pub const PRINT_SOUND: i32 = 4;
+}
+
 // engine/h2shared/server_defs.h: edict movetype values shared across H2 and HW.
 #[allow(dead_code)]
 pub(crate) mod movetypes {

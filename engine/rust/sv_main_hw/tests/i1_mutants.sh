@@ -66,7 +66,7 @@ mutants=(
 	'KILL|the masters told after the logs|s/\Q    unsafe { master_shutdown() };\E\n\Q\E//; s/\Q    unsafe { NET_Shutdown() };\E\n\Q\E/    unsafe { master_shutdown() };\n    unsafe { NET_Shutdown() };\n/'
 	# SV_FinalMessage
 	'KILL|net_message not cleared|s/\Q    SZ_Clear(msg);\E\n//'
-	'KILL|the print at PRINT_LOW|s/\QMSG_WriteByte(msg, h.print_high);\E/MSG_WriteByte(msg, 0);/'
+	'KILL|the print at PRINT_LOW|s/\QMSG_WriteByte(msg, PRINT_HIGH);\E/MSG_WriteByte(msg, 0);/'
 	'KILL|no disconnect|s/\Q        MSG_WriteByte(msg, SVC_DISCONNECT);\E\n//'
 	'KILL|the transmit test signed|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } >= h.cs_spawned {/'
 	'KILL|only cs_spawned transmitted|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } == h.cs_spawned {/'
