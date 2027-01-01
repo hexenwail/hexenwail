@@ -480,11 +480,13 @@ pub(crate) unsafe fn hw_identity(
             (p as *mut Presentation, score)
         }
         HW_SVC_UPDATEPCLASS => {
-            let packed = wire.byte();
+            // A short read still decodes as 0xff and leaves msg_badread set.
+            let packed = wire.byte() as u8;
             let (Some(p), Some(score)) = (player, score) else { return 0; };
-            p.set_class((packed >> 5) & 7);
+            let (class, level) = crate::hw_class_level::unpack(packed);
+            p.set_class(class);
             // SAFETY: the matching player index also bounds the level table.
-            unsafe { (*levels)[slot as usize] = packed & 31; }
+            unsafe { (*levels)[slot as usize] = level; }
             (p as *mut Presentation, score)
         }
         _ => unreachable!(),
@@ -1092,11 +1094,7 @@ unsafe fn protocol_hint() -> &'static [u8] {
     else { b"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
 }
 
-#[forbid(unsafe_code)]
-fn hex_byte(byte: u8) -> [u8; 2] {
-    const HEX: &[u8] = b"0123456789abcdef";
-    [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]]
-}
+use crate::hex_byte;
 
 // Console output can refresh the screen during signon. Keep that exit
 // inside the checked host callback and preserve each print boundary.

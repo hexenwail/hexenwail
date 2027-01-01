@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "quake_stats.h"
 #include "game_rules.h"
 #include "menu_quake.h"
 
@@ -224,7 +225,16 @@ int Sbar_Draw(void)
 		return 0;
 
 	if (SbarQ_Active ())
-		return SbarQ_Draw ();
+	{
+		occupied = SbarQ_Draw ();
+		if (cl.stats[STAT_QUAKEHUD] == QHUD_HEXEN2_WORLD && !cl.intermission)
+		{
+			DrawActiveEffects ();
+			if (SbarQ_ScoresShown () && cl.gametype != GAME_DEATHMATCH)
+				DrawPuzzlePieces (true);
+		}
+		return occupied;
+	}
 
 	occupied = DrawArtifactInventory();
 

@@ -81,6 +81,13 @@ pub struct Statement {
     pub(crate) c: i32,
 }
 
+/// Only relative jumps reinterpret zero-extended v6 operands as signed.
+/// Global indices stay unsigned, and v7 jumps already have the full width.
+#[inline]
+pub(crate) fn branch_offset(operand: i32, v6: bool) -> i32 {
+    if v6 { operand as i16 as i32 } else { operand }
+}
+
 // common/pr_comp.h. Keep op an integer: the harness must reject other opcodes.
 const OP_MUL_F: u16 = 1;
 const OP_MUL_V: u16 = 2;
@@ -159,8 +166,7 @@ unsafe fn run(
     let num_globals = image
         .as_deref_mut()
         .map_or(g.len(), |ctx| ctx.with_frame(|vm| vm.num_globals as usize));
-    // Only relative branches reinterpret zero-extended v6 operands as signed.
-    let offset = |n: i32| if v6 { n as i16 as i32 } else { n };
+    let offset = |operand| branch_offset(operand, v6) as isize;
     // A resumed CALL commonly starts with a store of the return value.
     // Dispatch the copy directly from the refreshed image, with no assumption
     // about the source slot (a nested call can replace all three words).
@@ -239,7 +245,7 @@ unsafe fn run(
                         };
                         steps += 1;
                         following = if result == (next.op == OP_IF) {
-                            following.wrapping_offset(offset(next.b) as isize)
+                            following.wrapping_offset(offset(next.b))
                         } else {
                             following.wrapping_add(1)
                         };
@@ -326,14 +332,14 @@ unsafe fn run(
             OP_IF | OP_IFNOT => {
                 // Branch truth is the whole word; -0.0 is nonzero here.
                 if (word!(a).to_bits() != 0) == (st.op == OP_IF) {
-                    following = cursor.wrapping_offset(offset(st.b) as isize);
+                    following = cursor.wrapping_offset(offset(st.b));
                 }
             }
-            OP_GOTO => following = cursor.wrapping_offset(offset(st.a) as isize),
+            OP_GOTO => following = cursor.wrapping_offset(offset(st.a)),
             OP_SWITCH_F => {
                 inv.switch = g[a];
                 inv.switching = 1;
-                following = cursor.wrapping_offset(offset(st.b) as isize);
+                following = cursor.wrapping_offset(offset(st.b));
             }
             OP_SWITCH_V..=OP_SWITCH_FNC => return stop(3, st.op as i32),
             OP_CASE | OP_CASERANGE => {
@@ -343,10 +349,10 @@ unsafe fn run(
                 let value = inv.switch;
                 if st.op == OP_CASE {
                     if value == g[a] {
-                        following = cursor.wrapping_offset(offset(st.b) as isize);
+                        following = cursor.wrapping_offset(offset(st.b));
                     }
                 } else if value >= g[a] && value <= g[b] {
-                    following = cursor.wrapping_offset(offset(st.c) as isize);
+                    following = cursor.wrapping_offset(offset(st.c));
                 }
             }
             entities::OP_LOAD_F..=entities::OP_ADDRESS

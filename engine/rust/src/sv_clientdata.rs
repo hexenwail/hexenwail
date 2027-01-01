@@ -9,7 +9,7 @@
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_center::center_axis;
-use crate::svc_ops::{SVC_DAMAGE, SVC_SETANGLE};
+use crate::svc_ops::SVC_DAMAGE;
 
 mod delta {
     #![forbid(unsafe_code)]
@@ -79,8 +79,7 @@ pub(crate) unsafe fn update_frags(
     for msg in recipients {
         // SAFETY: this recipient owns a live message through the record.
         unsafe {
-            MSG_WriteByte(msg, opcode);
-            MSG_WriteByte(msg, slot);
+            crate::sv_stats::write_prefix(|| msg, opcode, || slot);
             MSG_WriteShort(msg, cvt_c(frags()));
         }
         write_extra(msg);
@@ -107,14 +106,12 @@ pub(crate) unsafe fn write_setangle<F: Fn(f32)>(
         return;
     }
     let write_angle = select_writer();
-    // SAFETY: the host supplies the initialized message for this record.
-    unsafe { MSG_WriteByte(msg, SVC_SETANGLE) };
-    for i in 0..3 {
-        // SAFETY: read one of the three live components, retaining no borrow.
-        write_angle(unsafe { (*angles)[i] });
+    // SAFETY: the message and all three axes remain live until the last
+    // write returns. Only then consume the request on the same player.
+    unsafe {
+        crate::sv_signon::write_setangle(msg, angles, None, write_angle);
+        *fixangle = 0.0;
     }
-    // SAFETY: the request belongs to the still-live player edict.
-    unsafe { *fixangle = 0.0 };
 }
 
 /// Resolve the host-specific inflictor only on a hit. Keep each write

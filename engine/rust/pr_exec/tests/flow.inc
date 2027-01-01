@@ -42,13 +42,13 @@ static void compare_flow(int pc, int steps, int status, const char *error)
 		fatal_hook = NULL;
 		CHECK(!pr_depth && !localstack_used && pr_xstatement == pc);
 	} else {
-		struct outcome result = VM_RunFlow(pr_globals, FLOW_WORDS, pr_statements,
+		struct outcome result = VM_RunFlow(pr_globals, progs->numglobals, pr_statements,
 		                                   progs->numstatements, is_progs_v6);
 		CHECK(result.pc == pc && result.steps == steps && result.status == status);
 		if (status == 5) detail = result.detail;
 	}
 	printf("flow %d %d %d %d %016llx\n", pc, steps, status, detail,
-	       digest(pr_globals, FLOW_WORDS * sizeof(float)));
+	       digest(pr_globals, progs->numglobals * sizeof(float)));
 }
 
 static void flow_jump(int pc, int op, int offset)
@@ -125,10 +125,10 @@ static void test_flow(void)
 			}
 		}
 
+		static dstatement_t wide[65539];
 		/* Both interpretations land on real statements: 0xfffe is -2 in
 		 * converted v6 and +65534 in v7. The v7 return trip must not truncate. */
 		for (size_t i = 0; i < sizeof(jumps) / sizeof(jumps[0]); i++) {
-			static dstatement_t wide[65539];
 			reset_flow(v6);
 			pr_statements = wide;
 			progs->numstatements = sizeof(wide) / sizeof(wide[0]);
@@ -146,6 +146,22 @@ static void test_flow(void)
 				CHECK(!result.status && result.pc == (v6 ? 3 : 2));
 			}
 		}
+
+		/* The same 0x8000 is a high global and, in the fused comparison
+		 * branch, either the most negative v6 delta or a forward v7 jump. */
+		reset_flow(v6);
+		pr_statements = wide;
+		progs->numstatements = sizeof(wide) / sizeof(wide[0]);
+		progs->numglobals = 0x8001;
+		pr_globals[40] = 1;
+		ins(1, OP_GOTO, 0x7fff, 0, 0);
+		ins(2, OP_RETURN, OFS_RETURN, 0, 0);
+		ins(32768, OP_STORE_F, 40, 0x8000, 0);
+		ins(32769, OP_EQ_F, 0x8000, 40, 41);
+		ins(32770, OP_IF, 41, 0x8000, 0);
+		ins(65538, OP_RETURN, OFS_RETURN, 0, 0);
+		compare_flow(v6 ? 2 : 65538, 5, 0, NULL);
+		branches++;
 	}
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {

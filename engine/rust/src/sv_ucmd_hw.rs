@@ -91,8 +91,8 @@ use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
 use crate::hw_protocol::PROTOCOL_VERSION_EXT;
 use crate::movement::hw::movevars;
 use crate::msg_io::{
-    msg_badread, read_coords, MSG_ReadByte, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
-    MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
+    msg_badread, read_coords, write_text, TextOpcode::Byte, MSG_ReadByte, MSG_ReadString,
+    MSG_ReadUsercmd, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
 };
 use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
@@ -502,11 +502,8 @@ unsafe fn new_f() {
         MSG_WriteFloat(out(), movevars.entgravity);
         MSG_WriteByte(out(), SVC_CDTRACK);
         MSG_WriteByte(out(), *f.cd_track as c_int);
-        MSG_WriteByte(out(), HW_SVC_MIDI_NAME);
-        MSG_WriteString(out(), f.midi_name);
-        MSG_WriteByte(out(), SVC_STUFFTEXT);
-        let text = va(c"fullserverinfo \"%s\"\n".as_ptr(), f.info);
-        MSG_WriteString(out(), text);
+        write_text(|| out(), Byte(HW_SVC_MIDI_NAME), || f.midi_name);
+        write_text(|| out(), Byte(SVC_STUFFTEXT), || va(c"fullserverinfo \"%s\"\n".as_ptr(), f.info));
     }
 }
 
@@ -610,13 +607,13 @@ unsafe fn prespawn_f() {
     unsafe {
         let size = *f.signon_sizes.wrapping_offset(buf as isize);
         SZ_Write(out(), data.cast(), size);
-        MSG_WriteByte(out(), SVC_STUFFTEXT);
-        let text = if buf + 1 == *f.num_signon {
-            va(c"cmd spawn %i\n".as_ptr(), *f.spawncount)
-        } else {
-            va(c"cmd prespawn %i %i\n".as_ptr(), *f.spawncount, buf + 1)
-        };
-        MSG_WriteString(out(), text);
+        write_text(|| out(), Byte(SVC_STUFFTEXT), || {
+            if buf + 1 == *f.num_signon {
+                va(c"cmd spawn %i\n".as_ptr(), *f.spawncount)
+            } else {
+                va(c"cmd prespawn %i %i\n".as_ptr(), *f.spawncount, buf + 1)
+            }
+        });
     }
 }
 
@@ -688,11 +685,7 @@ unsafe fn spawn_f() {
     }
 
     // SAFETY: the active client's channel consumes va's string immediately.
-    unsafe {
-        MSG_WriteByte(out(), SVC_STUFFTEXT);
-        let text = va(c"skins\n".as_ptr());
-        MSG_WriteString(out(), text);
-    }
+    unsafe { write_text(|| out(), Byte(SVC_STUFFTEXT), || va(c"skins\n".as_ptr())) };
 }
 
 /// # Safety
@@ -1083,8 +1076,7 @@ unsafe fn pings_f() {
     // SAFETY: calculate ping only for a spawned client, then reload out.
     unsafe {
         for_each_spawned(|j, cl| {
-            MSG_WriteByte(out(), HW_SVC_UPDATEPING);
-            MSG_WriteByte(out(), j);
+            crate::sv_stats::write_prefix(|| out(), HW_SVC_UPDATEPING, || j);
             let ping = SV_CalcPing(cl);
             MSG_WriteShort(out(), ping);
         });

@@ -11,7 +11,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::msg_io::{write_coords, MSG_WriteByte, MSG_WriteChar, MSG_WriteShort, MSG_WriteString};
+use crate::msg_io::{
+    write_coords, write_text, TextOpcode, MSG_WriteByte, MSG_WriteChar, MSG_WriteShort, MSG_WriteString,
+};
 use crate::sizebuf::SizeBufC;
 use crate::world_consts::SOLID_NOT;
 use core::{ffi::{c_char, CStr}, ptr};
@@ -601,17 +603,13 @@ pub unsafe extern "C" fn VM_BroadcastPrint(
     }
 }
 
-// Use individual MSG writes, not a single reservation: an overflow resets
-// only at the field that crosses the limit, preserving the original suffix.
 /// # Safety
 /// `buf` is a writable MSG destination throughout both writes. `text` is
 /// null or a terminated string, stable and disjoint from the sink.
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteText(buf: *mut SizeBufC, opcode: i32, text: Text) {
-    // SAFETY: The sink accepts the opcode; hold no borrow over a reset.
-    unsafe { MSG_WriteByte(buf, opcode) };
-    // SAFETY: The host retains the separate string through the second write.
-    unsafe { MSG_WriteString(buf, text) };
+    // SAFETY: The host retains this sink and the separate string across resets.
+    unsafe { write_text(|| buf, TextOpcode::Byte(opcode), || text) };
 }
 
 /// # Safety

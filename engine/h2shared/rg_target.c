@@ -87,6 +87,9 @@ typedef struct {
 	GLuint		depth;
 	GLuint		stencil;	/* GL_STENCIL_ATTACHMENT alone: complete only as depth's */
 	GLuint		extra[RGTG_EXTRA];	/* GL_COLOR_ATTACHMENT1 .. 15 */
+	/* The cube face glFramebufferTexture2D attached colour i at; -1 when
+	 * attached whole as a 2D texture or renderbuffer (#185). */
+	int		clayer[RG_MAX_COLOR];
 	/* The layer glFramebufferTextureLayer attached depth at; -1 when it
 	 * was attached whole, as a 2D texture or a renderbuffer (#340 P6b). */
 	int		dlayer;
@@ -207,6 +210,8 @@ void RG_GenFramebuffers (GLsizei n, GLuint *fbos)
 
 		memset (&rgfb[name], 0, sizeof(rgfbo_t));
 		rgfb[name].alive = true;
+		for (int c = 0; c < RG_MAX_COLOR; c++)
+			rgfb[name].clayer[c] = -1;
 		rgfb[name].dlayer = -1;
 		rgfb[name].ndraw = 1;
 		fbos[i] = name;
@@ -315,6 +320,7 @@ static void RGTG_Attach (rgfbo_t *f, GLenum attachment, GLuint tex, qboolean bad
 	{
 	case GL_COLOR_ATTACHMENT0:
 		f->color = tex;
+		f->clayer[0] = tex ? layer : -1;
 		break;
 	case GL_DEPTH_ATTACHMENT:
 		f->depth = tex;
@@ -328,7 +334,13 @@ static void RGTG_Attach (rgfbo_t *f, GLenum attachment, GLuint tex, qboolean bad
 		f->dlayer = tex ? layer : -1;
 		break;
 	default:
-		f->extra[attachment - GL_COLOR_ATTACHMENT0 - 1] = tex;
+		{
+			int	ci = (int)(attachment - GL_COLOR_ATTACHMENT0);
+
+			f->extra[ci - 1] = tex;
+			if (ci < RG_MAX_COLOR)
+				f->clayer[ci] = tex ? layer : -1;
+		}
 		break;
 	}
 	/* What the bound draw target holds may just have changed, a bad
@@ -341,16 +353,29 @@ void RG_FramebufferTexture2D (GLenum target, GLenum attachment, GLenum textarget
 {
 	rgfbo_t		*f = RGTG_AttachTo (target);
 	qboolean	bad = false;
+	int		layer = -1;
 
 	if (!f)
 		return;
-	if (texture && (textarget != GL_TEXTURE_2D || level != 0))
+	if (texture)
 	{
-		/* Only level 0 of a 2D texture is ever attached here. */
-		RG_NoteUnhandled ("framebuffer attachment of a cube face or a mip level (incomplete)");
-		bad = true;
+		if (level != 0)
+		{
+			RG_NoteUnhandled ("framebuffer attachment of a mip level (incomplete)");
+			bad = true;
+		}
+		else if (textarget >= GL_TEXTURE_CUBE_MAP_POSITIVE_X &&
+			 textarget <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)
+		{
+			layer = (int)(textarget - GL_TEXTURE_CUBE_MAP_POSITIVE_X);
+		}
+		else if (textarget != GL_TEXTURE_2D)
+		{
+			RG_NoteUnhandled ("framebuffer attachment of an unsupported target (incomplete)");
+			bad = true;
+		}
 	}
-	RGTG_Attach (f, attachment, texture, bad, -1);
+	RGTG_Attach (f, attachment, texture, bad, layer);
 }
 
 void RG_FramebufferTextureLayer (GLenum target, GLenum attachment, GLuint texture,
@@ -495,7 +520,7 @@ static GLenum RGTG_Complete (const rgfbo_t *f, qboolean draw, rgtarget_t *out)
 
 		if (!RGTG_Color (f, i))
 			continue;
-		if (!RG_Res_RenderTarget (RGTG_Color (f, i), SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, -1, &ctex[i],
+		if (!RG_Res_RenderTarget (RGTG_Color (f, i), SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, f->clayer[i], &ctex[i],
 					  &cfmt[i], &cusage[i], &w, &h, &s))
 			return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
 		if (sized && (w != t.w || h != t.h))
@@ -539,6 +564,7 @@ static GLenum RGTG_Complete (const rgfbo_t *f, qboolean draw, rgtarget_t *out)
 		t.color[i] = ctex[i];
 		t.cfmt[i] = cfmt[i];
 		t.cusage[i] = cusage[i];
+		t.clayer[i] = f->clayer[i] >= 0 ? f->clayer[i] : 0;
 	}
 	t.ncolor = n;
 	if (out)
@@ -721,9 +747,11 @@ static qboolean RGTG_BlitColor (SDL_GPUCommandBuffer *cmd, const rgtarget_t *src
 	}
 	SDL_zero (bi);
 	bi.source.texture = src->color[0];
+	bi.source.layer_or_depth_plane = (Uint32) src->clayer[0];
 	RGTG_Span (sx0, sx1, &bi.source.x, &bi.source.w, &sbx);
 	RGTG_Span (sy0, sy1, &bi.source.y, &bi.source.h, &sby);
 	bi.destination.texture = dst->color[0];
+	bi.destination.layer_or_depth_plane = (Uint32) dst->clayer[0];
 	RGTG_Span (dx0, dx1, &bi.destination.x, &bi.destination.w, &dbx);
 	RGTG_Span (dy0, dy1, &bi.destination.y, &bi.destination.h, &dby);
 	if (!bi.source.w || !bi.source.h || !bi.destination.w || !bi.destination.h)
@@ -980,6 +1008,7 @@ void RG_Target_TextureDeleted (GLuint tex)
 		if (f->color == tex)
 		{
 			f->color = 0;
+			f->clayer[0] = -1;
 			f->bad &= ~RGTG_BAD_COLOR (0);
 			changed = true;
 		}
@@ -1001,6 +1030,8 @@ void RG_Target_TextureDeleted (GLuint tex)
 			if (f->extra[k] == tex)
 			{
 				f->extra[k] = 0;
+				if (k + 1 < RG_MAX_COLOR)
+					f->clayer[k + 1] = -1;
 				f->bad &= ~RGTG_BAD_COLOR (k + 1);
 				changed = true;
 			}

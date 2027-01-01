@@ -65,7 +65,7 @@ validate@def limit@i64::from(width) > i64::from(limit)@i64::from(width) >= i64::
 validate@builtin minimum@ || f.first == i32::MIN@
 validate@parameter width@if width > 3@if width >= 3
 validate@local span@f.locals.max(words)@f.locals.min(words)
-validate@v6 jump@ofs as i16 as i32@ofs
+exec@v6 jump@operand as i16 as i32@operand
 validate@array header@if ofs < 1 || ofs >= globals@if ofs < 0 || ofs >= globals
 validate@vector slack@tail_slack.min(2)@tail_slack.min(1)
 validate@copy request@*needs_copy_tail = 1;@*needs_copy_tail = 0;

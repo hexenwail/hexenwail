@@ -20,6 +20,13 @@ extern crate std;
 // BEGIN shared replay ABI
 #[allow(dead_code)]
 #[forbid(unsafe_code)]
+pub(crate) fn hex_byte(byte: u8) -> [u8; 2] {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]]
+}
+
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
 pub(crate) fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
     let value = value.into();
     let mut start = dst.len();
@@ -90,6 +97,23 @@ pub(crate) mod player_class {
 
         pub fn id(self) -> i32 { self.0 }
         pub fn index(self) -> usize { (self.0 - 1) as usize }
+    }
+}
+
+// HexenWorld svc_updatedminfo and svc_updatepclass share one scoreboard byte.
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod hw_class_level {
+    const LEVEL_BITS: u32 = 5;
+    const LEVEL_MASK: i32 = (1 << LEVEL_BITS) - 1;
+
+    // MSG_WriteByte takes the full shifted int, even for out-of-range classes.
+    pub fn pack(class: i32, level: i32) -> i32 {
+        class.wrapping_shl(LEVEL_BITS) | (level & LEVEL_MASK)
+    }
+
+    pub fn unpack(byte: u8) -> (i32, i32) {
+        ((byte >> LEVEL_BITS) as i32, byte as i32 & LEVEL_MASK)
     }
 }
 
@@ -1009,11 +1033,22 @@ pub(crate) mod lerp_flags {
     pub const FLASH_HELD: i32 = 1 << 6;
 }
 
-// Server PVS and PHS rows use the low bit first. Linked edicts already
+// PVS and PHS rows use the low bit first. Linked edicts already
 // store bit indices; BSP queries still count the solid leaf at zero.
 #[allow(dead_code)]
 #[forbid(unsafe_code)]
 pub(crate) mod pvs {
+    // Packed BSP rows include the final partial byte, but no solid-leaf bit.
+    pub const fn row_bytes(leaves: usize) -> usize {
+        leaves.div_ceil(8)
+    }
+
+    // Only HW's precomputed PVS/PHS tables pad each row to a 32-bit word.
+    // The fat PVS uses a different padding rule.
+    pub const fn hw_row_stride(leaves: usize) -> usize {
+        super::align_up(row_bytes(leaves), 4)
+    }
+
     #[inline]
     pub fn test(bit: isize, read: impl FnOnce(isize) -> u8) -> bool {
         read(bit >> 3) & (1 << (bit & 7)) != 0
@@ -2664,17 +2699,24 @@ pub mod chase;
 #[cfg(feature = "cdaudio")]
 pub mod cdaudio;
 #[cfg(any(
+    feature = "sv_main_connect",
+    feature = "sv_main_datagram",
+    feature = "sv_send_hw",
+    feature = "sv_main_hw",
     feature = "sv_ucmd_hw",
     feature = "host_spawn_replay",
     all(feature = "engine_storage", feature = "sv_main_init")
 ))]
 mod sv_signon;
 #[cfg(any(
-    feature = "sv_quakestats",
+    feature = "sv_main_connect",
+    feature = "sv_main_init",
+    feature = "sv_main_datagram",
+    feature = "sv_main_hw",
+    feature = "pr_exec_live",
     feature = "sv_send_hw",
     feature = "sv_ucmd_hw",
-    feature = "host_spawn_replay",
-    all(feature = "engine_storage", feature = "sv_main_init")
+    feature = "host_spawn_replay"
 ))]
 mod sv_stats;
 #[cfg(feature = "sv_quakestats")]
@@ -2805,7 +2847,7 @@ mod hw_score {
 
     #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
     pub(super) fn class_level(class: i32, level: f32) -> i32 {
-        class.wrapping_shl(5) | (cvt_c(level) & 31)
+        crate::hw_class_level::pack(class, cvt_c(level))
     }
 
     /// Append a scoreboard opcode and two byte fields. A write can roll the
@@ -2820,8 +2862,7 @@ mod hw_score {
     ) {
         // SAFETY: each write uses the same live sizebuf, not a cached data pointer.
         unsafe {
-            MSG_WriteByte(msg, opcode);
-            MSG_WriteByte(msg, first());
+            crate::sv_stats::write_prefix(|| msg, opcode, first);
             MSG_WriteByte(msg, second());
         }
     }

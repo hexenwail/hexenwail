@@ -48,6 +48,7 @@
 #include "gl_shadow.h"		/* R_Shadow_Shutdown, #97 */
 #include "gl_ssao.h"
 #include "gl_waterreflect.h"	/* R_WaterReflect_Shutdown (#30) */
+#include "gl_envmap.h"		/* R_EnvMap_Shutdown (#185) */
 #include "gl_pipeline.h"
 #include "gl_vbo.h"
 #include "gl_uniforms.h"
@@ -2318,6 +2319,7 @@ static void VID_ChangeVideoMode (int newmode)
 			R_LightCluster_Shutdown ();
 			R_SSAO_Shutdown ();
 			R_WaterReflect_Shutdown ();
+			R_EnvMap_Shutdown ();
 			R_Shadow_Shutdown ();
 			GL_Shaders_Shutdown();
 			R_Uniforms_Shutdown ();

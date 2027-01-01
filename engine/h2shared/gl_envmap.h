@@ -32,15 +32,36 @@
 #define ENVMAP_TMU	18
 
 extern cvar_t	r_skychrome;
+extern cvar_t	r_envmap_dynamic;
+extern cvar_t	r_envmap_size;
+extern cvar_t	r_envmap_faces;
 
 void	R_EnvMap_Init (void);
+void	R_EnvMap_Shutdown (void);
+void	R_EnvMap_NewMap (void);
 /* Point a freshly linked program's u_envmap at ENVMAP_TMU. */
 void	R_EnvMap_InitProgram (GLuint program);
 /* The fallback cube's lifetime, beside the other sentinels in gl_shader.c. */
 void	R_EnvMap_CreateFallback (void);
 void	R_EnvMap_DeleteFallback (void);
-/* The cube a reflection samples this frame: the skybox's, else the fallback. */
+/* The cube a reflection samples this frame: the dynamic cube when active,
+ * else the skybox's, else the fallback. */
 GLuint	R_EnvMap_Cube (void);
+
+/* Real-time dynamic cubemap capture (#185): off by default (r_envmap_dynamic 0).
+ * BeginDynamic ensures the cubemap FBO, schedules 1..6 faces (all 6 on first
+ * capture, resize, map change, or probe jump > ENVMAP_DYN_SNAP_DIST), binds
+ * the FBO and sets capturing state.  BindFace attaches and clears one face.
+ * EndDynamic restores the previous draw/read framebuffers and marks the cube
+ * live for R_EnvMap_Cube() and R_EnvMap_BindAlias(). */
+qboolean	R_EnvMap_Capturing (void);
+qboolean	R_EnvMap_DynamicActive (void);
+int		R_EnvMap_DynamicSize (void);
+void		R_EnvMap_DisableDynamic (void);
+qboolean	R_EnvMap_BeginDynamic (const float probe_org[3], int faces_out[6],
+				       int *num_faces, int *size_out);
+void		R_EnvMap_BindFace (int face);
+void		R_EnvMap_EndDynamic (const float probe_org[3]);
 
 /* Whether an entity of model `m` with pimp flags `pimpflags` may draw with
  * cubemap chrome; the instanced collector sends those to R_DrawAliasModel. */

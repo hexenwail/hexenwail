@@ -39,6 +39,7 @@ check baseline
 mutate spectator '/^pub(crate) fn hw_client_slots(/,/^}/s/0\.\.shared_consts::HW_MAX_CLIENTS/& - 1/' lib
 mutate height 's/point\[2\] += 16.0/point[2] += 15.0/'
 mutate terminal-source 's/n <= count/n < count/'
+mutate packed-stride 's/super::align_up(row_bytes(leaves), 4)/row_bytes(leaves)/' lib
 mutate terminal-listener 's/(bit < count).then/(bit + 1 < count).then/' lib
 mutate missing-listener '/crate::pvs::leaf/s/unwrap_or(true)/unwrap_or(false)/'
 mutate visibility 's/PVS_R => (false, leaf)/PVS_R => (true, leaf)/'

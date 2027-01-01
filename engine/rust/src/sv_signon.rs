@@ -7,11 +7,50 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::c_cast::cvt_c;
-use crate::msg_io::{MSG_WriteByte, MSG_WriteString};
+use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteString};
 use crate::sizebuf::SizeBufC;
-use crate::svc_ops::SVC_LIGHTSTYLE;
+use crate::svc_ops::{SVC_LIGHTSTYLE, SVC_SETANGLE, SVC_SIGNONNUM, SVC_TIME};
 use core::ffi::c_char;
+
+/// # Safety
+/// The buffer must remain writable through both fields and the clock read.
+pub(crate) unsafe fn write_time(msg: *mut SizeBufC, clock: impl FnOnce() -> f64) {
+    // SAFETY: the opcode can trigger overflow handling. Sample the live
+    // server clock afterwards, before reserving the float.
+    unsafe {
+        MSG_WriteByte(msg, SVC_TIME);
+        MSG_WriteFloat(msg, clock() as f32);
+    }
+}
+
+/// Write an absolute view using the host's selected codec. Signon overrides
+/// the roll; live corrections read it from the player just like pitch and yaw.
+///
+/// # Safety
+/// The message must stay writable and the player's angles readable through
+/// the separate writes, including any overflow callbacks.
+pub(crate) unsafe fn write_setangle(
+    msg: *mut SizeBufC,
+    angles: *const [f32; 3],
+    roll_override: Option<f32>,
+    write_angle: impl Fn(f32),
+) {
+    // SAFETY: each write can reenter the host. Read only the next component
+    // from the live edict and retain no reference across a write.
+    unsafe {
+        MSG_WriteByte(msg, SVC_SETANGLE);
+        write_angle((*angles)[0]);
+        write_angle((*angles)[1]);
+        write_angle(roll_override.unwrap_or_else(|| (*angles)[2]));
+    }
+}
+
+/// # Safety
+/// The reliable buffer must remain writable for both individual writes.
+pub(crate) unsafe fn write_stage(msg: *mut SizeBufC, stage: i32) {
+    // SAFETY: preserve the separate opcode and stage reservations.
+    unsafe { crate::sv_stats::write_prefix(|| msg, SVC_SIGNONNUM, || stage) };
+}
 
 /// Send every slot, including unused styles. H2 keeps its selected message;
 /// HW resolves the current client's channel separately for each field.
@@ -28,8 +67,7 @@ pub(crate) unsafe fn lightstyles(
         // SAFETY: read the bounded slot only after the two byte writes;
         // MSG_WriteString consumes a null pointer as an empty string.
         unsafe {
-            MSG_WriteByte(out(), SVC_LIGHTSTYLE);
-            MSG_WriteByte(out(), i as i32);
+            crate::sv_stats::write_prefix(&out, SVC_LIGHTSTYLE, || i as i32);
             MSG_WriteString(out(), *styles.add(i));
         }
     }
@@ -41,12 +79,18 @@ pub(crate) unsafe fn lightstyles(
 /// # Safety
 /// Each `out` result must be writable for its field, including across `read`
 /// for the value. The VM bindings must be readable at that point.
+#[cfg(any(
+    feature = "sv_ucmd_hw",
+    feature = "host_spawn_replay",
+    all(feature = "engine_storage", feature = "sv_main_init")
+))]
 pub(crate) unsafe fn level_stats<T>(
     out: impl Fn() -> *mut SizeBufC,
     opcode: i32,
     globals: [T; 4],
     read: impl Fn(T) -> f32,
 ) {
+    use crate::c_cast::cvt_c;
     const STAT_TOTALSECRETS: i32 = 11;
     for (index, global) in (STAT_TOTALSECRETS..).zip(globals) {
         // SAFETY: write_long resolves each field separately and defers the
