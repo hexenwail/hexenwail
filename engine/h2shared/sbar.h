@@ -48,6 +48,7 @@ void SbarQ_Init(void);
 void SbarQ_TexturesPurged(void);	// its GL art went with a texture purge
 qboolean SbarQ_Active(void);
 qboolean SbarQ_Screens(void);	// Quake's intermission screens too, not only the bar
+qboolean SbarQ_ScoresShown(void);	// Quake or Hexen II scoreboard key is down
 int  SbarQ_Draw(void);
 int  SbarQ_Lines(void);	// status-bar canvas lines the view gives up to the bar
 void SbarQ_StatChanged(int stat, int oldval, int newval);

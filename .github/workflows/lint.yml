@@ -217,6 +217,9 @@ jobs:
       - name: The Quake player crouches into Hexen II's crouch hull (#1203)
         run: python3 tools/test_quake_player_crouch.py
 
+      - name: Reverse crossover items, rings, progression and HUD (#1264)
+        run: python3 tools/test_quake_player_progression.py
+
       - name: One SoundFont pin
         run: python3 tools/test_soundfont_pin.py
 
