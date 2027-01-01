@@ -219,7 +219,7 @@ mod live {
         ]
     };
 
-    use crate::libc_ffi::{r_origin, AngleVectors, R_ParticleExplosion};
+    use crate::libc_ffi::{r_origin, AngleVectors, Mod_PointInLeaf, R_ParticleExplosion};
     #[cfg(not(feature = "platform_web_soft"))]
     use crate::libc_ffi::decal;
 
@@ -1449,7 +1449,6 @@ mod live {
     extern "C" {
         fn CL_Muzzle_EffectTrail(ent: *const RenderEntity, start: *mut Vec3, end: *mut Vec3)
             -> i32;
-        fn Mod_PointInLeaf(point: *const Vec3, world: *mut u8) -> *const crate::brush_types::Leaf;
     }
 
     #[forbid(unsafe_code)]
