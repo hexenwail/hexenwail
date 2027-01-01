@@ -169,16 +169,16 @@ use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 use crate::cmd::cmd_source;
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::cmd_source;
+use crate::net_loop_h2::NET_SendToAll;
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::{
-    NET_CheckNewConnections, NET_IsLocalConnection, NET_MaxUnreliableMessage, NET_SendToAll,
+    NET_CheckNewConnections, NET_IsLocalConnection, NET_MaxUnreliableMessage,
 };
 #[cfg(not(feature = "net_dispatch_h2"))]
 use crate::libc_ffi::{NET_IsLocalConnection, NET_MaxUnreliableMessage};
 #[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
     fn NET_CheckNewConnections() -> *mut u8;
-    fn NET_SendToAll(data: *mut SizeBufC, blocktime: c_double) -> c_int;
 }
 #[cfg(feature = "net_main_h2")]
 use crate::net_main_h2::NET_QSocketGetAddressString;
