@@ -347,6 +347,17 @@ void ParseTest_Run(FILE *out, int mode)
 		group = "p100"; stream(100, 0);
 		group = "commands"; commands();
 		group = "limits"; limits();
+		group = "baseline";
+		/* H2 publishes a bad model but stops before the first byte field.
+		 * With a valid model, missing bytes narrow to 255 in the renderer. */
+		BAD(1, svc_spawnbaseline, 1,0, 0,8, 7,19);
+		assert(msg_readcount == 5 && !msg_badread);
+		BAD(1, svc_spawnbaseline, 1,0, 44,1, 7,19);
+		assert(msg_badread && cl_entities[1].baseline.skin == 255);
+		/* A failed float read leaves two bytes for the next coordinate. */
+		svs.js_protocol19 = true;
+		BAD(1, svc_spawnbaseline, 1,0, 2,0, 7,8,9,10,11,12, 8,0, 16,0);
+		assert(msg_badread && cl_entities[1].baseline.origin[1] == 2);
 	} else if (mode == 2) {
 		group = "truncated-item";
 		/* The C oracle would loop on the missing item terminator (id -1).

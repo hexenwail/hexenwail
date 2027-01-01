@@ -19,8 +19,8 @@ previous poses, delta frames and page links as indices). The event digest is
 64-bit FNV-1a over the complete ordered callback lines, including cursor,
 bad-read flag, name, arguments and errors. Hashes restart for each packet;
 client state does not. Status 0 is normal, 1 Host_Error, 2 Sys_Error and 3
-Host_EndGame. There are 150 packets per layout (89/58/2/1), with 1,832
-callbacks on GLQUAKE and 1,814 on WEBSOFT. The first 17 packets are also run
+Host_EndGame. There are 153 packets per layout (89/61/2/1), with 1,835
+callbacks on GLQUAKE and 1,817 on WEBSOFT. The first 17 packets are also run
 separately by `scripts/check-rust-cl-parse-h2.sh inventory`.
 
 `cargo test --release --offline` links the production Rust parser and dispatcher
