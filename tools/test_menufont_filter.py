@@ -364,6 +364,9 @@ MUTANTS = [
 def build_and_run(cc: str, work: Path) -> subprocess.CompletedProcess:
     src = work / "harness.c"
     exe = work / "harness"
+    fallback_gl = work / "fallback_inc" / "GL"
+    fallback_gl.mkdir(parents=True, exist_ok=True)
+    (fallback_gl / "gl.h").write_text("#include <SDL3/SDL_opengl.h>\n")
     src.write_text(HARNESS)
     cmd = [
         cc, "-std=gnu11",
@@ -372,6 +375,7 @@ def build_and_run(cc: str, work: Path) -> subprocess.CompletedProcess:
         f"-I{ROOT / 'engine/h2shared'}",
         f"-I{ROOT / 'common'}",
         f"-I{ROOT / 'oslibs/windows/SDL3/include'}",
+        "-idirafter", str(work / "fallback_inc"),
         "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
         "-o", str(exe), str(src), "-lm",
     ]

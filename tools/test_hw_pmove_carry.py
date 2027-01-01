@@ -60,6 +60,7 @@ CLHW = "engine/hexen2/cl_hw.c"
 INC = "engine/hexen2/cl_hw_predict.inc"
 PRED = "engine/rust/src/cl_predict_hw.rs"
 PARSER = "engine/rust/src/cl_parse_h2.rs"
+RUST_LIB = "engine/rust/src/lib.rs"
 PRED_SOURCE = (ROOT / PRED).read_text()
 PMOVE_C = "engine/hexenworld/shared/pmove.c"
 PMOVE_H = "engine/hexenworld/shared/pmove.h"
@@ -378,7 +379,7 @@ int main (void)
 
 def load():
     return {PRED: PRED_SOURCE, **{p: (ROOT / p).read_text()
-                                 for p in (CLHW, INC, PARSER, PMOVE_C, PMOVE_H, SVUSER, SERVER_H)}}
+                                 for p in (CLHW, INC, PARSER, RUST_LIB, PMOVE_C, PMOVE_H, SVUSER, SERVER_H)}}
 
 
 def function_body(src, name):
@@ -435,7 +436,8 @@ def source_checks(src):
                 errs.append("%s must clear the teleport lock" % fn)
     except ValueError as e:
         return errs + [str(e)]
-    if "if sc1 & (1 << 6) != 0 { *teleport_until = now + 2.0; }" not in src[PARSER]:
+    if ("pub const SC1_TELEPORT_TIME: i32 = 1 << 6;" not in src[RUST_LIB]
+            or "if sc1 & SC1_TELEPORT_TIME != 0 { *teleport_until = now + 2.0; }" not in src[PARSER]):
         errs.append("SC1_TELEPORT_TIME must renew the two-second prediction lock")
     if not re.search(r"int packet = HWCL_ProcessPacket \([^;]+;\s+"
                      r"if \(packet == HW_PACKET_CONNECTIONLESS\)\s+\{\s+HWCL_ConnectionlessPacket \(\);\s+continue;\s+\}\n"
