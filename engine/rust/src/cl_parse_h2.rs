@@ -16,7 +16,7 @@ use crate::h2_protocol::{
     is_js19, PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
 };
 use crate::inventory_bits::*;
-use crate::inventory_h2::{InventoryPage, InventoryPool, Item, MAX_ITEMS};
+use crate::inventory_h2::{default_artifacts, default_icon, InventoryPage, InventoryPool, Item, MAX_ITEMS};
 use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use crate::entity_update::PoseField::{Angle, Origin};
 use crate::lerp_flags::{FINISH, MOVESTEP, RESETANIM, RESETMOVE};
@@ -2965,15 +2965,16 @@ impl Packet {
             PlayerModels if unsafe { (*F.items).is_null() } => AllocateItems,
             AllocateItems => {
                 // SAFETY: AllocateItems installed a 256-record table for the client.
-                unsafe { *F.num_items = 15; }
-                for i in 0..15 {
+                unsafe { *F.num_items = ARTIFACT_COUNT; }
+                let mut path = [0; 24];
+                for (i, id) in default_artifacts() {
                     // SAFETY: The fixed prefix of fifteen lies within that allocation.
-                    let item = unsafe { &mut *(*F.items).add(i) };
-                    item.id = i as i32 + 1;
-                    let mut icon = *b"gfx/arti00.lmp\0";
-                    icon[8] += (i / 10) as u8;
-                    icon[9] += (i % 10) as u8;
-                    item.icon[..icon.len()].copy_from_slice(&icon.map(|b| b as c_char));
+                    let item = unsafe { &mut *(*F.items).add(i as usize) };
+                    item.id = id;
+                    let icon = default_icon(&mut path, i);
+                    for (dst, &byte) in item.icon.iter_mut().zip(icon) {
+                        *dst = byte as c_char;
+                    }
                 }
                 // SAFETY: The item prefix and all model slots are now installed.
                 unsafe { self.extensions() }

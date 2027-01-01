@@ -172,7 +172,7 @@ pub(crate) struct ClientState {
     inventory_count: i32,
     inventory_start: i32,
     inventory_selected: i32,
-    inventory_order: [i32; 15],
+    inventory_order: [i32; crate::inventory_bits::ARTIFACT_COUNT as usize],
     items: i32,
     pickup_time: [f32; 32],
     pub face_anim_time: f32,

@@ -18,7 +18,7 @@ run() {
 	bash "$here/target.sh" "$part"
 }
 
-if (($# == 0)); then set -- ents datagram datagram-clientdata datagram-mask datagram-page connect connect-text; fi
+if (($# == 0)); then set -- ents datagram datagram-clientdata datagram-mask datagram-page connect connect-text connect-icon; fi
 for mutant in "$@"; do
 	part=${mutant%%-*}
 	file=src/sv_main_$part.rs
@@ -28,11 +28,12 @@ for mutant in "$@"; do
 		datagram-clientdata) file=src/lib.rs; change='s/SU_IDEALROLL: i32 = 1 << 8/SU_IDEALROLL: i32 = 1 << 9/' ;;
 		datagram-mask) file=src/sv_artifacts.rs; change='s/second << MASK_BYTES/second << 3/' ;;
 		datagram-page)
-			# $id is a literal Rust macro metavariable, not a shell variable.
+			# $bit is a literal Rust macro metavariable.
 			# shellcheck disable=SC2016
-			change='s/INV_UpdateExItem(ex, \$id, n, 0);/INV_UpdateExItem(ex, $id, n + 1, 0);/' ;;
+			change='s/INV_UpdateExItem(ex, artifact_id(sc_index(\$bit)), n, 0);/INV_UpdateExItem(ex, artifact_id(sc_index($bit)), n + 1, 0);/' ;;
 		connect) change='s@Raven/H2/1.11@Raven/H2/1.10@' ;;
 		connect-text) change='s/Byte(SVC_SKYBOX)/Byte(SVC_MOD_NAME)/' ;;
+		connect-icon) change='s/default_icon(\&mut tmp, id)/default_icon(\&mut tmp, id - 1)/' ;;
 		*) exit 2 ;;
 	esac
 	run
