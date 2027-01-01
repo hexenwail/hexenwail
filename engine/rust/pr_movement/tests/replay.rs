@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::{path::Path, process::Command};
 
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 #[path = "../../src/c_cast.rs"]
 mod c_cast;
 #[path = "../../src/pr_movement.rs"]
@@ -34,6 +36,11 @@ fn movement_and_callbacks() {
 // one-based. Cache writes copy complete bytes and leave all other bytes alone.
 #[test]
 fn visibility_and_cache_bounds() {
+    // Returning the right fallback is not enough if it reads past the row.
+    for leaf in [None, Some(0), Some(66), Some(usize::MAX)] {
+        assert_eq!(pvs::leaf(leaf, 65, |_| panic!("read for leaf {leaf:?}")), None);
+    }
+
     const BYTES: usize = 17;
     for hot in 1..=BYTES * 8 {
         let mut source = [0_u8; BYTES];

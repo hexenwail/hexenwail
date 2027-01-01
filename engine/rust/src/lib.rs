@@ -809,6 +809,25 @@ pub(crate) mod lerp_flags {
     pub const FLASH_HELD: i32 = 1 << 6;
 }
 
+// Server PVS and PHS rows use the low bit first. Linked edicts already
+// store bit indices; BSP queries still count the solid leaf at zero.
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod pvs {
+    #[inline]
+    pub fn test(bit: isize, read: impl FnOnce(isize) -> u8) -> bool {
+        read(bit >> 3) & (1 << (bit & 7)) != 0
+    }
+
+    // No row access for a missing, solid or out-of-range leaf. Checkclient
+    // hides it, whereas multicast still delivers to that listener.
+    #[inline]
+    pub fn leaf(leaf: Option<usize>, count: usize, read: impl FnOnce(isize) -> u8) -> Option<bool> {
+        let bit = leaf?.checked_sub(1)?;
+        (bit < count).then(|| test(bit as isize, read))
+    }
+}
+
 // Shared H2 and HW values from common/bspfile.h and h2shared/{model,server_defs,world}.h.
 #[allow(dead_code)]
 pub(crate) mod world_consts {
