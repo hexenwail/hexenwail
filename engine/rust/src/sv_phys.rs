@@ -36,8 +36,7 @@
 //
 // The entity layout comes through world_target.c, as for the world.c ports,
 // plus engine/rust/phys_target.c for the fields and globals only physics
-// reads: velocity, nextthink, think, hoverz, host_frametime, sv_player,
-// sv_maxvelocity and the gravity.
+// reads: velocity, nextthink, think, hoverz, sv_maxvelocity and gravity.
 //
 // FLOAT ARITHMETIC
 //
@@ -378,21 +377,15 @@ mod motion {
 
 extern "C" {
     static Phys_TargetFacts: PhysTargetFacts;
-    pub(crate) fn Phys_HostFrametime() -> f64;
     fn Phys_MaxVelocity() -> f32;
-
-
+    #[cfg(all(feature = "sv_phys_push", not(feature = "world_trace_hw")))]
+    pub(crate) fn Phys_MaxClients() -> c_int;
 }
 
-use crate::libc_ffi::{CON_Printf, PR_GetString};
+use crate::libc_ffi::{host_frametime, CON_Printf, PR_GetString};
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::libc_ffi::{GetEdictFieldValue, Sys_Error};
+use crate::libc_ffi::{sv_player, GetEdictFieldValue, Sys_Error};
 use crate::libc_ffi::{Phys_Gravity, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
-#[cfg(not(feature = "world_trace_hw"))]
-extern "C" {
-    /// SV_FlyExtras' only use of it
-    fn Phys_SvPlayer() -> *mut u8;
-}
 
 #[cfg(feature = "world_trace_hw")]
 use crate::libc_ffi::SV_Error;
@@ -442,7 +435,7 @@ pub(crate) unsafe fn copy3(dst: *mut f32, src: *const f32) {
 #[inline(always)]
 pub(crate) unsafe fn ma_frametime(a: *mut f32, b: *const f32) {
     // SAFETY: the host clock is stable for this vector operation.
-    let dt = unsafe { Phys_HostFrametime() };
+    let dt = unsafe { host_frametime };
     for i in 0..3 {
         // SAFETY: component-wise accesses retain VectorMA's overlap order.
         unsafe { *a.add(i) = motion::advance(*a.add(i), *b.add(i), dt) };
@@ -498,7 +491,7 @@ pub(crate) unsafe fn run_think(ent: *mut u8) -> VmResult<c_int> {
     let (p, nextthink, due) = unsafe {
         let p = pf();
         let next = v(ent, p.v_nextthink);
-        (p, next, motion::due(*next, World_SvTime(), Phys_HostFrametime()))
+        (p, next, motion::due(*next, World_SvTime(), host_frametime))
     };
     let Some(thinktime) = due else { return Ok(1) };
     #[cfg(feature = "sv_main_ents")]
@@ -707,7 +700,7 @@ pub unsafe extern "C" fn SV_FlyExtras(ent: *mut u8, _time: f32, _steptrace: *mut
     };
     // SAFETY: read the player only on the friction path; it may be ent.
     let updated = motion::hover(unsafe { *vz }, unsafe { *hoverz }, || unsafe {
-        *v(Phys_SvPlayer(), p.v_velocity).add(2)
+        *v(sv_player, p.v_velocity).add(2)
     });
     // SAFETY: vz and hoverz are distinct float fields.
     unsafe { (*vz, *hoverz) = updated };
@@ -745,7 +738,7 @@ unsafe fn add_gravity(ent: *mut u8, scale: f32) {
     // SAFETY: v_velocity spans three writable floats in the current slot.
     let vz = unsafe { v(ent, pf().v_velocity).add(2) };
     // SAFETY: both host getters read scalars without invoking the VM.
-    unsafe { *vz = motion::gravity(*vz, scale, Phys_Gravity(), Phys_HostFrametime()) };
+    unsafe { *vz = motion::gravity(*vz, scale, Phys_Gravity(), host_frametime) };
 }
 
 crate::vm_export!(SV_PushEntity, Phys_TryPushEntity, push_entity(ent: *mut u8, push: *const f32) -> Trace);

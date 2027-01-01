@@ -49,7 +49,7 @@ walk:h2|wall-tangent|if d >= 0.0|if d > 0.0
 walk:hw|short-sweep|if trace.fraction < 1.0|if trace.fraction < 0.999
 move:h2|bounce-stop|vz < 60.0|vz < 61.0
 move:h2|spawn-guard|&& i > max_clients|&& i >= max_clients
-move:hw|newmis-frame|*Phys_HostFrametimePtr() = 0.05;|*Phys_HostFrametimePtr() = 0.1;
+move:hw|newmis-frame|host_frametime = 0.05;|host_frametime = 0.1;
 move:hw|mintic|if elapsed < min_tic|if elapsed <= min_tic
 MUTANTS
 done

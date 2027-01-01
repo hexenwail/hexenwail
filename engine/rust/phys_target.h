@@ -1,10 +1,8 @@
 /* phys_target.h -- the per-target facts engine/rust/src/sv_phys.rs reads,
  * beyond the ones world_target.h already carries.
  *
- * Its own file, not more of world_target.h, because what it reaches is not
- * the world's: host_frametime, sv_player and the physics cvars.  The world.c
- * and sv_move.c harnesses compile world_target.c without any of them, and
- * this keeps them that way.
+ * Keep the target-specific cvars and server layouts out of world_target.c
+ * so the world and monster movement harnesses do not need physics state.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
@@ -43,8 +41,6 @@ typedef struct phys_target_facts_s
 
 extern const phys_target_facts_t	Phys_TargetFacts;
 
-double		Phys_HostFrametime (void);
-struct edict_s	*Phys_SvPlayer (void);
 /* sv_maxvelocity.value */
 float		Phys_MaxVelocity (void);
 /* Hexen II: sv_gravity.value.  HexenWorld: movevars.gravity, which
@@ -53,34 +49,27 @@ float		Phys_Gravity (void);
 /* pr_edict_size and sv.num_edicts, for the entity walk */
 int		Phys_EdictSize (void);
 int		Phys_NumEdicts (void);
-/* Hexen II's SV_PushMove only: svs.maxclients, map_checks.integer and
- * sv_gameplayfix_elevators.value.  0 in HexenWorld, which has none of them. */
+/* Shared VM frame entry points. */
+float		*Phys_ForceRetouch (void);
+int		Phys_StartFrame (void);
+#ifndef H2W
+/* Hexen II has a runtime client limit and a server-side player walk. */
 int		Phys_MaxClients (void);
 int		Phys_MapChecks (void);
 float		Phys_Elevators (void);
-/* Hexen II's walking only: sv_nostep.integer; svs.clients[num - 1].active;
- * *sv_globals.PlayerPreThink and PlayerPostThink.  0 in HexenWorld. */
 int		Phys_NoStep (void);
 int		Phys_ClientActive (int num);
 int		Phys_PlayerPreThink (void);
 int		Phys_PlayerPostThink (void);
-/* the frame: *sv_globals.force_retouch and StartFrame; sv_physics_walk
- * (pr_edict.c's, #138); realtime; host_frametime and sv.time, which the
- * walk writes */
-float		*Phys_ForceRetouch (void);
-int		Phys_StartFrame (void);
 int		*Phys_PhysicsWalk (void);
-double		Phys_Realtime (void);
-double		*Phys_HostFrametimePtr (void);
 double		*Phys_SvTimePtr (void);
-/* Hexen II only (0 in HexenWorld): sv_freezenonclients.integer */
 int		Phys_FreezeNonClients (void);
-/* HexenWorld only (NULL / 0 in Hexen II): *sv_globals.frametime and newmis,
- * sv_mintic and sv_maxtic */
+#else
 float		*Phys_FrameTimeGlobal (void);
 int		*Phys_Newmis (void);
 float		Phys_MinTic (void);
 float		Phys_MaxTic (void);
+#endif
 /* The sound SV_CheckWaterTransition plays: Hexen II's misc/hith2o.wav, or
  * Quake's misc/h2ohit1.wav (under its private name, quake_sound.h) when
  * Quake's own gamecode is running (#997),
