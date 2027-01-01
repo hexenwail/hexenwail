@@ -159,8 +159,9 @@ use crate::net_chan::imp::{
     HWNetchan_CanReliable as Netchan_CanReliable,
 };
 #[cfg(not(all(feature = "net_chan", any(unix, windows))))]
+use crate::libc_ffi::Netchan_Transmit;
+#[cfg(not(all(feature = "net_chan", any(unix, windows))))]
 extern "C" {
-    fn Netchan_Transmit(chan: *mut u8, length: c_int, data: *mut u8) -> c_int;
     fn Netchan_CanPacket(chan: *const u8) -> c_int;
     fn Netchan_CanReliable(chan: *const u8) -> c_int;
 }
@@ -174,9 +175,7 @@ extern "C" {
 #[cfg(feature = "sv_main_hw")]
 use crate::sv_main_hw::SV_FullClientUpdate;
 #[cfg(not(feature = "sv_main_hw"))]
-extern "C" {
-    fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC);
-}
+use crate::libc_ffi::SV_FullClientUpdate;
 #[cfg(feature = "world_move")]
 use crate::world_move::SV_Move;
 #[cfg(not(feature = "world_move"))]
