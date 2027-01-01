@@ -399,6 +399,13 @@ pub(crate) mod libc_ffi {
               not(any(feature = "sys_unix_hw", feature = "hwsv_target"))))]
     pub(crate) use crate::sys_start::isDedicated;
 
+    // H2 input and movement own the typed player slot. HexenWorld and
+    // standalone command/physics hosts supply their own edict pointer in C.
+    #[cfg(all(any(feature = "sv_user_h2", feature = "sv_input_h2"), not(feature = "sv_user_hw")))]
+    #[cfg(any(feature = "sv_phys", feature = "host_spawn_replay",
+              all(feature = "engine_storage", feature = "sv_main_init")))]
+    pub(crate) use crate::player_h2::sv_player;
+
     #[cfg(feature = "platform_input")]
     pub(crate) use crate::platform_input::IN_GPRumble;
 
@@ -651,6 +658,7 @@ pub(crate) mod libc_ffi {
         #[cfg(not(feature = "mathlib"))]
         pub static mut vec3_origin: crate::Vec3;
         pub static mut com_token: [c_char; 1024];
+        #[cfg(any(feature = "sv_user_hw", not(any(feature = "sv_user_h2", feature = "sv_input_h2"))))]
         pub static mut sv_player: *mut u8;
         #[cfg(feature = "cl_entities")]
         pub static mut gl_missile_glows: crate::cvar::CvarC;
