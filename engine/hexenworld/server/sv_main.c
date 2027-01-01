@@ -23,7 +23,6 @@
 #include "quakedef.h"
 #include "huffman.h"
 
-netadr_t	master_adr[MAX_MASTERS];	// address of group servers
 
 /* The timeout, zombietime, password and spectator_password cvars are
  * engine/rust/src/sv_main_hw.rs (#469 slice H4a), as are SV_DropClient,
@@ -32,9 +31,6 @@ netadr_t	master_adr[MAX_MASTERS];	// address of group servers
  * too since slice I2) registers the cvars, SVC_DirectConnect (since slice
  * H4b) reads the two passwords and SV_Frame (since slice H4c) calls the
  * three.  SV_DropClient keeps its server.h prototype. */
-
-FILE	*sv_logfile;
-FILE	*sv_fraglogfile;
 
 //============================================================================
 

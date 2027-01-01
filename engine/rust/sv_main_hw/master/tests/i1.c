@@ -795,16 +795,14 @@ int main (int argc, char **argv)
 
 	if (h->svs_last_heartbeat != offsetof (server_static_t, last_heartbeat)
 	 || h->svs_heartbeat_sequence != offsetof (server_static_t, heartbeat_sequence)
-	 || h->netadr_port != offsetof (netadr_t, port) || h->netadr_size != sizeof (netadr_t)
 	 || h->client_netchan != offsetof (client_t, netchan) || h->client_state != offsetof (client_t, state)
 	 || h->client_size != sizeof (client_t) || h->max_clients != MAX_CLIENTS
 	 || h->cs_connected != cs_connected || h->cs_spawned != cs_spawned
 	 || h->msg_print != svc_print || h->print_high != PRINT_HIGH || h->msg_disconnect != svc_disconnect
-	 || h->max_masters != MAX_MASTERS || h->s2m_heartbeat != S2M_HEARTBEAT || h->s2m_shutdown != S2M_SHUTDOWN
+	 || h->s2m_heartbeat != S2M_HEARTBEAT || h->s2m_shutdown != S2M_SHUTDOWN
 	 || h->port_server != PORT_SERVER || h->print_normal != _PRINT_NORMAL
-	 || SvMainHw_Svs () != (unsigned char *) &svs || SvMainHw_NetMessage () != &net_message
-	 || SvMainHw_Clients () != (unsigned char *) svs.clients
-	 || SvMainHw_MasterAdr () != (unsigned char *) master_adr || SvMainHw_LogFileAddr () != &sv_logfile)
+	 || SvMainHw_Svs () != (unsigned char *) &svs
+	 || SvMainHw_Clients () != (unsigned char *) svs.clients)
 	{
 		fprintf (stderr, "FAIL: I1 facts table does not match the headers\n");
 		return 1;

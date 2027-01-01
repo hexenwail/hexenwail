@@ -19,7 +19,6 @@
 #define SV_MAIN_HW_TARGET_H
 
 #include <stddef.h>
-#include <stdio.h>	/* FILE, for SvMainHw_FragLogFile */
 
 typedef struct sv_main_hw_facts_s
 {
@@ -34,8 +33,6 @@ typedef struct sv_main_hw_facts_s
 	size_t	frame_size, frame_ping_time;
 	/* H1: edict_t's v; the entvars_t members, relative to v */
 	size_t	edict_v, v_level, v_health, v_next_playerclass;
-	/* H2: netadr_t's ip, the four bytes SV_FilterPacket reads */
-	size_t	netadr_ip;
 	/* H3: client_t's spectator; server_static_t's info, logsequence,
 	 * logtime, log and log_buf, sizeof (sizebuf_t), the stride of log, and
 	 * sizeof (svs.log_buf[0]), the stride of log_buf */
@@ -48,20 +45,19 @@ typedef struct sv_main_hw_facts_s
 	size_t	client_download, v_frags, v_puzzle_inv1;
 	/* H4b: client_t's netchan, netchan.remote_address, protocol, datagram,
 	 * datagram_buf (and its size), whensaid, whensaidhead, lockedtill and
-	 * spawn_parms; sizeof (netadr_t), the address SVC_DirectConnect copies */
+	 * spawn_parms */
 	size_t	client_netchan, client_netchan_remote_address, client_protocol;
 	size_t	client_datagram, client_datagram_buf, datagram_buf_size;
 	size_t	client_whensaid, client_whensaidhead, client_lockedtill;
-	size_t	client_spawn_parms, netadr_size;
+	size_t	client_spawn_parms;
 	/* H4c: client_t's send_message; server_static_t's stats, and svstats_t's
 	 * active, idle, count, packets, latched_active, latched_idle and
 	 * latched_packets, relative to it */
 	size_t	client_send_message, svs_stats;
 	size_t	stats_active, stats_idle, stats_count, stats_packets;
 	size_t	stats_latched_active, stats_latched_idle, stats_latched_packets;
-	/* I1: server_static_t's last_heartbeat and heartbeat_sequence;
-	 * netadr_t's port */
-	size_t	svs_last_heartbeat, svs_heartbeat_sequence, netadr_port;
+	/* I1: server_static_t's last_heartbeat and heartbeat_sequence */
+	size_t	svs_last_heartbeat, svs_heartbeat_sequence;
 	/* H1: cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
 	 * CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS and the svc numbers
 	 * SV_FullClientUpdate writes (protocol.h macros, so the members cannot
@@ -95,11 +91,11 @@ typedef struct sv_main_hw_facts_s
 	int	protocol_version_hexenwail_1, num_spawn_parms, whensaid_count;
 	/* H4c: STATFRAMES, the frames SV_Frame's timing statistics latch over */
 	int	statframes;
-	/* I1: svc_print, the byte SV_FinalMessage starts with; MAX_MASTERS,
-	 * the length of master_adr; S2M_HEARTBEAT and S2M_SHUTDOWN, the bytes
+	/* I1: svc_print, the byte SV_FinalMessage starts with;
+	 * S2M_HEARTBEAT and S2M_SHUTDOWN, the bytes
 	 * the masters are told with; and PORT_SERVER, the port SV_InitNet
 	 * opens without -port */
-	int	msg_print, max_masters, s2m_heartbeat, s2m_shutdown, port_server;
+	int	msg_print, s2m_heartbeat, s2m_shutdown, port_server;
 	float **def_losses, **att_losses;
 	/* I2: local model stride, *version, and startup constants. */
 	size_t	localmodel_size;
@@ -114,16 +110,8 @@ extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
 unsigned char	*SvMainHw_Clients (void);
 double		SvMainHw_SvTime (void);
 
-/* H2: &net_from, the sender of the packet being read, which SV_FilterPacket
- * reads and SV_SendBan sends to. */
-unsigned char	*SvMainHw_NetFrom (void);
-
-/* H3: &net_message, the packet being read, whose data SVC_RemoteCommand
- * prints and an A2S_ECHO sends back; &svs, read through the facts' svs_*
- * offsets; and sv_fraglogfile, which SVC_Log only tests against NULL. */
-sizebuf_t	*SvMainHw_NetMessage (void);
+/* H3: &svs, read through the facts table offsets. */
 unsigned char	*SvMainHw_Svs (void);
-FILE		*SvMainHw_FragLogFile (void);
 
 /* H4a: sv.edicts, which EDICT_TO_PROG subtracts; &sv.reliable_datagram,
  * where SV_DropClient's scoreboard update goes; sv_globals.self, the int
@@ -142,12 +130,6 @@ float		*SvMainHw_Parms (void);
 
 /* H4c: &sv.time, which SV_Frame advances. */
 double		*SvMainHw_SvTimeAddr (void);
-
-/* I1: master_adr, the masters Master_Heartbeat and Master_Shutdown send to
- * (sv_ccmds.c's setmaster fills it); &sv_logfile, which SV_Shutdown closes
- * and clears (it reads sv_fraglogfile through SvMainHw_FragLogFile). */
-unsigned char	*SvMainHw_MasterAdr (void);
-FILE		**SvMainHw_LogFileAddr (void);
 
 /* I2: localmodels, sv.state, and "Exe: " __TIME__ " " __DATE__ "\n", the
  * line SV_Init prints as its own format, compiled here: it is this file's

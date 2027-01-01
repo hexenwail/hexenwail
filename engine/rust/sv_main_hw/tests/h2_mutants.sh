@@ -20,9 +20,7 @@
 #     none does, so which matching filter it stops at is not observable.
 #
 # Not listed: writeip carrying on after Sys_fopen fails (fprintf on NULL
-# crashes the harness, a failure but not a MISMATCH), and SV_FilterPacket
-# reading net_from at the wrong offset (the facts table check in the harness
-# refuses a wrong netadr_ip before any case runs).
+# crashes the harness, a failure but not a MISMATCH).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

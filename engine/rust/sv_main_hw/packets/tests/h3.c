@@ -1314,7 +1314,7 @@ int main (int argc, char **argv)
 #ifdef ORACLE
 	 || c_LogHighwater () != 4096 || c_LogFlush () != 600 || f_LogHighwater () != 4096 || f_LogFlush () != 600
 #endif
-	 || SvMainHw_Svs () != (unsigned char *) &svs || SvMainHw_NetMessage () != &net_message)
+	 || SvMainHw_Svs () != (unsigned char *) &svs)
 	{
 		printf ("sv_main_hw (h3): FAIL, the facts table does not match the headers and the C\n");
 		return 1;

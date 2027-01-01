@@ -1443,7 +1443,6 @@ int main (int argc, char **argv)
 	 || h->client_whensaidhead != offsetof (client_t, whensaidhead)
 	 || h->client_lockedtill != offsetof (client_t, lockedtill)
 	 || h->client_spawn_parms != offsetof (client_t, spawn_parms)
-	 || h->netadr_size != sizeof (netadr_t)
 	 || h->client_size != sizeof (client_t)
 	 || h->client_userinfo != offsetof (client_t, userinfo) || h->userinfo_size != sizeof (svs.clients[0].userinfo)
 	 || h->s2c_connection != S2C_CONNECTION || h->protocol_version != PROTOCOL_VERSION

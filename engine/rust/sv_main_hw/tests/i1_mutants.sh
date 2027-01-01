@@ -55,10 +55,10 @@ mutants=(
 	'KILL|the text sent with its NUL|s/\Qsend_masters(&mut text[..len])\E/send_masters(\&mut text[..len + 1])/'
 	'KILL|the text cut to 12 bytes|s/\Q        text.len(),\E/        12,/'
 	# Both master packets visit live addresses in order.
-	'KILL|stop at the first master without a port|s/\Qif unsafe { master_port(adr) } == 0 { continue; }\E/if unsafe { master_port(adr) } == 0 { break; }/'
-	'KILL|skip the last master|s/\Qfor i in 0..f().max_masters {\E/for i in 0..f().max_masters - 1 {/'
+	'KILL|stop at the first master without a port|s/\Qif unsafe { (*adr).port } == 0 { continue; }\E/if unsafe { (*adr).port } == 0 { break; }/'
+	'KILL|skip the last master|s/\Qfor i in 0..MAX_MASTERS {\E/for i in 0..MAX_MASTERS - 1 {/'
 	'KILL|master address not printed|s/\Q            CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));\E\n//'
-	'KILL|select masters by ip|s/\Qif unsafe { master_port(adr) } == 0\E/if unsafe { (*adr).ip[0] } == 0/'
+	'KILL|select masters by ip|s/\Qif unsafe { (*adr).port } == 0\E/if unsafe { (*adr).ip[0] } == 0/'
 	# Master_Shutdown
 	'KILL|the shutdown sends 4 bytes|s/(\Qlet mut text = [h.s2m_shutdown as c_char,\E.*?), 0\];/$1, 0, 0];/'
 	'KILL|the shutdown says heartbeat|s/\Q[h.s2m_shutdown as c_char,\E/[h.s2m_heartbeat as c_char,/'
@@ -74,12 +74,12 @@ mutants=(
 	'KILL|cursize read before the loop|s/\Q        MSG_WriteByte(msg, h.msg_disconnect);\E\n\Q    }\E\n\Q\E/        MSG_WriteByte(msg, h.msg_disconnect);\n    }\n    let size0 = unsafe { (*msg).cursize };\n/; s/\Q            unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data) };\E\n\Q\E/            unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), size0, (*msg).data) };\n/'
 	'KILL|the whole buffer transmitted|s/\QNetchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data);\E/Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).maxsize, (*msg).data);/'
 	# SV_Shutdown
-	'KILL|the fraglog branch clears sv_fraglogfile|s/\Q            \/\/ sv_logfile, not sv_fraglogfile: kept as the C does\E\n\Q            *logfile = core::ptr::null_mut();\E\n\Q\E/            extern "C" { static mut sv_fraglogfile: *mut CFile; }\n            *(&raw mut sv_fraglogfile) = core::ptr::null_mut();\n/'
-	'KILL|the fraglog branch clears nothing|s/\Q            \/\/ sv_logfile, not sv_fraglogfile: kept as the C does\E\n\Q            *logfile = core::ptr::null_mut();\E\n\Q\E//'
-	'KILL|sv_logfile left open|s/\Q        fclose(*logfile);\E\n//'
-	'KILL|sv_logfile not cleared|s/\Q            fclose(*logfile);\E\n\Q            *logfile = core::ptr::null_mut();\E\n\Q\E/            fclose(*logfile);\n/'
-	'KILL|the fraglog left open|s/\Q        fclose(SvMainHw_FragLogFile());\E\n//'
-	'KILL|sv_fraglogfile read before the masters|s/\Q    unsafe { master_shutdown() };\E\n\Q\E/    let frag0 = unsafe { SvMainHw_FragLogFile() };\n    unsafe { master_shutdown() };\n/; s/\Q    if !unsafe { SvMainHw_FragLogFile().is_null() } {\E\n\Q\E/    if !frag0.is_null() {\n/'
+	'KILL|the fraglog branch clears sv_fraglogfile|s/\Q            \/\/ sv_logfile, not sv_fraglogfile: kept as the C does\E\n\Q            sv_logfile = core::ptr::null_mut();\E\n\Q\E/            sv_fraglogfile = core::ptr::null_mut();\n/'
+	'KILL|the fraglog branch clears nothing|s/\Q            \/\/ sv_logfile, not sv_fraglogfile: kept as the C does\E\n\Q            sv_logfile = core::ptr::null_mut();\E\n\Q\E//'
+	'KILL|sv_logfile left open|s/\Q        fclose(sv_logfile);\E\n//'
+	'KILL|sv_logfile not cleared|s/\Q            fclose(sv_logfile);\E\n\Q            sv_logfile = core::ptr::null_mut();\E\n\Q\E/            fclose(sv_logfile);\n/'
+	'KILL|the fraglog left open|s/\Q        fclose(sv_fraglogfile);\E\n//'
+	'KILL|sv_fraglogfile read before the masters|s/\Q    unsafe { master_shutdown() };\E\n\Q\E/    let frag0 = unsafe { sv_fraglogfile };\n    unsafe { master_shutdown() };\n/; s/\Q    if !unsafe { sv_fraglogfile.is_null() } {\E\n\Q\E/    if !frag0.is_null() {\n/'
 	'KILL|the network left up|s/\Q    unsafe { NET_Shutdown() };\E\n\Q\E//'
 	'KILL|the network down before the logs|s/\Q    unsafe { NET_Shutdown() };\E\n\Q\E//; s/\Q    unsafe { master_shutdown() };\E\n\Q\E/    unsafe { master_shutdown() };\n    unsafe { NET_Shutdown() };\n/'
 	# SV_InitNet

@@ -1510,8 +1510,7 @@ int main (int argc, char **argv)
 	 || h->client_size != sizeof (client_t) || h->max_clients != MAX_CLIENTS
 	 || h->cs_free != cs_free || h->cs_zombie != cs_zombie
 	 || SvMainHw_SvTimeAddr () != &sv.time
-	 || SvMainHw_Svs () != (unsigned char *) &svs || SvMainHw_NetMessage () != &net_message
-	 || SvMainHw_NetFrom () != (unsigned char *) &net_from)
+	 || SvMainHw_Svs () != (unsigned char *) &svs)
 	{
 		fprintf (stderr, "sv_main_hw driver (h4c): FAIL, the facts table does not match the headers\n");
 		return 1;

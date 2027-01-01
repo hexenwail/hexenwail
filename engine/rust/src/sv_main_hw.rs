@@ -269,8 +269,8 @@
 // here.  rcon_password is an exported cvar_t, as the C's was, which
 // SV_InitLocal registers.  SVC_DirectConnect, called for "connect", reads the
 // tokens SV_ConnectionlessPacket made; it stayed in sv_main.c until slice
-// H4b, which moved it here.  net_message, svs (through the facts' offsets)
-// and sv_fraglogfile come through engine/rust/sv_main_hw_target.c.
+// H4b, which moved it here. Packet and log state are shared with the
+// transport and operator commands. The target exposes svs by offset.
 // Transport and channel calls use the Rust entry points directly; the
 // variadic CON_Printf and q_snprintf stay C.
 //
@@ -675,12 +675,11 @@
 // prototypes and C names.  SV_InitNet was static in sv_main.c and is
 // exported under its C name for SV_Init (still C then, this module's since
 // slice I2, and the I2 harness's C original calls it too);
-// Master_Shutdown was static there and is private here. master_adr and
-// &sv_logfile come through the adapter. SV_InitNet reads the live host
-// arguments directly. The facts table supplies svs.last_heartbeat
-// and svs.heartbeat_sequence (the facts' offsets), netadr_t's port and the
-// header constants (svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN,
-// PORT_SERVER) in the facts table. The variadic CON_Printf and q_snprintf stay C.
+// Master_Shutdown is private here. The operator commands and this module
+// share the master addresses and file slots. SV_InitNet reads the live host
+// arguments directly. The facts table supplies the heartbeat offsets,
+// svc_print, S2M_HEARTBEAT, S2M_SHUTDOWN and PORT_SERVER. The variadic
+// CON_Printf and q_snprintf stay C.
 // SV_Error, variadic, stays in sv_main.c and calls the two here.
 //
 // C SEMANTICS KEPT (I1)
@@ -861,7 +860,6 @@ pub struct SvMainHwFacts {
     pub v_level: usize,
     pub v_health: usize,
     pub v_next_playerclass: usize,
-    pub netadr_ip: usize,
     pub client_spectator: usize,
     pub svs_info: usize,
     pub svs_logsequence: usize,
@@ -885,7 +883,6 @@ pub struct SvMainHwFacts {
     pub client_whensaidhead: usize,
     pub client_lockedtill: usize,
     pub client_spawn_parms: usize,
-    pub netadr_size: usize,
     pub client_send_message: usize,
     pub svs_stats: usize,
     pub stats_active: usize,
@@ -897,7 +894,6 @@ pub struct SvMainHwFacts {
     pub stats_latched_packets: usize,
     pub svs_last_heartbeat: usize,
     pub svs_heartbeat_sequence: usize,
-    pub netadr_port: usize,
     pub cs_spawned: c_int,
     pub max_clients: c_int,
     pub update_backup: c_int,
@@ -940,7 +936,6 @@ pub struct SvMainHwFacts {
     pub whensaid_count: c_int,
     pub statframes: c_int,
     pub msg_print: c_int,
-    pub max_masters: c_int,
     pub s2m_heartbeat: c_int,
     pub s2m_shutdown: c_int,
     pub port_server: c_int,
@@ -966,17 +961,16 @@ accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
 accessor!(SvMainHwFacts_offsetof_cs_spawned, core::mem::offset_of!(SvMainHwFacts, cs_spawned));
 accessor!(SvMainHwFacts_offsetof_msg_updateuserinfo, core::mem::offset_of!(SvMainHwFacts, msg_updateuserinfo));
-accessor!(SvMainHwFacts_offsetof_netadr_ip, core::mem::offset_of!(SvMainHwFacts, netadr_ip));
 accessor!(SvMainHwFacts_offsetof_a2c_print, core::mem::offset_of!(SvMainHwFacts, a2c_print));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
 accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
 accessor!(SvMainHwFacts_offsetof_v_puzzle_inv1, core::mem::offset_of!(SvMainHwFacts, v_puzzle_inv1));
 accessor!(SvMainHwFacts_offsetof_max_serverinfo_string, core::mem::offset_of!(SvMainHwFacts, max_serverinfo_string));
-accessor!(SvMainHwFacts_offsetof_netadr_size, core::mem::offset_of!(SvMainHwFacts, netadr_size));
+accessor!(SvMainHwFacts_offsetof_client_spawn_parms, core::mem::offset_of!(SvMainHwFacts, client_spawn_parms));
 accessor!(SvMainHwFacts_offsetof_whensaid_count, core::mem::offset_of!(SvMainHwFacts, whensaid_count));
 accessor!(SvMainHwFacts_offsetof_stats_latched_packets, core::mem::offset_of!(SvMainHwFacts, stats_latched_packets));
 accessor!(SvMainHwFacts_offsetof_statframes, core::mem::offset_of!(SvMainHwFacts, statframes));
-accessor!(SvMainHwFacts_offsetof_netadr_port, core::mem::offset_of!(SvMainHwFacts, netadr_port));
+accessor!(SvMainHwFacts_offsetof_svs_heartbeat_sequence, core::mem::offset_of!(SvMainHwFacts, svs_heartbeat_sequence));
 accessor!(SvMainHwFacts_offsetof_port_server, core::mem::offset_of!(SvMainHwFacts, port_server));
 
 accessor!(SvMainHwFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwFacts, engine_version));
@@ -1027,6 +1021,8 @@ extern "C" {
     fn Netchan_Process(chan: *mut u8) -> c_int;
     fn Netchan_Init();
 }
+use crate::hw_server::{sv_fraglogfile, sv_logfile, MASTERS, MAX_MASTERS};
+use crate::hw_transport::{FROM, MESSAGE};
 use crate::hw_transport::{NET_AdrToString, NET_CompareAdr, NET_GetPacket, NET_Init, NET_SendPacket, NET_Shutdown};
 #[cfg(feature = "pmove")]
 use crate::pmove::Pmove_Init;
@@ -1093,13 +1089,8 @@ extern "C" {
     fn SvMainHw_Clients() -> *mut u8;
     fn SvMainHw_SvTime() -> f64;
 
-    // H2
-    fn SvMainHw_NetFrom() -> *mut u8;
-
     // H3
-    fn SvMainHw_NetMessage() -> *mut SizeBufC;
     fn SvMainHw_Svs() -> *mut u8;
-    fn SvMainHw_FragLogFile() -> *mut CFile;
 
     // H4a
     fn SvMainHw_SvEdicts() -> *mut u8;
@@ -1114,10 +1105,6 @@ extern "C" {
 
     // H4c
     fn SvMainHw_SvTimeAddr() -> *mut f64;
-
-    // I1
-    fn SvMainHw_MasterAdr() -> *mut u8;
-    fn SvMainHw_LogFileAddr() -> *mut *mut CFile;
 
     // I2
     fn SvMainHw_LocalModels() -> *mut c_char;
@@ -1872,7 +1859,7 @@ pub unsafe extern "C" fn SV_SendBan() {
     ];
 
     // SAFETY: The transport synchronously reads the 15-byte packet and net_from.
-    unsafe { NET_SendPacket(15, data.as_mut_ptr().cast(), SvMainHw_NetFrom().cast::<NetAdrC>()) };
+    unsafe { NET_SendPacket(15, data.as_mut_ptr().cast(), net_from()) };
 }
 
 /// SV_FilterPacket: whether net_from's packet is refused.
@@ -1883,9 +1870,8 @@ pub unsafe extern "C" fn SV_SendBan() {
 #[no_mangle]
 pub unsafe extern "C" fn SV_FilterPacket() -> c_int {
     let list = ipfilters();
-    // SAFETY: the target supplies the offset of the four address bytes;
-    // the datagram source need not be aligned for a u32.
-    let ip = unsafe { SvMainHw_NetFrom().add(f().netadr_ip).cast::<[u8; 4]>().read() };
+    // SAFETY: the current sender is live for this packet. Copy only its IP.
+    let ip = unsafe { FROM.ip };
     let input = c_uint::from_ne_bytes(ip);
     // SAFETY: borrow only the initialized prefix, with no callbacks while
     // it is borrowed; the cvar belongs to this server thread.
@@ -1914,8 +1900,7 @@ const REMAINING: usize = 1024;
 
 #[inline(always)]
 fn net_from() -> *const NetAdrC {
-    // SAFETY: the C shim only takes the address of the global net_from.
-    unsafe { SvMainHw_NetFrom() }.cast()
+    &raw const FROM
 }
 
 #[inline(always)]
@@ -2052,7 +2037,7 @@ unsafe fn svc_log() {
     let seq = unsafe { if Cmd_Argc() == 2 { atoi(Cmd_Argv(1)) } else { -1 } };
 
     // SAFETY: The active server owns the sequence and fraglog handle.
-    if unsafe { seq == (*logsequence()).wrapping_sub(1) || SvMainHw_FragLogFile().is_null() } {
+    if unsafe { seq == (*logsequence()).wrapping_sub(1) || sv_fraglogfile.is_null() } {
         // they already have this data, or we aren't logging frags
         data[0] = h.a2a_nack as c_char;
         // SAFETY: Send one initialized byte synchronously to the packet source.
@@ -2121,8 +2106,7 @@ unsafe fn rcon_validate() -> c_int {
 /// VM. net_message has an initialized backing array of maxsize >= 4 bytes.
 unsafe fn svc_remote_command() -> VmResult<()> {
     let h = f();
-    // SAFETY: The shim returns the current packet descriptor.
-    let message = unsafe { SvMainHw_NetMessage() };
+    let message = &raw mut MESSAGE;
 
     // SAFETY: The password cvar and packet tokens are live.
     if unsafe { rcon_validate() } == 0 {
@@ -2214,7 +2198,7 @@ unsafe fn connectionless_packet() -> VmResult<()> {
         },
         // SAFETY: the original packet contains cursize initialized bytes.
         Packet::Echo => unsafe {
-            let message = SvMainHw_NetMessage();
+            let message = &raw mut MESSAGE;
             NET_SendPacket((*message).cursize, (*message).data.cast(), net_from());
         },
         // SAFETY: the packet redirect and active client table are available.
@@ -2883,8 +2867,7 @@ unsafe fn sv_read_packets() -> VmResult<()> {
 
         // check for connectionless packet (0xffffffff) first.  The C reads
         // the first four bytes as an int whatever cursize is; so does this.
-        // SAFETY: Receive installed the current packet descriptor.
-        let message = unsafe { SvMainHw_NetMessage() };
+        let message = &raw mut MESSAGE;
         // SAFETY: The first four backing bytes exist even for a short packet.
         if unsafe { (*message).data.cast::<c_int>().read_unaligned() } == -1 {
             // SAFETY: The packet marker matched and the reader is serialized.
@@ -3035,26 +3018,6 @@ fn last_heartbeat() -> *mut f64 {
     unsafe { SvMainHw_Svs().add(f().svs_last_heartbeat) }.cast()
 }
 
-/// `&master_adr[i]`.
-///
-/// # Safety
-/// `i` must be an index in the target master_adr array.
-#[inline(always)]
-unsafe fn master_adr(i: c_int) -> *mut NetAdrC {
-    // SAFETY: The shim returns the array base and the target supplies its stride.
-    unsafe { SvMainHw_MasterAdr().add(i as usize * f().netadr_size) }.cast::<NetAdrC>()
-}
-
-/// `master_adr[i].port`, at the facts' offset.
-///
-/// # Safety
-/// `a` must point to a readable initialized target netadr_t.
-#[inline(always)]
-unsafe fn master_port(a: *const NetAdrC) -> u16 {
-    // SAFETY: Read the target port offset without requiring u16 alignment.
-    unsafe { a.cast::<u8>().add(f().netadr_port).cast::<u16>().read_unaligned() }
-}
-
 /// Master_Heartbeat: every HEARTBEAT_SECONDS, tells each master the server
 /// is up and how many clients it has.
 ///
@@ -3124,11 +3087,10 @@ unsafe fn master_shutdown() {
 /// # Safety
 /// Run with the live server transport and a short, stack-owned packet.
 unsafe fn send_masters(text: &mut [c_char]) {
-    for i in 0..f().max_masters {
+    for i in 0..MAX_MASTERS {
+        let adr = (&raw mut MASTERS).cast::<NetAdrC>().wrapping_add(i);
         // SAFETY: read each port on its turn; earlier sends may change it.
-        let adr = unsafe { master_adr(i) };
-        // SAFETY: the current address has an initialized port field.
-        if unsafe { master_port(adr) } == 0 { continue; }
+        if unsafe { (*adr).port } == 0 { continue; }
         // SAFETY: consume the formatted address immediately. The transport
         // reads the packet synchronously. Shutdown uses the same diagnostic.
         unsafe {
@@ -3147,8 +3109,7 @@ unsafe fn send_masters(text: &mut [c_char]) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
     let h = f();
-    // SAFETY: The shim returns the current shared message descriptor.
-    let msg = unsafe { SvMainHw_NetMessage() };
+    let msg = &raw mut MESSAGE;
 
     // SAFETY: The server exclusively owns the sizebuf. Write the terminated
     // message and disconnect before handing its bytes to any channel.
@@ -3186,24 +3147,22 @@ pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
 pub unsafe extern "C" fn SV_Shutdown() {
     // SAFETY: The masters are notified while the socket is still live.
     unsafe { master_shutdown() };
-    // SAFETY: The shim returns the writable global log handle slot.
-    let logfile = unsafe { SvMainHw_LogFileAddr() };
     // SAFETY: The log handle slot is initialized.
-    if !unsafe { (*logfile).is_null() } {
+    if !unsafe { sv_logfile.is_null() } {
         // SAFETY: Close this server-owned handle once, then clear its slot.
         unsafe {
-            fclose(*logfile);
-            *logfile = core::ptr::null_mut();
+            fclose(sv_logfile);
+            sv_logfile = core::ptr::null_mut();
         }
     }
     // SAFETY: Sample the current fraglog handle after the master sends.
-    if !unsafe { SvMainHw_FragLogFile().is_null() } {
+    if !unsafe { sv_fraglogfile.is_null() } {
         // SAFETY: The distinct fraglog handle is live. Preserve the legacy
         // choice of slot to clear after the final close.
         unsafe {
-            fclose(SvMainHw_FragLogFile());
+            fclose(sv_fraglogfile);
             // sv_logfile, not sv_fraglogfile: kept as the C does
-            *logfile = core::ptr::null_mut();
+            sv_logfile = core::ptr::null_mut();
         }
     }
     // SAFETY: All sends are complete and this thread owns shutdown.

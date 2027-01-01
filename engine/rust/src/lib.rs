@@ -1695,12 +1695,42 @@ mod hw_score {
     }
 }
 
+// Operator commands update these slots between packets. Never borrow a
+// master across a send: the transport can change the next destination.
+#[cfg(any(feature = "sv_main_hw", feature = "sv_ccmds_hw"))]
+mod hw_server {
+    use crate::{CFile, NetAdrC};
+    pub const MAX_MASTERS: usize = 8;
+
+    #[cfg(feature = "engine_storage")]
+    pub static mut MASTERS: [NetAdrC; MAX_MASTERS] = [NetAdrC { ip: [0; 4], port: 0, pad: 0 }; MAX_MASTERS];
+    // sv_send.c writes console text; pr_cmds.c writes frag records.
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_logfile: *mut CFile = core::ptr::null_mut();
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_fraglogfile: *mut CFile = core::ptr::null_mut();
+
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        #[link_name = "master_adr"]
+        pub static mut MASTERS: [NetAdrC; MAX_MASTERS];
+        pub static mut sv_logfile: *mut CFile;
+        pub static mut sv_fraglogfile: *mut CFile;
+    }
+}
+
 // The integrated transport exports HWNET_*; isolated hwsv hosts supply
 // the original NET_* symbols, distinct from the H2 socket interface.
 #[cfg(any(feature = "sv_main_hw", feature = "sv_ccmds_hw"))]
 #[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
 mod hw_transport {
     pub use crate::net_udp_hw::{HWNET_AdrToString as NET_AdrToString, HWNET_SendPacket as NET_SendPacket};
+    #[cfg(feature = "sv_main_hw")]
+    pub(crate) use crate::net_udp_hw::{FROM, MESSAGE};
+    #[cfg(feature = "sv_ccmds_hw")]
+    pub(crate) use crate::net_udp_hw::LOCAL;
     #[cfg(feature = "sv_main_hw")]
     pub use crate::net_udp_hw::{HWNET_CompareAdr as NET_CompareAdr, HWNET_GetPacket as NET_GetPacket,
         HWNET_Init as NET_Init, HWNET_Shutdown as NET_Shutdown};
@@ -1718,6 +1748,10 @@ mod hw_transport {
     }
     #[cfg(feature = "sv_main_hw")]
     extern "C" {
+        #[link_name = "net_from"]
+        pub static mut FROM: NetAdrC;
+        #[link_name = "net_message"]
+        pub static mut MESSAGE: crate::sizebuf::SizeBufC;
         pub fn NET_Init(port: c_int);
         pub fn NET_Shutdown();
         pub fn NET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
@@ -1725,6 +1759,8 @@ mod hw_transport {
     }
     #[cfg(feature = "sv_ccmds_hw")]
     extern "C" {
+        #[link_name = "net_local_adr"]
+        pub static mut LOCAL: NetAdrC;
         pub fn NET_StringToAdr(s: *const c_char, a: *mut NetAdrC) -> c_int;
         pub fn NET_BaseAdrToString(a: *const NetAdrC) -> *const c_char;
     }

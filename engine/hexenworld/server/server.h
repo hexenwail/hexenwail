@@ -254,7 +254,6 @@ typedef struct
 extern	cvar_t	sv_maxspeed;
 extern	cvar_t	sv_highchars;
 
-extern	netadr_t	master_adr[MAX_MASTERS];	// address of the master server
 
 extern	cvar_t	spawn;
 extern	cvar_t	maxclients;
