@@ -8,7 +8,8 @@ source_dir=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 crate=$work/engine/rust
-mkdir -p "$crate/sv_effect_h2"
+mkdir -p "$crate/sv_effect_h2" "$crate/tests"
+cp "$source_dir/tests/server_layout.c" "$crate/tests/"
 cp -R "$source_dir"/{src,Cargo.toml,build.rs,sv_effect_h2_target.c} "$crate/"
 cp -R "$source_dir"/sv_effect_h2/{Cargo.toml,tests} "$crate/sv_effect_h2/"
 ln -s "$source_dir/sv_effect_target.h" "$crate/"
