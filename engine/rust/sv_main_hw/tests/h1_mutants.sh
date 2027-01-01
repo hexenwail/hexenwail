@@ -91,7 +91,7 @@ mutants=(
 	'KILL|connecting clients ignored (#688)|s/ \|\| state == CS_CONNECTED\)/)/'
 	'KILL|its own name is a duplicate|s/\Q                    && client != cl\E\n\Q\E//'
 	'KILL|duplicates by case|s/&& q_strcasecmp\(client.add\(h.client_name\).cast::<c_char>\(\), nm\) == 0/\&\& strcmp(client.add(h.client_name).cast::<c_char>(), nm) == 0/'
-	'KILL|first client never checked|s/\Qclient_slots().any(\E/client_slots().skip(1).any(/'
+	'KILL|first client never checked|s/(\Qhw_client_slots(h.clients, h.client_size)\E)\.any\(/$1.skip(1).any(/'
 	'KILL|one rename only|s/\Q            q_strlcpy(name.as_mut_ptr(), nn, name_size);\E\n\Q\E/            q_strlcpy(name.as_mut_ptr(), nn, name_size);\n            break;\n/'
 	# #679: the loop retried the userinfo's name, which a refused rename leaves a duplicate
 	'KILL|retry the userinfo name (#679)|s/\Qq_strlcpy(name.as_mut_ptr(), nn, name_size);\E/q_strlcpy(name.as_mut_ptr(), Info_ValueForKey(userinfo, c"name".as_ptr()), name_size);/'

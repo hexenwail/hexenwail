@@ -725,6 +725,13 @@ pub(crate) fn hw_client_at(clients: *mut u8, client_size: usize, index: usize) -
     ptr_at(clients, index.wrapping_mul(client_size))
 }
 
+/// Walk the fixed HW client array in slot order. Only addresses are fixed:
+/// read each slot's state after the preceding slot's callbacks.
+#[allow(dead_code)]
+pub(crate) fn hw_client_slots(clients: *mut u8, client_size: usize) -> impl Iterator<Item = *mut u8> {
+    (0..shared_consts::HW_MAX_CLIENTS).map(move |i| hw_client_at(clients, client_size, i))
+}
+
 /// HW frame history wraps by the low sequence bits, including for signed
 /// sequence values. The caller handles any sentinel before indexing.
 #[allow(dead_code)]

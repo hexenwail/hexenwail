@@ -563,10 +563,9 @@ unsafe fn update_to_reliable_messages() {
     let f = facts();
     let hc = &raw mut host_client;
     let recipients = || {
-        (0..MAX_CLIENTS).filter_map(|j| {
-            let cl = client(j);
-            // SAFETY: j indexes the fixed client array; read state lazily
-            // since a previous recipient's write can change it.
+        crate::hw_client_slots(f.clients, f.client_size).filter_map(|cl| {
+            // SAFETY: every slot has a state. Read it lazily since a
+            // previous recipient's write can change it.
             (unsafe { state(cl) } >= CS_CONNECTED as c_uint).then(|| (cl, message(cl)))
         })
     };
@@ -686,9 +685,8 @@ pub(crate) unsafe fn send_client_messages() -> VmResult<()> {
     // SAFETY: the live frame supplies the clients, VM and staging buffers.
     unsafe { update_to_reliable_messages() };
 
-    for i in 0..MAX_CLIENTS {
-        let c = client(i);
-        // SAFETY: i is bounded by the target's fixed client capacity.
+    for c in crate::hw_client_slots(f.clients, f.client_size) {
+        // SAFETY: every slot in the live array has an initialized state.
         if unsafe { state(c) } == CS_FREE as c_uint {
             continue;
         }
@@ -756,9 +754,8 @@ crate::vm_export!(SV_SendMessagesToAll, SV_TrySendMessagesToAll, send_messages_t
 /// Same live server state and callback requirements as `send_client_messages`.
 pub(crate) unsafe fn send_messages_to_all() -> VmResult<()> {
     let f = facts();
-    for i in 0..MAX_CLIENTS {
-        let c = client(i);
-        // SAFETY: i indexes the server's fixed client array.
+    for c in crate::hw_client_slots(f.clients, f.client_size) {
+        // SAFETY: every slot in the live array has an initialized state.
         if unsafe { state(c) } != CS_FREE as c_uint {
             // SAFETY: every non-free slot has a writable send flag.
             unsafe { *at::<c_int>(c, f.send_message) = 1 };

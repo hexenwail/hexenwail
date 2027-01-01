@@ -36,7 +36,7 @@ mutate() {
     cp "$rust/$src" "$work/rust/$src"
 }
 check baseline
-mutate spectator 's/for i in 0..32/for i in 0..31/'
+mutate spectator '/^pub(crate) fn hw_client_slots(/,/^}/s/0\.\.shared_consts::HW_MAX_CLIENTS/& - 1/' lib
 mutate height 's/point\[2\] += 16.0/point[2] += 15.0/'
 mutate terminal 's/n <= count/n < count/g'
 mutate visibility 's/PVS_R => (false, leaf)/PVS_R => (true, leaf)/'
