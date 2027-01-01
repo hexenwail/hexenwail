@@ -32,7 +32,7 @@ mod routing {
 #[no_mangle]
 pub unsafe extern "C" fn Host_PrintTargets(flags: u32) -> u32 {
     // SAFETY: copy both settings before the caller starts formatting.
-    let (developer, log) = unsafe { (crate::host_rules::developer.integer, crate::debuglog::con_debuglog) };
+    let (developer, log) = unsafe { (crate::cvar::host::developer.integer, crate::debuglog::con_debuglog) };
     routing::targets(flags, developer, log)
 }
 

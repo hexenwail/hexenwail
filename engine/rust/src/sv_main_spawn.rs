@@ -179,7 +179,8 @@ use crate::libc_ffi::SV_ClearWorld;
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
 use crate::libc_ffi::Hunk_AllocName;
-use crate::libc_ffi::{developer, host_frametime, hostname, pr_edict_size};
+use crate::cvar::host::{developer, hostname};
+use crate::libc_ffi::{host_frametime, pr_edict_size};
 
 crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
     SV_Physics, Phys_TryPhysics, ());

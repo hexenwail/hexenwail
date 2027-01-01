@@ -473,7 +473,7 @@ for target in hexenwail h2ded hwsv; do
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
     check_count "$archive" Host_CopyFiles 0
-    for sym in host_parms host_initialized realtime host_frametime \
+    for sym in host_parms host_initialized realtime host_frametime developer hostname \
                fraglimit timelimit teamplay samelevel noexit skill coop deathmatch randomclass; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1
@@ -484,7 +484,7 @@ for target in hexenwail h2ded hwsv; do
                    Host_Say_f Host_Say_Team_f Host_Tell_f Host_Kick_f Host_Kill_f Host_Map_f Host_PreSpawn_f Host_Spawn_f Host_Begin_f \
                    Host_Restart_f Host_Changelevel_f Host_Changelevel2_f \
                    Host_Name_f Host_Class_f Host_Color_f \
-                   Host_Status_f Host_Ping_f Host_DeleteSave Host_RemoveGIPFiles Host_InitLocal sys_ticrate map_checks developer campaign horde pausable; do
+                   Host_Status_f Host_Ping_f Host_DeleteSave Host_RemoveGIPFiles Host_InitLocal sys_ticrate map_checks campaign horde pausable; do
             check_count "$archive" "$sym" 1
             check_count "$binary" "$sym" 1
         done

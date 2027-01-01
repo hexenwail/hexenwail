@@ -166,7 +166,8 @@ use core::ffi::{c_char, c_int, CStr};
 use core::ptr;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 
-use crate::libc_ffi::{hostname, net_activeconnections, net_driverlevel, net_message, CON_Printf, Sys_Error};
+use crate::cvar::host::hostname;
+use crate::libc_ffi::{net_activeconnections, net_driverlevel, net_message, CON_Printf, Sys_Error};
 static mut LOCAL_CONNECT_PENDING: bool = false;
 static mut LOOP_CLIENT: *mut QSocket = ptr::null_mut();
 static mut LOOP_SERVER: *mut QSocket = ptr::null_mut();

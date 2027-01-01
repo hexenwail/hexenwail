@@ -369,8 +369,6 @@ pub(crate) mod libc_ffi {
                   all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
         pub static mut host_parms: *mut crate::host_args::QuakeParmsC;
     }
-    #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
-    pub(crate) use crate::host_rules::developer;
     #[cfg(all(any(feature = "sys_win", feature = "sys_unix"),
               not(any(feature = "sys_unix_hw", feature = "hwsv_target"))))]
     pub(crate) use crate::sys_start::isDedicated;
@@ -630,12 +628,6 @@ pub(crate) mod libc_ffi {
         pub static mut sv_player: *mut u8;
         #[cfg(feature = "cl_entities")]
         pub static mut gl_missile_glows: crate::cvar::CvarC;
-        #[cfg(not(all(feature = "engine_storage", feature = "sv_main_init")))]
-        #[cfg(any(feature = "cvar", feature = "quakefs", feature = "sv_main_spawn", feature = "playback_client", feature = "snd_mix"))]
-        pub static mut developer: crate::cvar::CvarC;
-        #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "net_loop_h2",
-                  feature = "net_dgrm_control", feature = "engine_storage"))]
-        pub static mut hostname: crate::cvar::CvarC;
         #[cfg(any(feature = "msg_io", feature = "net_loop_h2", feature = "net_dgrm_h2"))]
         pub static mut net_message: crate::sizebuf::SizeBufC;
         pub fn SV_ClearWorld();
