@@ -2064,6 +2064,7 @@ mod sv_precache_index;
 mod sv_artifacts;
 
 #[cfg(any(
+    feature = "pr_exec_live",
     feature = "sv_main_connect",
     feature = "sv_main_ents",
     feature = "sv_ents_hw",

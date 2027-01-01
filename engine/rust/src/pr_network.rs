@@ -9,12 +9,13 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::c_cast::cvt_c;
 use crate::msg_io::{
     MSG_WriteAngle, MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong,
     MSG_WriteShort,
 };
 use crate::sizebuf::{SizeBufC, SZ_Print};
+use crate::sv_appearance::{light_byte, percent_byte};
 use core::ffi::{c_char, c_int};
 use crate::libc_ffi::va;
 use core::ptr;
@@ -151,16 +152,15 @@ pub unsafe extern "C" fn VM_WriteStatic(
     angles: *const f32,
     wide: c_int,
 ) {
-    let (scale, light) = rules::static_bytes(scale, abslight);
     // SAFETY: append individual fields to the reserved signon buffer.
     unsafe {
         MSG_WriteShort(buf, index);
         MSG_WriteByte(buf, cvt_c(frame));
         MSG_WriteByte(buf, cvt_c(colormap));
         MSG_WriteByte(buf, cvt_c(skin));
-        MSG_WriteByte(buf, scale);
+        MSG_WriteByte(buf, percent_byte(scale));
         MSG_WriteByte(buf, cvt_c(drawflags));
-        MSG_WriteByte(buf, light);
+        MSG_WriteByte(buf, light_byte(abslight));
     }
     for i in 0..3 {
         // SAFETY: both edict vectors have three components. Keep the writes
@@ -475,10 +475,6 @@ mod rules {
     pub(super) fn reserve(count: &mut c_int) -> c_int {
         *count = count.wrapping_add(1);
         if *count > 256 { 0 } else { 27 }
-    }
-
-    pub(super) fn static_bytes(scale: f32, abslight: f32) -> (c_int, c_int) {
-        (cvt_c_f64(scale as f64 * 100.0) & 255, cvt_c_f64(abslight as f64 * 255.0) & 255)
     }
 
     pub(super) fn command(hw: bool, change: bool) -> *const c_char {
