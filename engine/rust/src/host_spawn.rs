@@ -62,7 +62,7 @@ extern "C" {
 
 use crate::sv_stats::write_prefix;
 use crate::svc_ops::{
-    SVC_SETANGLE, SVC_UPDATECLASS, SVC_UPDATECOLORS,
+    SVC_UPDATECLASS, SVC_UPDATECOLORS,
     SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
 };
 
@@ -214,10 +214,9 @@ pub unsafe extern "C" fn Host_Spawn_f() {
     // SAFETY: read only the two restored angles; the client data writer
     // consumes the selected slot, player and initialized stream synchronously.
     unsafe {
-        MSG_WriteByte(msg, SVC_SETANGLE);
-        write_angle(msg, (*ent).v.angles[0], js);
-        write_angle(msg, (*ent).v.angles[1], js);
-        write_angle(msg, 0.0, js);
+        crate::sv_signon::write_setangle(msg, &raw const (*ent).v.angles, Some(0.0), |angle| {
+            write_angle(msg, angle, js)
+        });
         SV_WriteClientdataToMessage(host_client, sv_player.cast(), msg);
         crate::sv_signon::write_stage(msg, 3);
         (*host_client).sendsignon = 1;
