@@ -177,7 +177,7 @@ use crate::sv_main_connect::SV_ModelIndex;
 #[cfg(not(feature = "sv_main_connect"))]
 use crate::libc_ffi::SV_ModelIndex;
 
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, GetEdictFieldValue, Host_Error, Mod_LeafPVS, PR_GetString};
+use crate::libc_ffi::{pr_edict_size, CON_Printf, EDICT_NUM, GetEdictFieldValue, Host_Error, Mod_LeafPVS, PR_GetString};
 
 use update::{entity_priority, entity_update_size, frame_extent};
 
@@ -598,7 +598,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
     // writing passes walk the same edict allocation and active range.
     // SAFETY: Count and byte stride describe the active variable-sized arena.
     let (edicts, stride, count, cameramode) = unsafe {
-        (sv.map.edicts, crate::server_client_h2::pr_edict_size as usize, sv.map.num_edicts, (*clent).v.cameramode)
+        (sv.map.edicts, pr_edict_size as usize, sv.map.num_edicts, (*clent).v.cameramode)
     };
     let org = if cameramode != 0 {
         // SAFETY: Nonzero cameramode is an edict byte offset, not a slot number.
@@ -1036,7 +1036,7 @@ unsafe fn clear_count_now(ent: *mut Edict, client_num: usize) -> c_int {
 pub unsafe extern "C" fn SV_CleanupEnts() {
     // SAFETY: The active VM supplies the stride for every slot, including free ones.
     let (edicts, count, stride) = unsafe {
-        (sv.map.edicts, sv.map.num_edicts, crate::server_client_h2::pr_edict_size as usize)
+        (sv.map.edicts, sv.map.num_edicts, pr_edict_size as usize)
     };
     // SAFETY: Every H2 slot has this writable effects field and no weapon sound.
     unsafe {

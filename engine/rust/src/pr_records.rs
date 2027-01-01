@@ -40,4 +40,5 @@ pub struct Program {
 
 extern "C" {
     pub static mut progs: *const Program;
+    pub static mut pr_functions: *mut Function;
 }

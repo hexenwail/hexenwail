@@ -12,7 +12,8 @@ use core::slice;
 #[cfg(feature = "pr_exec_live")]
 use super::pr_trace;
 use super::{pr_argc, pr_xfunction, pr_xstatement};
-use crate::pr_records::{Function, Program};
+use crate::libc_ffi::pr_globals;
+use crate::pr_records::{pr_functions, Function, Program};
 
 #[repr(C)]
 struct Caller {
@@ -401,9 +402,7 @@ pub struct Host {
 }
 
 extern "C" {
-    static mut pr_globals: *mut f32;
     static mut pr_statements: *const Statement;
-    static mut pr_functions: *mut Function;
     static mut pr_numbuiltins: i32;
     static mut is_progs_v6: i32;
 }

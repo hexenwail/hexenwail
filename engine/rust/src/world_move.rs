@@ -53,10 +53,7 @@ const CONTENTS_CURRENT_0: c_int = -9;
 const CONTENTS_CURRENT_DOWN: c_int = -14;
 use crate::print_flags::PRINT_DEVEL;
 
-use crate::libc_ffi::{CON_Printf, PR_GetString, World_SvTime, World_SvWorldModel};
-extern "C" {
-    static pr_edict_size: c_int;
-}
+use crate::libc_ffi::{pr_edict_size, CON_Printf, PR_GetString, World_SvTime, World_SvWorldModel};
 
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::GetEdictFieldValue;
