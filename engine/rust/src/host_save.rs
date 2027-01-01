@@ -20,6 +20,13 @@ pub(crate) use stream::commands::named;
 #[path = "host_gip.rs"]
 pub(crate) mod gip;
 
+// The listen host registers the C recovery wrapper; only the isolated
+// save replay calls its returning stand-in directly.
+#[cfg(all(not(test), feature = "sv_main_inv", not(feature = "h2ded_target")))]
+extern "C" {
+    pub(crate) fn Host_Reconnect_f();
+}
+
 const VERSION: i32 = 5;
 const COMMENT: usize = 39;
 const BLOCK: usize = 32768;
@@ -859,8 +866,6 @@ mod stream {
             fn Host_ClientIntermission() -> c_int;
             #[cfg(not(feature = "engine_storage"))]
             fn CL_EstablishConnection(name: *const c_char);
-            #[cfg(not(feature = "engine_storage"))]
-            fn Host_Reconnect_f();
             fn SB_SetSelectedArtifact(id: c_int);
         }
         #[cfg(not(any(feature = "engine_storage", feature = "h2ded_target", target_arch = "wasm32")))]

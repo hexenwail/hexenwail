@@ -23,6 +23,8 @@ use crate::host_client_commands::{
     Host_Connect_f, Host_Demos_f, Host_Startdemos_f, Host_Stopdemo_f,
 };
 #[cfg(not(feature = "h2ded_target"))]
+use crate::host_save::Host_Reconnect_f;
+#[cfg(not(feature = "h2ded_target"))]
 use crate::host_view::{Host_Viewframe_f, Host_Viewmodel_f, Host_Viewnext_f, Host_Viewprev_f};
 
 extern "C" {
@@ -43,7 +45,6 @@ pub static mut cl_confirmquit: CvarC = CvarC::new(c"cl_confirmquit", c"2", CVAR_
 #[cfg(not(feature = "h2ded_target"))]
 extern "C" {
     fn Host_Quit_f();
-    fn Host_Reconnect_f();
 }
 
 crate::vm_export!(Host_Quit_f, Host_TryQuit, quit());

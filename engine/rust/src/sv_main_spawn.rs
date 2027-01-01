@@ -151,6 +151,10 @@ use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
 use crate::quakefs::FS_FileExists;
 #[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::FS_FileExists;
+#[cfg(feature = "engine_storage")]
+use crate::host_reentry::save_level;
+#[cfg(not(feature = "engine_storage"))]
+use crate::server_client_h2::map::save_level;
 use crate::sizebuf::SZ_Init;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
@@ -191,8 +195,6 @@ extern "C" {
     static mut sv_physics_walk: c_int;
     static mut map_checks: CvarC;
     static mut max_temp_edicts: CvarC;
-    #[cfg(not(feature = "engine_storage"))]
-    fn SaveGamestate(clients_only: c_int) -> c_int;
     #[cfg(not(feature = "sv_main_connect"))]
     fn SV_SendReconnect();
     fn PR_HasField(name: *const c_char) -> c_int;
@@ -934,11 +936,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // SAFETY: test the persistent flag before clearing level memory.
     if unsafe { svs.changelevel_issued } != 0 {
         // SAFETY: the previous map is still live; propagate cancellation.
-        #[cfg(feature = "engine_storage")]
-        unsafe { crate::host_reentry::save_level(1)?; }
-        // SAFETY: replay provides the equivalent save callback.
-        #[cfg(not(feature = "engine_storage"))]
-        unsafe { SaveGamestate(1); }
+        unsafe { save_level(1)?; }
     }
 
     // SAFETY: re-read active after saving; the previous clients are still live.

@@ -12,6 +12,7 @@ use crate::host_save::{reentry_delta, restore_page};
 use crate::libc_ffi::{pr_globals, PR_SetEngineString};
 use crate::server_client_h2::{host_client, map::SV_ClientInventoryPage, sv, sv_globals, svs};
 use crate::vm_callback::{execute, VmResult};
+#[cfg(not(feature = "sv_main_inv"))]
 use core::ffi::c_char;
 
 #[forbid(unsafe_code)]
@@ -91,6 +92,8 @@ unsafe fn inventory(index: i32, listen: bool) {
 
 #[cfg(feature = "sv_main_inv")]
 pub(crate) use crate::host_save::gip::{load_level, save_level};
+#[cfg(not(feature = "sv_main_inv"))]
+use crate::server_client_h2::map::save_level;
 
 // The isolated command replay records map operations instead of owning files.
 /// # Safety
@@ -107,17 +110,6 @@ pub(crate) unsafe fn load_level(
     }
     // SAFETY: recorder consumes both pointers within this call.
     Ok(unsafe { LoadGamestate(name, spot, mode) } == 0)
-}
-
-/// # Safety
-/// Run on the isolated command thread with a returning save recorder.
-#[cfg(not(feature = "sv_main_inv"))]
-pub(crate) unsafe fn save_level(clients: i32) -> VmResult<bool> {
-    extern "C" {
-        fn SaveGamestate(clients: i32) -> i32;
-    }
-    // SAFETY: the recorder accepts the client's integer save selector.
-    Ok(unsafe { SaveGamestate(clients) } == 0)
 }
 
 /// # Safety
