@@ -450,6 +450,8 @@ pub(crate) mod libc_ffi {
         pub static mut cmd_source: c_int;
         pub static mut snd_mute_starts: c_int;
         pub static mut sv_kingofhill: c_int;
+        pub static mut pr_globals: *mut f32;
+        pub static mut pr_edict_size: c_int;
         pub static mut clients_multicast: core::ffi::c_uint;
         pub static mut vec3_origin: crate::Vec3;
         pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];

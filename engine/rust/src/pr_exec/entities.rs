@@ -7,6 +7,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::cvt_c;
+#[cfg(feature = "pr_exec_live")]
+use crate::libc_ffi::pr_edict_size;
 use core::{mem::size_of, slice};
 
 pub(super) const OP_LOAD_F: u16 = 24;
@@ -42,11 +44,6 @@ const CLIENT_CSTATE: i32 = 22;
 const CLIENT_CWSTATE: i32 = 23;
 const CLIENT_THINKTIME: i32 = 24;
 const BAD_EDICT: i32 = 25;
-
-#[cfg(feature = "pr_exec_live")]
-extern "C" {
-    static mut pr_edict_size: i32;
-}
 
 // The target C translation unit supplies offsets in words from the edict
 // base. Missing global bindings use -1; never borrow globals a second time.

@@ -82,7 +82,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cvar::CvarC;
-use crate::pr_records::progs;
+use crate::pr_records::{pr_functions, progs};
 use crate::sv_settings_h2::{coop, deathmatch};
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
 use crate::edict_h2::Edict;
@@ -91,7 +91,7 @@ use crate::server_client_h2::{INVENTORY_PAGES, MAX_ITEMS};
 use crate::sv_model_h2::{self as brush, TextureHeader};
 use crate::server_client_h2::map::{MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, SV_ClientInventoryPage};
 use crate::server_client_h2::{map::{ClientState2, Item, SIGNON_BUFFERS, SIGNON_SIZE}, InventoryPage};
-use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
+use crate::server_client_h2::{self as server, host_client, is_js19, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
 use crate::c_cast::cvt_c;
@@ -178,7 +178,7 @@ use crate::libc_ffi::SV_ClearWorld;
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
 use crate::libc_ffi::Hunk_AllocName;
-use crate::libc_ffi::{developer, fs_gamedir_nopath, host_frametime, hostname, randomclass, skill};
+use crate::libc_ffi::{developer, fs_gamedir_nopath, host_frametime, hostname, pr_edict_size, randomclass, skill};
 
 crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
     SV_Physics, Phys_TryPhysics, ());
@@ -1078,7 +1078,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     unsafe {
         *sv_max_edicts = rules::edict_limit(crate::sv_settings_h2::max_edicts.value, is_js19(sv_protocol));
         sv.map.edicts = Hunk_AllocName(
-            (*sv_max_edicts).wrapping_mul(server::pr_edict_size),
+            (*sv_max_edicts).wrapping_mul(pr_edict_size),
             c"edicts".as_ptr(),
         ).cast();
     }

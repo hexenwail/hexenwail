@@ -191,7 +191,7 @@ use crate::sv_main_inv::SV_GetLevelname;
 #[cfg(not(feature = "sv_main_inv"))]
 use crate::libc_ffi::SV_GetLevelname;
 
-use crate::libc_ffi::{isDedicated, net_activeconnections, CON_Printf, GetEdictFieldValue, PR_GetString, Sys_Error, va};
+use crate::libc_ffi::{isDedicated, net_activeconnections, pr_edict_size, CON_Printf, GetEdictFieldValue, PR_GetString, Sys_Error, va};
 extern "C" {
     static mut pr_crc: c_ushort;
 
@@ -646,7 +646,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     // SAFETY: The client's edict is in the VM arena, with a positive stride.
     let (edict, edicts, stride) = unsafe {
         MSG_WriteByte(msg, SVC_SETVIEW);
-        ((*client).edict, sv.map.edicts, crate::server_client_h2::pr_edict_size as usize)
+        ((*client).edict, sv.map.edicts, pr_edict_size as usize)
     };
     let view = ((edict as usize - edicts as usize) / stride) as c_int;
     // SAFETY: Complete the message before publishing the new signon state.
@@ -682,7 +682,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     let edictnum = clientnum + 1;
     // SAFETY: Slots 1..=maxclients follow the world at the VM's byte stride.
     let ent = unsafe {
-        sv.map.edicts.byte_add(edictnum as usize * crate::server_client_h2::pr_edict_size as usize)
+        sv.map.edicts.byte_add(edictnum as usize * pr_edict_size as usize)
     };
     let name = c"unconnected".to_bytes_with_nul();
     // SAFETY: This slot is exclusively reserved. Its scalar and raw pointer
@@ -1025,7 +1025,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
     // accounts for game-specific fields after each fixed edict prefix.
     let (signon, edicts, edict_size, num_edicts, maxclients) = unsafe {
         (
-            &raw mut sv.map.signon, sv.map.edicts, crate::server_client_h2::pr_edict_size as usize,
+            &raw mut sv.map.signon, sv.map.edicts, pr_edict_size as usize,
             sv.map.num_edicts, svs.maxclients,
         )
     };

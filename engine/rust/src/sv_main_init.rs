@@ -71,12 +71,13 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::pr_records::pr_functions;
 use crate::server_client_h2::{localmodels, map};
 use crate::server_client_h2::{PRINT_DIAG_SYS, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
 use crate::server_client_h2::{
     PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
 };
-use crate::server_client_h2::{is_js19, pr_functions, sv, sv_protocol, sv_protocol_userset};
+use crate::server_client_h2::{is_js19, sv, sv_protocol, sv_protocol_userset};
 use crate::sv_settings_h2 as settings;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 

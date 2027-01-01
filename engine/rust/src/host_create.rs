@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::edict_h2::Edict;
-use crate::pr_records::{progs, Function};
+use crate::pr_records::{pr_functions, progs, Function};
 use crate::libc_ffi::{r_origin, CON_Printf, PR_GetString};
 #[cfg(not(feature = "engine_storage"))]
 use crate::libc_ffi::skill;
@@ -21,7 +21,7 @@ use core::ptr;
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "engine_storage")]
-use crate::{host_rules::skill, server_client_h2::pr_functions};
+use crate::host_rules::skill;
 
 const MAXCMDLINE: usize = 256;
 const PREFIX: &[u8] = b">create ";
@@ -34,8 +34,6 @@ extern "C" {
     static mut vpn: [f32; 3];
     fn ED_FindFunctioni(name: *const c_char) -> *mut Function;
     fn Host_TryAllocEdict(out: *mut *mut Edict) -> i32;
-    #[cfg(not(feature = "engine_storage"))]
-    static mut pr_functions: *mut Function;
 }
 
 #[forbid(unsafe_code)]

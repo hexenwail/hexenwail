@@ -9,14 +9,10 @@
 
 use crate::edict_h2::Edict;
 use crate::host_save::{reentry_delta, restore_page};
+use crate::libc_ffi::{pr_globals, PR_SetEngineString};
 use crate::server_client_h2::{host_client, map::SV_ClientInventoryPage, sv, sv_globals, svs};
 use crate::vm_callback::{execute, VmResult};
 use core::ffi::c_char;
-
-extern "C" {
-    static mut pr_globals: *mut f32;
-    fn PR_SetEngineString(name: *const c_char) -> i32;
-}
 
 #[forbid(unsafe_code)]
 mod clients {
