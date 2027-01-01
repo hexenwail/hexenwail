@@ -70,6 +70,7 @@ js angle wrapping@value % 360.0@value % 180.0
 static alpha@field!(e, alpha, u8) = b.alpha;@field!(e, alpha, u8) = b.alpha ^ 1;
 entity extension bit@self.bits & BIT20 != 0 && protocol@self.bits & BIT20 == 0 && protocol
 clientdata water flag@bits & SU_INWATER@bits & SU_ONGROUND
+clientdata weapon slot@stats[STAT_WEAPON] = wire.short()@stats[STAT_WEAPON + 1] = wire.short()
 puzzle name bound@puzzle, 10);@puzzle, 9);
 seek suppression@if unsafe { *F.seeking } == 0 { return Stuff; }@if unsafe { *F.seeking } != 0 { return Stuff; }
 peak packet size@LastServerMessageSize.max(size)@size

@@ -111,7 +111,6 @@ struct TargetFacts {
     dmg_take: usize,
     dmg_save: usize,
     dmg_inflictor: usize,
-    stat_weapon: c_int,
 }
 
 #[cfg(all(feature = "net_chan", any(unix, windows)))]
@@ -153,7 +152,7 @@ use crate::print_flags::PRINT_NORMAL;
 use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED};
 use crate::shared_consts::{
     HW_MAX_CLIENTS as MAX_CLIENTS, HW_MAX_DATAGRAM as MAX_DATAGRAM,
-    HW_MAX_MODELS as MAX_MODELS, HW_MAX_PLAYER_CLASS,
+    HW_MAX_MODELS as MAX_MODELS, HW_MAX_PLAYER_CLASS, STAT_WEAPON,
 };
 
 // Server-thread storage shared directly with sv_ents_hw. Map setup resets
@@ -352,7 +351,7 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
     let msg = message(cl);
     let current = at::<c_int>(cl, f.stats);
     for i in 0..MAX_CL_STATS {
-        let stat = if i == f.stat_weapon as usize { weapon } else { 0 };
+        let stat = if i == STAT_WEAPON { weapon } else { 0 };
         // SAFETY: the target asserts MAX_CL_STATS slots. The short exclusive
         // borrow ends before any message write can reenter the engine.
         let changed = unsafe { crate::sv_stats::update(&mut *current.add(i), stat, false) };
