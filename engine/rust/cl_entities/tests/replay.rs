@@ -19,7 +19,6 @@ mod cl_stream;
 mod cl_debris;
 #[path = "../../src/cl_visible.rs"]
 mod cl_visible;
-#[path = "../wire.rs"]
 mod wire;
 use wire::*;
 include!("../../src/cl_entities.rs");

@@ -10,8 +10,8 @@ pub(crate) mod msg_io {
     }
 }
 
-#[path = "../src/cl_effect.rs"]
+#[path = "../../../src/cl_effect.rs"]
 pub(crate) mod cl_effect;
 #[cfg(not(test))]
-#[path = "../src/cl_packed_hw.rs"]
+#[path = "../../../src/cl_packed_hw.rs"]
 mod cl_packed_hw;
