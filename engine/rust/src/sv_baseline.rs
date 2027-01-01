@@ -42,7 +42,6 @@ pub(super) fn appearance(scale: f32, flags: f32, light: f32) -> [c_int; 3] {
 /// `write_angle`, which must preserve the buffer and edict allocation.
 pub(super) unsafe fn write(
     msg: *mut SizeBufC,
-    opcode: c_int,
     number: c_int,
     model: c_int,
     fields: [c_int; 6],
@@ -52,7 +51,7 @@ pub(super) unsafe fn write(
 ) {
     // SAFETY: The caller supplies the live signon buffer for this record.
     unsafe {
-        MSG_WriteByte(msg, opcode);
+        MSG_WriteByte(msg, crate::svc_ops::SVC_SPAWNBASELINE);
         MSG_WriteShort(msg, number);
         MSG_WriteShort(msg, model);
     }

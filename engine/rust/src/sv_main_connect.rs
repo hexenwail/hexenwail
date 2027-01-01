@@ -142,15 +142,11 @@ pub unsafe extern "C" fn Host_PrintAll(text: *const c_char) {
     }
 }
 
-const SVC_SETVIEW: c_int = 5;
-use crate::svc_ops::{SVC_PRINT, SVC_SIGNONNUM, SVC_STUFFTEXT};
+use crate::svc_ops::{
+    SVC_CDTRACK, SVC_MIDI_NAME, SVC_MOD_NAME, SVC_PRINT, SVC_SERVERINFO, SVC_SETVIEW,
+    SVC_SIGNONNUM, SVC_SKYBOX, SVC_STUFFTEXT,
+};
 use crate::libc_ffi::strcmp;
-const SVC_SERVERINFO: c_int = 11;
-const SVC_SPAWNBASELINE: c_int = 22;
-const SVC_CDTRACK: c_int = 32;
-const SVC_MIDI_NAME: c_int = 36;
-const SVC_MOD_NAME: c_int = 54;
-const SVC_SKYBOX: c_int = 55;
 const GAME_COOP: c_int = 0;
 const GAME_DEATHMATCH: c_int = 1;
 const ENTALPHA_DEFAULT: c_int = 0;
@@ -1064,7 +1060,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
         // three-float fields stay live and disjoint from the signon message.
         unsafe {
             baseline::write(
-                signon, SVC_SPAWNBASELINE, entnum, (*b).modelindex as u16 as c_int,
+                signon, entnum, (*b).modelindex as u16 as c_int,
                 [(*b).frame, (*b).colormap, (*b).skin, (*b).scale, (*b).drawflags, (*b).abslight].map(c_int::from),
                 (&raw const (*b).origin).cast(), (&raw const (*b).angles).cast(),
                 |a| write_angle(signon, a, js),

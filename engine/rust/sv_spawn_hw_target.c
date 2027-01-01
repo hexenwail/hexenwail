@@ -13,6 +13,7 @@ _Static_assert (sizeof (qboolean) == sizeof (int) && sizeof (string_t) == sizeof
 _Static_assert (sizeof (((entity_state_t *) 0)->frame) == sizeof (int) &&
 		sizeof (((entity_state_t *) 0)->scale) == sizeof (int), "baseline fields are ints");
 _Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
+_Static_assert (svc_spawnbaseline == 22, "shared baseline opcode");
 
 /* SV_SpawnServer's `static char dummy[8]`: one zeroed object, the same
  * address for every map, as the C function-local static was. */
@@ -62,7 +63,7 @@ typedef struct {
 	void		*g_easy_fourth, *g_pattern_runner, *g_max_players;
 	int		max_signon, max_clients, spawn_parms, max_leafs;
 	int		connected, spawned, dead, loading, active;
-	int		spawnbaseline, normal, developer;
+	int		normal, developer;
 	double		frame_time;
 } sv_spawn_hw_facts_t;
 
@@ -94,6 +95,6 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	GLOBAL(max_players),
 	MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS,
 	cs_connected, cs_spawned, ss_dead, ss_loading, ss_active,
-	svc_spawnbaseline, _PRINT_NORMAL, _PRINT_DEVEL,
+	_PRINT_NORMAL, _PRINT_DEVEL,
 	HX_FRAME_TIME
 };

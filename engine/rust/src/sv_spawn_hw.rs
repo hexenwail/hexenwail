@@ -197,7 +197,6 @@ struct TargetFacts {
     dead: c_int,
     loading: c_int,
     active: c_int,
-    spawnbaseline: c_int,
     normal: c_int,
     developer: c_int,
     frame_time: c_double,
@@ -366,7 +365,7 @@ unsafe fn create_baseline() -> VmResult<()> {
         // raw vector pointers so no edict borrow spans a message callback.
         unsafe {
             baseline::write(
-                msg, f.spawnbaseline, number, (*b).modelindex,
+                msg, number, (*b).modelindex,
                 [(*b).frame, (*b).colormap, (*b).skinnum, (*b).scale, (*b).drawflags, (*b).abslight],
                 (&raw const (*b).origin).cast(), (&raw const (*b).angles).cast(), |a| MSG_WriteAngle(msg, a),
             );

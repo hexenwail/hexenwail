@@ -919,8 +919,6 @@ pub struct SvMainHwFacts {
     pub msg_updatesiegeinfo: c_int,
     pub msg_updatesiegeteam: c_int,
     pub msg_updatesiegelosses: c_int,
-    pub msg_updateping: c_int,
-    pub msg_updateentertime: c_int,
     pub msg_updateuserinfo: c_int,
     pub print_normal: c_int,
     pub fs_userdir: c_int,
@@ -1448,11 +1446,11 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     // SAFETY: Frames and the double start time belong to this live slot; the
     // writers use the same sizebuf and retain no references.
     unsafe {
-        MSG_WriteByte(buf, h.msg_updateping);
+        MSG_WriteByte(buf, crate::svc_ops::HW_SVC_UPDATEPING);
         MSG_WriteByte(buf, i);
         MSG_WriteShort(buf, SV_CalcPing(client));
 
-        MSG_WriteByte(buf, h.msg_updateentertime);
+        MSG_WriteByte(buf, crate::svc_ops::HW_SVC_UPDATEENTERTIME);
         MSG_WriteByte(buf, i);
         MSG_WriteFloat(
             buf,

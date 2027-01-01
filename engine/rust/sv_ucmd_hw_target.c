@@ -22,6 +22,9 @@ _Static_assert (sizeof (((dprograms_t *) 0)->entityfields) == sizeof (int), "ent
 _Static_assert (sizeof (((server_t *) 0)->cd_track) == 1, "cd track byte");
 _Static_assert (sizeof (((client_t *) 0)->name) == 32, "sv_ucmd_hw.rs: client name size");
 _Static_assert (MAX_OSPATH <= 4096, "sv_ucmd_hw.rs: download name buffer");
+_Static_assert (svc_serverdata == 11 && svc_cdtrack == 32 && svc_midi_name == 65 &&
+                svc_stufftext == 9 && svc_soundlist == 46 && svc_modellist == 45 &&
+                svc_download == 41 && svc_updateping == 36, "HW signon and command opcodes");
 _Static_assert (svc_lightstyle == 12 && STAT_TOTALSECRETS == 11 && STAT_TOTALMONSTERS == 12 &&
 		STAT_SECRETS == 13 && STAT_MONSTERS == 14, "sv_signon.rs: shared wire constants");
 
@@ -66,9 +69,7 @@ typedef struct {
 	int		max_clients, max_lightstyles, spawn_parms_count, update_mask;
 	int		max_ospath, max_info_string, dm_siege, dead_no;
 	int		print_high, print_chat, print_sound, rd_client;
-	/* svc_* and clc_*: the names are the header's macros */
-	int		s_serverdata, s_cdtrack, s_midi_name, s_stufftext, s_soundlist;
-	int		s_modellist, s_updatestatlong, s_download, s_updateping;
+	/* clc_* names are protocol header macros. */
 	int		c_nop, c_move, c_stringcmd, c_delta, c_tmove, c_inv_select, c_get_effect;
 } sv_ucmd_hw_facts_t;
 
@@ -103,7 +104,5 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	MAX_CLIENTS, MAX_LIGHTSTYLES, NUM_SPAWN_PARMS, UPDATE_MASK,
 	MAX_OSPATH, MAX_INFO_STRING, DM_SIEGE, DEAD_NO,
 	PRINT_HIGH, PRINT_CHAT, PRINT_SOUND, RD_CLIENT,
-	svc_serverdata, svc_cdtrack, svc_midi_name, svc_stufftext, svc_soundlist,
-	svc_modellist, svc_updatestatlong, svc_download, svc_updateping,
 	clc_nop, clc_move, clc_stringcmd, clc_delta, clc_tmove, clc_inv_select, clc_get_effect
 };

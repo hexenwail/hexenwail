@@ -225,7 +225,7 @@ pub unsafe extern "C" fn Host_Pause_f() {
     use crate::player_h2::sv_player;
     extern "C" {
     }
-    const SVC_SETPAUSE: i32 = 24;
+    use crate::svc_ops::SVC_SETPAUSE;
     // SAFETY: command dispatch owns the source and any forwarding tokens.
     if !unsafe { crate::host_cheats::player_command() } {
         return;
