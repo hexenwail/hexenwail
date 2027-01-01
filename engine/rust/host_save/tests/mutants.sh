@@ -43,7 +43,7 @@ mutants=(
     'short title|s/name\.len\(\)\.min\(COMMENT\)/name.len().min(COMMENT - 1)/'
     'lose artifact tail|s/if client != 0 \{ file.integer\(sd.artifact\);/if client == 0 { file.integer(sd.artifact);/'
     'round dedicated playtime|s/file.real\(sd.time\)/file.real(sd.time as f32 as f64)/'
-    'allow embedded traversal|s/name.windows\(2\)/name.windows(3)/'
+    'allow embedded traversal|s/\Qcrate::path_checks::invalid_dots(name)\E/name.starts_with(b".")/'
     'allow zero health|s/self.value <= 0.0/self.value < 0.0/'
     'skip save wait|s/Saving if self.answer != 0/Saving if self.answer == 0/'
     'web copy status|s/self.worker_error\(1\)/self.worker_error(3)/'

@@ -110,9 +110,7 @@ fn download_component(part: &[u8]) -> bool {
 
 fn valid_download(path: &[u8]) -> bool {
     // Require a subdirectory: never write beside the gamedir's config or paks.
-    path.len() < MAX_QPATH && !path.starts_with(b".") && path.contains(&b'/')
-        && !path.windows(2).any(|pair| pair == b"..")
-        && !path.iter().any(|&b| b < 32 || b == 127 || b"\\:<>\"|?*".contains(&b))
+    crate::path_checks::valid_asset_name(path) && path.contains(&b'/')
         && path.split(|&b| b == b'/').all(download_component)
 }
 

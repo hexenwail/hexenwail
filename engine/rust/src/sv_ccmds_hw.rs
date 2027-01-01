@@ -281,17 +281,6 @@ mod rules {
         }
     }
 
-    pub(super) fn directory(dir: &[u8]) -> bool {
-        let mut dot = false;
-        for &byte in dir {
-            if matches!(byte, b'/' | b'\\' | b':') || (dot && byte == b'.') {
-                return false;
-            }
-            dot = byte == b'.';
-        }
-        true
-    }
-
     pub(super) fn flood_error(arg1: i32, arg2: i32, arg3: i32) -> Option<&'static CStr> {
         if arg1 <= 0 || arg2 <= 0 || arg3 <= 0 {
             Some(c"All values must be positive numbers\n")
@@ -1128,7 +1117,7 @@ unsafe extern "C" fn sv_gamedir() {
     // SAFETY: argument one is a present, terminated command string.
     let dir = unsafe { Cmd_Argv(1) };
     // SAFETY: borrow the string only for validation, before any callback.
-    if !rules::directory(unsafe { CStr::from_ptr(dir) }.to_bytes()) {
+    if crate::path_checks::has_path_syntax(unsafe { CStr::from_ptr(dir) }.to_bytes()) {
         // SAFETY: plain console literal.
         unsafe { con(c"gamedir should be a single directory name, not a path\n") };
         return;

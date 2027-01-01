@@ -368,10 +368,7 @@ unsafe extern "C" fn skin_downloads(
 // Userinfo names a skin, not a file. Keep legacy directories and remove
 // only the last component's extension. Download validation is separate.
 fn skin_name(name: &[u8]) -> &[u8] {
-    if name.is_empty() || name.len() >= 64 || name.starts_with(b".") ||
-        name.windows(2).any(|w| w == b"..") ||
-        name.iter().any(|&c| c < 32 || c == 127 || b"\\:<>\"|?*".contains(&c))
-    {
+    if !crate::path_checks::valid_asset_name(name) {
         return b"base";
     }
     let stem = match name.iter().rposition(|&c| c == b'.' || c == b'/') {
