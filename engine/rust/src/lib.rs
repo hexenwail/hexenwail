@@ -45,7 +45,6 @@ pub(crate) mod hw_server_state {
     pub const SS_LOADING: i32 = 1;
     pub const SS_ACTIVE: i32 = 2;
 }
-
 // HexenWorld server.h client_state_t. A zombie retains its slot but
 // no longer has an active connection.
 #[allow(dead_code)]
