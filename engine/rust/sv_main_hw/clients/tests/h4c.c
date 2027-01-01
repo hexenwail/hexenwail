@@ -1507,7 +1507,7 @@ int main (int argc, char **argv)
 	 || h->statframes != STATFRAMES || STATFRAMES != 100
 	 || h->client_netchan != offsetof (client_t, netchan)
 	 || h->client_netchan_remote_address != offsetof (client_t, netchan.remote_address)
-	 || h->client_size != sizeof (client_t) || h->max_clients != MAX_CLIENTS
+	 || h->client_size != sizeof (client_t)
 	 || h->cs_free != cs_free || h->cs_zombie != cs_zombie
 	 || h->sv_time != &sv.time
 	 || h->svs != (unsigned char *) &svs)

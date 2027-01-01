@@ -47,7 +47,7 @@ mutants=(
 	# Master_Heartbeat: the count and the text
 	'KILL|only the spawned counted|s/\Qif state == h.cs_connected || state == h.cs_spawned {\E/if state == h.cs_spawned {/'
 	'KILL|odd states counted active|s/\Qif state == h.cs_connected || state == h.cs_spawned {\E/if state as c_uint >= h.cs_connected as c_uint {/'
-	'KILL|the count a slot short|s/(\Qlet mut active: c_int = 0;\E\n\Q    for cl in client_slots()\E)/$1.take(h.max_clients as usize - 1)/'
+	'KILL|the count a slot short|s/(\Qlet mut active: c_int = 0;\E\n\Q    for cl in client_slots()\E)/$1.take(MAX_CLIENTS - 1)/'
 	'KILL|the sequence not counted|s/\Q    *sequence = (*sequence).wrapping_add(1);\E\n//'
 	'KILL|the sequence saturates|s/\Q*sequence = (*sequence).wrapping_add(1);\E/*sequence = (*sequence).saturating_add(1);/'
 	'KILL|the sequence counted after the text|s/\Q        *sequence = (*sequence).wrapping_add(1);\E\n\Q\E//; s/\Q            active,\E\n\Q        );\E\n\Q\E/            active,\n        );\n        *sequence = (*sequence).wrapping_add(1);\n/'
@@ -57,7 +57,7 @@ mutants=(
 	# Both master packets visit live addresses in order.
 	'KILL|stop at the first master without a port|s/\Qif unsafe { (*adr).port } == 0 { continue; }\E/if unsafe { (*adr).port } == 0 { break; }/'
 	'KILL|skip the last master|s/\Qfor i in 0..MAX_MASTERS {\E/for i in 0..MAX_MASTERS - 1 {/'
-	'KILL|master address not printed|s/\Q            CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));\E\n//'
+	'KILL|master address not printed|s/\Q            CON_Printf(PRINT_NORMAL, c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));\E\n//'
 	'KILL|select masters by ip|s/\Qif unsafe { (*adr).port } == 0\E/if unsafe { (*adr).ip[0] } == 0/'
 	# Master_Shutdown
 	'KILL|the shutdown sends 4 bytes|s/(\Qlet mut text = [h.s2m_shutdown as c_char,\E.*?), 0\];/$1, 0, 0];/'
@@ -66,7 +66,7 @@ mutants=(
 	'KILL|the masters told after the logs|s/\Q    unsafe { master_shutdown() };\E\n\Q\E//; s/\Q    unsafe { NET_Shutdown() };\E\n\Q\E/    unsafe { master_shutdown() };\n    unsafe { NET_Shutdown() };\n/'
 	# SV_FinalMessage
 	'KILL|net_message not cleared|s/\Q    SZ_Clear(msg);\E\n//'
-	'KILL|the print at PRINT_NORMAL|s/\QMSG_WriteByte(msg, h.print_high);\E/MSG_WriteByte(msg, h.print_normal);/'
+	'KILL|the print at PRINT_LOW|s/\QMSG_WriteByte(msg, h.print_high);\E/MSG_WriteByte(msg, 0);/'
 	'KILL|no disconnect|s/\Q        MSG_WriteByte(msg, SVC_DISCONNECT);\E\n//'
 	'KILL|the transmit test signed|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } >= h.cs_spawned {/'
 	'KILL|only cs_spawned transmitted|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } == h.cs_spawned {/'
@@ -87,7 +87,7 @@ mutants=(
 	'ARGS:KILL|-port taken only before two more words|s/\Qi < argc.wrapping_sub(1)\E/i < argc.wrapping_sub(2)/'
 	'KILL|argc read before COM_CheckParm|s/\Q    let p = unsafe { COM_CheckParm(\E/    let argc0 = unsafe { (*host_parms).argc };\n    let p = unsafe { COM_CheckParm(/; s/\Qunsafe { option_value(p) }\E/(if p != 0 \&\& p < argc0.wrapping_sub(1) { Some(unsafe { atoi(*(*host_parms).argv.add(p as usize + 1)) }) } else { None })/'
 	'ARGS:KILL|the port read from -port itself|s/\Q(*host_parms).argv.add(i as usize + 1)\E/(*host_parms).argv.add(i as usize)/'
-	'KILL|the port not printed|s/\Q        unsafe { CON_Printf(print_normal(), c"Port: %i\n".as_ptr(), port) };\E\n//'
+	'KILL|the port not printed|s/\Q        unsafe { CON_Printf(PRINT_NORMAL, c"Port: %i\n".as_ptr(), port) };\E\n//'
 	'KILL|the channels before the socket|s/\Q        NET_Init(port);\E\n\Q\E\n\Q        Netchan_Init();\E\n\Q\E/        Netchan_Init();\n        NET_Init(port);\n/'
 	'KILL|the first heartbeat not at once|s/\Q    unsafe { *last_heartbeat() = -99999.0 }; \/\/ send immediately\E\n\Q\E//'
 	'KILL|last_heartbeat set before NET_Init|s/\Q    unsafe { *last_heartbeat() = -99999.0 }; \/\/ send immediately\E\n\Q\E//; s/\Q        NET_Init(port);\E\n\Q\E/        *last_heartbeat() = -99999.0;\n        NET_Init(port);\n/'
