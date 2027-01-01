@@ -120,6 +120,7 @@ use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_MSG_SIZE, FP_PERSECOND, FP_SECONDSDEAD};
+use crate::hw_localinfo::{LOCALINFO, MAX_LOCALINFO_STRING};
 use crate::player_commands::cheats::{self, Give};
 use crate::vm_callback::{execute, VmResult};
 
@@ -145,7 +146,6 @@ struct TargetFacts {
     state: *const c_int,
     redirected: *const c_int,
     info: *mut c_char,
-    localinfo: *mut c_char,
     g_time: *const *mut c_float,
     g_self: *const *mut c_int,
     g_smite_player: *const *mut c_int,
@@ -178,7 +178,6 @@ struct TargetFacts {
     max_qpath: c_int,
     max_ospath: c_int,
     max_serverinfo: c_int,
-    max_localinfo: c_int,
     fs_userdir: c_int,
     cs_zombie: c_int,
     cs_connected: c_int,
@@ -1116,14 +1115,14 @@ unsafe extern "C" fn serverinfo_f() {
 /// # Safety
 /// The server thread owns the initialized local info and command arguments.
 unsafe extern "C" fn localinfo_f() {
-    let f = facts();
+    let info = (&raw mut LOCALINFO).cast::<c_char>();
     // SAFETY: the local info string is terminated, both messages are plain.
-    let set = unsafe { info_args(c"Local info settings:\n", f.localinfo, c"usage: localinfo [ <key> <value> ]\n") };
+    let set = unsafe { info_args(c"Local info settings:\n", info, c"usage: localinfo [ <key> <value> ]\n") };
     if !set {
         return;
     }
-    // SAFETY: two present arguments, with target-pinned local capacity.
-    unsafe { Info_SetValueForKey(f.localinfo, Cmd_Argv(1), Cmd_Argv(2), f.max_localinfo as usize) };
+    // SAFETY: both arguments are present. Keep the array's extra byte outside the write limit.
+    unsafe { Info_SetValueForKey(info, Cmd_Argv(1), Cmd_Argv(2), MAX_LOCALINFO_STRING) };
 }
 
 /// SV_User_f: examine a user's info string.

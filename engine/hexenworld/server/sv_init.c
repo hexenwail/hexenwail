@@ -27,8 +27,6 @@ server_t		sv;		// local server
 
 char	localmodels[MAX_MODELS][8];	// inline model names for precache
 
-char	localinfo[MAX_LOCALINFO_STRING+1]; // local game info
-
 
 /* SV_ModelIndex, SV_FlushSignon, SV_CreateBaseline, SV_GetLevelname,
  * SV_SaveSpawnparms, SV_CalcPHS and SV_SpawnServer are
