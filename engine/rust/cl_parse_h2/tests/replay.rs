@@ -244,6 +244,19 @@ unsafe fn begin(bytes: &mut [u8]) -> Packet {
 }
 
 #[test]
+fn truncated_entity_header() {
+    isolated("truncated_entity_header", || unsafe {
+        // U_SIGNAL | U_MOREBITS, then U_MOREBITS2 | U_MODEL.
+        let mut wire = [0x81, 0x84];
+        for (len, flags) in [(1, 1), (2, 0x8401)] {
+            let mut packet = begin(&mut wire[..len]);
+            assert!(advance(&mut packet) == Truncated);
+            assert_eq!((packet.bits, msg_readcount, msg_badread), (flags, len as i32, 1));
+        }
+    });
+}
+
+#[test]
 fn truncated_lightstyle() {
     isolated("truncated_lightstyle", || unsafe {
         let mut wire = [svc::LIGHT_STYLE as u8, 255, b'a', b'z'];

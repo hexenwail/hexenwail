@@ -8,7 +8,7 @@ trap 'rm -rf "$work"' EXIT
 src=engine/rust/cl_parse_h2
 tests=(inventory inventory_pages sparse_inventory_masks truncated_item step_interval palette)
 case $#:${1:-} in
-    0:) tests+=(packets sparse_clientdata packed_channels truncated_lightstyle temporary_effects) ;;
+    0:) tests+=(packets sparse_clientdata packed_channels truncated_lightstyle truncated_entity_header temporary_effects) ;;
     1:inventory|1:truncated-item) ;;
     *) echo "usage: $0 [inventory|truncated-item]" >&2; exit 2 ;;
 esac

@@ -709,6 +709,46 @@ pub(crate) mod entity_update {
         }
     }
 
+    // The first extension carries the continuation bit for the high byte.
+    // HW tests all nine bits reserved for the ID, but transmits only eight.
+    pub struct Extensions {
+        first: i32,
+        shift: u32,
+        mask: i32,
+        second: i32,
+    }
+
+    impl Extensions {
+        pub fn mark(&self, mut bits: i32) -> i32 {
+            if bits & 0xff0000 != 0 { bits |= self.second; }
+            if bits & self.mask != 0 { bits |= self.first; }
+            bits
+        }
+
+        fn slots(&self) -> [(i32, u32); 2] {
+            [(self.first, self.shift), (self.second, 16)]
+        }
+
+        // Test each flag only after merging the preceding byte. None stops
+        // at the missing byte, leaving all earlier flags in the packet.
+        pub fn read(&self, bits: &mut i32, mut byte: impl FnMut() -> Option<i32>) -> bool {
+            for (flag, shift) in self.slots() {
+                if *bits & flag != 0 {
+                    let Some(value) = byte() else { return false; };
+                    *bits |= value << shift;
+                }
+            }
+            true
+        }
+
+        // H2 passes the entire shifted int to MSG_WriteByte. Only HW masks it.
+        pub fn values(&self, bits: i32) -> impl Iterator<Item = i32> {
+            self.slots().into_iter().filter_map(move |(flag, shift)| {
+                (bits & flag != 0).then(|| bits >> shift)
+            })
+        }
+    }
+
     // H2 fast updates. HW packetentities use a different header and masks.
     pub mod h2 {
         pub const U_MOREBITS: i32 = 1 << 0;
@@ -731,6 +771,10 @@ pub(crate) mod entity_update {
         pub const U_COLORMAP: i32 = 1 << 19;
         // jsHexen2 sends a deadline before scale, not alpha after it.
         pub const U_LERPFINISH: i32 = super::BIT20;
+
+        pub const EXTENSIONS: super::Extensions = super::Extensions {
+            first: U_MOREBITS, shift: 8, mask: 0xff00, second: U_MOREBITS2,
+        };
 
         pub const POSE_BITS: [(i32, i32); 3] = [
             (U_ORIGIN1, U_ANGLE1), (U_ORIGIN2, U_ANGLE2), (U_ORIGIN3, U_ANGLE3),
@@ -760,6 +804,10 @@ pub(crate) mod entity_update {
         pub const U_SOUND: i32 = 1 << 17;
         pub const U_DRAWFLAGS: i32 = 1 << 18;
         pub const U_ABSLIGHT: i32 = 1 << 19;
+
+        pub const EXTENSIONS: super::Extensions = super::Extensions {
+            first: U_MOREBITS, shift: 0, mask: ENTITY_MASK, second: U_MOREBITS2,
+        };
 
         pub const POSE_BITS: [(i32, i32); 3] = [
             (U_ORIGIN1, U_ANGLE1), (U_ORIGIN2, U_ANGLE2), (U_ORIGIN3, U_ANGLE3),

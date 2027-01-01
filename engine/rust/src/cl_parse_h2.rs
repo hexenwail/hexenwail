@@ -2232,14 +2232,11 @@ impl Packet {
     unsafe fn fast(&mut self) -> Action {
         self.bits = self.cmd & !U_SIGNAL;
         self.cmd = -2;
-        for (flag, shift) in [(U_MOREBITS, 8), (U_MOREBITS2, 16)] {
-            if self.bits & flag != 0 {
-                // SAFETY: Each extension consumes at most one more byte of this reader.
-                let b = unsafe { byte() };
-                if b < 0 { return Truncated; }
-                self.bits |= b << shift;
-            }
-        }
+        if !EXTENSIONS.read(&mut self.bits, || {
+            // SAFETY: Each extension consumes one byte of the selected reader.
+            let b = unsafe { byte() };
+            (b >= 0).then_some(b)
+        }) { return Truncated; }
         // SAFETY: The client owns both dialect selectors.
         let (protocol, js19) = unsafe { wire_protocol() };
         if self.bits & BIT20 != 0 && protocol != PROTOCOL_HEXENWAIL_1 && !js19 { return Unsupported; }

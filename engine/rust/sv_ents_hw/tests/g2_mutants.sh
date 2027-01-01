@@ -60,9 +60,9 @@ mutants=(
 	'KILL|alpha gate above 100|s/>= PROTOCOL_VERSION_HEXENWAIL_1/> PROTOCOL_VERSION_HEXENWAIL_1/'
 	'KILL|alpha ungated|s~\Qprotocol >= PROTOCOL_VERSION_HEXENWAIL_1 && \E~~'
 	'KILL|negative sounds dropped|s/if to.wpn_sound != 0 \{/if to.wpn_sound > 0 {/'
-	'KILL|morebits2 misses U_MODEL|s/if bits & 0xff0000 != 0 \{/if bits \& 0xfe0000 != 0 {/'
-	'KILL|morebits misses morebits2|s/if bits & ENTITY_MASK != 0 \{/if bits \& 127 != 0 {/'
-	'KILL|morebits2 tested after morebits|s/(        if bits & 0xff0000 != 0 \{\n.*?\n        \}\n)(        if bits & ENTITY_MASK != 0 \{\n.*?\n        \}\n)/$2$1/s'
+	'HEADER|morebits2 misses U_MODEL|s/if bits & 0xff0000 != 0 \{/if bits \& 0xfe0000 != 0 {/'
+	'HEADER|morebits misses morebits2|s/if bits & self.mask != 0 \{/if bits \& 127 != 0 {/'
+	'HEADER|morebits2 tested after morebits|s/(            if bits & 0xff0000 .*\n)(            if bits & self.mask .*\n)/$2$1/'
 	# SV_WriteDelta: the checks
 	'KILL|negative numbers unset|s~\Qif number == 0 {\E~if number <= 0 {~'
 	'KILL|512 allowed|s~\Qif number > ENTITY_MASK {\E~if number > 512 {~'
@@ -74,8 +74,8 @@ mutants=(
 	# SV_WriteDelta: the writes
 	'KILL|origin1 dropped from the header|s~\Qnumber | (bits & !ENTITY_MASK)\E~number | (bits \& !1023)~'
 	'KILL|the header short 15 bits|s/MSG_WriteShort\(msg, i & 0xffff\)/MSG_WriteShort(msg, i \& 0x7fff)/'
-	'KILL|morebits byte 7 bits|s/MSG_WriteByte\(msg, bits & 255\)/MSG_WriteByte(msg, bits \& 127)/'
-	'KILL|morebits2 byte from bit 15|s/MSG_WriteByte\(msg, \(bits >> 16\) & 0xff\)/MSG_WriteByte(msg, (bits >> 15) \& 0xff)/'
+	'KILL|morebits byte 7 bits|s/MSG_WriteByte\(msg, value & 0xff\)/MSG_WriteByte(msg, value \& 127)/'
+	'HEADER|morebits2 byte from bit 15|s/\(self.second, 16\)/(self.second, 15)/'
 	'KILL|model16 as a byte|s/            MSG_WriteShort\(msg, temp_index\);/            MSG_WriteByte(msg, temp_index);/'
 	'KILL|the model from the state, not the class|s~\QMSG_WriteByte(msg, temp_index);\E~MSG_WriteByte(msg, (*to).modelindex);~'
 	'KILL|frame written as colormap|s~\QMSG_WriteByte(msg, (*to).frame);\E~MSG_WriteByte(msg, (*to).colormap);~'

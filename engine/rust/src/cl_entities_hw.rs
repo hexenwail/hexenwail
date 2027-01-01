@@ -266,8 +266,8 @@ pub unsafe extern "C" fn HWCL_ReadBaseline(table: &mut [Entity; ENTITIES]) {
 #[forbid(unsafe_code)]
 fn delta_fields(msg: &mut Reader, to: &mut Entity, word: c_int) {
     let mut bits = word & !ENTITY_MASK;
-    if bits & U_MOREBITS != 0 { bits |= msg.byte(); }
-    if bits & U_MOREBITS2 != 0 { bits |= msg.byte() << 16; }
+    // HW merges even the -1 sentinel and checks badread after the entity.
+    EXTENSIONS.read(&mut bits, || Some(msg.byte()));
     if bits & U_MODEL != 0 {
         to.model = if bits & U_MODEL16 != 0 { msg.short() } else { msg.byte() };
     }
