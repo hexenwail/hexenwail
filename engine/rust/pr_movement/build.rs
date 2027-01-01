@@ -3,6 +3,9 @@
 // cancellation never cross a Rust test frame. Never build the oracle here.
 use std::{env, fs, process::Command};
 
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CC");
     for path in [
@@ -28,6 +31,7 @@ fn main() {
             println!("cargo:rerun-if-changed={path}");
         }
     } else {
+        shared_abi::generate();
         println!("cargo:rerun-if-changed=tests/native.rs");
     }
     assert!(Command::new("bash")

@@ -15,6 +15,8 @@ ln -s "$root/common" .
 ln -s "$root/engine/"{hexen2,hexenworld,h2shared} engine/
 crate=$root/engine/rust
 cp -R "$crate"/{src,build.rs,Cargo.toml} engine/rust/
+mkdir engine/rust/tests
+cp "$crate/tests/shared_abi.rs" engine/rust/tests/
 ln -s "$crate"/*.h "$crate/mathlib" engine/rust/
 cp -R "$crate/$port/tests" "engine/rust/$port/"
 if [[ ${1:-} == -- ]]; then
