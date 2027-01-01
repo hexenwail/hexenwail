@@ -11,20 +11,10 @@
 
 use crate::fs_unix::{dir::Directory, HW_UnixStat};
 use crate::quakestore::{Path, PATH_MAX};
-#[cfg(feature = "sys_unix_hw")]
-use crate::sys_start::devlog;
-#[cfg(not(feature = "sys_unix_server"))]
-use crate::sys_start::isDedicated;
-use crate::sys_start::{self, Action};
+use crate::sys_start;
 use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
-use crate::libc_ffi::{host_parms, COM_CheckParm, COM_ValidateByteorder, CON_Printf, exit, Host_Init, q_snprintf, q_strlcpy, Sys_CheckSDL, Sys_Error, Sys_fopen, va};
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
-#[cfg(not(feature = "sv_main_hw"))]
-use crate::libc_ffi::{SV_Frame, SV_Init};
-#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
-use crate::libc_ffi::NET_CheckReadTimeout;
+use crate::libc_ffi::{host_parms, COM_CheckParm, CON_Printf, exit, q_snprintf, q_strlcpy, Sys_Error, Sys_fopen, va};
 #[cfg(not(feature = "sys_unix_hw"))]
 use core::ffi::c_ulong;
 use core::mem::{size_of, MaybeUninit};
@@ -35,6 +25,7 @@ use crate::Handle;
 use crate::libc_ffi::{fclose, fflush, fread, free, fwrite, getenv, malloc};
 const FILE: c_int = 1;
 const DIRECTORY: c_int = 2;
+#[cfg(feature = "sys_unix_hw")]
 use crate::print_flags::PRINT_TERMONLY as TERM;
 
 extern "C" {
@@ -61,23 +52,11 @@ extern "C" {
 
 }
 
-#[cfg(not(feature = "sys_unix_hw"))]
-extern "C" {
-    fn LOG_Init(parms: *mut QuakeParmsC);
-}
-
 #[cfg(not(feature = "sys_unix_server"))]
 extern "C" {
     static HW_UnixWebFatal: Option<unsafe extern "C" fn(Str)>;
     static HW_UnixWebQuit: Option<unsafe extern "C" fn()>;
 }
-
-#[cfg(all(feature = "sys_unix_hw", feature = "quakefs"))]
-use crate::quakefs::{FS_GetGamedir, FS_GetUserdir};
-#[cfg(all(feature = "sys_unix_hw", feature = "net_udp_hw", any(unix, windows)))]
-use crate::net_udp_hw::HWNET_CheckReadTimeout as NET_CheckReadTimeout;
-#[cfg(all(feature = "sys_unix_hw", feature = "sv_main_hw"))]
-use crate::sv_main_hw::{SV_Frame, SV_Init};
 
 #[cfg(feature = "sys_unix_hw")]
 extern "C" {
@@ -483,11 +462,8 @@ mod server {
     /// Enter once on the server thread with published parameters and hunk.
     #[cfg(not(feature = "sys_unix_hw"))]
     pub unsafe fn run() -> ! {
-        use crate::libc_ffi::Host_Frame;
-        // SAFETY: host owns initialization and frame recovery. Callbacks
-        // remain available for the lifetime of the server loop.
-        unsafe { Host_Init(); }
-        unsafe { sys_start::h2ded_loop(Sys_DoubleTime, Sys_Sleep, Host_Frame) }
+        // SAFETY: timing callbacks stay live throughout host initialization and frames.
+        unsafe { sys_start::h2ded_loop(Sys_DoubleTime, Sys_Sleep) }
     }
 
     /// # Safety
@@ -505,14 +481,8 @@ mod server {
             // SAFETY: static terminal message.
             unsafe { CON_Printf(TERM, c"Terminal input not available.\n".as_ptr()); }
         }
-        // SAFETY: SV_Init publishes the filesystem's terminated directory names.
-        unsafe { SV_Init(); }
-        unsafe {
-            CON_Printf(TERM, c"gamedir is: %s\n".as_ptr(), FS_GetGamedir());
-            CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), FS_GetUserdir());
-        }
-        // SAFETY: initialized server callbacks stay live for the frame loop.
-        unsafe { sys_start::hwsv_loop(Sys_DoubleTime, NET_CheckReadTimeout, SV_Frame) }
+        // SAFETY: the clock and input policy are ready before server initialization.
+        unsafe { sys_start::hwsv_loop(Sys_DoubleTime) }
     }
 }
 
@@ -652,16 +622,9 @@ static mut CWD: Path = [0; PATH_MAX];
 #[cfg_attr(not(target_family = "wasm"), export_name = "main")]
 pub unsafe extern "C" fn unix_main(argc: c_int, argv: *mut Buf) -> c_int {
     // SAFETY: startup terminal and CRT argv are ready before host publication.
-    unsafe { sys_start::version(); }
-    match unsafe { sys_start::action(argc, argv) } {
+    if unsafe { sys_start::early_exit(argc, argv, HW_UnixHome.is_some()) } {
         // SAFETY: use CRT exit before starting the host.
-        Action::Version => unsafe { exit(0) },
-        Action::Help => {
-            // SAFETY: argv[0] is live, and the target's home callback is static.
-            unsafe { sys_start::help(argv, HW_UnixHome.is_some()); }
-            unsafe { exit(0); }
-        }
-        Action::Run => {}
+        unsafe { exit(0); }
     }
     let cwd = (&raw mut CWD).cast::<c_char>();
     let p = (&raw mut PARMS).cast::<QuakeParmsC>();
@@ -688,28 +651,8 @@ pub unsafe extern "C" fn unix_main(argc: c_int, argv: *mut Buf) -> c_int {
         let dir = unsafe { userdir(home) };
         unsafe { (*p).userdir = dir; }
     }
-    // SAFETY: host argv and directories are now published; only startup
-    // writes these target flags and initializes the log.
-    #[cfg(feature = "sys_unix_hw")]
-    unsafe { devlog = COM_CheckParm(c"-devlog".as_ptr()); }
-    #[cfg(not(feature = "sys_unix_hw"))]
-    unsafe { LOG_Init(p); }
-    #[cfg(not(feature = "sys_unix_server"))]
-    unsafe { isDedicated = (COM_CheckParm(c"-dedicated".as_ptr()) != 0) as c_int; }
-    #[cfg(feature = "sys_unix_server")]
-    // SAFETY: both directories are live C strings matching %s.
-    unsafe {
-        CON_Printf(TERM, c"basedir is: %s\n".as_ptr(), (*p).basedir);
-        CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), (*p).userdir);
-    }
-    // SAFETY: validate platform prerequisites before allocating the host hunk.
-    unsafe { COM_ValidateByteorder(); }
-    #[cfg(not(feature = "sys_unix_server"))]
-    unsafe { Sys_CheckSDL(); }
-    if let Err(error) = unsafe { sys_start::allocate(p) } {
-        // SAFETY: allocate returns a static C diagnostic.
-        unsafe { Sys_Error(c"%s".as_ptr(), error.as_ptr()); }
-    }
+    // SAFETY: startup owns the published parameters and both directory strings.
+    unsafe { sys_start::prepare(p); }
     // SAFETY: published parameters, directories and hunk outlive the host loop.
     #[cfg(feature = "sys_unix_server")]
     unsafe { server::run() }
