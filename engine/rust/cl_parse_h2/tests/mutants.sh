@@ -65,7 +65,7 @@ page capacity@index + 1..pages.len()@index + 1..pages.len() - 1
 inventory callback order@return Some((i - 9, value));@return Some((25 - i, value));
 model glow@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba.map(|v| v + 1.0);
 keepalive interval@time - (unsafe { LAST_NOP }) < 5.0@time - (unsafe { LAST_NOP }) < 50.0
-packed sound channel@(word >> 3, word & 7)@(word >> 3, word & 3)
+packed sound channel@unpack_channel(key)@unpack_channel(key & !4)
 js angle wrapping@value % 360.0@value % 180.0
 static alpha@field!(e, alpha, u8) = b.alpha;@field!(e, alpha, u8) = b.alpha ^ 1;
 entity extension bit@self.bits & BIT20 != 0 && protocol@self.bits & BIT20 == 0 && protocol

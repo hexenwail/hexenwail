@@ -166,6 +166,64 @@ pub(crate) mod libm_math {
     }
 }
 
+// svc_sound: H2 sends a mask byte; HW embeds its options in the channel
+// short. Both send optional bytes in volume, attenuation order.
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod sound_bits {
+    pub const DEFAULT_VOLUME: i32 = 255;
+    pub const DEFAULT_ATTENUATION: f32 = 1.0;
+
+    pub struct OptionBits {
+        pub volume: i32,
+        pub attenuation: i32,
+        pub units: f32,
+    }
+
+    impl OptionBits {
+        pub fn flags(&self, volume: i32, attenuation: f32) -> i32 {
+            let mut flags = 0;
+            if volume != DEFAULT_VOLUME { flags |= self.volume; }
+            if attenuation != DEFAULT_ATTENUATION { flags |= self.attenuation; }
+            flags
+        }
+    }
+
+    pub const H2: OptionBits = OptionBits { volume: 1 << 0, attenuation: 1 << 1, units: 64.0 };
+    pub const HW: OptionBits = OptionBits { volume: 1 << 15, attenuation: 1 << 14, units: 32.0 };
+    // Only HW starts strip the option bits and sign extension of MSG_ReadShort.
+    pub const HW_START_KEY: i32 = u16::MAX as i32 & !(HW.volume | HW.attenuation);
+
+    // H2 index bits 8 and 9 occupy mask bits 2 and 3. Both can be set.
+    const SND_OVERFLOW: i32 = 1 << 2;
+    const SND_OVERFLOW2: i32 = 1 << 3;
+    const INDEX_BITS: i32 = SND_OVERFLOW | SND_OVERFLOW2;
+    const INDEX_SHIFT: u32 = 8 - 2;
+    pub const SND_LARGEENTITY: i32 = 1 << 4;
+
+    pub fn h2_index_flags(index: i32) -> i32 {
+        (index >> INDEX_SHIFT) & INDEX_BITS
+    }
+
+    pub fn h2_index_base(mask: i32) -> i32 {
+        (mask & INDEX_BITS) << INDEX_SHIFT
+    }
+
+    const CHANNEL_BITS: u32 = 3;
+    pub const CHANNEL_MASK: i32 = (1 << CHANNEL_BITS) - 1;
+    pub const SND_MAX_PACKED_ENTITY: i32 = 1 << (16 - CHANNEL_BITS);
+
+    // HW starts remove the routing override before packing. Controls pass
+    // the original channel through, as in both C writers.
+    pub fn packed_channel(entity: i32, channel: i32) -> i32 {
+        (entity << CHANNEL_BITS) | channel
+    }
+
+    pub fn unpack_channel(word: i32) -> (i32, i32) {
+        (word >> CHANNEL_BITS, word & CHANNEL_MASK)
+    }
+}
+
 // Client-to-server opcodes. Only the bytes in message_opcodes.h are common;
 // in particular, 5 and 6 select different payloads in the two protocols.
 #[allow(dead_code)]
