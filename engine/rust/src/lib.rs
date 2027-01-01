@@ -730,6 +730,7 @@ pub(crate) mod shared_consts {
     pub const Z_MAINZONE: core::ffi::c_int = 1 << 0;
     pub const OFS_RETURN: usize = 1;
     pub const OFS_PARM0: usize = 4;
+    pub const NUM_SPAWN_PARMS: usize = 16;
     pub const PROTOCOL_RAVEN_111: core::ffi::c_int = 18;
     pub const H2_MAX_EDICTS: i32 = 32000;
     pub const H2_MAX_CLIENTS: usize = 16;

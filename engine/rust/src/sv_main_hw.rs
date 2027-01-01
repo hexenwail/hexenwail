@@ -839,7 +839,7 @@ use crate::hw_protocol::{
     PROTOCOL_VERSION_HEXENWAIL_1, S2C_CONNECTION, S2M_HEARTBEAT, S2M_SHUTDOWN,
 };
 use crate::hw_redirect::RD_PACKET;
-use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, SRC_COMMAND};
+use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, NUM_SPAWN_PARMS, SRC_COMMAND};
 use crate::shared_consts::{HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_SERVERINFO_STRING};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::svc_ops::{
@@ -862,7 +862,7 @@ pub struct SvMainHwFacts {
     client_disconnect: *const *const c_int,
     spectator_disconnect: *const c_int,
     set_new_parms: *const *const c_int,
-    parms: *const *const u32,
+    parms: *const *const f32,
     exe_stamp: *const c_char,
     pub client_state: usize,
     pub client_portals: usize,
@@ -922,7 +922,6 @@ pub struct SvMainHwFacts {
     pub svs_heartbeat_sequence: usize,
     pub fs_userdir: c_int,
     pub cvar_changed: c_int,
-    pub num_spawn_parms: c_int,
     pub whensaid_count: c_int,
     pub statframes: c_int,
     pub def_losses: *const *mut f32,
@@ -2699,18 +2698,13 @@ unsafe fn direct_connect() -> VmResult<()> {
     // SAFETY: The VM is initialized. No references survive dispatch; read
     // its freshly produced parameters only on successful return.
     unsafe { execute(**h.set_new_parms, c"SetNewParms".as_ptr()) }?;
-    // copied as bits: parm3 is a string_t the progs keep among the floats,
-    // and the C's float load and store moves any bit pattern unchanged
-    // SAFETY: The VM and the client each own num_spawn_parms aligned words;
-    // copy the post-callback bits, not converted floating-point values.
+    // SAFETY: The VM and client own disjoint blocks of NUM_SPAWN_PARMS
+    // floats. Read the binding after SetNewParms and preserve every bit:
+    // the progs store a string_t in parm3.
     unsafe {
         let parm = *h.parms;
-        let spawn_parms = newcl.add(h.client_spawn_parms).cast::<u32>();
-        let mut i: c_int = 0;
-        while i < h.num_spawn_parms {
-            *spawn_parms.add(i as usize) = *parm.add(i as usize);
-            i += 1;
-        }
+        let spawn_parms = newcl.add(h.client_spawn_parms).cast::<f32>();
+        parm.copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS);
     }
 
     let name = newcl.wrapping_add(h.client_name).cast::<c_char>();

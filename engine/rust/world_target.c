@@ -14,6 +14,8 @@
 #include "world_target.h"
 
 /* Shared Rust world_consts and movetypes, checked with each target's headers. */
+COMPILE_TIME_ASSERT(world_spawn_parms, NUM_SPAWN_PARMS == 16 &&
+	sizeof (((client_t *) 0)->spawn_parms) == NUM_SPAWN_PARMS * sizeof (float));
 COMPILE_TIME_ASSERT(world_nodraw, EF_NODRAW == 0x80);
 COMPILE_TIME_ASSERT(world_player_classes, CLASS_PALADIN == 1 && CLASS_CLERIC == 2 &&
 	CLASS_NECROMANCER == 3 && CLASS_THIEF == 4 && CLASS_DEMON == 5);

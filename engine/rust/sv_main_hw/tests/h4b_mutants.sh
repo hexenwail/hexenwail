@@ -117,9 +117,9 @@ mutants=(
 	'EQUIVALENT|floodprot not reset|s/\Q    while i < h.whensaid_count {\E/    while i < 0 {/; s/\Q    *newcl.add(h.client_whensaidhead).cast::<c_int>() = 0;\E\n//; s/\Q    *newcl.add(h.client_lockedtill).cast::<f64>() = 0.0;\E\n//'
 	# the spawn parms
 	'KILL|ClientDisconnect for SetNewParms|s/\Qexecute(**h.set_new_parms,\E/execute(**h.client_disconnect,/'
-	'KILL|parms read before the progs|s/\Q    unsafe { execute(**h.set_new_parms, c"SetNewParms".as_ptr()) }?;\E\n\Q    \/\/ copied as bits: parm3 is a string_t the progs keep among the floats,\E\n\Q    \/\/ and the C'"'"'s float load and store moves any bit pattern unchanged\E\n\Q    \/\/ SAFETY: The VM and the client each own num_spawn_parms aligned words;\E\n\Q    \/\/ copy the post-callback bits, not converted floating-point values.\E\n\Q    unsafe {\E\n\Q        let parm = *h.parms;\E\n\Q\E/    let parm = unsafe { *h.parms };\n    unsafe { execute(**h.set_new_parms, c"SetNewParms".as_ptr()) }?;\n    \/\/ copied as bits: parm3 is a string_t the progs keep among the floats,\n    \/\/ and the C'"'"'s float load and store moves any bit pattern unchanged\n    \/\/ SAFETY: The VM and the client each own num_spawn_parms aligned words;\n    \/\/ copy the post-callback bits, not converted floating-point values.\n    unsafe {\n/'
-	'KILL|a parm short|s/\Qwhile i < h.num_spawn_parms {\E/while i < h.num_spawn_parms - 1 {/'
-	'KILL|the parms shifted|s/\Q*spawn_parms.add(i as usize) = *parm.add(i as usize);\E/*spawn_parms.add(i as usize) = *parm.add(i as usize + 1);/'
+	'KILL|parms read before the progs|s/    let parm = \*h\.parms;\n//; s/    unsafe \{ execute\(\*\*h\.set_new_parms/    let parm = unsafe { *h.parms };\n    unsafe { execute(**h.set_new_parms/'
+	'KILL|a parm short|s/\Qparm.copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS);\E/parm.copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS - 1);/'
+	'KILL|the parms shifted|s/\Qparm.copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS);\E/parm.add(1).copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS);/'
 	# the announcement
 	'KILL|the announcement from the local flag|s/\Qif int_at(newcl, h.client_spectator) != 0 {\E/if spectator != 0 {/'
 	'KILL|a player announced to all|s/\QCON_Printf(PRINT_DEVEL, c"Client %s connected\E/CON_Printf(PRINT_NORMAL, c"Client %s connected/'

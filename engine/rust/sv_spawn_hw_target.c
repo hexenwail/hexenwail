@@ -65,7 +65,7 @@ typedef struct {
 	void		*g_spartan_print, *g_melee_scale, *g_mana_scale, *g_tome_mode, *g_tome_respawn;
 	void		*g_w2_respawn, *g_alt_respawn, *g_fixed_level, *g_auto_items, *g_dm_mode;
 	void		*g_easy_fourth, *g_pattern_runner, *g_max_players;
-	int		max_signon, spawn_parms, max_leafs;
+	int		max_signon, max_leafs;
 	double		frame_time;
 } sv_spawn_hw_facts_t;
 
@@ -95,6 +95,6 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	GLOBAL(tomeRespawn), GLOBAL(w2Respawn), GLOBAL(altRespawn), GLOBAL(fixedLevel),
 	GLOBAL(autoItems), GLOBAL(dmMode), GLOBAL(easyFourth), GLOBAL(patternRunner),
 	GLOBAL(max_players),
-	MAX_SIGNON_BUFFERS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS,
+	MAX_SIGNON_BUFFERS, MAX_MAP_LEAFS,
 	HX_FRAME_TIME
 };

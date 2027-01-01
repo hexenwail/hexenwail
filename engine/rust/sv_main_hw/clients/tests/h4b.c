@@ -1445,7 +1445,6 @@ int main (int argc, char **argv)
 	 || h->client_spawn_parms != offsetof (client_t, spawn_parms)
 	 || h->client_size != sizeof (client_t)
 	 || h->client_userinfo != offsetof (client_t, userinfo)
-	 || h->num_spawn_parms != NUM_SPAWN_PARMS
 	 || h->whensaid_count != (int) (sizeof (svs.clients[0].whensaid) / sizeof (svs.clients[0].whensaid[0]))
 	 || h->whensaid_count != 10)
 	{

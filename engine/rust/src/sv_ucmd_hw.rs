@@ -96,7 +96,7 @@ use crate::msg_io::{
 };
 use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
-use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_MODELS, HW_MAX_SOUNDS};
+use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_MODELS, HW_MAX_SOUNDS, NUM_SPAWN_PARMS};
 use crate::hw_redirect::RD_CLIENT;
 use crate::vm_callback::{execute, VmResult};
 
@@ -195,7 +195,6 @@ struct TargetFacts {
     v_skin: usize,
     v_inventory: usize,
     max_lightstyles: c_int,
-    spawn_parms_count: c_int,
     max_ospath: c_int,
 }
 
@@ -734,9 +733,11 @@ unsafe fn spawn_spectator() {
 /// The client and the loaded program must each supply NUM_SPAWN_PARMS floats.
 unsafe fn copy_parms() {
     let f = facts();
-    for i in 0..f.spawn_parms_count as usize {
-        // SAFETY: the target bound applies to both arrays.
-        unsafe { *(*f.g_parm).add(i) = *at::<c_float>(host(), f.spawn_parms).add(i) };
+    // SAFETY: the current client and VM own separate fixed-size blocks.
+    // Copy bits, not numeric values: parm3 can hold a string handle.
+    unsafe {
+        let parms = at::<c_float>(host(), f.spawn_parms);
+        parms.copy_to_nonoverlapping(*f.g_parm, NUM_SPAWN_PARMS);
     }
 }
 
