@@ -17,17 +17,12 @@ typedef struct phys_target_facts_s
 {
 	/* entvars_t members, relative to v */
 	size_t	v_velocity, v_nextthink, v_think, v_hoverz;
-	/* header constants */
-	int	solid_phase, movetype_walk, movetype_flymissile, movetype_bounce;
-	int	movetype_bouncemissile, movetype_swim;
+	int	solid_phase;
 	/* the pushers (sv_phys_push.rs): entvars_t members, relative to v */
 	size_t	v_ltime, v_avelocity, v_watertype, v_blocked;
-	/* header constants; max_edicts sizes the pushers' moved lists */
-	int	movetype_none, movetype_noclip, movetype_follow, max_edicts;
+	int	max_edicts; /* sizes the pushers' moved lists */
 	/* walking (sv_phys_walk.rs): entvars_t members, relative to v */
 	size_t	v_oldorigin, v_waterlevel, v_v_angle;
-	/* header constants */
-	int	fl_waterjump, movetype_step, movetype_toss, movetype_fly;
 	/* the movetype dispatch (sv_phys_move.rs): entvars_t members, relative
 	 * to v; lastruntime is HexenWorld's alone (0 in Hexen II) */
 	size_t	v_movechain, v_chainmoved, v_lastruntime;
@@ -35,7 +30,7 @@ typedef struct phys_target_facts_s
 	size_t	edict_spawnwalk;
 	/* header constants; max_clients is HexenWorld's MAX_CLIENTS (0 in
 	 * Hexen II, which walks svs.maxclients) */
-	int	fl_movechain_angle, movetype_pushpull, max_clients;
+	int	fl_movechain_angle, max_clients;
 	size_t	v_frame, edict_sendinterval; /* jsHexen2 timing, Hexen II only */
 } phys_target_facts_t;
 

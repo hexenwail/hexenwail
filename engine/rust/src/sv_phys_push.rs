@@ -389,6 +389,7 @@ mod motion {
     #![forbid(unsafe_code)]
 
     use super::*;
+    use crate::movetypes::qc;
 
     fn add(a: Vec3, b: Vec3) -> Vec3 {
         core::array::from_fn(|i| a[i] + b[i])
@@ -419,15 +420,13 @@ mod motion {
 
     impl Edict {
         fn candidates(self, rotating: bool) -> impl Iterator<Item = (c_int, Self)> {
-            let (f, p) = self.layout();
             self.entities().filter(move |&(_, check)| {
                 if check.free() {
                     return false;
                 }
                 let mt = check.slot().movetype();
-                mt != f.movetype_push as f32 && mt != p.movetype_none as f32
-                    && (!rotating || mt != p.movetype_follow as f32)
-                    && mt != p.movetype_noclip as f32
+                mt != qc::PUSH && mt != qc::NONE && (!rotating || mt != qc::FOLLOW)
+                    && mt != qc::NOCLIP
             })
         }
 
@@ -437,7 +436,7 @@ mod motion {
 
         fn unground_nonplayer(self) {
             let slot = self.slot();
-            if slot.movetype() != self.layout().1.movetype_walk as f32 {
+            if slot.movetype() != qc::WALK {
                 slot.clear_ground();
             }
         }

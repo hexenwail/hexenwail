@@ -59,6 +59,7 @@ use crate::movement::hw::movevars;
 
 use crate::mathlib::Vec3;
 use crate::movement::clip_component;
+use crate::movetypes::qc;
 use crate::world_hull::{edict_to_prog, facts, flags, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_Move;
@@ -123,32 +124,19 @@ pub struct PhysTargetFacts {
     pub v_think: usize,
     pub v_hoverz: usize,
     pub solid_phase: c_int,
-    pub movetype_walk: c_int,
-    pub movetype_flymissile: c_int,
-    pub movetype_bounce: c_int,
-    pub movetype_bouncemissile: c_int,
-    pub movetype_swim: c_int,
     pub v_ltime: usize,
     pub v_avelocity: usize,
     pub v_watertype: usize,
     pub v_blocked: usize,
-    pub movetype_none: c_int,
-    pub movetype_noclip: c_int,
-    pub movetype_follow: c_int,
     pub max_edicts: c_int,
     pub v_oldorigin: usize,
     pub v_waterlevel: usize,
     pub v_v_angle: usize,
-    pub fl_waterjump: c_int,
-    pub movetype_step: c_int,
-    pub movetype_toss: c_int,
-    pub movetype_fly: c_int,
     pub v_movechain: usize,
     pub v_chainmoved: usize,
     pub v_lastruntime: usize,
     pub edict_spawnwalk: usize,
     pub fl_movechain_angle: c_int,
-    pub movetype_pushpull: c_int,
     pub max_clients: c_int,
     pub v_frame: usize,
     pub edict_sendinterval: usize,
@@ -163,8 +151,8 @@ pub extern "C" fn PhysTargetFacts_offsetof_v_hoverz() -> usize {
     core::mem::offset_of!(PhysTargetFacts, v_hoverz)
 }
 #[no_mangle]
-pub extern "C" fn PhysTargetFacts_offsetof_movetype_swim() -> usize {
-    core::mem::offset_of!(PhysTargetFacts, movetype_swim)
+pub extern "C" fn PhysTargetFacts_offsetof_solid_phase() -> usize {
+    core::mem::offset_of!(PhysTargetFacts, solid_phase)
 }
 #[no_mangle]
 pub extern "C" fn PhysTargetFacts_offsetof_v_blocked() -> usize {
@@ -179,8 +167,8 @@ pub extern "C" fn PhysTargetFacts_offsetof_v_v_angle() -> usize {
     core::mem::offset_of!(PhysTargetFacts, v_v_angle)
 }
 #[no_mangle]
-pub extern "C" fn PhysTargetFacts_offsetof_movetype_fly() -> usize {
-    core::mem::offset_of!(PhysTargetFacts, movetype_fly)
+pub extern "C" fn PhysTargetFacts_offsetof_v_movechain() -> usize {
+    core::mem::offset_of!(PhysTargetFacts, v_movechain)
 }
 #[no_mangle]
 pub extern "C" fn PhysTargetFacts_offsetof_edict_spawnwalk() -> usize {
@@ -204,7 +192,7 @@ const NAN_PRINT: c_uint = 0;
 mod motion {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, PhysTargetFacts, Trace, Vec3, VmResult};
+    use super::{c_int, qc, PhysTargetFacts, Trace, Vec3, VmResult};
     use crate::movement::{dot, length_f32, Slide, GROUND_NORMAL_Z};
     use crate::world_hull::WorldTargetFacts;
 
@@ -347,13 +335,13 @@ mod motion {
     }
 
     pub(super) fn push(
-        f: &WorldTargetFacts, p: &PhysTargetFacts, origin: Vec3, push: Vec3, mt: f32, solid: f32,
+        f: &WorldTargetFacts, origin: Vec3, push: Vec3, mt: f32, solid: f32,
     ) -> (Vec3, c_int) {
-        let mode = if mt == p.movetype_flymissile as f32 || mt == p.movetype_bouncemissile as f32 {
+        let mode = if mt == qc::FLYMISSILE || mt == qc::BOUNCEMISSILE {
             f.move_missile
         } else if solid == f.solid_trigger as f32 || solid == f.solid_not as f32 {
             f.move_nomonsters // only clip against bmodels
-        } else if mt == p.movetype_swim as f32 {
+        } else if mt == qc::SWIM {
             f.move_water
         } else {
             0
@@ -369,11 +357,9 @@ mod motion {
     ) -> Push {
         if solid == p.solid_phase as f32 {
             if can_phase() { Push::Phase } else { Push::Move }
-        } else if trace.allsolid != 0 && (mt == p.movetype_fly as f32 || mt == p.movetype_swim as f32)
-            && monster()
-        {
+        } else if trace.allsolid != 0 && (mt == qc::FLY || mt == qc::SWIM) && monster() {
             Push::Stay
-        } else if mt == p.movetype_bounce as f32 && (trace.allsolid != 0 || trace.startsolid != 0) {
+        } else if mt == qc::BOUNCE && (trace.allsolid != 0 || trace.startsolid != 0) {
             Push::Stop
         } else {
             Push::Move
@@ -600,8 +586,7 @@ pub(crate) unsafe fn run_think(ent: *mut u8) -> VmResult<c_int> {
         // SAFETY: the guarded target offset is present; inspect current fields
         // only when the callback left the slot occupied.
         let send = live && unsafe {
-            let changed = *v(ent, facts().v_movetype) == p.movetype_step as f32
-                || *v(ent, p.v_frame) != frame;
+            let changed = *v(ent, facts().v_movetype) == qc::STEP || *v(ent, p.v_frame) != frame;
             motion::send_interval(thinktime, *nextthink, changed)
         };
         // SAFETY: sendinterval is part of the persistent slot header.
@@ -848,7 +833,7 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
     };
     // SAFETY: both input vectors and the mover's scalar fields are readable.
     let (end, mode) = unsafe {
-        motion::push(f, p, *origin.cast(), *push.cast(), *v(ent, f.v_movetype), *v(ent, f.v_solid))
+        motion::push(f, *origin.cast(), *push.cast(), *v(ent, f.v_movetype), *v(ent, f.v_solid))
     };
     // SAFETY: bounds and start are in the active world, end is local.
     let mut trace = unsafe { SV_Move(origin, mins, maxs, end.as_ptr(), mode, ent) };
@@ -861,7 +846,7 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
         // SAFETY: only a non-null hit identifies a slot. Phase through
         // monsters and players, not all FL_CLIENT entities (some rotate).
         || !tent.is_null() && unsafe {
-            flags(tent) & f.fl_monster != 0 || *v(tent, f.v_movetype) == p.movetype_walk as f32
+            flags(tent) & f.fl_monster != 0 || *v(tent, f.v_movetype) == qc::WALK
         },
     );
     match action {
