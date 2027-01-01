@@ -444,7 +444,8 @@ pub extern "C" fn hw_snd_ambient(channels: &mut Channels, sounds: &[*mut Sfx; AM
         ch.leftvol = ch.master_vol;
         ch.rightvol = ch.master_vol;
     }
-    if matches!(contents, -5..=-3) { 1.0 } else { 0.0 }
+    use crate::world_consts::{CONTENTS_LAVA, CONTENTS_SLIME, CONTENTS_WATER};
+    if matches!(contents, CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA) { 1.0 } else { 0.0 }
 }
 
 #[no_mangle]

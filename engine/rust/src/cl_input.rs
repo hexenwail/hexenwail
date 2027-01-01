@@ -27,7 +27,7 @@ extern "C" {
     fn CL_BuildMove(cmd: *mut UserCommand);
 }
 
-use crate::libc_ffi::{CON_Printf, NET_CanSendMessage, NET_SendMessage, NET_SendUnreliableMessage};
+use crate::libc_ffi::{cl_protocol, CON_Printf, NET_CanSendMessage, NET_SendMessage, NET_SendUnreliableMessage};
 #[cfg(not(feature = "engine_storage"))]
 use crate::libc_ffi::CL_Disconnect;
 #[cfg(feature = "cl_entities_hw")]
@@ -35,7 +35,6 @@ use crate::libc_ffi::HWCL_Active;
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static CL_MoveFields: Fields;
-    static cl_protocol: i32;
     #[cfg(feature = "cl_entities_hw")]
     fn Host_TryHWMove(cmd: *const UserCommand, buttons: i32, edges: i32, impulse: i32) -> i32;
 }

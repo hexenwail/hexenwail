@@ -654,7 +654,7 @@ use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
 use crate::libc_ffi::{current_loading_size, loading_stage, total_loading_size};
-use crate::libc_ffi::{net_message, realtime, sv_kingofhill};
+use crate::libc_ffi::{intro_playing, net_message, realtime, sv_kingofhill};
 pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
 use crate::libc_ffi::{CL_PrecacheTEntSounds, D_ShowLoadingSize, Sys_DoubleTime};
 use crate::libc_ffi::{CL_DemoKeys_Clear, Cmd_TryInvoke, COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, Host_TryPrecacheSound, SCR_BeginLoadingPlaque, SCR_LoadingTick};
@@ -789,7 +789,7 @@ const F: Fields = unsafe {
 };
 
 #[no_mangle]
-static mut cl_protocol: i32 = 0;
+pub(crate) static mut cl_protocol: i32 = 0;
 #[no_mangle]
 static mut LastServerMessageSize: i32 = 0;
 #[no_mangle]
@@ -825,7 +825,6 @@ extern "C" {
     fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
     fn SCR_CenterPrint(text: *const c_char);
     static mut v_punchangles: [Vec3; 2];
-    static mut intro_playing: i32;
     static mut host_string_count: i32;
     static H2_ParseRenderer: Renderer;
     #[cfg(feature = "engine_storage")]

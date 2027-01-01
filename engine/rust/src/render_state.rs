@@ -331,9 +331,7 @@ const EF_HOLEY: i32 = 1 << 14;
 const EF_SPECIAL_TRANS: i32 = 1 << 15;
 const LIQUID: i32 = 1;
 const CUTOUT: i32 = 2;
-const WATER: i32 = -3;
-const SLIME: i32 = -4;
-const LAVA: i32 = -5;
+use crate::world_consts::{CONTENTS_LAVA as LAVA, CONTENTS_SLIME as SLIME, CONTENTS_WATER as WATER};
 
 #[forbid(unsafe_code)]
 fn decode(alpha: u8) -> f32 {

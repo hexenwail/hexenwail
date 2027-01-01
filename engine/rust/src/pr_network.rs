@@ -415,14 +415,13 @@ pub struct Water {
 
 const SWIM: c_int = 2;
 const IN_WATER: c_int = 16;
-const GOD: c_int = 64;
-const WATER_JUMP: c_int = 2048;
 const IMMUNE_WATER: c_int = 131072;
 const IMMUNE_SLIME: c_int = 262144;
 const IMMUNE_LAVA: c_int = 524288;
-const WATER: c_int = -3;
-const SLIME: c_int = -4;
-const LAVA: c_int = -5;
+use crate::world_consts::{
+    CONTENTS_LAVA as LAVA, CONTENTS_SLIME as SLIME, CONTENTS_WATER as WATER,
+    FL_GODMODE as GOD, FL_WATERJUMP as WATER_JUMP,
+};
 
 /// # Safety
 /// `w` is C's exclusive poll record. Its field pointers designate distinct

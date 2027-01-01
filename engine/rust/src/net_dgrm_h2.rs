@@ -91,9 +91,9 @@ unsafe fn report_addresses(expected: *const QSockAddr, received: *const QSockAdd
 
 extern "C" {
     static h2_dgram_debug: c_int;
-    #[cfg(not(feature = "h2ded_target"))]
-    static mut cl_protocol: c_int;
 }
+#[cfg(not(feature = "h2ded_target"))]
+use crate::libc_ffi::cl_protocol;
 use crate::libc_ffi::{net_message, net_time};
 
 enum Send { First, Next, Resend }

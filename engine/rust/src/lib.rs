@@ -218,16 +218,18 @@ pub(crate) mod entity_update {
     }
 }
 
-// engine/h2shared/bspfile.h & server.h: world/entity constants shared across H2 and HW.
+// common/bspfile.h and engine/h2shared/server_defs.h: shared H2 and HW values.
 #[allow(dead_code)]
 pub(crate) mod world_consts {
     pub const CONTENTS_SOLID: i32 = -2;
     pub const CONTENTS_EMPTY: i32 = -1;
     pub const CONTENTS_WATER: i32 = -3;
     pub const CONTENTS_SLIME: i32 = -4;
+    pub const CONTENTS_LAVA: i32 = -5;
     pub const FL_GODMODE: i32 = 64;
     pub const FL_NOTARGET: i32 = 128;
     pub const FL_ONGROUND: i32 = 512;
+    pub const FL_WATERJUMP: i32 = 2048;
 }
 
 #[allow(dead_code)]
@@ -354,6 +356,13 @@ pub(crate) mod libc_ffi {
 
     #[cfg(feature = "platform_input")]
     pub(crate) use crate::platform_input::IN_GPRumble;
+
+    // Standalone replays can link each client consumer without its Rust owner.
+    #[cfg(all(feature = "cl_parse_h2", any(feature = "cl_input",
+              all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))))]
+    pub(crate) use crate::cl_parse_h2::cl_protocol;
+    #[cfg(all(feature = "cl_demo", any(feature = "cl_entities", feature = "cl_parse_h2")))]
+    pub(crate) use crate::cl_demo::intro_playing;
 
     // Host_Error prints a complete console line before shutdown. Sys_Error
     // adds its own line ending on the fatal path.
@@ -505,6 +514,10 @@ pub(crate) mod libc_ffi {
         pub fn COM_SkipPath(pathname: *const c_char) -> *const c_char;
         pub fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
         pub fn FS_GetGamedir() -> *const c_char;
+        #[cfg(not(feature = "cl_parse_h2"))]
+        pub static mut cl_protocol: c_int;
+        #[cfg(not(feature = "cl_demo"))]
+        pub static mut intro_playing: c_int;
         pub fn Key_GetDest() -> c_int;
         pub fn Key_SetDest(dest: c_int);
         pub fn Key_IsDown(key: c_int) -> c_int;
