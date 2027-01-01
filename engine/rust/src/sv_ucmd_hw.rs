@@ -126,7 +126,6 @@ struct TargetFacts {
     g_client_kill: *const *mut c_int,
     g_def_losses: *const *mut c_float,
     spectator_connect: *const c_int,
-    dm_mode: *const c_int,
     maxspeed: *const c_float,
     fp_messages: *const c_int,
     fp_persecond: *const c_int,

@@ -76,12 +76,10 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	PF_MSEC, PF_COMMAND, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3,
 	PF_MODEL, PF_SKINNUM, PF_EFFECTS, PF_WEAPONFRAME, PF_DEAD,
 	PF_CROUCH, PF_EFFECTS2, PF_DRAWFLAGS, PF_SCALE, PF_ABSLIGHT,
-	PF_SOUND
+	PF_SOUND, &sv_globals.defLosses
 };
 
 /* slice G4 */
 unsigned char *SvEntsHw_Clients (void)	{ return (unsigned char *) svs.clients; }
 int SvEntsHw_NumEdicts (void)		{ return sv.num_edicts; }
 int SvEntsHw_EdictSize (void)		{ return pr_edict_size; }
-int SvEntsHw_DmMode (void)		{ return dmMode.integer; }
-int SvEntsHw_ProgsHaveSiege (void)	{ return SV_PROGS_HAVE_SIEGE ? 1 : 0; }

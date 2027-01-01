@@ -101,18 +101,16 @@ typedef struct sv_ents_hw_facts_s
 	int	pf_model, pf_skinnum, pf_effects, pf_weaponframe, pf_dead;
 	int	pf_crouch, pf_effects2, pf_drawflags, pf_scale, pf_abslight;
 	int	pf_sound;
+	float **def_losses;
 } sv_ents_hw_facts_t;
 
 extern const sv_ents_hw_facts_t	SvEntsHw_TargetFacts;
 
 /* G4: what SV_WriteEntitiesToClient and SV_WritePlayersToClient read from
  * the server's own globals, at call time: svs.clients, sv.num_edicts,
- * pr_edict_size, dmMode.integer, and SV_PROGS_HAVE_SIEGE (whether
- * sv_globals.defLosses is set) as 0 or 1. */
+ * and pr_edict_size. */
 unsigned char	*SvEntsHw_Clients (void);
 int		SvEntsHw_NumEdicts (void);
 int		SvEntsHw_EdictSize (void);
-int		SvEntsHw_DmMode (void);
-int		SvEntsHw_ProgsHaveSiege (void);
 
 #endif	/* SV_ENTS_HW_TARGET_H */

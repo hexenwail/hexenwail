@@ -52,8 +52,7 @@
 // The client_t, client_frame_t, edict_t and entvars_t members, the widths of
 // name and userinfo, sizeof (client_t), the svc numbers and the other header
 // constants come from engine/rust/sv_main_hw_target.c, compiled with hwsv's
-// headers; so do svs.clients, sv.time, dmMode.integer,
-// SV_PROGS_HAVE_SIEGE, and the two loss
+// headers; so do svs.clients, sv.time and the slots for the two loss
 // counts, read at call time.  Info_ValueForKey, Info_SetValueForKey and
 // Info_RemovePrefixedKeys are info_str.rs's, the MSG_Write* functions
 // msg_io.rs's, and q_strlcpy, q_strcasecmp, q_snprintf, sprintf, atoi, ceil,
@@ -946,6 +945,8 @@ pub struct SvMainHwFacts {
     pub s2m_heartbeat: c_int,
     pub s2m_shutdown: c_int,
     pub port_server: c_int,
+    pub def_losses: *const *mut f32,
+    pub att_losses: *const *mut f32,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -1109,11 +1110,6 @@ extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
     fn SvMainHw_Clients() -> *mut u8;
     fn SvMainHw_SvTime() -> f64;
-    fn SvMainHw_DmMode() -> c_int;
-    fn SvMainHw_ProgsHaveSiege() -> c_int;
-    fn SvMainHw_DefLosses() -> f32;
-    fn SvMainHw_AttLosses() -> f32;
-
 
     // H2
     fn SvMainHw_NetFrom() -> *mut u8;
@@ -1199,10 +1195,6 @@ mod rules {
         }
         ping /= count as f32;
         cvt_c(ping * 1000.0)
-    }
-
-    pub(super) fn class_level(class: c_int, level: f32) -> c_int {
-        class.wrapping_shl(5) | (cvt_c(level) & 31)
     }
 
     // Truncate before filtering. A name of spaces retains its first space;
@@ -1493,12 +1485,12 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
         MSG_WriteShort(buf, int_at(client, h.client_old_frags));
         MSG_WriteByte(
             buf,
-            rules::class_level(int_at(client, h.client_playerclass), *v_float(ent, h.v_level)),
+            crate::hw_score::class_level(int_at(client, h.client_playerclass), *v_float(ent, h.v_level)),
         );
     }
 
     // SAFETY: The server owns the current mode and loaded progs.
-    if unsafe { SvMainHw_DmMode() == h.dm_siege && SvMainHw_ProgsHaveSiege() != 0 } {
+    if unsafe { crate::hw_score::siege(h.dm_siege, h.def_losses) } {
         // SAFETY: Only siege progs provide the two loss globals. The slot and
         // output remain live for the synchronous message writes.
         unsafe {
@@ -1510,9 +1502,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
             MSG_WriteByte(buf, i);
             MSG_WriteByte(buf, int_at(client, h.client_siege_team));
 
-            MSG_WriteByte(buf, h.msg_updatesiegelosses);
-            MSG_WriteByte(buf, cvt_c(SvMainHw_DefLosses()));
-            MSG_WriteByte(buf, cvt_c(SvMainHw_AttLosses()));
+            crate::hw_score::write_losses(buf, h.msg_updatesiegelosses, h.def_losses, h.att_losses);
 
             // send server time upon connection
             MSG_WriteByte(buf, h.msg_time);
@@ -1677,7 +1667,7 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
         val = Info_ValueForKey(userinfo, c"playerclass".as_ptr());
         if *val != 0 {
             let requested = atoi(val);
-            let siege = requested > h.class_demon && SvMainHw_DmMode() == h.dm_siege && SvMainHw_ProgsHaveSiege() != 0;
+            let siege = requested > h.class_demon && crate::hw_score::siege(h.dm_siege, h.def_losses);
             let i = rules::player_class(h, requested, siege, int_at(cl, h.client_portals));
             let ent = edict_of(cl);
             let next = i as f32;
@@ -2372,7 +2362,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
             }
         }
     // SAFETY: the current mode and loaded progs describe siege support.
-    } else if unsafe { SvMainHw_DmMode() == h.dm_siege && SvMainHw_ProgsHaveSiege() != 0 } {
+    } else if unsafe { crate::hw_score::siege(h.dm_siege, h.def_losses) } {
         // SAFETY: only siege progs expose the puzzle string handle. Test
         // its resolved string before invoking any callback.
         let puzzle = unsafe {

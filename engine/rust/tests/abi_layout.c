@@ -187,17 +187,12 @@ int sv_playermodel[6];
 unsigned char *SvEntsHw_Clients (void) { return NULL; }
 int SvEntsHw_NumEdicts (void) { return 0; }
 int SvEntsHw_EdictSize (void) { return 0; }
-int SvEntsHw_DmMode (void) { return 0; }
-int SvEntsHw_ProgsHaveSiege (void) { return 0; }
+cvar_t dmMode;
 /* Slice H1: sv_main_hw.rs's facts and the server globals
  * sv_main_hw_target.c reads; none is ever used. */
 const sv_main_hw_facts_t SvMainHw_TargetFacts;
 unsigned char *SvMainHw_Clients (void) { return NULL; }
 double SvMainHw_SvTime (void) { return 0; }
-int SvMainHw_DmMode (void) { return 0; }
-int SvMainHw_ProgsHaveSiege (void) { return 0; }
-float SvMainHw_DefLosses (void) { return 0; }
-float SvMainHw_AttLosses (void) { return 0; }
 /* Slice H2: sender and packet send for the isolated server build. */
 unsigned char *SvMainHw_NetFrom (void) { return NULL; }
 void NET_SendPacket (int length, void *data, const netadr_t *to) { (void) length; (void) data; (void) to; abort (); }
@@ -445,7 +440,7 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
 /* Spawn loading pointers. */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_flush_textures)
-/* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
+/* slice G1: sv_ents_hw.rs's facts table, size_ts, ints and VM binding slots */
 RUST_ACCESSOR(SvEntsHwFacts_sizeof)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_scale)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_contents_solid)
@@ -459,7 +454,7 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_sc2_flags)
 /* slice G4: the last size_t and the last int it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_wpn_sound)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_pf_sound)
-/* slice H1: sv_main_hw.rs's facts table, size_ts then ints */
+/* slice H1: sv_main_hw.rs's facts table, size_ts, ints and VM binding slots */
 RUST_ACCESSOR(SvMainHwFacts_sizeof)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_cs_spawned)

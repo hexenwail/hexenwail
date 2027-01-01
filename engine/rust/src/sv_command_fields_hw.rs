@@ -106,8 +106,8 @@ pub(super) unsafe fn select_client(cl: *mut u8) {
 #[inline(always)]
 pub(super) unsafe fn progs_have_siege() -> bool {
     let f = facts();
-    // SAFETY: both addresses are permanent; test, don't dereference, the binding.
-    unsafe { *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null() }
+    // SAFETY: the server owns the mode and the live binding slot.
+    unsafe { crate::hw_score::siege(f.dm_siege, f.g_def_losses) }
 }
 
 /// Set up a command callback for the supplied edict, not necessarily sv_player.

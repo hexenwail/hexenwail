@@ -11,6 +11,7 @@ work=$(mktemp -d "$base/send-mutants.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/rust"
 cp -R "$crate"/{Cargo.toml,build.rs,src} "$work/rust/"
+ln -s "$crate/mathlib" "$work/rust/"
 ln -s "$crate/../hexenworld" "$work/hexenworld"
 export VARIANT=hwsv HARNESS_SKIP_COVERAGE=1 HARNESS_SKIP_BENCH=1 HARNESS_FASTMATH=0
 export RUST_LIB="$work/target/release/libengine_rs.a"
@@ -31,7 +32,7 @@ mutants=(
 	'omit connected reliable recipients|s/\Qstate(cl) } >= f.connected as c_uint\E/state(cl) } > f.connected as c_uint/'
 	'stage datagrams before spawn|s/\Qif unsafe { state(cl) } == f.spawned as c_uint {\E/if true {/'
 	'truncate fractional scores before comparison|s/\Qlet frags = || unsafe { *at::<f32>(edict_of(*hc), f.frags) };\E/let frags = || unsafe { cvt_c(*at::<f32>(edict_of(*hc), f.frags)) as f32 };/'
-	'wrong siege losses|s/\Qcvt_c(**f.att_losses)\E/cvt_c(**f.def_losses)/'
+	'wrong siege losses|s/\Qf.def_losses, f.att_losses\E/f.def_losses, f.def_losses/'
 	'leave weapon sounds|s/\QSome(at(ent, f.wpn_sound))\E/None/'
 	'leave muzzle flashes|s/\Qf.muzzleflash,\E/0,/'
 	'leave disconnect choked|s/\Qf.cleartime) = 0.0\E/f.cleartime) = 42.0/'

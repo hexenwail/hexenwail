@@ -893,7 +893,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(all(feature = "sv_phys_move", feature = "world_trace_hw"),
+#[cfg(any(feature = "sv_ents_hw", all(feature = "sv_phys_move", feature = "world_trace_hw"),
     feature = "sv_effect_h2", feature = "sv_effect_hw", feature = "sv_multicast_hw", feature = "sv_send_hw", feature = "render_frame", feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv"), feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_connect", feature = "sv_user_h2", feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "cl_entities", feature = "lightmap_policy", feature = "sys_win", feature = "sys_unix", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "sv_spawn_hw", feature = "sv_ucmd_hw", feature = "sv_ccmds_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
@@ -1607,6 +1607,40 @@ mod net_ipv4;
 // The integrated client exports its storage as hw_net_* alongside H2.
 #[cfg(feature = "net_udp_hw")]
 pub mod net_udp_hw;
+
+#[cfg(any(feature = "sv_main_hw", feature = "sv_ents_hw", feature = "sv_send_hw",
+          feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"))]
+mod hw_score {
+    use crate::cvar::hw_game::dmMode;
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw"))]
+    use crate::{c_cast::cvt_c, msg_io::MSG_WriteByte, sizebuf::SizeBufC};
+
+    /// # Safety
+    /// The server thread owns the mode and the live defLosses binding slot.
+    pub(super) unsafe fn siege(mode: i32, def_losses: *const *mut f32) -> bool {
+        // SAFETY: older progs leave the slot null. Never follow its value here.
+        unsafe { dmMode.integer == mode && !(*def_losses).is_null() }
+    }
+
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw"))]
+    pub(super) fn class_level(class: i32, level: f32) -> i32 {
+        class.wrapping_shl(5) | (cvt_c(level) & 31)
+    }
+
+    /// # Safety
+    /// The message is writable and siege progs bind both loss counters.
+    #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw"))]
+    pub(super) unsafe fn write_losses(
+        msg: *mut SizeBufC, opcode: i32, def_losses: *const *mut f32, att_losses: *const *mut f32,
+    ) {
+        // SAFETY: resolve each live counter after the preceding message write.
+        unsafe {
+            MSG_WriteByte(msg, opcode);
+            MSG_WriteByte(msg, cvt_c(**def_losses));
+            MSG_WriteByte(msg, cvt_c(**att_losses));
+        }
+    }
+}
 
 // The integrated transport exports HWNET_*; isolated hwsv hosts supply
 // the original NET_* symbols, distinct from the H2 socket interface.
