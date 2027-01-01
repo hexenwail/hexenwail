@@ -9,7 +9,7 @@
 // callback can exit the frame entirely. Yield to the C caller for loads and
 // abortable particle trails. The engine owns the pools; replays supply their own.
 
-use crate::brush_types::Style;
+use crate::brush_types::{level, Style};
 use core::{ffi::{c_char, CStr}, ptr};
 
 #[cfg(feature = "engine_storage")]
@@ -960,10 +960,10 @@ impl Lights<'_> {
         let style = gs[8] as i32;
         let mut intensity = 1.0;
         if (1..self.styles.len() as i32).contains(&style) {
-            let ls = &self.styles[style as usize];
-            if (1..=ls.map.len() as i32).contains(&ls.len) {
-                let i = ((self.now * 10.0) as i32).rem_euclid(ls.len) as usize;
-                intensity = ((ls.map[i] as i32 - 97) * 22) as f32 / 255.0;
+            let frames = self.styles[style as usize].raw_frames();
+            if !frames.is_empty() {
+                let i = ((self.now * 10.0) as i32).rem_euclid(frames.len() as i32) as usize;
+                intensity = level(frames[i]) as f32 / 255.0;
             }
         }
         let die = (self.now + 0.001) as f32;

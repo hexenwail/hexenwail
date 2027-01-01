@@ -17,9 +17,19 @@ pub struct Style {
 }
 
 #[forbid(unsafe_code)]
+pub(crate) fn level(letter: c_char) -> i32 {
+    (i32::from(letter) - i32::from(b'a')) * 22
+}
+
+#[forbid(unsafe_code)]
 impl Style {
+    // Entity glows sample the entire map at 10 Hz, including any rate prefix.
+    pub(crate) fn raw_frames(&self) -> &[c_char] {
+        self.map.get(..self.len as usize).unwrap_or_default()
+    }
+
     pub fn frames(&self) -> (usize, &[c_char]) {
-        let map = self.map.get(..self.len as usize).unwrap_or_default();
+        let map = self.raw_frames();
         match map {
             [prefix, rest @ ..] if (b'1'..=b'3').contains(&(*prefix as u8)) => {
                 ((*prefix as u8 - b'1') as usize, rest)
