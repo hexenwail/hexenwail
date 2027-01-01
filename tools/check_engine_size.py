@@ -10,7 +10,8 @@ from pathlib import Path
 # Linux: #1973 after linker section GC. Retaining the larger pre-GC
 # baseline would let all the discarded code creep back past the 5% gate.
 BASELINES = {
-    'nixos': ('bin/hexenwail', 8307600),
+    # CI measured this after the #185/#200/#1304 renderer features (PR #3941).
+    'nixos': ('bin/hexenwail', 8736632),
     # CI measured this after the shared area-walker refactor (HEAD at the time).
     'gles': ('bin/hexenwail', 6208432),
     'h2ded': ('bin/h2ded', 1462784),
