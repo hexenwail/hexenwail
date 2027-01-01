@@ -24,6 +24,8 @@ _Static_assert (CE_FLAMESTREAM == 42 && CE_SNOW == 43 && CE_GRAVITYWELL == 44 &&
 		CE_ONFIRE == 62, "mission pack effect numbers");
 
 _Static_assert (sizeof (qboolean) == sizeof (int), "qboolean is an int");
+_Static_assert (PROTOCOL_RAVEN_111 == 18 && PROTOCOL_RAVEN_112 == 19,
+		"H2 smoke frames and jsHexen2 angles");
 _Static_assert (MAX_LIGHTSTYLES == 256 &&
 		sizeof (sv.lightstyles) == MAX_LIGHTSTYLES * sizeof (sv.lightstyles[0]),
 		"H2 map and save lightstyle capacity");
@@ -44,7 +46,6 @@ typedef struct {
 	size_t		client_size, client_active, client_datagram, client_edict;
 	int		*protocol;
 	qboolean	*js_protocol19;
-	int		raven_111, raven_112;
 } sv_effect_h2_facts_t;
 
 const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
@@ -56,6 +57,5 @@ const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
 	&svs.maxclients, &svs.clients,
 	sizeof (client_t), offsetof (client_t, active), offsetof (client_t, datagram),
 	offsetof (client_t, edict),
-	&sv_protocol, &svs.js_protocol19,
-	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112
+	&sv_protocol, &svs.js_protocol19
 };

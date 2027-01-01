@@ -15,7 +15,7 @@
 
 #if defined(SV_EFFECT_H2_LAYOUT)
 #include "../sv_effect_h2_target.c"
-LAYOUT (sv_effect_h2_facts_t, SvEffectH2_RustLayout, fields, rain_flags, reliable_datagram, raven_112);
+LAYOUT (sv_effect_h2_facts_t, SvEffectH2_RustLayout, fields, rain_flags, reliable_datagram, js_protocol19);
 #elif defined(SV_SPAWN_HW_LAYOUT)
 #include "../sv_spawn_hw_target.c"
 LAYOUT (sv_spawn_hw_facts_t, SvSpawnHw_RustLayout, datagram, g_self, client_spawn_parms, frame_time);

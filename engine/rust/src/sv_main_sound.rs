@@ -34,9 +34,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::server_client_h2::{
-    map::MAX_SOUNDS, sv, sv_protocol, PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_UH2_114,
-};
+use crate::h2_protocol::{PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
+use crate::server_client_h2::{map::MAX_SOUNDS, sv, sv_protocol};
 use crate::net_loop_h2::{MAX_DATAGRAM, MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 
 const MAX_SOUNDS_OLD: c_int = 256;
