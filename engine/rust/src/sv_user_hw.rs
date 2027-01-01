@@ -116,14 +116,10 @@ mod replay {
         run(Command::New)
     }
 
-    // Both branches of each recursive split use the truncated half. Only
-    // the first leaf receives the impulse. Never shorten the saved command.
+    // Never shorten the saved command or repeat the impulse on later steps.
     pub(super) fn split(mut part: UsercmdC, mut step: impl FnMut(&UsercmdC) -> VmResult<()>) -> VmResult<()> {
-        let mut count = 1;
-        while part.msec > 50 {
-            part.msec /= 2;
-            count *= 2;
-        }
+        let (msec, count) = crate::msg_io::command_steps(part.msec.into());
+        part.msec = msec as u8;
         for _ in 0..count {
             step(&part)?;
             part.impulse = 0;

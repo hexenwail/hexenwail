@@ -38,7 +38,7 @@ mutate() {
 }
 check baseline
 mutate recovery 's/drops() < 20/drops() <= 20/'
-mutate split 's/part.msec > 50/part.msec > 51/'
+mutate split 's/while msec > 50/while msec > 51/' msg_io
 mutate impulse 's/part.impulse = 0/part.impulse = 1/'
 mutate area 's/max > self\.dist/max >= self.dist/' world_area
 mutate overlap 's/] > other\.max/] >= other.max/g' world_area
