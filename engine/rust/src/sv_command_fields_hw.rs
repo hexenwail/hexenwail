@@ -5,8 +5,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// Each command module supplies its own target layout. Read host_client,
-// sv_player and sv.edicts through their live pointers, not a cached snapshot.
+// Each command module supplies its own target layout. Read the shared
+// cursors and sv.edicts live, not from a cached snapshot.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -14,6 +14,7 @@ use core::ffi::{c_float, c_int};
 
 use super::{facts, Cmd_Argv};
 use crate::libc_ffi::atoi;
+use crate::player_hw::{host_client, sv_player};
 
 // Address calculation alone does not promise a valid field.
 pub(super) use crate::ptr_at as at;
@@ -38,16 +39,16 @@ pub(super) unsafe fn int_of(base: *mut u8, offset: usize) -> c_int {
 /// Read on the server thread only. Reacquire after callbacks can switch clients.
 #[inline(always)]
 pub(super) unsafe fn host() -> *mut u8 {
-    // SAFETY: the immutable table points to the server's host_client slot.
-    unsafe { *facts().host_client }
+    // SAFETY: only the server thread accesses this cursor.
+    unsafe { host_client }
 }
 
 /// # Safety
 /// Read on the server thread only. Reacquire after callbacks can switch players.
 #[inline(always)]
 pub(super) unsafe fn player() -> *mut u8 {
-    // SAFETY: the immutable table points to the server's sv_player slot.
-    unsafe { *facts().sv_player }
+    // SAFETY: only the server thread accesses this cursor.
+    unsafe { sv_player }
 }
 
 #[inline(always)]
@@ -93,11 +94,10 @@ pub(super) unsafe fn edict_of(cl: *mut u8) -> *mut u8 {
 /// with an initialized edict pointer.
 #[inline(always)]
 pub(super) unsafe fn select_client(cl: *mut u8) {
-    let f = facts();
     // SAFETY: install both globals without an intervening callback.
     unsafe {
-        *f.host_client = cl;
-        *f.sv_player = edict_of(cl);
+        host_client = cl;
+        sv_player = edict_of(cl);
     }
 }
 

@@ -7,8 +7,8 @@
 //
 // A spawned client's clc_move holds three commands. All steps, including
 // recovery and subdivision, share one touch set and one post-think. QuakeC
-// can change the player during any callback: keep raw pointers to the C
-// storage and read the movement inputs *after* pre-think and RunThink.
+// can change the player during any callback: reload the active cursors
+// and read the movement inputs *after* pre-think and RunThink.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -16,9 +16,11 @@ use core::ffi::{c_char, c_int};
 
 use crate::c_cast::cvt_c;
 use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
+use crate::libc_ffi::host_frametime;
 use crate::mathlib::Vec3;
 use crate::movement::{hw::movevars, model_roll, set_model_facing};
 use crate::msg_io::UsercmdC;
+use crate::player_hw::{host_client, sv_player};
 use crate::pmove::{onground, pmove, realtime, waterlevel, watertype, PlayerMove, MAX_PHYSENTS};
 use crate::pmovetst::player_mins;
 use crate::sv_buttons::Buttons;
@@ -80,11 +82,9 @@ extern "C" {
     fn SvUserHw_PlayerPostThink() -> c_int;
 
     static mut net_drop: c_int;
-    static mut host_client: *mut u8;
     static mut SpectatorThink: c_int;
 }
 use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT, Phys_FrameTimeGlobal, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime, World_SvWorldModel};
-use crate::libc_ffi::{host_frametime, sv_player};
 
 #[forbid(unsafe_code)]
 mod replay {

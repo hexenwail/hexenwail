@@ -347,7 +347,7 @@ void SV_SendMessagesToAll (void);
 void SV_FindModelNumbers (void);
 
 //
-// sv_user.c
+// engine/rust/src/sv_ucmd_hw.rs
 //
 void SV_ExecuteClientMessage (client_t *cl);
 
