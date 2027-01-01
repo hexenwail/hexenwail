@@ -8,6 +8,7 @@ _Static_assert (PRINT_HIGH == 2 && _PRINT_NORMAL == 0, "HW overflow reporting");
 _Static_assert (MAX_CLIENTS == 32 && sizeof (client_state_t) == sizeof (int), "client mask and state");
 _Static_assert (cs_free == 0 && cs_zombie == 1 && cs_connected == 2 && cs_spawned == 3,
                 "Rust HW client states");
+_Static_assert (MAX_MODELS == 512, "Rust HW model precache limit");
 _Static_assert (MAX_DATAGRAM == 1400, "send buffer size");
 _Static_assert (MAX_PLAYER_CLASS == 6, "player model table");
 _Static_assert (MAX_CL_STATS == 32, "stats array");
@@ -39,7 +40,7 @@ const struct {
 	size_t message, cleartime, piv, last_piv;
 	size_t origin, angles, effects, mins, maxs, hull, frags, weaponmodel, level, deadflag;
 	size_t fixangle, wpn_sound, targ_ang, targ_pitch, targ_dist, dmg_take, dmg_save, dmg_inflictor;
-	int max_models, stat_weapon;
+	int stat_weapon;
 } SvSendHw_TargetFacts = {
 	svs.clients, &sv.edicts, &sv.num_edicts, sv.model_precache,
 	&sv.time, &sv.next_PIV_time, &sv_globals.defLosses, &sv_globals.attLosses,
@@ -49,5 +50,5 @@ const struct {
 	C(netchan.message), C(netchan.cleartime), C(PIV), C(LastPIV),
 	V(origin), V(angles), V(effects), V(mins), V(maxs), V(hull), V(frags), V(weaponmodel), V(level), V(deadflag),
 	V(fixangle), V(wpn_sound), V(targAng), V(targPitch), V(targDist), V(dmg_take), V(dmg_save), V(dmg_inflictor),
-	MAX_MODELS, STAT_WEAPON
+	STAT_WEAPON
 };

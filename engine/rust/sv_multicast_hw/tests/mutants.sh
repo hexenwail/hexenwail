@@ -43,7 +43,7 @@ mutate visibility 's/PVS_R => (false, leaf)/PVS_R => (true, leaf)/'
 mutate specific 's/clients \& bit != 0/clients \& bit == 0/'
 mutate reliability 's/to >= ALL_R/to > ALL_R/'
 mutate attenuation 's/units: 32.0/units: 64.0/' lib
-mutate precache 's/0\.\.f\.max_sounds/0..f.max_sounds - 1/'
+mutate precache 's/0\.\.MAX_SOUNDS as c_int/0..MAX_SOUNDS as c_int - 1/'
 mutate brush 's/if brush { center }/if brush { origin }/'
 mutate stop-route 's/(SVC_STOPSOUND, ALL_R)/(SVC_STOPSOUND, ALL)/'
 mutate update-route 's/(HW_SVC_SOUND_UPDATE_POS, PHS)/(HW_SVC_SOUND_UPDATE_POS, PVS)/'
