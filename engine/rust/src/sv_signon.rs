@@ -7,7 +7,6 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::c_cast::cvt_c;
 use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteString};
 use crate::sizebuf::SizeBufC;
 use crate::svc_ops::{SVC_LIGHTSTYLE, SVC_SIGNONNUM, SVC_TIME};
@@ -58,12 +57,18 @@ pub(crate) unsafe fn lightstyles(
 /// # Safety
 /// Each `out` result must be writable for its field, including across `read`
 /// for the value. The VM bindings must be readable at that point.
+#[cfg(any(
+    feature = "sv_ucmd_hw",
+    feature = "host_spawn_replay",
+    all(feature = "engine_storage", feature = "sv_main_init")
+))]
 pub(crate) unsafe fn level_stats<T>(
     out: impl Fn() -> *mut SizeBufC,
     opcode: i32,
     globals: [T; 4],
     read: impl Fn(T) -> f32,
 ) {
+    use crate::c_cast::cvt_c;
     const STAT_TOTALSECRETS: i32 = 11;
     for (index, global) in (STAT_TOTALSECRETS..).zip(globals) {
         // SAFETY: write_long resolves each field separately and defers the
