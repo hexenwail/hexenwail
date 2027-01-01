@@ -803,6 +803,9 @@ pub(crate) mod shared_consts {
     pub const H2_MAX_CLIENT_STATES: usize = 8192;
     pub const HW_MAX_MODELS: usize = 512;
     pub const HW_MAX_SOUNDS: usize = 256;
+    // H2 and HW both transmit effect indices as a full byte (effect_ids.h).
+    pub const MAX_EFFECTS: usize = u8::MAX as usize + 1;
+    pub const EFFECT_WORDS: usize = MAX_EFFECTS.div_ceil(u32::BITS as usize);
     // The integrated client uses H2 light pools even on HW connections.
     pub const MAX_DLIGHTS: usize = 128;
     pub const H2_MAX_LIGHTSTYLES: usize = 256;
