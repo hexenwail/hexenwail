@@ -282,6 +282,11 @@ pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
 pub(crate) mod libc_ffi {
     use core::ffi::{c_char, c_int, c_long, c_void};
 
+    // Host_Error prints a complete console line before shutdown. Sys_Error
+    // adds its own line ending on the fatal path.
+    pub const HOST_ERROR_LINE: &core::ffi::CStr = c"Host_Error: %s\n";
+    pub const HOST_ERROR_MESSAGE: &core::ffi::CStr = c"Host_Error: %s";
+
     // Both servers export the same C names, but only HW passes a client
     // pointer and a print level. The integrated HW client still hosts H2.
     #[cfg(not(any(feature = "sv_main_hw", feature = "sv_send_hw",
