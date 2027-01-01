@@ -183,6 +183,22 @@ static void test_pickup_table (void)
 	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_artifact_envirosuit")
 	      && QP_PickupSpawnflags (&qp_pickups[i], 1 | 512) == 512,
 	      "water breathing becomes a Quake biosuit, preserving the skill filter");
+	i = QP_PickupIndex ("Ring_Regeneration");
+	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_health") && qp_pickups[i].spawnflags == 2,
+	      "ring of regeneration becomes megahealth");
+	i = QP_PickupIndex ("Ring_Turning");
+	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_artifact_invulnerability"),
+	      "ring of turning becomes pentagram");
+	CHECK(QP_PickupIndex ("Ring_Flight") < 0,
+	      "ring of flight stays Hexen II's and is ticked by PR_QuakePlayerRings");
+
+	i = QP_PickupIndex ("art_manaboost");
+	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_cells") && qp_pickups[i].spawnflags == 1,
+	      "Krater of Might becomes large cells for the Thunderbolt");
+	i = QP_PickupIndex ("item_armor_helmet");
+	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_armor2"), "helmet is yellow armor");
+	i = QP_PickupIndex ("item_armor_breastplate");
+	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_armorInv"), "breastplate is red armor");
 
 	i = QP_PickupIndex ("item_mana_blue");
 	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_shells"), "blue mana is shells");
@@ -202,15 +218,16 @@ static void test_pickup_table (void)
 }
 
 /* Every map pickup Hexen II's gamecode defines is either in the table or
- * deliberately left to Hexen II. A new artifact otherwise spawns as Hexen
- * II inventory the Quake player cannot use. */
+ * deliberately left to Hexen II. A new artifact or ring otherwise spawns
+ * as Hexen II inventory the Quake player cannot use or expire. */
 static void test_pickups_cover_gamecode (int argc, char **argv)
 {
 	static const char *const left_to_h2[] = {
-		"item_spawner",		/* drops items at run time; not a placed pickup */
+		"item_spawner",		/* drops items at run time; converted in DropTouch */
+		"Ring_Flight",		/* kept for vertical traversal; ticked by PR_QuakePlayerRings */
 		"puzzle_piece", "puzzle_static_piece"
 	};
-	static const char *const prefixes[] = { "art_", "wp_", "item_", "puzzle_" };
+	static const char *const prefixes[] = { "art_", "wp_", "item_", "puzzle_", "Ring_" };
 	int a, found = 0;
 
 	for (a = 1; a < argc; a++)
@@ -361,6 +378,146 @@ static void test_crouch_matches_gamecode (int argc, char **argv)
 		CHECK(seen == 2, "allplay.hc and client.hc must be among the gamecode arguments");
 }
 
+static void test_weapon_progression (void)
+{
+	const char *netname = NULL;
+	const char *up;
+
+	/* Hub 1: axe -> first wp_weapon2 gives Shotgun, second gives Super Shotgun. */
+	up = QP_WeaponUpgrade ("weapon_supershotgun", QP_IT_AXE, 0, &netname);
+	CHECK(up && !strcmp (up, "weapon_shotgun") && netname && !strcmp (netname, "Shotgun"),
+	      "first wp_weapon2 upgrades to Shotgun");
+	CHECK(QP_WeaponUpgrade ("weapon_supershotgun", QP_IT_AXE | QP_IT_SHOTGUN, 0, &netname) == NULL,
+	      "second wp_weapon2 stays Super Shotgun");
+	CHECK(QP_WeaponUpgrade ("weapon_supershotgun", QP_IT_AXE | QP_IT_SUPER_SHOTGUN, 0, &netname) == NULL,
+	      "already owning SSG does not downgrade");
+	CHECK(QP_WeaponUpgrade ("weapon_supershotgun", QP_IT_AXE, 1, &netname) == NULL,
+	      "deathmatch keeps map weapon spawns unchanged");
+
+	/* Hub 2: first wp_weapon3 gives Nailgun, second upgrades to Super Nailgun. */
+	CHECK(QP_WeaponUpgrade ("weapon_nailgun", QP_IT_AXE | QP_IT_SHOTGUN, 0, &netname) == NULL,
+	      "first wp_weapon3 stays Nailgun");
+	up = QP_WeaponUpgrade ("weapon_nailgun", QP_IT_AXE | QP_IT_NAILGUN, 0, &netname);
+	CHECK(up && !strcmp (up, "weapon_supernailgun") && netname && !strcmp (netname, "Super Nailgun"),
+	      "second wp_weapon3 upgrades to Super Nailgun");
+	CHECK(QP_WeaponUpgrade ("weapon_nailgun", QP_IT_NAILGUN | QP_IT_SUPER_NAILGUN, 0, &netname) == NULL,
+	      "owning SNG stops upgrading");
+
+	/* Hub 2-3: wp_weapon4_head/staff -> GL & RL, then Thunderbolt. */
+	CHECK(QP_WeaponUpgrade ("weapon_grenadelauncher", QP_IT_AXE, 0, &netname) == NULL,
+	      "first wp_weapon4_head stays Grenade Launcher");
+	CHECK(QP_WeaponUpgrade ("weapon_rocketlauncher", QP_IT_GRENADE_LAUNCHER, 0, &netname) == NULL,
+	      "first wp_weapon4_staff stays Rocket Launcher");
+	up = QP_WeaponUpgrade ("weapon_rocketlauncher", QP_IT_ROCKET_LAUNCHER, 0, &netname);
+	CHECK(up && !strcmp (up, "weapon_lightning") && netname && !strcmp (netname, "Thunderbolt"),
+	      "second wp_weapon4_staff upgrades to Thunderbolt");
+	up = QP_WeaponUpgrade ("weapon_grenadelauncher", QP_IT_GRENADE_LAUNCHER | QP_IT_ROCKET_LAUNCHER, 0, &netname);
+	CHECK(up && !strcmp (up, "weapon_lightning") && netname && !strcmp (netname, "Thunderbolt"),
+	      "extra wp_weapon4_head after GL+RL upgrades to Thunderbolt");
+	CHECK(QP_WeaponUpgrade ("weapon_rocketlauncher", QP_IT_ROCKET_LAUNCHER | QP_IT_LIGHTNING, 0, &netname) == NULL,
+	      "owning Thunderbolt stops upgrading");
+	CHECK(QP_WeaponUpgrade (NULL, QP_IT_AXE, 0, &netname) == NULL, "NULL classname ignored");
+}
+
+static void test_ring_flight (void)
+{
+	int rings = QP_RING_FLIGHT, active = QP_RING_FLIGHT, low = 0;
+	float flight = 100.0f, ftime = 10.0f;
+	int i, saw_low = 0, expired = 0;
+
+	CHECK(QP_FlightTick (1, &rings, &active, &low, &flight, &ftime, 9.5f) == QP_FLIGHT_NONE,
+	      "before ring_flight_time, no tick");
+	CHECK(QP_FlightTick (1, &rings, &active, &low, &flight, &ftime, 10.0f) == QP_FLIGHT_NONE,
+	      "strict < comparison matches client.hc");
+	for (i = 1; i <= 70; i++)
+	{
+		int ev = QP_FlightTick (1, &rings, &active, &low, &flight, &ftime, 10.0f + 1.01f * (float)i);
+		if (ev == QP_FLIGHT_LOW)
+			saw_low++;
+		if (ev == QP_FLIGHT_EXPIRED)
+		{
+			expired = i;
+			break;
+		}
+	}
+	CHECK(saw_low == 1, "low warning fires once (got %d)", saw_low);
+	CHECK(expired == 60, "flight expires after 60 ticks (got %d)", expired);
+	CHECK(rings == 0 && active == 0 && low == 0 && flight == 0.0f && ftime == 0.0f,
+	      "expiry clears all flight fields");
+
+	/* Death clears flight immediately. */
+	rings = active = QP_RING_FLIGHT;
+	flight = 80.0f;
+	ftime = 50.0f;
+	CHECK(QP_FlightTick (0, &rings, &active, &low, &flight, &ftime, 10.0f) == QP_FLIGHT_EXPIRED,
+	      "dead player loses flight immediately");
+	CHECK(rings == 0 && active == 0 && flight == 0.0f, "death clears flight state");
+
+	/* Hub reentry clear helper. */
+	rings = active = low = QP_RING_FLIGHT | 8;
+	flight = 50.0f;
+	ftime = 25.0f;
+	QP_FlightClear (&rings, &active, &low, &flight, &ftime);
+	CHECK(rings == 8 && active == 8 && low == 8 && flight == 0.0f && ftime == 0.0f,
+	      "QP_FlightClear clears only RING_FLIGHT");
+}
+
+static void test_drop_helpers (void)
+{
+	float cur = 90.0f, at = 0.3f, av = 100.0f;
+	int items = QP_IT_AXE | QP_IT_ARMOR1;
+
+	CHECK(QP_DropArtifactKind ("models/a_hboost.mdl") == QP_DROP_HEALTH, "health flask");
+	CHECK(QP_DropArtifactKind ("models/a_shbost.mdl") == QP_DROP_MEGAHEALTH, "mystic urn");
+	CHECK(QP_DropArtifactKind ("models/a_mboost.mdl") == QP_DROP_CELLS, "krater -> cells");
+	CHECK(QP_DropArtifactKind ("models/a_tome.mdl") == QP_DROP_QUAD, "tome -> quad");
+	CHECK(QP_DropArtifactKind ("models/a_invinc.mdl") == QP_DROP_INVULN, "defender -> pent");
+	CHECK(QP_DropArtifactKind ("models/a_invis.mdl") == QP_DROP_INVIS, "invis -> ring");
+	CHECK(QP_DropArtifactKind ("models/ringft.mdl") == QP_DROP_FLIGHT, "flight ring");
+	CHECK(QP_DropArtifactKind ("models/a_blast.mdl") == QP_DROP_REMOVE, "unmapped artifact discarded");
+	CHECK(QP_DropArtifactKind (NULL) == QP_DROP_REMOVE, "NULL model discarded");
+
+	CHECK(QP_AddAmmo (&cur, 20.0f, QP_MAX_SHELLS) == 1 && cur == 100.0f, "ammo clamps at cap");
+	CHECK(QP_AddAmmo (&cur, 20.0f, QP_MAX_SHELLS) == 0, "ammo at cap refused");
+
+	CHECK(QP_ApplyArmor (&at, &av, &items, 0.3f, 100.0f, QP_IT_ARMOR1) == 0, "equal armor refused");
+	CHECK(QP_ApplyArmor (&at, &av, &items, 0.6f, 150.0f, QP_IT_ARMOR2) == 1 &&
+	      (items & (QP_IT_ARMOR1 | QP_IT_ARMOR2 | QP_IT_ARMOR3)) == QP_IT_ARMOR2,
+	      "yellow replaces green");
+	CHECK(QP_ApplyArmor (&at, &av, &items, 0.8f, 200.0f, QP_IT_ARMOR3) == 1 &&
+	      (items & (QP_IT_ARMOR1 | QP_IT_ARMOR2 | QP_IT_ARMOR3)) == QP_IT_ARMOR3,
+	      "red replaces yellow");
+}
+
+static void test_flight_matches_gamecode (int argc, char **argv)
+{
+	int a, seen = 0;
+
+	for (a = 1; a < argc; a++)
+	{
+		const char *base = strrchr (argv[a], '/');
+		char *text;
+
+		base = base ? base + 1 : argv[a];
+		if (strcmp (base, "constant.hc"))
+			continue;
+		text = read_file (argv[a]);
+		if (!text)
+		{
+			CHECK(0, "cannot read %s", argv[a]);
+			continue;
+		}
+		seen++;
+		CHECK(QP_RING_FLIGHT == 1 && strstr (text, "floatRING_FLIGHT=1;"),
+		      "constant.hc RING_FLIGHT is not 1");
+		CHECK(QP_RING_FLIGHT_MAX == 60.0f && strstr (text, "floatRING_FLIGHT_MAX=60;"),
+		      "constant.hc RING_FLIGHT_MAX is not 60");
+		free (text);
+	}
+	if (argc > 1)
+		CHECK(seen == 1, "constant.hc must be among the gamecode arguments");
+}
+
 int main (int argc, char **argv)
 {
 	test_monster_names ();
@@ -375,6 +532,10 @@ int main (int argc, char **argv)
 	test_pickups_cover_gamecode (argc, argv);
 	test_crouch ();
 	test_crouch_matches_gamecode (argc, argv);
+	test_weapon_progression ();
+	test_ring_flight ();
+	test_drop_helpers ();
+	test_flight_matches_gamecode (argc, argv);
 	if (failures)
 	{
 		fprintf (stderr, "qplayer_route: %d failure(s)\n", failures);

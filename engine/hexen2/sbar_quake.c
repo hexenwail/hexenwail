@@ -462,6 +462,11 @@ qboolean SbarQ_Screens (void)
 	return SbarQ_Active () && cl.stats[STAT_QUAKEHUD] == QHUD_QUAKE;
 }
 
+qboolean SbarQ_ScoresShown (void)
+{
+	return sbq_showscores || Sbar_ScoresHeld ();
+}
+
 /*
 ===============
 SbarQ_Lines
@@ -850,6 +855,34 @@ static int SbarQ_DefaultCanvasWidth (void)
 #endif
 }
 
+/* Reverse crossover (#1264): show held Hexen II puzzle pieces in a compact
+ * row above Quake's status bar so progression keys stay visible at a glance.
+ * Holding the scoreboard key shows Hexen II's full named overlay instead. */
+static void SbarQ_DrawHexen2Puzzles (void)
+{
+	int	i, count = 0, x, y;
+
+	if (cl.stats[STAT_QUAKEHUD] != QHUD_HEXEN2_WORLD)
+		return;
+	if (cl.gametype == GAME_DEATHMATCH)
+		return;
+	for (i = 0; i < 8; i++)
+		if (cl.puzzle_pieces[i][0])
+			count++;
+	if (!count)
+		return;
+
+	y = (scr_viewsize.integer < 110 ? -24 : (scr_viewsize.integer < 120 ? 0 : 24)) - 28;
+	x = (320 - count * 28) / 2 + 1;
+	for (i = 0; i < 8; i++)
+	{
+		if (!cl.puzzle_pieces[i][0])
+			continue;
+		Sbar_DrawPic (x, y, Draw_CachePic (va ("gfx/puzzle/%s.lmp", cl.puzzle_pieces[i])));
+		x += 28;
+	}
+}
+
 /*
 ===============
 SbarQ_Draw
@@ -861,6 +894,7 @@ the way Sbar_Draw does for the debug readouts.
 int SbarQ_Draw (void)
 {
 	qpic_t	*pic;
+	qboolean scores;
 
 	if (scr_con_current == vid.height)
 		return 0;		// console is full screen
@@ -889,6 +923,8 @@ int SbarQ_Draw (void)
 
 	GL_SetCanvas (CANVAS_SBAR);
 
+	scores = sbq_showscores || Sbar_ScoresHeld () || cl.stats[STAT_HEALTH] <= 0;
+
 	if (scr_viewsize.integer < 110)
 	{
 		Sbar_DrawInventory ();
@@ -896,7 +932,7 @@ int SbarQ_Draw (void)
 			Sbar_DrawFrags ();
 	}
 
-	if (sbq_showscores || Sbar_ScoresHeld () || cl.stats[STAT_HEALTH] <= 0)
+	if (scores)
 	{
 		Sbar_DrawPicAlpha (0, 0, sb_scorebar, scr_sbaralpha.value);
 		Sbar_DrawScoreboard ();
@@ -933,7 +969,10 @@ int SbarQ_Draw (void)
 		Sbar_DrawNum (248, 0, cl.stats[STAT_AMMO], 3, cl.stats[STAT_AMMO] <= 10);
 	}
 
-	if (scr_viewsize.integer >= 120 && !(sbq_showscores || Sbar_ScoresHeld () || cl.stats[STAT_HEALTH] <= 0))
+	if (!scores)
+		SbarQ_DrawHexen2Puzzles ();
+
+	if (scr_viewsize.integer >= 120 && !scores)
 		return 0;
 	return scr_viewsize.integer < 110 ? SBQ_LINES : 24;
 }
