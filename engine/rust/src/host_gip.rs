@@ -51,6 +51,7 @@ use crate::libc_ffi::Cvar_SetValue;
 use crate::libc_ffi::SV_ModelIndex;
 #[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::FS_MakePath_BUF;
+use crate::libc_ffi::COM_Parse;
 extern "C" {
     #[cfg(not(feature = "sv_main_spawn"))]
     fn SV_SpawnServer(name: *const c_char, spot: *const c_char);
@@ -58,8 +59,6 @@ extern "C" {
     fn SV_LinkEdict(ent: *mut Edict, touch: i32);
     #[cfg(not(feature = "engine_storage"))]
     static old_svtime: f64;
-    #[cfg_attr(not(feature = "engine_storage"), link_name = "save_token")]
-    fn COM_Parse(text: *const c_char) -> *const c_char;
 }
 
 #[cfg(not(feature = "h2ded_target"))]

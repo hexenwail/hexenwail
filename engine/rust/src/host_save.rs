@@ -844,10 +844,7 @@ mod stream {
         use crate::fs_bases::MAKEPATH_USERDIR;
         #[cfg(feature = "quakefs")]
         use crate::quakefs::FS_MakePath_BUF;
-        #[cfg(feature = "sys_unix")]
-        use crate::sys_unix::{Sys_mkdir, Sys_unlink};
-        #[cfg(feature = "sys_win")]
-        use crate::sys_win::Sys_unlink;
+        use crate::host_copy::{Sys_mkdir, Sys_unlink};
         #[cfg(all(feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
         use crate::host_async::{Host_IsSaving, Host_WaitForSaveThread};
         #[cfg(all(not(feature = "engine_storage"), not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
@@ -881,10 +878,6 @@ mod stream {
         use crate::libc_ffi::q_strlcpy;
         #[cfg(not(feature = "quakefs"))]
         use crate::libc_ffi::FS_MakePath_BUF;
-        #[cfg(not(feature = "sys_unix"))]
-        use crate::libc_ffi::Sys_mkdir;
-        #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
-        use crate::libc_ffi::Sys_unlink;
         #[cfg(not(feature = "cmd"))]
         use crate::libc_ffi::cmd_source;
         #[cfg(not(feature = "cmd"))]

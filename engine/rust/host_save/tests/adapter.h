@@ -5,10 +5,10 @@ void Host_Reconnect_f(void) { puts("reconnect"); }
 #endif
 
 /* Log the actual VM token and the cursor returned to the savegame parser. */
-const char *save_token(const char *block)
+const char *engine_parse(const char *block);
+const char *COM_Parse(const char *block)
 {
-	const char *start = COM_Parse(block);
+	const char *start = engine_parse(block);
 	printf("token %td [%s]\n", start ? start-block : (ptrdiff_t)-1, com_token);
 	return start;
 }
-#define COM_Parse save_token
