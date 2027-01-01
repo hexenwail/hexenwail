@@ -2,7 +2,43 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
-// Client sample histories and the HexenWorld receipt clock (#308, #567).
+// Client sample histories, server and receipt clocks (#308, #567).
+
+#[forbid(unsafe_code)]
+pub(crate) fn push_time(times: &mut [f64; 2], latest: f64) {
+    *times = [latest, times[0]];
+}
+
+// Catch up within 100 ms after a stall. Only H2 shortens the stored
+// server-time window; HW keeps both receipt timestamps intact.
+#[forbid(unsafe_code)]
+fn lerp_tick(tick: f64, server_times: Option<&mut [f64; 2]>) -> f64 {
+    const MAX_TICK: f64 = 0.1;
+    if tick > MAX_TICK {
+        if let Some(times) = server_times {
+            times[1] = times[0] - MAX_TICK;
+        }
+        MAX_TICK
+    } else {
+        tick
+    }
+}
+
+#[forbid(unsafe_code)]
+pub(crate) fn h2_lerp(time: &mut f64, times: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32 {
+    // CL_LerpPoint stores both the measured and capped tick as float,
+    // but compares against double constants and updates double clocks.
+    let tick = (times[0] - times[1]) as f32;
+    if tick == 0.0 || disabled != 0 || timedemo != 0 {
+        *time = times[0];
+        return 1.0;
+    }
+    let tick = lerp_tick(f64::from(tick), Some(times)) as f32;
+    let frac = ((*time - times[1]) / f64::from(tick)) as f32;
+    if f64::from(frac) < -0.01 { *time = times[1]; }
+    if frac > 2.0 { *time = times[0] + f64::from(tick); }
+    frac.clamp(0.0, 2.0)
+}
 
 #[forbid(unsafe_code)]
 pub(crate) fn push_pose<T: Copy>(
@@ -67,7 +103,7 @@ pub(crate) unsafe extern "C" fn read_server_time(clock: &mut Clock, now: f64) {
 
 #[cfg(feature = "cl_entities_hw")]
 mod hw {
-    use super::{push_pose, Clock};
+    use super::{lerp_tick, push_pose, push_time, Clock};
     use crate::{ClientStats, Vec3};
 
     #[no_mangle]
@@ -80,7 +116,7 @@ mod hw {
             return 0;
         }
         clock.pending = 0;
-        *times = [clock.update_time, times[0]];
+        push_time(times, clock.update_time);
         1
     }
 
@@ -96,13 +132,10 @@ mod hw {
     extern "C" fn HWCL_ClockLerpFrac(now: f64, times: &[f64; 2], disabled: i32) -> f32 {
         // Draw one update behind. Unlike H2, never extrapolate or write
         // either clock back, even when the next packet arrives late.
-        let mut interval = times[0] - times[1];
+        let interval = times[0] - times[1];
         if disabled != 0 || interval <= 0.0 {
             return 1.0;
         }
-        if interval > 0.1 {
-            interval = 0.1;
-        }
-        ((now - times[0]) / interval).clamp(0.0, 1.0) as f32
+        ((now - times[0]) / lerp_tick(interval, None)).clamp(0.0, 1.0) as f32
     }
 }

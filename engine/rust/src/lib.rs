@@ -2471,7 +2471,8 @@ mod cl_join;
 pub mod cl_entities_hw;
 #[cfg(feature = "cl_entities_hw")]
 mod cl_packed_hw;
-#[cfg(any(feature = "cl_parse_h2", all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target"))))]
+#[cfg(any(feature = "cl_parse_h2", feature = "cl_entities",
+          all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target"))))]
 mod cl_clock;
 #[cfg(feature = "cl_parse_h2")]
 pub mod cl_parse_h2;

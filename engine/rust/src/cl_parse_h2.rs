@@ -3110,8 +3110,7 @@ impl Packet {
             TIME => {
                 // SAFETY: The two-sample history is independent of MSG.
                 let times = unsafe { &mut *F.mtime };
-                times[1] = times[0];
-                times[0] = wire.float() as f64;
+                crate::cl_clock::push_time(times, wire.float() as f64);
             }
             // SAFETY: The reader is at the client-data mask.
             CLIENT_DATA => unsafe { client_data() },

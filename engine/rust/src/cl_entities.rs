@@ -449,23 +449,6 @@ fn present(state: &mut State, count: &mut i32) {
 }
 
 #[forbid(unsafe_code)]
-fn lerp(time: &mut f64, msg: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32 {
-    let mut tick = (msg[0] - msg[1]) as f32;
-    if tick == 0.0 || disabled != 0 || timedemo != 0 {
-        *time = msg[0];
-        return 1.0;
-    }
-    if f64::from(tick) > 0.1 {
-        msg[1] = msg[0] - 0.1;
-        tick = 0.1;
-    }
-    let frac = ((*time - msg[1]) / f64::from(tick)) as f32;
-    if f64::from(frac) < -0.01 { *time = msg[1]; }
-    if frac > 2.0 { *time = msg[0] + f64::from(tick); }
-    frac.clamp(0.0, 2.0)
-}
-
-#[forbid(unsafe_code)]
 fn blend(old: Vec3, new: Vec3, fraction: f32, angles: bool) -> Vec3 {
     core::array::from_fn(|i| {
         let d = new[i] - old[i];
@@ -827,7 +810,7 @@ mod presentation {
         let (time, times, disabled, timedemo) = unsafe {
             (&mut *f.time, &mut *f.times, cl_nolerp.integer, *f.timedemo)
         };
-        lerp(time, times, disabled, timedemo)
+        crate::cl_clock::h2_lerp(time, times, disabled, timedemo)
     }
 
     /// # Safety
