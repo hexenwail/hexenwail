@@ -176,8 +176,7 @@
 // two callers: SV_InitLocal registers the four commands by pointer and the
 // filterban cvar by address, and SV_ReadPackets calls SV_FilterPacket and
 // SV_SendBan.  (Both callers are this module's since slices H4c and I2; the
-// four commands stay exported for the slice harnesses, and filterban for
-// sv_main_hw_target.c's I2 table, which hands SV_InitLocal its address.)
+// four commands and filterban stay exported for the slice harnesses.)
 // StringToFilter is private here, as it was static there.  The filter list
 // and its count are private statics; the cvar is the exported `filterban',
 // a cvar_t as the C's was, which SV_InitLocal registers.  net_from comes
@@ -755,9 +754,8 @@
 // SV_Init keeps its host.h prototype and C name.  SV_InitLocal and
 // SV_Callback_Serverinfo were static in sv_main.c and are private here: the
 // engine reaches the callback only through the pointer SV_InitLocal hands
-// Cvar_SetCallback, and the harness calls it the same way. Game rules, tick
-// bounds, movement, download and visibility settings bind directly. The target
-// supplies the remaining addresses through sv_main_hw_init_facts_t in sv_main_hw_target.c, with
+// Cvar_SetCallback, and the harness calls it the same way. All cvars bind
+// directly. The shared target facts in sv_main_hw_target.c include
 // sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
 // _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
 // host_parms' membase and memsize, &host_hunklevel and
@@ -950,6 +948,11 @@ pub struct SvMainHwFacts {
     pub port_server: c_int,
     pub def_losses: *const *mut f32,
     pub att_losses: *const *mut f32,
+    pub localmodel_size: usize,
+    pub engine_version: f64,
+    pub max_models: c_int,
+    pub ss_dead: c_int,
+    pub print_termonly: c_int,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -978,30 +981,8 @@ accessor!(SvMainHwFacts_offsetof_statframes, core::mem::offset_of!(SvMainHwFacts
 accessor!(SvMainHwFacts_offsetof_netadr_port, core::mem::offset_of!(SvMainHwFacts, netadr_port));
 accessor!(SvMainHwFacts_offsetof_port_server, core::mem::offset_of!(SvMainHwFacts, port_server));
 
-/// sv_main_hw_target.h's `sv_main_hw_init_facts_t` (slice I2).
-#[repr(C)]
-pub struct SvMainHwInitFacts {
-    pub localmodel_size: usize,
-    pub engine_version: f64,
-    pub max_models: c_int,
-    pub ss_dead: c_int,
-    pub print_termonly: c_int,
-    pub sys_nostdout: *mut CvarC,
-    pub rcon_password: *mut CvarC,
-    pub password: *mut CvarC,
-    pub spectator_password: *mut CvarC,
-    pub timeout: *mut CvarC,
-    pub zombietime: *mut CvarC,
-    pub sv_aim: *mut CvarC,
-    pub sv_debugmovestep: *mut CvarC,
-    pub filterban: *mut CvarC,
-}
-
-accessor!(SvMainHwInitFacts_sizeof, core::mem::size_of::<SvMainHwInitFacts>());
-accessor!(SvMainHwInitFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwInitFacts, engine_version));
-accessor!(SvMainHwInitFacts_offsetof_print_termonly, core::mem::offset_of!(SvMainHwInitFacts, print_termonly));
-accessor!(SvMainHwInitFacts_offsetof_sys_nostdout, core::mem::offset_of!(SvMainHwInitFacts, sys_nostdout));
-accessor!(SvMainHwInitFacts_offsetof_filterban, core::mem::offset_of!(SvMainHwInitFacts, filterban));
+accessor!(SvMainHwFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwFacts, engine_version));
+accessor!(SvMainHwFacts_offsetof_print_termonly, core::mem::offset_of!(SvMainHwFacts, print_termonly));
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{
@@ -1134,7 +1115,6 @@ extern "C" {
     fn SvMainHw_Argv() -> *const *const c_char;
 
     // I2
-    static SvMainHw_InitFacts: SvMainHwInitFacts;
     fn SvMainHw_LocalModels() -> *mut c_char;
     fn SvMainHw_ProtocolAddr() -> *mut c_int;
     fn SvMainHw_MemBase() -> *mut c_void;
@@ -1704,20 +1684,8 @@ const FREE: c_uint = 0xffff_ffff;
 static mut IPFILTERS: [IpFilter; MAX_IPFILTERS] = [IpFilter { mask: 0, compare: 0 }; MAX_IPFILTERS];
 static mut NUMIPFILTERS: c_int = 0;
 
-/// `cvar_t filterban = {"filterban", "1", CVAR_NONE}`, static in the C;
-/// exported because sv_main_hw_target.c's I2 table names it, by which
-/// SV_InitLocal registers it.
 #[no_mangle]
-pub static mut filterban: CvarC = CvarC {
-    name: c"filterban".as_ptr(),
-    string: c"1".as_ptr() as *mut c_char,
-    flags: 0,
-    value: 0.0,
-    integer: 0,
-    callback: None,
-    next: core::ptr::null_mut(),
-    default_string: core::ptr::null_mut(),
-};
+pub static mut filterban: CvarC = CvarC::new(c"filterban", c"1", 0);
 
 #[inline(always)]
 fn ipfilters() -> *mut IpFilter {
@@ -1927,20 +1895,8 @@ pub unsafe extern "C" fn SV_FilterPacket() -> c_int {
 
 // --- slice H3: connectionless packets ----------------------------------------
 
-/// `cvar_t rcon_password = {"rcon_password", "", CVAR_NONE}`, static in the
-/// C; exported because sv_main_hw_target.c's I2 table names it, by which
-/// SV_InitLocal registers it.
 #[no_mangle]
-pub static mut rcon_password: CvarC = CvarC {
-    name: c"rcon_password".as_ptr(),
-    string: c"".as_ptr() as *mut c_char,
-    flags: 0,
-    value: 0.0,
-    integer: 0,
-    callback: None,
-    next: core::ptr::null_mut(),
-    default_string: core::ptr::null_mut(),
-};
+pub static mut rcon_password: CvarC = CvarC::new(c"rcon_password", c"", 0);
 
 /// sv_main.c's LOG_HIGHWATER and LOG_FLUSH (`10*60', seconds), which no
 /// header carries.
@@ -2283,14 +2239,11 @@ unsafe fn connectionless_packet() -> VmResult<()> {
 
 // --- slice H4a: the client drop and the frame helpers ------------------------
 
-/// `cvar_t timeout = {"timeout", "65", CVAR_NONE}`, seconds without any
-/// message; static in the C, exported because sv_main_hw_target.c's I2
-/// table names it, by which SV_InitLocal registers it.
+/// Seconds without a message before disconnect.
 #[no_mangle]
 pub static mut timeout: CvarC = CvarC::new(c"timeout", c"65", 0);
 
-/// `cvar_t zombietime = {"zombietime", "2", CVAR_NONE}`, seconds to sink
-/// messages after disconnect; likewise.
+/// Seconds to sink messages after disconnect.
 #[no_mangle]
 pub static mut zombietime: CvarC = CvarC::new(c"zombietime", c"2", 0);
 
@@ -3290,12 +3243,6 @@ pub unsafe extern "C" fn SV_InitNet() {
 
 // --- slice I2: the server init -------------------------------------------------
 
-#[inline(always)]
-fn fi() -> &'static SvMainHwInitFacts {
-    // SAFETY: the C table is const for the program lifetime. Its raw pointees remain mutable.
-    unsafe { &SvMainHw_InitFacts }
-}
-
 /// SV_Callback_Serverinfo: a serverinfo cvar changed; mirror it in svs.info
 /// and send every client the whole string again.
 ///
@@ -3320,10 +3267,9 @@ unsafe extern "C" fn sv_callback_serverinfo(var: *mut CvarC) {
 ///
 /// # Safety
 /// Run once on the server thread after command, cvar, VM and network
-/// initialization. Target tables must point to static writable cvars.
+/// initialization. Cvars must have stable addresses for the life of the registry.
 unsafe fn sv_init_local() {
     let h = f();
-    let g = fi();
 
     // SAFETY: Command registries are initialized and callbacks have static lifetime.
     unsafe {
@@ -3344,11 +3290,11 @@ unsafe fn sv_init_local() {
     // SAFETY: Both the target cvars and tick bounds have stable addresses
     // for the lifetime of the registry.
     unsafe {
-        Cvar_RegisterVariable(g.sys_nostdout);
+        Cvar_RegisterVariable(&raw mut host::sys_nostdout);
 
-        Cvar_RegisterVariable(g.rcon_password);
-        Cvar_RegisterVariable(g.password);
-        Cvar_RegisterVariable(g.spectator_password);
+        Cvar_RegisterVariable(&raw mut rcon_password);
+        Cvar_RegisterVariable(&raw mut PASSWORD);
+        Cvar_RegisterVariable(&raw mut SPECTATOR_PASSWORD);
 
         Cvar_RegisterVariable(&raw mut tick::sv_mintic);
         Cvar_RegisterVariable(&raw mut tick::sv_maxtic);
@@ -3416,8 +3362,8 @@ unsafe fn sv_init_local() {
         &raw mut hw_game::patternRunner,
         &raw mut hw_game::spawn,
         &raw mut game::noexit,
-        g.timeout,
-        g.zombietime,
+        &raw mut timeout,
+        &raw mut zombietime,
         &raw mut movement::sv_maxvelocity,
         &raw mut movement::sv_gravity,
         &raw mut movement::sv_stopspeed,
@@ -3428,17 +3374,17 @@ unsafe fn sv_init_local() {
         &raw mut movement::sv_wateraccelerate,
         &raw mut movement::sv_friction,
         &raw mut movement::sv_waterfriction,
-        g.sv_aim,
-        g.sv_debugmovestep,
+        &raw mut game::sv_aim,
+        &raw mut movement::sv_debugmovestep,
     ] {
         // SAFETY: Each rule, movement setting and target cvar has distinct static storage.
         unsafe { Cvar_RegisterVariable(var) };
     }
     // SAFETY: The debug callback has the target cvar ABI and static lifetime.
-    unsafe { Cvar_SetCallback(g.sv_debugmovestep, Some(SV_DebugMoveStep_Changed)) };
+    unsafe { Cvar_SetCallback(&raw mut movement::sv_debugmovestep, Some(SV_DebugMoveStep_Changed)) };
 
     for var in [
-        g.filterban,
+        &raw mut filterban,
         &raw mut download::allow_download,
         &raw mut download::allow_download_skins,
         &raw mut download::allow_download_models,
@@ -3467,10 +3413,10 @@ unsafe fn sv_init_local() {
     // SAFETY: The shim returns the fixed array of inline model names.
     let localmodels = unsafe { SvMainHw_LocalModels() };
     let mut i: c_int = 0;
-    while i < g.max_models {
+    while i < h.max_models {
         // SAFETY: i is a target model index and its formatted name fits the
         // corresponding eight-byte target row as above.
-        unsafe { sprintf(localmodels.add(i as usize * g.localmodel_size), c"*%i".as_ptr(), i) };
+        unsafe { sprintf(localmodels.add(i as usize * h.localmodel_size), c"*%i".as_ptr(), i) };
         i += 1;
     }
 
@@ -3480,7 +3426,7 @@ unsafe fn sv_init_local() {
         Info_SetValueForStarKey(
             SvMainHw_Svs().add(h.svs_info).cast::<c_char>(),
             c"*version".as_ptr(),
-            va(c"%4.2f".as_ptr(), g.engine_version),
+            va(c"%4.2f".as_ptr(), h.engine_version),
             h.max_serverinfo_string as usize,
         );
     }
@@ -3534,8 +3480,7 @@ pub unsafe extern "C" fn SV_TryInit() -> c_int {
 /// writable and disjoint from the engine globals throughout server life.
 unsafe fn init() -> VmResult<()> {
     let h = f();
-    let g = fi();
-    let termonly = g.print_termonly as c_uint;
+    let termonly = h.print_termonly as c_uint;
 
     // SAFETY: The terminal is available before normal console startup.
     unsafe { CON_Printf(termonly, c"Host_Init\n".as_ptr()) };
@@ -3642,14 +3587,14 @@ unsafe fn init() -> VmResult<()> {
     }
 
     // SAFETY: Inspect the current server state after command execution.
-    if unsafe { SvMainHw_SvState() } == g.ss_dead {
+    if unsafe { SvMainHw_SvState() } == h.ss_dead {
         // no map specified on the command line: spawn demo1.map
         // SAFETY: The VM and command registry are live and the map command
         // has static storage.
         unsafe { execute_string(c"map demo1".as_ptr(), h.src_command) }?;
     }
     // SAFETY: Map startup can change the state; read it again after dispatch.
-    if unsafe { SvMainHw_SvState() } == g.ss_dead {
+    if unsafe { SvMainHw_SvState() } == h.ss_dead {
         crate::vm_callback::spawn_error!(c"Couldn't spawn a server".as_ptr());
     }
     Ok(())

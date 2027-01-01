@@ -101,6 +101,10 @@ typedef struct sv_main_hw_facts_s
 	 * opens without -port */
 	int	msg_print, max_masters, s2m_heartbeat, s2m_shutdown, port_server;
 	float **def_losses, **att_losses;
+	/* I2: local model stride, *version, and startup constants. */
+	size_t	localmodel_size;
+	double	engine_version;
+	int	max_models, ss_dead, print_termonly;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
@@ -150,26 +154,6 @@ unsigned char	*SvMainHw_MasterAdr (void);
 FILE		**SvMainHw_LogFileAddr (void);
 int		SvMainHw_Argc (void);
 char		**SvMainHw_Argv (void);
-
-/* I2: what SV_Init and SV_InitLocal read besides the table above, in a table
- * of their own: sizeof (localmodels[0]), the stride of localmodels;
- * ENGINE_VERSION, the "*version" star key's value, as the double va's
- * "%4.2f" is passed; MAX_MODELS, ss_dead and Sys_Printf's flags
- * (_PRINT_TERMONLY); and the remaining target-specific cvars in first-use
- * order. SV_InitLocal binds game rules, tick bounds, movement, download
- * and visibility settings directly. */
-typedef struct sv_main_hw_init_facts_s
-{
-	size_t		localmodel_size;
-	double		engine_version;
-	int		max_models, ss_dead, print_termonly;
-	struct cvar_s	*sys_nostdout, *rcon_password, *password;
-	struct cvar_s	*spectator_password;
-	struct cvar_s	*timeout, *zombietime;
-	struct cvar_s	*sv_aim, *sv_debugmovestep, *filterban;
-} sv_main_hw_init_facts_t;
-
-extern const sv_main_hw_init_facts_t	SvMainHw_InitFacts;
 
 /* I2: the server globals SV_Init and SV_InitLocal read and write, at call
  * time: localmodels; &sv_protocol, which -protocol sets;

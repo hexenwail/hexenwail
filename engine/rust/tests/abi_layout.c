@@ -254,11 +254,11 @@ void NET_Init (int port) { (void) port; abort (); }
 void NET_Shutdown (void) { abort (); }
 void Netchan_Init (void) { abort (); }
 qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data) { (void) chan; (void) length; (void) data; abort (); }
-/* Slice I2: sv_main_hw.rs's init facts table and the server globals it
+/* Slice I2: the server globals sv_main_hw.rs
  * reads, and what SV_Init, SV_InitLocal and the serverinfo callback call
  * outside the crate (the cvar, command, hunk, Huffman and filesystem calls
  * are the crate's in this union of features); none is ever used. */
-const sv_main_hw_init_facts_t SvMainHw_InitFacts;
+cvar_t sys_nostdout;
 cvar_t sv_spectatormaxspeed, sv_airaccelerate, sv_wateraccelerate, sv_waterfriction;
 char *SvMainHw_LocalModels (void) { return NULL; }
 int *SvMainHw_ProtocolAddr (void) { return NULL; }
@@ -476,13 +476,8 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_statframes)
 /* slice I1: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_port)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_port_server)
-/* slice I2: sv_main_hw.rs's init facts table: a size_t, a double, ints,
- * then pointers */
-RUST_ACCESSOR(SvMainHwInitFacts_sizeof)
-RUST_ACCESSOR(SvMainHwInitFacts_offsetof_engine_version)
-RUST_ACCESSOR(SvMainHwInitFacts_offsetof_print_termonly)
-RUST_ACCESSOR(SvMainHwInitFacts_offsetof_sys_nostdout)
-RUST_ACCESSOR(SvMainHwInitFacts_offsetof_filterban)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_engine_version)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_print_termonly)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -876,13 +871,8 @@ int main (void)
 	/* slice I1: the last size_t and the last int */
 	OFF(sv_main_hw_facts_t, netadr_port, SvMainHwFacts, netadr_port);
 	OFF(sv_main_hw_facts_t, port_server, SvMainHwFacts, port_server);
-	/* slice I2: the init table, either side of its double and its
-	 * int/pointer seam, and the last pointer */
-	SIZE(sv_main_hw_init_facts_t, SvMainHwInitFacts);
-	OFF(sv_main_hw_init_facts_t, engine_version, SvMainHwInitFacts, engine_version);
-	OFF(sv_main_hw_init_facts_t, print_termonly, SvMainHwInitFacts, print_termonly);
-	OFF(sv_main_hw_init_facts_t, sys_nostdout, SvMainHwInitFacts, sys_nostdout);
-	OFF(sv_main_hw_init_facts_t, filterban, SvMainHwInitFacts, filterban);
+	OFF(sv_main_hw_facts_t, engine_version, SvMainHwFacts, engine_version);
+	OFF(sv_main_hw_facts_t, print_termonly, SvMainHwFacts, print_termonly);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

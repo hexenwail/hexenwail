@@ -78,11 +78,9 @@ void SV_AddIP_f (void);
 void SV_RemoveIP_f (void);
 void SV_ListIP_f (void);
 void SV_WriteIP_f (void);
-size_t SvMainHwInitFacts_sizeof (void);
-size_t SvMainHwInitFacts_offsetof_engine_version (void);
-size_t SvMainHwInitFacts_offsetof_print_termonly (void);
-size_t SvMainHwInitFacts_offsetof_sys_nostdout (void);
-size_t SvMainHwInitFacts_offsetof_filterban (void);
+size_t SvMainHwFacts_sizeof (void);
+size_t SvMainHwFacts_offsetof_engine_version (void);
+size_t SvMainHwFacts_offsetof_print_termonly (void);
 
 /* --- the engine's storage --------------------------------------------------- */
 
@@ -145,8 +143,7 @@ cvar_t	hostname = {"hostname", "unnamed", CVAR_SERVERINFO};
 cvar_t	sv_ce_scale = {"sv_ce_scale", "1", CVAR_ARCHIVE};
 cvar_t	sv_ce_max_size = {"sv_ce_max_size", "0", CVAR_ARCHIVE};
 cvar_t	noexit = {"noexit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-/* sys_unix.c's, sv_phys.c's, h2shared/pr_cmds.c's (sv_aim) and sv_move.c's
- * (sv_debugmovestep) */
+/* Detached system, movement and aim settings. */
 cvar_t	sys_nostdout = {"sys_nostdout", "0", CVAR_NONE};
 cvar_t	sv_maxvelocity = {"sv_maxvelocity", "2000", CVAR_NONE};
 cvar_t	sv_gravity = {"sv_gravity", "800", CVAR_NONE};
@@ -1135,7 +1132,6 @@ int main (int argc, char **argv)
 	(void) argc;
 	int	j;
 	const sv_main_hw_facts_t	*h = &SvMainHw_TargetFacts;
-	const sv_main_hw_init_facts_t	*g = &SvMainHw_InitFacts;
 	static const char	stamp[] = "Exe: " __TIME__ " " __DATE__ "\n";
 
 	for (j = 0; j < NKNOWN; j++)
@@ -1146,19 +1142,12 @@ int main (int argc, char **argv)
 	parms.argv = argv;
 	parms.membase = fake_hunk[1];
 	parms.memsize = 4242;
-	if (g->localmodel_size != sizeof (localmodels[0]) || g->engine_version != ENGINE_VERSION
-	 || g->max_models != MAX_MODELS || g->ss_dead != ss_dead || g->print_termonly != _PRINT_TERMONLY
-	 || g->sys_nostdout != &sys_nostdout || g->rcon_password != &rcon_password
-	 || g->password != &password || g->spectator_password != &spectator_password
-	 || g->timeout != &timeout || g->zombietime != &zombietime
-	 || g->sv_aim != &sv_aim
-	 || g->sv_debugmovestep != &sv_debugmovestep || g->filterban != &filterban
+	if (h->localmodel_size != sizeof (localmodels[0]) || h->engine_version != ENGINE_VERSION
+	 || h->max_models != MAX_MODELS || h->ss_dead != ss_dead || h->print_termonly != _PRINT_TERMONLY
 #ifdef VM_CALLBACKS
-	 || SvMainHwInitFacts_sizeof () != sizeof (sv_main_hw_init_facts_t)
-	 || SvMainHwInitFacts_offsetof_engine_version () != offsetof (sv_main_hw_init_facts_t, engine_version)
-	 || SvMainHwInitFacts_offsetof_print_termonly () != offsetof (sv_main_hw_init_facts_t, print_termonly)
-	 || SvMainHwInitFacts_offsetof_sys_nostdout () != offsetof (sv_main_hw_init_facts_t, sys_nostdout)
-	 || SvMainHwInitFacts_offsetof_filterban () != offsetof (sv_main_hw_init_facts_t, filterban)
+	 || SvMainHwFacts_sizeof () != sizeof (sv_main_hw_facts_t)
+	 || SvMainHwFacts_offsetof_engine_version () != offsetof (sv_main_hw_facts_t, engine_version)
+	 || SvMainHwFacts_offsetof_print_termonly () != offsetof (sv_main_hw_facts_t, print_termonly)
 #endif
 	 || h->svs_info != offsetof (server_static_t, info) || h->svs_logsequence != offsetof (server_static_t, logsequence)
 	 || h->svs_logtime != offsetof (server_static_t, logtime) || h->svs_log != offsetof (server_static_t, log)
@@ -1176,7 +1165,7 @@ int main (int argc, char **argv)
 		fprintf (stderr, "FAIL: I2 facts table does not match the headers\n");
 		return 1;
 	}
-	fprintf (stderr, "layouts: server_static_t, the two facts tables, the %d cvars, the constants and the accessors agree; the build stamp is \"%.*s\"\n",
+	fprintf (stderr, "layouts: server_static_t, the facts table, the %d cvars, the constants and the accessors agree; the build stamp is \"%.*s\"\n",
 		NKNOWN, (int) strlen (stamp) - 1, stamp);
 
 #ifdef VM_CALLBACKS

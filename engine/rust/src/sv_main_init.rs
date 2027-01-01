@@ -233,7 +233,7 @@ extern "C" {
     fn SV_ProtocolName(protocol: c_int) -> *const c_char;
 }
 
-use crate::cvar::movement::{sv_accelerate, sv_friction, sv_gravity, sv_maxspeed, sv_maxvelocity, sv_stopspeed};
+use crate::cvar::movement::{sv_accelerate, sv_debugmovestep, sv_friction, sv_gravity, sv_maxspeed, sv_maxvelocity, sv_stopspeed};
 #[cfg(feature = "sv_user_h2")]
 use crate::sv_user_h2::{sv_altnoclip, sv_edgefriction, sv_idealpitchscale, sv_idealrollscale};
 #[cfg(not(feature = "sv_user_h2"))]
@@ -262,7 +262,6 @@ extern "C" {
     static mut sv_aim: CvarC;
     static mut sv_gameplayfix_random: CvarC;
     static mut pr_checkextension: CvarC;
-    static mut sv_debugmovestep: CvarC;
 
     #[cfg(not(feature = "engine_storage"))]
     fn Host_Callback_Notify(var: *mut CvarC);

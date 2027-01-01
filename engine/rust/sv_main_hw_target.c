@@ -57,7 +57,8 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0]),
 	STATFRAMES,
 	svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
-	&sv_globals.defLosses, &sv_globals.attLosses
+	&sv_globals.defLosses, &sv_globals.attLosses,
+	sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead, _PRINT_TERMONLY
 };
 
 /* sv_protocol is private to sv_main.c and this adapter. */
@@ -83,22 +84,7 @@ FILE **SvMainHw_LogFileAddr (void)	{ return &sv_logfile; }
 int SvMainHw_Argc (void)		{ return com_argc; }
 char **SvMainHw_Argv (void)		{ return com_argv; }
 
-/* I2: remaining external cvars registered by SV_InitLocal. */
-extern cvar_t	timeout, zombietime, password, spectator_password;
-extern cvar_t	rcon_password, filterban;
-extern cvar_t	sv_aim, sv_debugmovestep;
 extern int	host_hunklevel;
-
-const sv_main_hw_init_facts_t SvMainHw_InitFacts =
-{
-	sizeof (localmodels[0]),
-	ENGINE_VERSION,
-	MAX_MODELS, ss_dead, _PRINT_TERMONLY,
-	&sys_nostdout, &rcon_password, &password,
-	&spectator_password,
-	&timeout, &zombietime,
-	&sv_aim, &sv_debugmovestep, &filterban
-};
 
 char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }
 int *SvMainHw_ProtocolAddr (void)	{ return &sv_protocol; }

@@ -79,14 +79,11 @@ pub static mut map_checks: CvarC = CvarC::new(c"map_checks", c"0", 0);
 
 use crate::libc_ffi::h2_print::{SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, PR_GetString};
-#[cfg(any(feature = "sys_win", feature = "sys_unix"))]
-use crate::sys_start::sys_nostdout;
+use crate::cvar::host::sys_nostdout;
 #[cfg(all(any(feature = "sys_win", feature = "sys_unix"),
           not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target"))))]
 use crate::sys_start::sys_throttle;
 extern "C" {
-    #[cfg(not(any(feature = "sys_win", feature = "sys_unix")))]
-    static mut sys_nostdout: CvarC;
     #[cfg(all(not(feature = "h2ded_target"), any(feature = "sys_unix_server", feature = "hwsv_target",
               not(any(feature = "sys_win", feature = "sys_unix")))))]
     static mut sys_throttle: CvarC;

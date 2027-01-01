@@ -193,6 +193,13 @@ pub(crate) mod host {
     use super::CvarC;
     const HW: bool = cfg!(feature = "sv_main_hw");
 
+    #[cfg(any(feature = "sys_win", feature = "sys_unix"))]
+    pub(crate) use crate::sys_start::sys_nostdout;
+    #[cfg(not(any(feature = "sys_win", feature = "sys_unix")))]
+    extern "C" {
+        pub(crate) static mut sys_nostdout: CvarC;
+    }
+
     #[cfg(any(feature = "net_dispatch_h2", all(feature = "engine_storage", feature = "sv_main_hw")))]
     #[no_mangle]
     pub static mut hostname: CvarC = CvarC::new(
@@ -445,6 +452,14 @@ pub(crate) mod tick {
 // gravity; HW snapshots gravity at map spawn. Detached hosts supply the nodes.
 #[cfg(any(feature = "sv_phys", feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_h2", feature = "sv_user_hw"))]
 pub(crate) mod movement {
+    #[cfg(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw")))]
+    #[no_mangle]
+    pub static mut sv_debugmovestep: super::CvarC = super::CvarC::new(c"sv_debugmovestep", c"0", 0);
+    #[cfg(all(not(feature = "engine_storage"), any(feature = "sv_main_init", feature = "sv_main_hw")))]
+    extern "C" {
+        pub(crate) static mut sv_debugmovestep: super::CvarC;
+    }
+
     #[cfg(all(feature = "engine_storage", feature = "sv_phys"))]
     pub(crate) use crate::sv_phys::settings::{sv_friction, sv_gravity, sv_maxvelocity, sv_stopspeed};
     #[cfg(not(all(feature = "engine_storage", feature = "sv_phys")))]
