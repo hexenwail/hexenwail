@@ -113,7 +113,7 @@ for target in hexenwail h2ded hwsv; do
                    CL_ClearStrings CL_LoadGameStrings CL_LoadPuzzleStrings CL_FindPuzzleString CL_LoadInfoStrings CL_GetInfoString; do
             check_count "$file" "$sym" "$wad"
         done
-        for sym in sv_areanodes sv_maxvelocity sv_stopspeed sv_flypitch sv_walkpitch sv_gravity sv_friction \
+        for sym in sv_areanodes sv_debugmovestep sv_maxvelocity sv_stopspeed sv_flypitch sv_walkpitch sv_gravity sv_friction \
                    host_byteorder host_bigendian ByteOrder_Init DetectByteorder; do
             check_count "$file" "$sym" 1
         done
@@ -571,12 +571,11 @@ for target in hexenwail h2ded hwsv; do
     done
     # Slice I2: SV_Init is counted with slice F's above; SV_InitLocal and
     # SV_Callback_Serverinfo, static in hwsv's sv_main.c before, are private
-    # to the Rust in every binary.  SvMainHw_InitFacts is
-    # sv_main_hw_target.c's, so hwsv's binary has it and no archive does.
+    # to the Rust in every binary. The C adapter supplies the shared facts.
     check_count "$binary" SV_InitLocal 0
     check_count "$binary" SV_Callback_Serverinfo 0
-    check_count "$archive" SvMainHw_InitFacts 0
-    check_count "$binary" SvMainHw_InitFacts "$hwents"
+    check_count "$archive" SvMainHw_TargetFacts 0
+    check_count "$binary" SvMainHw_TargetFacts "$hwents"
     # #1152: Hexen II's effect update and light styles are H2-only.
     check_count "$archive" SV_LoadLightstyles 0
     check_count "$binary" SV_LoadLightstyles 0

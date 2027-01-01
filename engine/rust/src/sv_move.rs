@@ -18,10 +18,10 @@
 //
 // THE DIAGNOSTICS STAY C
 //
-// sv_debugmovestep (#282) -- the cvar, its change callback, and the three
-// helpers that log a refused step, dump nearby movers and log every
-// SV_CheckBottom exit -- stays in sv_move.c, unchanged except that the
-// helpers are no longer static.  They are variadic or format through
+// The sv_debugmovestep change callback and the three diagnostics that log a
+// refused step, dump nearby movers and log every SV_CheckBottom exit stay
+// in sv_move.c. The server registers the shared Rust cvar and the C callback.
+// The logging helpers are variadic or format through
 // q_vsnprintf, and Rust can call a C-variadic function but not define one.
 // The port calls them at exactly the points the C did, with the same
 // arguments (floats promoted to double, as C's varargs promote them), so a
