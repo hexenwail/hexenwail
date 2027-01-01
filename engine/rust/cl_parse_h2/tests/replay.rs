@@ -244,6 +244,39 @@ unsafe fn begin(bytes: &mut [u8]) -> Packet {
 }
 
 #[test]
+fn js19_deadline() {
+    use lerp_finish::{encode, send_interval};
+
+    // Both edges of the implicit 100 ms window, and the first unencodable
+    // interval. The last product is 255.5 in f32 but just below it in f64.
+    assert!(!send_interval(0.0, 24.5 / 255.0, true));
+    assert!(send_interval(0.0, 26.5 / 255.0, true));
+    assert!(send_interval(1.0, 2.0, true));
+    assert!(!send_interval(1.0, 2.0 + 0.5 / 255.0, true));
+
+    // One small shift of the packet clock must cross the half-tick boundary.
+    assert_eq!(encode(20.0, 20.5), 128);
+    assert_eq!(encode(20.0 + 1e-9, 20.5), 127);
+    assert_eq!(encode(20.0, 19.5), 0);
+    assert_eq!(encode(20.0, 21.5), 255);
+
+    isolated("js19_deadline", || unsafe {
+        cl_protocol = 19;
+        *F.js.cast_mut() = 1;
+        (*F.mtime)[0] = 12.5;
+        // Bit 20 with no deadline byte: publish the signed read before
+        // reporting the sticky packet error, without advancing past EOF.
+        let mut wire = [0x81, 0x80, 0x10, 1];
+        let mut packet = begin(&mut wire);
+        assert!(advance(&mut packet) == BadRead);
+        assert_eq!((msg_readcount, msg_badread), (4, 1));
+        let e = entity(1);
+        assert_ne!(field!(e, lerpflags, i32) & FINISH, 0);
+        assert_eq!(field!(e, lerpfinish, f64), 12.5 - 1.0 / 255.0);
+    });
+}
+
+#[test]
 fn truncated_entity_header() {
     isolated("truncated_entity_header", || unsafe {
         // U_SIGNAL | U_MOREBITS, then U_MOREBITS2 | U_MODEL.

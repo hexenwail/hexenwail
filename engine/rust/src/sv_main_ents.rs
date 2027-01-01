@@ -839,10 +839,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             // SAFETY: The checked tail uses the live edict or the initialized build slot.
             unsafe {
                 if js && bits & U_LERPFINISH != 0 {
-                    // Round the remaining server time, saturating rather than
-                    // wrapping an expired or rescheduled think around a byte.
-                    let remaining = (*ent).v.nextthink as f64 - now;
-                    MSG_WriteByte(msg, (remaining * 255.0 + 0.5) as u8 as c_int);
+                    MSG_WriteByte(msg, lerp_finish::encode(now, (*ent).v.nextthink) as c_int);
                 }
                 if bits & U_SCALE != 0 {
                     MSG_WriteByte(msg, scale);

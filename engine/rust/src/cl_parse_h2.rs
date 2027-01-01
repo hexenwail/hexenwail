@@ -2374,7 +2374,7 @@ impl Packet {
         // jsHexen2's deadline precedes scale. 100's alpha follows it.
         if bits & U_LERPFINISH != 0 && js19 {
             // SAFETY: Only the separate deadline field is updated here.
-            unsafe { field!(e, lerpfinish, f64) = time + wire.byte() as f64 / 255.0; }
+            unsafe { field!(e, lerpfinish, f64) = lerp_finish::decode(time, wire.byte()); }
             *flags |= FINISH;
         } else { *flags &= !FINISH; }
         // SAFETY: Both fields belong to the checked renderer record.
