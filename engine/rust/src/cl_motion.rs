@@ -76,7 +76,7 @@ pub unsafe extern "C" fn CL_FixedSpeedChanged(var: *mut CvarC) {
         // SAFETY: The single %s receives the registered name; no borrow of
         // the variable is held across console processing.
         unsafe {
-            CON_Printf(0, c"%s has no effect in Hexen II; movement speeds are fixed\n".as_ptr(), (*var).name);
+            CON_Printf(crate::print_flags::PRINT_NORMAL, c"%s has no effect in Hexen II; movement speeds are fixed\n".as_ptr(), (*var).name);
         }
     }
 }

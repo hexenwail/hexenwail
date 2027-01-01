@@ -21,6 +21,7 @@ use crate::quakestore::{Path, PATH_MAX};
 use crate::vm_callback::invoke;
 use crate::sizebuf::SizeBufC;
 use crate::libc_ffi::{CON_Printf, Key_GetDest, Key_IsDown, NET_GetMessage, Sys_Error, Sys_fopen};
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::MaybeUninit;
 use core::{ptr, slice};
@@ -199,7 +200,7 @@ unsafe fn receive(force: bool) -> DemoResult<c_int> {
             // the first only when it is the entire message.
             if unsafe { net_message.cursize == 1 && *net_message.data == SVC_NOP } {
                 // SAFETY: static format without substitutions.
-                unsafe { CON_Printf(0, c"<-- server to client keepalive\n".as_ptr()) };
+                unsafe { CON_Printf(PRINT_NORMAL, c"<-- server to client keepalive\n".as_ptr()) };
                 continue;
             }
             // SAFETY: the recording flag denotes an open file; the just-read
@@ -221,7 +222,7 @@ unsafe fn receive(force: bool) -> DemoResult<c_int> {
     // from the open playback member. Preserve partial-item reads.
     if unsafe { FS_fread((&raw mut net_message.cursize).cast(), 4, 1, file) } != 1 {
         // SAFETY: the counter is a C int; no client borrow crosses stop.
-        unsafe { CON_Printf(2, c"CL_GetDemoMessage: EOF reached after %d messages\n".as_ptr(), MESSAGES) };
+        unsafe { CON_Printf(PRINT_DEVEL, c"CL_GetDemoMessage: EOF reached after %d messages\n".as_ptr(), MESSAGES) };
         unsafe { stop_playback()? };
         return Ok(0);
     }
@@ -890,7 +891,7 @@ pub unsafe extern "C" fn Demo_Seek() -> Outcome {
     let enabled = unsafe { cls.demoplayback != 0 && cls.signon == SIGNONS && cls.timedemo == 0 };
     let result = if !enabled {
         // SAFETY: literal diagnostic without substitutions.
-        unsafe { CON_Printf(0, c"demoseek: not playing a demo\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"demoseek: not playing a demo\n".as_ptr()) };
         Ok(0)
     } else if unsafe { Cmd_Argc() } != 2 {
         // SAFETY: snapshot the signed-on clock before console dispatch.
@@ -898,7 +899,7 @@ pub unsafe extern "C" fn Demo_Seek() -> Outcome {
         let mut text = [0; 336]; // sign, 309 integral digits, fraction and label
         trace_text(&mut text, format_args!("demo time {now:.3}\n"));
         // SAFETY: the console consumes the terminated stack copy synchronously.
-        unsafe { CON_Printf(0, c"%s".as_ptr(), text.as_ptr().cast::<c_char>()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), text.as_ptr().cast::<c_char>()) };
         Ok(0)
     } else {
         // SAFETY: argument one is a live C string. Only scalars survive
@@ -926,7 +927,7 @@ unsafe fn stop() {
     // SAFETY: the host thread owns the recording flag.
     if unsafe { cls.demorecording == 0 } {
         // SAFETY: static format without arguments.
-        unsafe { CON_Printf(0, c"Not recording a demo.\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Not recording a demo.\n".as_ptr()) };
         return;
     }
     // SAFETY: reset the live buffer and emit a one-byte disconnect packet.
@@ -943,7 +944,7 @@ unsafe fn stop() {
         cls.demorecording = 0;
     }
     // SAFETY: static format without arguments.
-    unsafe { CON_Printf(0, c"Completed demo\n".as_ptr()) };
+    unsafe { CON_Printf(PRINT_NORMAL, c"Completed demo\n".as_ptr()) };
 }
 
 /// # Safety
@@ -956,7 +957,7 @@ unsafe fn record() -> crate::vm_callback::VmResult<()> {
     let argc = unsafe { Cmd_Argc() };
     if !(2..=4).contains(&argc) {
         // SAFETY: literal usage message.
-        unsafe { CON_Printf(0, c"record <demoname> [<map> [cd track]]\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"record <demoname> [<map> [cd track]]\n".as_ptr()) };
         return Ok(());
     }
     // SAFETY: argc guarantees a terminated first argument. Do not retain
@@ -965,20 +966,20 @@ unsafe fn record() -> crate::vm_callback::VmResult<()> {
     let name = unsafe { CStr::from_ptr(arg) }.to_bytes();
     if crate::path_checks::invalid_dots(name) {
         // SAFETY: static diagnostic without arguments.
-        unsafe { CON_Printf(0, c"Invalid demo name.\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Invalid demo name.\n".as_ptr()) };
         return Ok(());
     }
     // SAFETY: inspect the current connection before starting any map.
     if argc == 2 && unsafe { cls.state == CONNECTED } {
         // SAFETY: static diagnostic without arguments.
-        unsafe { CON_Printf(0, c"Can not record - already connected to server\nClient demo recording must be started before connecting\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Can not record - already connected to server\nClient demo recording must be started before connecting\n".as_ptr()) };
         return Ok(());
     }
     let track = if argc == 4 {
         // SAFETY: argc guarantees argument three. Raven printed the previous
         // setting, a C int, not the requested track.
         let track = unsafe { atoi(Cmd_Argv(3)) };
-        unsafe { CON_Printf(0, c"Forcing CD track to %i\n".as_ptr(), cls.forcetrack) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Forcing CD track to %i\n".as_ptr(), cls.forcetrack) };
         track
     } else { -1 };
     // map replaces the command tokens. Finish resolving the path first.
@@ -995,7 +996,7 @@ unsafe fn record() -> crate::vm_callback::VmResult<()> {
         let map = unsafe { CStr::from_ptr(Cmd_Argv(2)) }.to_bytes();
         if command_text(&mut command, &[b"map ", map]) {
             // SAFETY: preserve va's developer warning after releasing the token.
-            unsafe { CON_Printf(2, c"va: overflow (string truncated)\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_DEVEL, c"va: overflow (string truncated)\n".as_ptr()) };
         }
         // SAFETY: the terminated stack copy remains live through checked dispatch.
         unsafe { execute_string(command.as_ptr().cast(), SRC_COMMAND)? };
@@ -1005,14 +1006,14 @@ unsafe fn record() -> crate::vm_callback::VmResult<()> {
     // SAFETY: the resolved path is terminated in a PATH_MAX stack buffer.
     let file = unsafe {
         COM_AddExtension(dst, c".dem".as_ptr(), PATH_MAX);
-        CON_Printf(0, c"recording to %s.\n".as_ptr(), dst);
+        CON_Printf(PRINT_NORMAL, c"recording to %s.\n".as_ptr(), dst);
         Sys_fopen(dst, c"wb".as_ptr())
     };
     // SAFETY: the host owns the recording slot.
     unsafe { cls.demofile = file };
     if file.is_null() {
         // SAFETY: the local path still supplies the single %s.
-        unsafe { CON_Printf(0, c"ERROR: couldn't create %s\n".as_ptr(), dst) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"ERROR: couldn't create %s\n".as_ptr(), dst) };
     } else {
         // Eleven signed decimal bytes at most, followed by exactly one LF.
         let mut header = [0u8; 12];
@@ -1106,7 +1107,7 @@ unsafe fn label_demo(path: *mut c_char) {
     if stem.len() >= DEMO_STEM_SIZE {
         dst[0] = 0;
         // SAFETY: no client borrows survive the console call.
-        unsafe { CON_Printf(0, c"Demo path too long for start/end configs\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Demo path too long for start/end configs\n".as_ptr()) };
     } else {
         copy_name(dst, stem);
         // SAFETY: the completed stem is terminated before queue insertion.
@@ -1129,14 +1130,14 @@ unsafe fn play(timed: bool) -> crate::vm_callback::VmResult<()> {
         let usage = if timed { c"timedemo <demoname> : gets demo speeds\n" }
                     else { c"playdemo <demoname> : plays a demo\n" };
         // SAFETY: both usage strings are literal formats without arguments.
-        unsafe { CON_Printf(0, usage.as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, usage.as_ptr()) };
         return Ok(());
     }
     // SAFETY: the sole command argument is a live C string until disconnect.
     let arg = unsafe { Cmd_Argv(1) };
     if timed {
         // SAFETY: the token supplies the single %s.
-        unsafe { CON_Printf(2, c"CL_TimeDemo_f: Starting timedemo '%s'\n".as_ptr(), arg) };
+        unsafe { CON_Printf(PRINT_DEVEL, c"CL_TimeDemo_f: Starting timedemo '%s'\n".as_ptr(), arg) };
     }
     // SAFETY: borrow the token only for validation and copying.
     let name = unsafe { CStr::from_ptr(arg) }.to_bytes();
@@ -1144,7 +1145,7 @@ unsafe fn play(timed: bool) -> crate::vm_callback::VmResult<()> {
         // Invalid names leave an existing playback running. A timedemo can
         // therefore still time that playback, as in the original client.
         // SAFETY: literal diagnostic without arguments.
-        unsafe { CON_Printf(0, c"Invalid or overlong demo name\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Invalid or overlong demo name\n".as_ptr()) };
     } else {
         let mut path = MaybeUninit::<Path>::uninit();
         let dst = path.as_mut_ptr().cast::<c_char>();
@@ -1167,22 +1168,22 @@ unsafe fn play(timed: bool) -> crate::vm_callback::VmResult<()> {
         unsafe {
             intro_playing = intro;
             COM_AddExtension(dst, c".dem".as_ptr(), PATH_MAX);
-            CON_Printf(2, c"CL_PlayDemo_f: Opening demo '%s' (intro=%d)\n".as_ptr(), dst, intro);
-            CON_Printf(0, c"Playing demo from %s.\n".as_ptr(), dst);
+            CON_Printf(PRINT_DEVEL, c"CL_PlayDemo_f: Opening demo '%s' (intro=%d)\n".as_ptr(), dst, intro);
+            CON_Printf(PRINT_NORMAL, c"Playing demo from %s.\n".as_ptr(), dst);
         }
         // SAFETY: disconnect released the old handle and dst is terminated.
         let file = unsafe { &raw mut cls.demofh };
         if unsafe { FS_OpenFileHandle(dst, file, ptr::null_mut()) } < 0 {
             // SAFETY: report the stack path and cancel the host's demo loop.
             unsafe {
-                CON_Printf(0, c"ERROR: couldn't open %s\n".as_ptr(), dst);
+                CON_Printf(PRINT_NORMAL, c"ERROR: couldn't open %s\n".as_ptr(), dst);
                 cls.demonum = -1;
             }
             return Ok(());
         }
         // SAFETY: the host exclusively owns the newly opened member. Each
         // get consumes a byte or returns EOF, which terminates the parser.
-        unsafe { CON_Printf(2, c"CL_PlayDemo_f: Demo file opened successfully\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_DEVEL, c"CL_PlayDemo_f: Demo file opened successfully\n".as_ptr()) };
         let (track, valid) = read_track(|| unsafe { FS_fgetc(file) });
         // SAFETY: even malformed headers update the client's forced track.
         unsafe { cls.forcetrack = track };
@@ -1191,7 +1192,7 @@ unsafe fn play(timed: bool) -> crate::vm_callback::VmResult<()> {
             unsafe {
                 cls.demonum = -1;
                 close_playback();
-                CON_Printf(0, c"ERROR: demo \"%s\" is invalid\n".as_ptr(), dst);
+                CON_Printf(PRINT_NORMAL, c"ERROR: demo \"%s\" is invalid\n".as_ptr(), dst);
             }
             return Ok(());
         }
@@ -1206,8 +1207,8 @@ unsafe fn play(timed: bool) -> crate::vm_callback::VmResult<()> {
         // SAFETY: both diagnostics consume C ints. Labeling takes the
         // terminated stack path and releases client slots before queuing.
         unsafe {
-            CON_Printf(2, c"CL_PlayDemo_f: CD track = %d\n".as_ptr(), cls.forcetrack);
-            CON_Printf(2, c"CL_PlayDemo_f: Demo playback started, state=%d\n".as_ptr(), cls.state);
+            CON_Printf(PRINT_DEVEL, c"CL_PlayDemo_f: CD track = %d\n".as_ptr(), cls.forcetrack);
+            CON_Printf(PRINT_DEVEL, c"CL_PlayDemo_f: Demo playback started, state=%d\n".as_ptr(), cls.state);
             label_demo(dst);
             Key_SetDest(0);
         }
@@ -1219,7 +1220,7 @@ unsafe fn play(timed: bool) -> crate::vm_callback::VmResult<()> {
             cls.timedemo = 1;
             cls.td_startframe = host_framecount;
             cls.td_lastframe = -1;
-            CON_Printf(2, c"CL_TimeDemo_f: Timedemo initialized (startframe=%d)\n".as_ptr(), cls.td_startframe);
+            CON_Printf(PRINT_DEVEL, c"CL_TimeDemo_f: Timedemo initialized (startframe=%d)\n".as_ptr(), cls.td_startframe);
         }
     }
     Ok(())
@@ -1232,7 +1233,7 @@ pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
     // SAFETY: only active playback owns a handle to close.
     if unsafe { cls.demoplayback == 0 } { return Ok(()); }
     // SAFETY: the timedemo flag is a C int and input is host-owned.
-    unsafe { CON_Printf(2, c"CL_StopPlayback: Stopping demo playback (timedemo=%d)\n".as_ptr(), cls.timedemo) };
+    unsafe { CON_Printf(PRINT_DEVEL, c"CL_StopPlayback: Stopping demo playback (timedemo=%d)\n".as_ptr(), cls.timedemo) };
     if unsafe { intro_playing != 0 } {
         // SAFETY: no references into client state cross the checked menu.
         unsafe { invoke(M_ToggleMenu_f)? };
@@ -1262,7 +1263,7 @@ pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
     if timed {
         // SAFETY: finish and snapshot host-owned timing fields by value.
         let (frame, start_frame, now, start_time) = unsafe {
-            CON_Printf(2, c"CL_FinishTimeDemo: Finishing timedemo\n".as_ptr());
+            CON_Printf(PRINT_DEVEL, c"CL_FinishTimeDemo: Finishing timedemo\n".as_ptr());
             cls.timedemo = 0;
             (host_framecount, cls.td_startframe, realtime, cls.td_starttime)
         };
@@ -1274,7 +1275,7 @@ pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
         trace_text(&mut text, format_args!("{frames} frames {:5.1} seconds {:5.1} fps\n",
             Fixed(elapsed.into()), Fixed(fps.into())));
         // SAFETY: no client borrows survive into the synchronous string print.
-        unsafe { CON_Printf(0, c"%s".as_ptr(), text.as_ptr().cast::<c_char>()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), text.as_ptr().cast::<c_char>()) };
     }
     Ok(())
 }

@@ -11,6 +11,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::{h2_dgram, net_message, net_time, CON_Printf, SZ_Clear, CTL, LENGTH_MASK};
+use crate::print_flags::PRINT_NORMAL;
 use crate::server_client_h2::{sv, sv_globals, svs};
 use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa};
 use crate::cvar::Cvar_FindVarAfter;
@@ -195,10 +196,10 @@ unsafe fn valid(len: c_int) -> bool {
 /// `s` is a live pool node on the engine thread throughout console output.
 unsafe fn print_stats(s: *const QSocket) {
     // SAFETY: read each scalar at its point of use; %u takes unsigned int.
-    unsafe { CON_Printf(0, c"canSend = %4u   \n".as_ptr(), (*s).can_send as u32); }
-    unsafe { CON_Printf(0, c"sendSeq = %4u   ".as_ptr(), (*s).send_sequence); }
-    unsafe { CON_Printf(0, c"recvSeq = %4u   \n".as_ptr(), (*s).receive_sequence); }
-    unsafe { CON_Printf(0, c"\n".as_ptr()); }
+    unsafe { CON_Printf(PRINT_NORMAL, c"canSend = %4u   \n".as_ptr(), (*s).can_send as u32); }
+    unsafe { CON_Printf(PRINT_NORMAL, c"sendSeq = %4u   ".as_ptr(), (*s).send_sequence); }
+    unsafe { CON_Printf(PRINT_NORMAL, c"recvSeq = %4u   \n".as_ptr(), (*s).receive_sequence); }
+    unsafe { CON_Printf(PRINT_NORMAL, c"\n".as_ptr()); }
 }
 
 /// # Safety
@@ -209,16 +210,16 @@ unsafe extern "C" fn net_stats() {
     if unsafe { Cmd_Argc() } == 1 {
         // SAFETY: console arguments are engine-thread counters passed as int.
         unsafe {
-            CON_Printf(0, c"unreliable messages sent   = %i\n".as_ptr(), unreliableMessagesSent);
-            CON_Printf(0, c"unreliable messages recv   = %i\n".as_ptr(), unreliableMessagesReceived);
-            CON_Printf(0, c"reliable messages sent     = %i\n".as_ptr(), messagesSent);
-            CON_Printf(0, c"reliable messages received = %i\n".as_ptr(), messagesReceived);
-            CON_Printf(0, c"packetsSent                = %i\n".as_ptr(), h2_dgram.packets_sent as c_int);
-            CON_Printf(0, c"packetsReSent              = %i\n".as_ptr(), h2_dgram.packets_resent as c_int);
-            CON_Printf(0, c"packetsReceived            = %i\n".as_ptr(), h2_dgram.packets_received as c_int);
-            CON_Printf(0, c"receivedDuplicateCount     = %i\n".as_ptr(), h2_dgram.duplicates as c_int);
-            CON_Printf(0, c"shortPacketCount           = %i\n".as_ptr(), h2_dgram.short_packets as c_int);
-            CON_Printf(0, c"droppedDatagrams           = %i\n".as_ptr(), h2_dgram.dropped as c_int);
+            CON_Printf(PRINT_NORMAL, c"unreliable messages sent   = %i\n".as_ptr(), unreliableMessagesSent);
+            CON_Printf(PRINT_NORMAL, c"unreliable messages recv   = %i\n".as_ptr(), unreliableMessagesReceived);
+            CON_Printf(PRINT_NORMAL, c"reliable messages sent     = %i\n".as_ptr(), messagesSent);
+            CON_Printf(PRINT_NORMAL, c"reliable messages received = %i\n".as_ptr(), messagesReceived);
+            CON_Printf(PRINT_NORMAL, c"packetsSent                = %i\n".as_ptr(), h2_dgram.packets_sent as c_int);
+            CON_Printf(PRINT_NORMAL, c"packetsReSent              = %i\n".as_ptr(), h2_dgram.packets_resent as c_int);
+            CON_Printf(PRINT_NORMAL, c"packetsReceived            = %i\n".as_ptr(), h2_dgram.packets_received as c_int);
+            CON_Printf(PRINT_NORMAL, c"receivedDuplicateCount     = %i\n".as_ptr(), h2_dgram.duplicates as c_int);
+            CON_Printf(PRINT_NORMAL, c"shortPacketCount           = %i\n".as_ptr(), h2_dgram.short_packets as c_int);
+            CON_Printf(PRINT_NORMAL, c"droppedDatagrams           = %i\n".as_ptr(), h2_dgram.dropped as c_int);
         }
         return;
     }
@@ -254,7 +255,7 @@ unsafe extern "C" fn ban() {
             #[cfg(not(feature = "h2ded_target"))]
             unsafe { forward_to_server(); }
             #[cfg(feature = "h2ded_target")]
-            unsafe { CON_Printf(0, c"Server not active\n".as_ptr()); }
+            unsafe { CON_Printf(PRINT_NORMAL, c"Server not active\n".as_ptr()); }
             return;
         }
         CON_Printf
@@ -266,13 +267,13 @@ unsafe extern "C" fn ban() {
     // SAFETY: argv and ban state are serialized on the command thread. Both
     // print callbacks accept C format strings and terminated %s arguments.
     match unsafe { Cmd_Argc() } {
-        1 if unsafe { BAN_ADDR } == 0 => unsafe { print(0, c"Banning not active\n".as_ptr()) },
+        1 if unsafe { BAN_ADDR } == 0 => unsafe { print(PRINT_NORMAL, c"Banning not active\n".as_ptr()) },
         1 => {
             // inet_ntoa returns the same buffer on the next call.
             let mut text = [0; 32];
             // SAFETY: preserve the first terminated IPv4 string before formatting the mask.
             unsafe { copy(&raw mut text, inet_ntoa(BAN_ADDR)); }
-            unsafe { print(0, c"Banning %s [%s]\n".as_ptr(), text.as_ptr(), inet_ntoa(BAN_MASK)); }
+            unsafe { print(PRINT_NORMAL, c"Banning %s [%s]\n".as_ptr(), text.as_ptr(), inet_ntoa(BAN_MASK)); }
         }
         2 => {
             // SAFETY: argv[1] is a live C string; the engine thread owns both fields.
@@ -288,7 +289,7 @@ unsafe extern "C" fn ban() {
             BAN_ADDR = inet_addr(Cmd_Argv(1));
             BAN_MASK = inet_addr(Cmd_Argv(2));
         }
-        _ => unsafe { print(0, c"BAN ip_address [mask]\n".as_ptr()) },
+        _ => unsafe { print(PRINT_NORMAL, c"BAN ip_address [mask]\n".as_ptr()) },
     }
 }
 

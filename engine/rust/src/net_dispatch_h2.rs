@@ -20,6 +20,7 @@ use core::ffi::{c_char, c_int};
 use core::ptr;
 
 use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
+use crate::print_flags::PRINT_NORMAL;
 
 #[forbid(unsafe_code)]
 pub(crate) fn is_loop(index: c_int) -> bool {
@@ -137,7 +138,7 @@ mod client {
                 let entry = &raw const hostcache[0];
                 host = (&raw const (*entry).cname).cast();
                 let name = (&raw const (*entry).name).cast::<c_char>();
-                CON_Printf(0, c"Connecting to...\n%s @ %s\n\n".as_ptr(), name, host);
+                CON_Printf(PRINT_NORMAL, c"Connecting to...\n%s @ %s\n\n".as_ptr(), name, host);
             }
         }
         // SAFETY: host now names the caller's string or a live cache field.
@@ -167,7 +168,7 @@ mod client {
         if sock.is_null() {
             // SAFETY: the console and cache are live; the format is literal.
             unsafe {
-                CON_Printf(0, c"\n".as_ptr());
+                CON_Printf(PRINT_NORMAL, c"\n".as_ptr());
                 H2Net_PrintSlist();
             }
         }
@@ -225,7 +226,7 @@ unsafe fn begin_message(sock: *mut QSocket, name: &core::ffi::CStr) -> bool {
     // SAFETY: non-null socket storage is readable on this thread.
     if unsafe { (*sock).disconnected != 0 } {
         // SAFETY: the format expects the supplied terminated function name.
-        unsafe { CON_Printf(0, c"%s: disconnected socket\n".as_ptr(), name.as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s: disconnected socket\n".as_ptr(), name.as_ptr()) };
         return false;
     }
     // SAFETY: the initialized engine owns the clock.

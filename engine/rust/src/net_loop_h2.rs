@@ -174,6 +174,7 @@ use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 
 use crate::cvar::host::hostname;
 use crate::libc_ffi::{net_activeconnections, net_driverlevel, net_message, CON_Printf, Sys_Error};
+use crate::print_flags::PRINT_NORMAL;
 static mut LOCAL_CONNECT_PENDING: bool = false;
 static mut LOOP_CLIENT: *mut QSocket = ptr::null_mut();
 static mut LOOP_SERVER: *mut QSocket = ptr::null_mut();
@@ -292,7 +293,7 @@ unsafe fn endpoint(slot: *mut *mut QSocket, name: &CStr) -> *mut QSocket {
         unsafe { *slot = sock };
         if sock.is_null() {
             // SAFETY: the single string argument is static and terminated.
-            unsafe { CON_Printf(0, c"%s: no qsocket available\n".as_ptr(), c"Loop_Connect".as_ptr()) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"%s: no qsocket available\n".as_ptr(), c"Loop_Connect".as_ptr()) };
             return sock;
         }
         // SAFETY: this socket has just been obtained from the pool.

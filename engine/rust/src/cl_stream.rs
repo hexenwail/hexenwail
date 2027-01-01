@@ -233,6 +233,7 @@ mod draw {
     }
 
     use crate::libc_ffi::CON_Printf;
+    use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 
     /// # Safety
     /// The client thread owns the pool, entity table and console. The
@@ -260,7 +261,7 @@ mod draw {
         );
         if result < 0 {
             // SAFETY: the static format takes no variadic arguments.
-            unsafe { CON_Printf(0, c"stream list overflow\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"stream list overflow\n".as_ptr()) };
         }
         (result > 0) as i32
     }
@@ -357,7 +358,7 @@ mod draw {
             // SAFETY: the format's single %d consumes the entity integer.
             unsafe {
                 CON_Printf(
-                    2,
+                    PRINT_DEVEL,
                     c"ParseStream: entity %d out of range\n".as_ptr(),
                     e.entity,
                 );

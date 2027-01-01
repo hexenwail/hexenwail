@@ -14,7 +14,7 @@ use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::server_client_h2::{is_js19, write_angle, UserCommand};
 use crate::sizebuf::{SizeBufC, SZ_Init};
 use core::mem::MaybeUninit;
-use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 use core::ffi::c_char;
 #[cfg(feature = "platform_input")]
 use crate::cl_motion::CL_BuildMove;
