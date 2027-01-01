@@ -9,6 +9,7 @@
 use core::ffi::{c_char, c_int};
 
 use crate::cl_colors::color_components;
+use crate::fs_api::{fs_gamedir_nopath, FS_GetBasedir, FS_GetUserbase};
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
@@ -1316,11 +1317,6 @@ pub(crate) unsafe fn announce_skins(cursor: c_int) -> c_int {
 /// live on the precache thread. The checked sink copies the stack text.
 #[cold]
 pub(crate) unsafe fn missing_asset<const WORLD: bool>(name: *const c_char) -> c_int {
-    extern "C" {
-        static mut fs_gamedir_nopath: [c_char; 64];
-        fn FS_GetBasedir() -> *const c_char;
-        fn FS_GetUserbase() -> *const c_char;
-    }
     // SAFETY: consume the installed paths on the precache thread before
     // invoking either checked sink. No filesystem storage is retained.
     let (asset, game, base, user) = unsafe {

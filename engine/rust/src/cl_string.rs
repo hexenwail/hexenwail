@@ -7,7 +7,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cvar::{CvarC, Cvar_SetQuick};
-use crate::host_string::{fs_filesize, FS_FileExists, FS_LoadMallocFile, Host_LoadGameTable, Lines};
+use crate::fs_api::{fs_filesize, FS_FileExists, FS_LoadMallocFile};
+use crate::host_string::{Host_LoadGameTable, Lines};
 use crate::print_flags::PRINT_DEVEL;
 use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
 use core::ptr::{self, null, null_mut};

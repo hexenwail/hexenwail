@@ -340,6 +340,15 @@ pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
     unsafe { rand() }
 }
 
+// Keep mount state and lookup results with the filesystem that produced
+// them. Standalone replays supply the same ABI from their C host.
+#[cfg(feature = "quakefs")]
+#[allow(unused_imports)]
+pub(crate) use crate::quakefs as fs_api;
+#[cfg(not(feature = "quakefs"))]
+#[allow(unused_imports)]
+pub(crate) use crate::libc_ffi as fs_api;
+
 /// Common libc C ABI declarations shared across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod libc_ffi {
@@ -413,6 +422,17 @@ pub(crate) mod libc_ffi {
         extern "C" {
             pub fn R_AddDecal(origin: &crate::Vec3, kind: i32);
         }
+    }
+
+    #[cfg(not(feature = "quakefs"))]
+    extern "C" {
+        pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
+        pub static mut gameflags: core::ffi::c_uint;
+        pub static mut fs_filesize: c_long;
+        pub fn FS_GetBasedir() -> *const c_char;
+        pub fn FS_GetUserbase() -> *const c_char;
+        pub fn FS_GetGamedirPathID() -> u32;
+        pub fn FS_QuakeModeForGame(dir: *const c_char) -> c_int;
     }
 
     extern "C" {
@@ -582,7 +602,6 @@ pub(crate) mod libc_ffi {
         pub static mut pr_edict_size: c_int;
         pub static mut clients_multicast: core::ffi::c_uint;
         pub static mut vec3_origin: crate::Vec3;
-        pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
         pub static mut com_token: [c_char; 1024];
         pub static mut sv_player: *mut u8;
         #[cfg(feature = "cl_entities")]
