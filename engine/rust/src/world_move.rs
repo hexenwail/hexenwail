@@ -45,7 +45,7 @@ use crate::mathlib::Vec3;
 use crate::movement::{local_segment, trace_angles};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, AreaNode};
 use crate::world_area::tree::Bounds;
-use crate::world_hull::{facts, flags, prog_to_edict, v, World_SvEdicts, WorldTargetFacts, SV_HullForEntity};
+use crate::world_hull::{facts, flags, prog_to_edict, v, WorldTargetFacts, SV_HullForEntity};
 use crate::world_trace::{Hull, Trace, CONTENTS_WATER, SV_HullPointContents, SV_RecursiveHullCheck};
 
 /// common/bspfile.h.
@@ -53,7 +53,7 @@ const CONTENTS_CURRENT_0: c_int = -9;
 const CONTENTS_CURRENT_DOWN: c_int = -14;
 use crate::print_flags::PRINT_DEVEL;
 
-use crate::libc_ffi::{pr_edict_size, CON_Printf, PR_GetString, World_SvTime, World_SvWorldModel};
+use crate::libc_ffi::{pr_edict_size, CON_Printf, PR_GetString, World_SvEdicts, World_SvTime, World_SvWorldModel};
 
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::GetEdictFieldValue;

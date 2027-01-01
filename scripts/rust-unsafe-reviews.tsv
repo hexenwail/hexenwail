@@ -164,14 +164,14 @@ engine/rust/src/snd_playback/silent.rs	#2107: Borrow initialized cvars and engin
 engine/rust/src/movement.rs	#2109: Math adapters take numeric values by copy and do not retain caller storage.
 engine/rust/src/pmove.rs	#2165: The client thread owns the MSG cursor and prediction state. The HW server snapshots live cvars at map spawn without holding references across callbacks. #2109: The active movement context owns the player state and bounded collision lists; release temporary borrows before tracing.
 engine/rust/src/pmovetst.rs	#2109: Each test uses the current player hulls and live physical entities; trace outputs must remain writable for the call.
-engine/rust/src/sv_move.rs	#2109: Monster sweeps borrow only local endpoints. Keep the mover live and restore its hull before callbacks that can relink or free entities.
-engine/rust/src/sv_phys.rs	#2109: A physics slot names initialized server-owned storage with matching target offsets. Copy live fields and the clock by value; only the slot address survives impact callbacks.
-engine/rust/src/sv_phys_move.rs	#2109: Only the HW server thread publishes the elapsed or clamped frame and missile override. Use the host edict layout and re-read mutable state after callbacks.
-engine/rust/src/sv_phys_push.rs	#2109: Pusher, candidates and bounded journal entries identify persistent arena slots. Reacquire fields by address, never borrowing an edict or the moved list through callbacks.
+engine/rust/src/sv_move.rs	#2109: Monster sweeps borrow only local endpoints. Restore the mover's hull before callbacks. Enemy and trace globals store VM byte offsets; a missing hit maps to world offset zero.
+engine/rust/src/sv_phys.rs	#2109: A physics slot names initialized server-owned storage with matching target offsets. Copy fields and time by value; think's other is world offset zero. Only slot addresses survive impact callbacks.
+engine/rust/src/sv_phys_move.rs	#2109: Only the HW server thread publishes the elapsed or clamped frame and missile override. Zero denotes world in frame globals and terminates movechains and newmis. Re-read mutable slots after callbacks.
+engine/rust/src/sv_phys_push.rs	#2109: Pusher, candidates and bounded journal entries identify persistent arena slots. Think's other is world offset zero. Never borrow an edict or the moved list through callbacks.
 engine/rust/src/sv_phys_walk.rs	#2109: Player and sweep slots stay writable across client callbacks. Resample clock and fields after touches and keep the separate sv_player check for stepping.
 engine/rust/src/sv_pursuit.rs	#2109: Pursuit decisions use the current enemy and actor slots; movement callbacks can change both before the next attempt.
 engine/rust/src/world_area.rs	#2109: The server owns the fixed area tree; rebuilding invalidates all previous node links.
-engine/rust/src/world_hull.rs	#2109: Read bounds through raw pointers because offset writes can alias them. The server serializes scratch box reuse until the trace finishes.
+engine/rust/src/world_hull.rs	#2109: Bounds may alias offset writes. The server serializes scratch box reuse and supplies a readable model slot for each BSP edict. VM entity offsets are relative to the current arena base.
 engine/rust/src/world_link.rs	#2109: Area links point into the current world and edict arena; trigger callbacks may remove or relink entries.
 engine/rust/src/world_move.rs	#2109: Read-only vectors may alias each other or live edict fields. Keep them valid through linked contacts and separate from writable trace results.
 engine/rust/src/world_trace.rs	#2109: Hull data belongs to the current model. Point traces read aliased zero bounds and stack endpoints synchronously with a live mover and exclusive scratch hull.
@@ -210,7 +210,7 @@ engine/rust/src/sv_spawn_precache.rs	#2110: Only access initialized precache ent
 engine/rust/src/sv_stats.rs	#2110: Read only initialized statistics from the active server record and write into the caller's live result storage.
 engine/rust/src/sv_ucmd_hw.rs	#2110: HW commands own argv through dispatch. Reload the live host and spectator policy for each recipient, and rebind QC to the current player after callbacks only on success.
 engine/rust/src/sv_user_h2.rs	#2110: Copy pitch and friction probe endpoints before querying the world. Do not borrow player fields across traces; restore the live player's hull on exit.
-engine/rust/src/sv_user_hw.rs	#2110: Read movement arguments by value and release edict access before movement, linking or game callbacks can change the current player. #3429: The physent walk uses the shared area walker in first-found order and stops the whole traversal when the MAX_PHYSENTS budget is exhausted.
+engine/rust/src/sv_user_hw.rs	#2110: Copy player fields and live BSP model slots by value. Resolve VM offsets against the current arena without holding edict borrows across movement, linking or game callbacks. #3429: The physent walk uses the shared area walker in first-found order and stops the whole traversal when the MAX_PHYSENTS budget is exhausted.
 engine/rust/src/cl_init.rs	#2097: Client startup registers stable cvar addresses and invokes initializers on the engine thread before frame updates.
 engine/rust/src/cl_storage.rs	#3085: Shared actor and effect append releases both live storage borrows before the next renderer callback. #3083: Borrow the visible list and disjoint count only for non-reentrant publication of a stable pool pointer. #2097: Zero is a valid empty representation of the entity arrays and nullable links. Only the client thread mutates their live slots.
 engine/rust/src/client_static.rs	#2097: Zero initializes the numeric state, raw pointers and handles. The engine thread serializes connection state reads and changes.

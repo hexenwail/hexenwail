@@ -49,13 +49,13 @@ use crate::link_ops::{ClearLink, InsertLinkBefore, LinkC, RemoveLink};
 use crate::mathlib::{BoxOnPlaneSide, MPlane, Vec3};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, AreaNode, AREA_NODES};
 use crate::world_area::tree::Bounds;
-use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts, SV_InitBoxHull};
+use crate::world_hull::{edict_to_prog, facts, flags, v, SV_InitBoxHull};
 use crate::world_trace::CONTENTS_SOLID;
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h.
 use crate::print_flags::PRINT_NORMAL;
 
-use crate::libc_ffi::{CON_Printf, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime, World_SvWorldModel};
+use crate::libc_ffi::{CON_Printf, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime, World_SvWorldModel};
 
 pub(crate) use crate::vm_callback::{execute, VmResult};
 

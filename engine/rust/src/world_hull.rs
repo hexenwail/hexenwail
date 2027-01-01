@@ -138,11 +138,10 @@ pub struct WorldTargetFacts {
 
 extern "C" {
     static World_TargetFacts: WorldTargetFacts;
-    fn World_SvModels() -> *mut *mut u8;
-    #[cfg(any(not(feature = "world_trace_hw"), feature = "world_link"))]
-    pub(crate) fn World_SvEdicts() -> *mut u8;
 }
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, World_SvModels};
+#[cfg(any(not(feature = "world_trace_hw"), feature = "world_link", feature = "sv_user_hw"))]
+use crate::libc_ffi::World_SvEdicts;
 
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::Sys_Error;
@@ -223,11 +222,25 @@ pub(crate) unsafe fn flags(ent: *mut u8) -> c_int {
     cvt_c(value)
 }
 
+/// # Safety
+/// `ent` must be a live BSP edict whose model index selects a readable
+/// slot in the active server's model table. The slot may contain null.
+#[inline]
+pub(crate) unsafe fn brush_model(ent: *mut u8) -> *mut u8 {
+    // SAFETY: read the target's float field and index the table as C does.
+    let index = cvt_c(unsafe { *v(ent, facts().v_modelindex) });
+    unsafe { *World_SvModels().wrapping_offset(index as isize) }
+}
+
+/// Worldspawn is the first edict, hence byte offset zero in QuakeC.
+#[cfg(any(feature = "sv_move", feature = "sv_phys"))]
+pub(crate) const PROG_WORLD: c_int = 0;
+
 /// QuakeC entity references are signed byte offsets, not edict indices.
 ///
 /// # Safety
 /// Call on the server thread with an installed edict arena.
-#[cfg(feature = "world_link")]
+#[cfg(any(feature = "world_link", feature = "sv_user_hw"))]
 #[inline(always)]
 pub(crate) unsafe fn edict_to_prog(e: *mut u8) -> c_int {
     // SAFETY: World_SvEdicts returns the current arena base.
@@ -357,8 +370,7 @@ pub unsafe extern "C" fn SV_HullForEntity(
         unsafe { fatal(c"SOLID_BSP without MOVETYPE_PUSH") };
     }
     // SAFETY: The brush's index selects a slot in the live model table.
-    let index = cvt_c(unsafe { *v(ent, f.v_modelindex) });
-    let model = unsafe { *World_SvModels().wrapping_offset(index as isize) };
+    let model = unsafe { brush_model(ent) };
     // SAFETY: A non-null slot holds a model with the target's type field.
     if model.is_null() || unsafe { *model.add(f.model_type).cast::<c_int>() } != f.mod_brush {
         // SAFETY: Literal with no conversions.

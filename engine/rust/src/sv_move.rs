@@ -72,7 +72,7 @@ use core::ffi::{c_char, c_int, CStr};
 use crate::mathlib::anglemod;
 use crate::c_cast::cvt_c;
 use crate::movement::STEP_SIZE;
-use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, World_SvEdicts};
+use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, PROG_WORLD};
 use crate::world_link::{link_edict, VmResult};
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
 use crate::world_trace::{solid_corners, trace_point, Trace, CONTENTS_EMPTY};
@@ -170,9 +170,9 @@ mod server {
 
         pub(super) fn enemy(self) -> Option<Self> {
             // SAFETY: v_enemy stores a VM byte offset in the current arena.
-            let enemy = unsafe { prog_to_edict(*v(self.0, self.layout().v_enemy).cast::<c_int>()) };
-            // SAFETY: Slot zero is the sentinel, not a target.
-            (enemy != unsafe { World_SvEdicts() }).then_some(Self(enemy))
+            let enemy = unsafe { *v(self.0, self.layout().v_enemy).cast::<c_int>() };
+            // SAFETY: Only a non-world offset identifies an enemy slot.
+            (enemy != PROG_WORLD).then(|| Self(unsafe { prog_to_edict(enemy) }))
         }
 
         pub(super) fn goal(self) -> Self {
@@ -265,8 +265,7 @@ mod server {
             }
             // SAFETY: A missing hit maps to the world's edict.
             unsafe {
-                let hit = if trace.ent.is_null() { World_SvEdicts() } else { trace.ent.cast() };
-                *g.ent = edict_to_prog(hit);
+                *g.ent = if trace.ent.is_null() { PROG_WORLD } else { edict_to_prog(trace.ent.cast()) };
             }
         }
 
