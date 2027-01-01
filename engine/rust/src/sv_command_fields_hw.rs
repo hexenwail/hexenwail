@@ -10,12 +10,21 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::c_int;
+use core::ffi::{c_float, c_int};
 
-use super::facts;
+use super::{facts, Cmd_Argv};
+use crate::libc_ffi::atoi;
 
 // Address calculation alone does not promise a valid field.
 pub(super) use crate::ptr_at as at;
+
+/// # Safety
+/// The command tokenizer must have an active argument list on this thread.
+#[inline(always)]
+pub(super) unsafe fn arg_int(n: c_int) -> c_int {
+    // SAFETY: Cmd_Argv supplies a terminated string even for a missing argument.
+    unsafe { atoi(Cmd_Argv(n)) }
+}
 
 /// # Safety
 /// `offset` names an initialized, aligned C int in the live object at `base`.
@@ -48,6 +57,30 @@ pub(super) fn client(i: c_int) -> *mut u8 {
 }
 
 /// # Safety
+/// `cl` is a live client slot on the server thread.
+#[inline(always)]
+pub(super) unsafe fn is_spectator(cl: *mut u8) -> bool {
+    // SAFETY: spectator is a target-provided client_t int.
+    unsafe { int_of(cl, facts().spectator) != 0 }
+}
+
+/// Visit spawned clients in slot order, testing each state after the previous
+/// visit's callbacks. The index is the original slot, not a recipient count.
+///
+/// # Safety
+/// The server thread must own the initialized client array throughout the walk.
+pub(super) unsafe fn for_each_spawned(mut visit: impl FnMut(c_int, *mut u8)) {
+    let f = facts();
+    for i in 0..f.max_clients {
+        let cl = client(i);
+        // SAFETY: i selects a complete client_t with an initialized state.
+        if unsafe { int_of(cl, f.state_off) } == f.cs_spawned {
+            visit(i, cl);
+        }
+    }
+}
+
+/// # Safety
 /// `cl` must point to a live client_t with an initialized edict pointer.
 #[inline(always)]
 pub(super) unsafe fn edict_of(cl: *mut u8) -> *mut u8 {
@@ -55,13 +88,39 @@ pub(super) unsafe fn edict_of(cl: *mut u8) -> *mut u8 {
     unsafe { *at::<*mut u8>(cl, facts().edict) }
 }
 
-/// EDICT_TO_PROG: the byte offset from sv.edicts, as the C's int.
+/// # Safety
+/// The server thread owns the selection globals and `cl` is a live client
+/// with an initialized edict pointer.
+#[inline(always)]
+pub(super) unsafe fn select_client(cl: *mut u8) {
+    let f = facts();
+    // SAFETY: install both globals without an intervening callback.
+    unsafe {
+        *f.host_client = cl;
+        *f.sv_player = edict_of(cl);
+    }
+}
+
+/// # Safety
+/// The server owns the mode and current QC global bindings.
+#[inline(always)]
+pub(super) unsafe fn progs_have_siege() -> bool {
+    let f = facts();
+    // SAFETY: both addresses are permanent; test, don't dereference, the binding.
+    unsafe { *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null() }
+}
+
+/// Set up a command callback for the supplied edict, not necessarily sv_player.
 ///
 /// # Safety
-/// Run on the server thread with the current level's edict base installed.
+/// On the server thread, `edict` belongs to the current level and the
+/// program has writable time and self bindings.
 #[inline(always)]
-pub(super) unsafe fn edict_to_prog(e: *mut u8) -> c_int {
-    // SAFETY: read the current sv.edicts slot, not an earlier level's base.
-    let base = unsafe { *facts().edicts };
-    crate::edict_offset(base, e)
+pub(super) unsafe fn set_qc_context(edict: *mut u8) {
+    let f = facts();
+    // SAFETY: resolve the live bindings and edict base anew for each call.
+    unsafe {
+        **f.g_time = *f.time as c_float;
+        **f.g_self = crate::edict_offset(*f.edicts, edict);
+    }
 }

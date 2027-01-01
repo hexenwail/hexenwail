@@ -140,7 +140,7 @@ struct TargetFacts {
     fp_msg: *const c_char,
     file_from_pak: *const c_int,
     client_size: usize,
-    state: usize,
+    state_off: usize,
     protocol: usize,
     spectator: usize,
     sendinfo: usize,
@@ -195,8 +195,8 @@ struct TargetFacts {
     v_deadflag: usize,
     v_skin: usize,
     v_inventory: usize,
-    connected: c_int,
-    spawned: c_int,
+    cs_connected: c_int,
+    cs_spawned: c_int,
     protocol_ext: c_int,
     max_sounds: c_int,
     max_models: c_int,
@@ -477,15 +477,10 @@ mod rules {
 
 #[path = "sv_command_fields_hw.rs"]
 mod fields;
-use fields::{at, client, edict_of, edict_to_prog, host, int_of, player};
-
-/// # Safety
-/// The command tokenizer must have an active argument list on this thread.
-#[inline(always)]
-unsafe fn arg_int(n: c_int) -> c_int {
-    // SAFETY: Cmd_Argv supplies a terminated string even for a missing argument.
-    unsafe { atoi(Cmd_Argv(n)) }
-}
+use fields::{
+    arg_int, at, client, edict_of, for_each_spawned, host, int_of, is_spectator, player,
+    progs_have_siege, select_client, set_qc_context,
+};
 
 /// # Safety
 /// host_client must select a live client_t on the server thread.
@@ -515,7 +510,7 @@ unsafe fn same_level(func: &CStr) -> bool {
 unsafe fn connecting(kind: &CStr, func: &CStr) -> bool {
     let f = facts();
     // SAFETY: state is an int in the current host client.
-    if unsafe { int_of(host(), f.state) } != f.connected {
+    if unsafe { int_of(host(), f.state_off) } != f.cs_connected {
         // SAFETY: the sole %s receives the command's terminated name.
         unsafe { CON_Printf(PRINT_NORMAL, c"%s not valid -- already spawned\n".as_ptr(), kind.as_ptr()) };
         return false;
@@ -534,10 +529,10 @@ unsafe fn new_f() {
     // SAFETY: these client fields are writable on the server thread.
     unsafe {
         let hc = host();
-        if int_of(hc, f.state) == f.spawned {
+        if int_of(hc, f.state_off) == f.cs_spawned {
             return;
         }
-        *at::<c_int>(hc, f.state) = f.connected;
+        *at::<c_int>(hc, f.state_off) = f.cs_connected;
         *at::<c_double>(hc, f.connection_started) = *f.realtime;
         *at::<c_int>(hc, f.sendinfo) = 1;
     }
@@ -558,7 +553,7 @@ unsafe fn new_f() {
     }
     // SAFETY: NUM_FOR_EDICT gets the current client's edict; reload host afterwards.
     let (edict, spectator) = unsafe {
-        (NUM_FOR_EDICT(edict_of(host())), int_of(host(), f.spectator) != 0)
+        (NUM_FOR_EDICT(edict_of(host())), is_spectator(host()))
     };
     let number = rules::player_number(edict, spectator);
     // SAFETY: the levelname and music fields are engine strings; the C target
@@ -706,7 +701,7 @@ unsafe fn spawn_f() {
         let fields = int_of((*f.progs).cast_mut(), f.entityfields);
         memset(at(ent, f.v_entvars), 0, fields.wrapping_mul(4) as isize as usize);
         *at::<c_float>(ent, f.v_colormap) = NUM_FOR_EDICT(ent) as c_float;
-        *at::<c_float>(ent, f.v_team) = if *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null() {
+        *at::<c_float>(ent, f.v_team) = if progs_have_siege() {
             *at::<c_float>(ent, f.v_siege_team)
         } else {
             0.0
@@ -817,12 +812,10 @@ unsafe fn copy_parms() {
 /// `func` names a bound function slot in the current program. The current
 /// player and QC globals must be valid for execution on this server thread.
 unsafe fn run_qc(func: *const *mut c_int, name: &CStr) -> VmResult<()> {
-    let f = facts();
     // SAFETY: time and self are writable QC globals. Resolve the function
     // only after both stores; no borrowed VM state crosses execute.
     let number = unsafe {
-        **f.g_time = *f.time as c_float;
-        **f.g_self = edict_to_prog(player());
+        set_qc_context(player());
         **func
     };
     // SAFETY: number came from the current program; name covers this call.
@@ -834,14 +827,14 @@ unsafe fn run_qc(func: *const *mut c_int, name: &CStr) -> VmResult<()> {
 unsafe fn begin_f() -> VmResult<()> {
     let f = facts();
     // SAFETY: mark the live client spawned *before* even a failed level check.
-    unsafe { *at::<c_int>(host(), f.state) = f.spawned; }
+    unsafe { *at::<c_int>(host(), f.state_off) = f.cs_spawned; }
     // SAFETY: begin uses the active command's level argument.
     if !unsafe { same_level(c"SV_Begin_f") } {
         return Ok(());
     }
 
     // SAFETY: spectator is a client_t int on the current host.
-    if unsafe { int_of(host(), f.spectator) } != 0 {
+    if unsafe { is_spectator(host()) } {
         // SAFETY: sv_player identifies this spectator's live edict.
         unsafe { spawn_spectator() };
         // SAFETY: this server slot stores the optional spectator function number.
@@ -849,8 +842,7 @@ unsafe fn begin_f() -> VmResult<()> {
             // SAFETY: initialize the live VM slots before invoking SpectatorConnect.
             unsafe {
                 copy_parms();
-                **f.g_time = *f.time as c_float;
-                **f.g_self = edict_to_prog(player());
+                set_qc_context(player());
                 execute(*f.spectator_connect, c"SpectatorConnect".as_ptr())?;
             }
         }
@@ -1062,19 +1054,19 @@ unsafe fn receives_chat(cl: *mut u8, team: bool, sender_team: &[c_char; 32]) -> 
     let f = facts();
     // SAFETY: read the live sender and spectator setting for each recipient.
     let audience = unsafe {
-        rules::audience(int_of(host(), f.spectator) != 0, *f.spectalk_integer != 0, team)
+        rules::audience(is_spectator(host()), *f.spectalk_integer != 0, team)
     };
     match audience {
         Audience::Everyone => return true,
         // SAFETY: the recipient's spectator flag is a client_t int.
-        Audience::Spectators => return unsafe { int_of(cl, f.spectator) != 0 },
+        Audience::Spectators => return unsafe { is_spectator(cl) },
         Audience::Team => (),
     }
     // SAFETY: the recipient's userinfo is terminated. Look up team even for
     // siege and only then reload host, since the lookup calls the engine.
     let t2 = unsafe { Info_ValueForKey(at(cl, f.userinfo), c"team".as_ptr()) };
     // SAFETY: siege requires the mode *and* a bound defLosses QC slot.
-    if unsafe { *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null() } {
+    if unsafe { progs_have_siege() } {
         // SAFETY: spawned clients supply both edicts, with float skin fields.
         unsafe {
             let hc = host();
@@ -1087,7 +1079,7 @@ unsafe fn receives_chat(cl: *mut u8, team: bool, sender_team: &[c_char; 32]) -> 
         }
     } else {
         // SAFETY: compare the two C strings before any subsequent info lookup.
-        unsafe { strcmp(sender_team.as_ptr(), t2) == 0 && int_of(cl, f.spectator) == 0 }
+        unsafe { strcmp(sender_team.as_ptr(), t2) == 0 && !is_spectator(cl) }
     }
 }
 
@@ -1111,7 +1103,7 @@ unsafe fn say(team: bool) {
     }
     // SAFETY: the host and cvar are read after the team lookup.
     let audience = unsafe {
-        rules::audience(int_of(host(), f.spectator) != 0, *f.spectalk_integer != 0, team)
+        rules::audience(is_spectator(host()), *f.spectalk_integer != 0, team)
     };
     let prefix = match audience {
         rules::Audience::Spectators => c"[SPEC] %s: ",
@@ -1129,7 +1121,7 @@ unsafe fn say(team: bool) {
     // before any console or client callback can replace the command.
     let (p, quoted) = unsafe { crate::chat_tail::open(Cmd_Args()) };
     // SAFETY: p points at the first byte (possibly NUL) inside that tail.
-    let taunt = if unsafe { *p == b'`' as c_char && int_of(host(), f.spectator) == 0 && *f.allowtaunts_integer != 0 } {
+    let taunt = if unsafe { *p == b'`' as c_char && !is_spectator(host()) && *f.allowtaunts_integer != 0 } {
         // SAFETY: the backtick is non-NUL, so the suffix is a C string.
         rules::taunt(unsafe { atoi(p.add(1)) }, f.print_sound)
     } else {
@@ -1153,13 +1145,14 @@ unsafe fn say(team: bool) {
 
     // SAFETY: text remains terminated for the diagnostic and all recipients.
     unsafe { CON_Printf(PRINT_TERMONLY, c"%s".as_ptr(), text.as_ptr()) };
-    for j in 0..f.max_clients {
-        let cl = client(j);
-        // SAFETY: j is in bounds; only spawned clients have chat state.
-        if unsafe { int_of(cl, f.state) == f.spawned && receives_chat(cl, team, &t1) } {
-            // SAFETY: the recipient and local string cover this print call.
-            unsafe { SV_ClientPrintf(cl, taunt.unwrap_or(f.print_chat), c"%s".as_ptr(), text.as_ptr()) };
-        }
+    // SAFETY: each spawned slot has live chat state. Recheck the audience
+    // for each recipient; both local strings remain valid across prints.
+    unsafe {
+        for_each_spawned(|_, cl| {
+            if receives_chat(cl, team, &t1) {
+                SV_ClientPrintf(cl, taunt.unwrap_or(f.print_chat), c"%s".as_ptr(), text.as_ptr());
+            }
+        });
     }
 }
 
@@ -1170,19 +1163,14 @@ unsafe fn say(team: bool) {
 /// The server client array and current outgoing channel must be live.
 unsafe fn pings_f() {
     let f = facts();
-    for j in 0..f.max_clients {
-        let cl = client(j);
-        // SAFETY: j is bounded by this target's client count.
-        if unsafe { int_of(cl, f.state) } != f.spawned {
-            continue;
-        }
-        // SAFETY: calculate ping only for a spawned client, then reload out.
-        unsafe {
+    // SAFETY: calculate ping only for a spawned client, then reload out.
+    unsafe {
+        for_each_spawned(|j, cl| {
             MSG_WriteByte(out(), f.svc_updateping);
             MSG_WriteByte(out(), j);
             let ping = SV_CalcPing(cl);
             MSG_WriteShort(out(), ping);
-        }
+        });
     }
 }
 
@@ -1211,7 +1199,7 @@ unsafe fn drop_f() -> VmResult<()> {
     // SAFETY: end the active redirect before broadcasting.
     unsafe { SV_EndRedirect() };
     // SAFETY: reload the active client after ending the redirect.
-    if unsafe { int_of(host(), f.spectator) } == 0 {
+    if !unsafe { is_spectator(host()) } {
         // SAFETY: %s receives the live client's terminated name.
         unsafe { SV_BroadcastPrintf(f.print_high, c"%s dropped\n".as_ptr(), at::<c_char>(host(), f.name)) };
     }
@@ -1229,7 +1217,7 @@ unsafe fn ptrack_f() {
         let i = unsafe { arg_int(1) };
         if i >= 0 && i < f.max_clients
             // SAFETY: both bounds precede indexing the target client array.
-            && unsafe { int_of(client(i), f.state) == f.spawned && int_of(client(i), f.spectator) == 0 }
+            && unsafe { int_of(client(i), f.state_off) == f.cs_spawned && !is_spectator(client(i)) }
         {
             i + 1 // tracking numbers are one-based
         } else {
@@ -1395,8 +1383,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
         let frame = frames.add((int_of(cl, f.outgoing_sequence) & f.update_mask) as usize * f.frame_size);
         *at::<c_double>(frame, f.senttime) = *f.realtime;
         *at::<c_float>(frame, f.ping_time) = -1.0;
-        *f.host_client = cl;
-        *f.sv_player = edict_of(cl);
+        select_client(cl);
         *at::<c_double>(cl, f.localtime) = *f.time;
         *at::<c_int>(cl, f.delta_sequence) = -1;
     }
@@ -1430,7 +1417,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                     MSG_ReadUsercmd(newcmd.as_mut_ptr(), 1);
                 }
                 // SAFETY: the original client slot is still live after decoding.
-                if unsafe { int_of(cl, f.state) } != f.spawned {
+                if unsafe { int_of(cl, f.state_off) } != f.cs_spawned {
                     continue;
                 }
                 // SAFETY: all three decoded commands live through synchronous replay.
@@ -1444,7 +1431,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                 // SAFETY: consume all coordinates even for non-spectators.
                 let origin = unsafe { [MSG_ReadCoord(), MSG_ReadCoord(), MSG_ReadCoord()] };
                 // SAFETY: consult the live host after any preceding user command.
-                if unsafe { int_of(host(), f.spectator) } != 0 {
+                if unsafe { is_spectator(host()) } {
                     // SAFETY: copy the vector into the current spectator edict,
                     // then link without retaining a reference through the callback.
                     unsafe {
