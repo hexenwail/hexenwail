@@ -23,6 +23,7 @@ pub extern "C" fn VM_Degrees(angle: f32, sine: i32) -> f32 {
 mod animation {
     #![forbid(unsafe_code)]
     use super::Vector;
+    use crate::vector::dot;
 
     pub(super) fn frame(frame: &mut f32, start: f32, end: f32, rewind: i32, hw: i32) -> f32 {
         let current = *frame;
@@ -85,11 +86,10 @@ mod animation {
                 scale[i] += (max[i] - scale[i]) * random[i];
             }
         }
-        core::array::from_fn(|i| right[i] * scale[0] + forward[i] * scale[1] + up[i] * scale[2])
+        core::array::from_fn(|i| dot([right[i], forward[i], up[i]], scale))
     }
 
     pub(super) fn slope(pitch: f32, new: Vector, forward: Vector, right: Vector) -> (f32, f32) {
-        let dot = |a: Vector, b: Vector| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let sign = if dot(new, right) < 0.0 { 1.0 } else { -1.0 };
         let d = dot(new, forward);
         (d * pitch, ((1.0 - f64::from(d).abs()) * f64::from(pitch) * sign) as f32)

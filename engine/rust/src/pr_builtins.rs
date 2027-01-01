@@ -73,7 +73,7 @@ mod vectors {
     pub(super) fn length([x, y, z]: Vec3, horizontal: bool) -> f64 {
         let [x, y, z] = [x, y, z].map(f64::from);
         let xy = x*x + y*y;
-        super::root(if horizontal { xy } else { xy + z*z })
+        crate::libm_math::sqrt(if horizontal { xy } else { xy + z*z })
     }
 
     pub(super) fn normalize(v: Vec3) -> Vec3 {
@@ -111,11 +111,6 @@ mod vectors {
         if (0..3).any(|i| lo[i] > hi[i]) { return None; }
         Some(core::array::from_fn(|i| hi[i] - lo[i]))
     }
-}
-
-fn root(d: f64) -> f64 {
-    // SAFETY: libm sqrt has no pointer arguments or preconditions on d.
-    crate::libm_math::sqrt(d)
 }
 
 /// # Safety
@@ -316,14 +311,13 @@ pub unsafe extern "C" fn VM_Land(
 
 mod aim {
     #![forbid(unsafe_code)]
-    use super::{root, Aim, Vec3};
+    use super::{Aim, Vec3};
+    use crate::vector::{dot, length_f32};
     use core::array;
-
-    fn dot(a: Vec3, b: Vec3) -> f32 { a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
 
     // Unlike QC normalize(), aim uses mathlib.h's float VectorNormalize.
     fn direction(v: Vec3) -> Vec3 {
-        let len = root(dot(v, v).into()) as f32;
+        let len = length_f32(v);
         if len == 0.0 { return v; }
         let scale = (1.0 / f64::from(len)) as f32;
         v.map(|x| x * scale)

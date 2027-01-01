@@ -14,6 +14,7 @@
 
 use crate::brush_types::{Leaf, Node, Plane};
 use crate::shared_consts::MAX_MAP_LEAFS;
+use crate::vector::{dot, length_f32, squared};
 use core::{array, ffi::c_void, ptr};
 
 use crate::Vec3;
@@ -65,8 +66,6 @@ pub unsafe extern "C" fn RenderVis_TopNode(
 }
 
 use crate::libm_math::{cos, sin};
-
-use crate::libm_math::sqrt;
 
 /// # Safety
 /// The render thread owns the leaf array through index `count` inclusive.
@@ -157,25 +156,19 @@ pub unsafe extern "C" fn RenderVis_MarkLeaves(
 
 #[forbid(unsafe_code)]
 #[inline]
-fn dot(a: Vec3, b: Vec3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-#[forbid(unsafe_code)]
-#[inline]
 fn beyond(b: &Bounds, eye: Vec3, clip_sq: f32) -> bool {
     // A subtree may reach the eye even when its centre is far away.
     let d = array::from_fn(|i| {
         eye[i] - if eye[i] < b[i] { b[i] } else if eye[i] > b[i + 3] { b[i + 3] } else { eye[i] }
     });
-    dot(d, d) > clip_sq
+    squared(d) > clip_sq
 }
 
 #[forbid(unsafe_code)]
 #[inline]
 fn in_range(bounds: &Bounds, eye: Vec3, clip_sq: f32) -> bool {
     let farthest = array::from_fn(|i| (eye[i] - bounds[i]).max(bounds[i + 3] - eye[i]));
-    dot(farthest, farthest) <= clip_sq
+    squared(farthest) <= clip_sq
 }
 
 #[repr(C)]
@@ -342,7 +335,7 @@ pub unsafe extern "C" fn RenderVis_ScreenEdges(x: f32, y: f32, width: f32, heigh
     for (i, slope) in slopes.into_iter().enumerate() {
         let mut n = [0.0, 0.0, 1.0];
         n[i / 2] = slope as f32;
-        let length = sqrt(dot(n, n) as f64) as f32;
+        let length = length_f32(n);
         let scale = (1.0 / length as f64) as f32;
         // SAFETY: each slope selects one output; preserve unrelated fields.
         unsafe {
@@ -360,7 +353,7 @@ pub unsafe extern "C" fn RenderVis_TransformFrustum(
 ) {
     for (i, plane) in edges.iter().enumerate() {
         let [x, y, z] = plane.normal;
-        let n = array::from_fn(|j| -x * right[j] + y * up[j] + z * forward[j]);
+        let n = array::from_fn(|j| dot([-x, y, z], [right[j], up[j], forward[j]]));
         // SAFETY: i is bounded by the four input edges. Links remain live.
         unsafe {
             (*out.add(i)).normal = n;

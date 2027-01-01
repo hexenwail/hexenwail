@@ -44,7 +44,7 @@ mutants=(
     'ninety degree planes|if x == 90.0~if x == 91.0'
     'contact cull|corner(p.signbits) < p.dist~corner(p.signbits) <= p.dist'
     'screen slopes|-1.0 / (x * width)~1.0 / (x * width)'
-    'clip transform|-x * right[j]~x * right[j]'
+    'clip transform|dot([-x, y, z],~dot([x, y, z],'
     'corner indexes|normal[axis] < 0.0~normal[axis] > 0.0'
     'rotated brush|d <= -(radius as f64)~d <= radius as f64'
     'splitter|if sides == 3 { return node; }~if sides == 3 { return ptr::null_mut(); }'

@@ -12,6 +12,7 @@
 use crate::brush_types::{Plane, Style};
 use crate::cvar::CvarC;
 use crate::shared_consts::H2_MAX_LIGHTSTYLES;
+use crate::vector::{dot, squared};
 use core::{array, ffi::c_char, ptr};
 
 #[no_mangle]
@@ -251,16 +252,15 @@ struct Face<'a> {
 impl Face<'_> {
     fn distance_sq(&self, origin: Vec3) -> f32 {
         let n = self.plane.normal;
-        let dist = origin[0] * n[0] + origin[1] * n[1] + origin[2] * n[2] - self.plane.dist;
+        let dist = dot(origin, n) - self.plane.dist;
         let impact: Vec3 = array::from_fn(|i| origin[i] - n[i] * dist);
         let overhang = |i: usize| {
             let [x, y, z, offset] = self.axes[i];
-            let l = impact[0] * x + impact[1] * y + impact[2] * z + offset - self.mins[i] as f32;
+            let l = dot(impact, [x, y, z]) + offset - self.mins[i] as f32;
             let extent = self.extents[i] as f32;
             if l < 0.0 { l } else if l > extent { l - extent } else { 0.0 }
         };
-        let (s, t) = (overhang(0), overhang(1));
-        s * s + t * t + dist * dist
+        squared([overhang(0), overhang(1), dist])
     }
 }
 
