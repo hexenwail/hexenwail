@@ -320,6 +320,21 @@ pub(crate) mod libc_ffi {
         }
     }
 
+    // model.h: GLOW_SETTINGS_COUNT floats in both model and override records.
+    pub type Glow = [f32; 10];
+
+    // r_part.h: decal_kind_t and its renderer entry point are GL-only.
+    #[cfg(not(feature = "platform_web_soft"))]
+    pub mod decal {
+        pub const IMPACT: i32 = 0;
+        pub const BLOOD: i32 = 1;
+        pub const SCORCH: i32 = 2;
+
+        extern "C" {
+            pub fn R_AddDecal(origin: &crate::Vec3, kind: i32);
+        }
+    }
+
     extern "C" {
         pub fn atoi(s: *const c_char) -> c_int;
         pub fn atof(s: *const c_char) -> f64;
@@ -422,6 +437,8 @@ pub(crate) mod libc_ffi {
         pub fn V_StopPitchDrift();
         pub fn SCR_BeginLoadingPlaque();
         pub fn R_ClearParticles();
+        pub fn R_ParticleExplosion(origin: *const crate::Vec3);
+        pub fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const Glow) -> c_int;
         pub fn CDAudio_Stop();
         pub fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
         pub fn MSG_ReadByte() -> c_int;
@@ -440,6 +457,8 @@ pub(crate) mod libc_ffi {
         pub fn NET_CheckReadTimeout(sec: core::ffi::c_long, usec: core::ffi::c_long) -> c_int;
         pub fn SCR_LoadingTick();
         pub fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> c_int;
+        pub fn Host_TrySound(ent: c_int, channel: c_int, sound: *mut u8, org: *mut f32,
+                             volume: f32, attenuation: f32) -> c_int;
         pub fn Host_ClearMemory();
         pub fn Host_RecordError(message: *const c_char);
         pub fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
@@ -474,6 +493,8 @@ pub(crate) mod libc_ffi {
         pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
         pub static mut com_token: [c_char; 1024];
         pub static mut sv_player: *mut u8;
+        #[cfg(feature = "cl_entities")]
+        pub static mut gl_missile_glows: crate::cvar::CvarC;
         #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "playback_client", feature = "snd_mix"))]
         pub static mut developer: crate::cvar::CvarC;
         #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "host_spawn_replay",

@@ -1499,8 +1499,8 @@ impl SoundMessage {
     /// Dispatch a decoded sound action on the client thread with a live sample
     /// table. The mixer must consume origin synchronously and not retain it.
     unsafe fn play(&mut self, action: Action, hw: bool) -> i32 {
+        use crate::libc_ffi::Host_TrySound;
         extern "C" {
-            fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
             fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
             fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
             fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;

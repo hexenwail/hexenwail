@@ -219,7 +219,9 @@ mod live {
         ]
     };
 
-    use crate::libc_ffi::{r_origin, AngleVectors};
+    use crate::libc_ffi::{r_origin, AngleVectors, R_ParticleExplosion};
+    #[cfg(not(feature = "platform_web_soft"))]
+    use crate::libc_ffi::decal;
 
     /// # Safety
     /// Own the active MSG cursor at a volley origin or turned bolt.
@@ -329,7 +331,6 @@ mod live {
     }
 
     extern "C" {
-        fn R_ParticleExplosion(origin: *const Vec3);
         fn CL_Muzzle_NewEffect(idx: i32, ent: *mut RenderEntity);
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
@@ -641,12 +642,7 @@ mod live {
     #[cfg(not(feature = "platform_web_soft"))]
     mod decals {
         use super::Vec3;
-        const IMPACT: i32 = 0;
-        pub(super) const BLOOD: i32 = 1;
-        const SCORCH: i32 = 2;
-        extern "C" {
-            pub(super) fn R_AddDecal(origin: &Vec3, kind: i32);
-        }
+        use super::decal::{R_AddDecal, BLOOD, IMPACT, SCORCH};
 
         /// # Safety
         /// The GL renderer and its decal pool must be live on this thread.
@@ -970,7 +966,7 @@ mod live {
                 #[cfg(not(feature = "platform_web_soft"))]
                 if valid && c.material == 4 && c.count != 0 {
                     // SAFETY: GL reads the chunk position synchronously.
-                    unsafe { decals::R_AddDecal(&c.origin, decals::BLOOD) };
+                    unsafe { decal::R_AddDecal(&c.origin, decal::BLOOD) };
                 }
                 // SAFETY: the freshly decoded chunk owns no children yet.
                 return unsafe { start_chunks(index, map) };
@@ -1828,10 +1824,7 @@ mod live {
     /// slots must have initialized payloads and children, with world and
     /// renderer resources live. Host callbacks must not recycle these slots.
     unsafe fn update_effects() -> VmResult<()> {
-        use crate::libc_ffi::host_frametime;
-        extern "C" {
-            static mut gl_missile_glows: crate::cvar::CvarC;
-        }
+        use crate::libc_ffi::{gl_missile_glows, host_frametime};
         // SAFETY: frame timing and client connection state are stable here.
         let (dt, state) = unsafe { (host_frametime as f32, crate::client_static::cls.state) };
         if state == 1 || dt <= 0.0 {
