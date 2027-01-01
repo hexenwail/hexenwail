@@ -12,7 +12,7 @@ src=engine/rust/src
 mkdir -p "$src" "$port"
 ln -s "$root/"{common,oslibs} .
 ln -s "$root/engine/"{hexen2,h2shared,hexenworld} engine/
-cp -r "$root/$src/"{lib.rs,platform_input.rs,platform_input,cvar.rs} "$src/"
+cp -r "$root/$src/"{lib.rs,platform_flags.rs,platform_input.rs,platform_input,cvar.rs} "$src/"
 cp -r "$here" "$port/"
 if [[ ${1:-} == -- ]]; then
     shift

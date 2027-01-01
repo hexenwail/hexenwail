@@ -526,6 +526,7 @@ original_files() {
 	cat <<-'EOF'
 	engine/rust/src/lib.rs
 	engine/rust/src/packet_error.rs
+	engine/rust/src/platform_flags.rs
 	engine/rust/audio/src/stream.rs
 	engine/rust/audio/src/ffmpeg.rs
 	engine/rust/src/sv_quakestats.rs

@@ -13,8 +13,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cvar::{CvarC, Cvar_SetValueQuick};
-use core::ffi::{c_char, c_void, CStr};
-use crate::libc_ffi::{safemode, COM_CheckParm, CON_Printf, Key_GetDest};
+use core::ffi::CStr;
+use crate::libc_ffi::{CON_Printf, Key_GetDest};
 use core::ptr::{null, null_mut};
 
 use crate::Handle;
@@ -29,6 +29,8 @@ macro_rules! debug {
     ($fmt:literal $(, $arg:expr)* $(,)?) => { CON_Printf(2, $fmt.as_ptr(), $($arg),*) };
 }
 
+#[path = "platform_flags.rs"]
+mod flags;
 mod devices;
 mod motion;
 use devices::*;
@@ -265,7 +267,7 @@ pub unsafe extern "C" fn IN_MenuPointerFollowDest() {
 #[no_mangle]
 pub unsafe extern "C" fn IN_ReInit() {
     // SAFETY: startup arguments and the new window are live on this thread.
-    if unsafe { safemode != 0 || COM_CheckParm(c"-nomouse".as_ptr()) != 0 } {
+    if unsafe { flags::disabled(&[c"-nomouse"]) } {
         unsafe { SDL_SetWindowRelativeMouseMode(VID_GetWindow(), false); }
         return;
     }

@@ -6,12 +6,14 @@ rust=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/src" "$work/platform_window"
-cp "$rust/src/lib.rs" "$work/src"
+cp "$rust/src/"{lib.rs,platform_flags.rs} "$work/src"
 if [[ ${1:-} == -- ]]; then
     shift
     run=("$@")
 else
-    cp -r "$here/.."/{Cargo.toml,tests} "$work/platform_window/"
+    mkdir "$work/tests"
+    cp "$rust/tests/shared_abi.rs" "$work/tests/"
+    cp -r "$here/.."/{Cargo.toml,build.rs,tests} "$work/platform_window/"
     run=()
 fi
 cd "$work"
@@ -40,7 +42,7 @@ mutant offscreen 's/size(8192, 8192)/size(8191, 8191)/'
 mutant fallback 's/position(|\&s| s == VGA)/position(|\&s| s == MIN)/'
 mutant aspect 's/width.wrapping_mul(3) \/ 4/width \/ 2/'
 mutant force 's/w.force = force;/w.force = 0;/'
-mutant fs 's/flag(c"-f") != 0/flag(c"-f") == -1/'
+mutant fs 's/c"-fullscreen", c"-f"/c"-fullscreen"/'
 mutant library 's/\[c"--gllibrary", c"-gllibrary", c"-g"\]/[c"-g", c"-gllibrary", c"--gllibrary"]/'
 mutant refresh 's/distance < delta/distance > delta/'
 mutant pixels 's/(num \/ den).min(2.0).max(0.5)/(num \/ den).min(2.0).max(0.75)/'

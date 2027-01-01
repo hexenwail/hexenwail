@@ -12,7 +12,7 @@ mkdir -p "$work/engine/rust/src"
 cd "$work"
 ln -s "$root/"{common,oslibs} .
 ln -s "$root/engine/"{hexen2,h2shared} engine/
-cp -r "$src/"{lib.rs,host_args.rs,snd_types.rs,snd_playback.rs,snd_playback,platform_audio.rs,platform_audio} engine/rust/src/
+cp -r "$src/"{lib.rs,host_args.rs,snd_types.rs,snd_playback.rs,snd_playback,platform_flags.rs,platform_audio.rs,platform_audio} engine/rust/src/
 if [[ ${1:-} == -- ]]; then
     shift
     gate=("$@")

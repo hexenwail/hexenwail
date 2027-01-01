@@ -12,7 +12,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::*;
-use crate::libc_ffi::host_parms;
+use crate::snd_playback::switch;
 use core::ffi::{c_long, c_ulong};
 
 type Frames = c_ulong;
@@ -357,17 +357,11 @@ impl Device {
 pub unsafe extern "C" fn S_ALSA_Init(dma: *mut Dma) -> i32 {
     // SAFETY: The engine uses the system ALSA ABI and a live console.
     let Some(api) = (unsafe { Api::load() }) else { return 0; };
-    // SAFETY: Host arguments are initialized; COM_CheckParm returns zero
-    // or a positive argument index for this static option name.
-    let i = unsafe { COM_CheckParm(c"-alsadev".as_ptr()) };
-    if i != 0 {
-        // SAFETY: The host initializes the argument table before opening audio.
-        let args = unsafe { &*host_parms };
-        if i < args.argc - 1 {
-            // SAFETY: The following argument exists and its NUL-terminated
-            // storage outlives this and subsequent engine-thread opens.
-            unsafe { DEVICE_NAME = *args.argv.add(i as usize + 1); }
-        }
+    // SAFETY: Host arguments are initialized and outlive subsequent opens.
+    let device = unsafe { switch(c"-alsadev") };
+    if !device.is_null() {
+        // SAFETY: Only the engine thread selects a device, before opening it.
+        unsafe { DEVICE_NAME = device; }
     }
     let mut pcm = null_mut();
     // SAFETY: pcm is a writable handle slot, and DEVICE_NAME is either the

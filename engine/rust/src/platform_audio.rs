@@ -16,10 +16,10 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::libc_ffi::{safemode, COM_CheckParm, CON_Printf};
-use crate::snd_playback::{Driver, SND_ChannelLayoutName, SND_NegotiateChannels, SND_ValidChannelRequest};
+use crate::libc_ffi::CON_Printf;
+use crate::snd_playback::{flags, sound_disabled, Driver, SND_ChannelLayoutName, SND_NegotiateChannels, SND_ValidChannelRequest};
 use crate::snd_types::Dma;
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{c_void, CStr};
 use core::ptr::{self, null, null_mut};
 use core::sync::atomic::{AtomicI32, Ordering};
 
@@ -107,11 +107,8 @@ static mut FIRST: *mut Driver = &raw mut NULL_DRIVER;
 pub unsafe extern "C" fn S_DriversInit() {
     // SAFETY: Only engine-thread registration changes the list head.
     if unsafe { FIRST } != &raw mut NULL_DRIVER { return; }
-    // SAFETY: The initialized command line and literal names outlive the queries.
-    let disabled = unsafe {
-        safemode != 0 || COM_CheckParm(c"-nosound".as_ptr()) != 0
-            || COM_CheckParm(c"-s".as_ptr()) != 0
-    };
+    // SAFETY: The engine thread has completed argument and safe-mode setup.
+    let disabled = unsafe { sound_disabled() };
     // SAFETY: The engine has exclusive access to these static nodes until
     // registration finishes. Each next pointer names the previous list head.
     unsafe { NULL_DRIVER.preferred = disabled as i32; }
@@ -119,13 +116,13 @@ pub unsafe extern "C" fn S_DriversInit() {
     // SAFETY: The argument name is static; this thread exclusively links
     // the ALSA node ahead of the null sink.
     unsafe {
-        snddrv_alsa.preferred = (COM_CheckParm(c"-sndalsa".as_ptr()) != 0) as i32;
+        snddrv_alsa.preferred = (flags::first(&[c"-sndalsa"]) != 0) as i32;
         snddrv_alsa.next = FIRST;
         FIRST = &raw mut snddrv_alsa;
     }
     // SAFETY: Same exclusive list construction and command-line lifetime.
     unsafe {
-        snddrv_sdl.preferred = (COM_CheckParm(c"-sndsdl".as_ptr()) != 0) as i32;
+        snddrv_sdl.preferred = (flags::first(&[c"-sndsdl"]) != 0) as i32;
         snddrv_sdl.next = FIRST;
         FIRST = &raw mut snddrv_sdl;
     }
