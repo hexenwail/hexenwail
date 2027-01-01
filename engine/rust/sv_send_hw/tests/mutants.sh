@@ -38,6 +38,7 @@ mutants=(
 	'sv_send_hw|leave disconnect choked|s/\Qf.cleartime) = 0.0\E/f.cleartime) = 42.0/'
 	'sv_send_hw|saturating choke|s/\Q(*choke).wrapping_add(1)\E/(*choke).saturating_add(1)/'
 	'sv_send_hw|send-all skips zombies|s/\Qif unsafe { state(c) } != CS_FREE as c_uint {\E/if unsafe { state(c) } > 1 {/'
+	'lib|wrong weapon stat slot|s/STAT_WEAPON: usize = 2/STAT_WEAPON: usize = 3/'
 )
 export OUT="$work/out"
 # shellcheck source=engine/rust/sv_send_hw/tests/driver.sh

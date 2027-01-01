@@ -1758,12 +1758,12 @@ fn set_angles(wire: &reader::Wire, dest: &mut Vec3, interpolate: bool, js19: boo
     }
 }
 
-const STAT_WEAPON: usize = 2;
+use crate::shared_consts::STAT_WEAPON;
 const STAT_ARMOR: usize = 4;
 const STAT_WEAPONFRAME: usize = 5;
 
 /// # Safety
-/// Own the selected MSG reader and disjoint client view, motion and punch fields.
+/// Own the selected MSG reader and disjoint client view, motion, punch and stat fields.
 unsafe fn client_data() {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
