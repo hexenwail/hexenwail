@@ -12,6 +12,8 @@
 // gl_rmain.c, gl_rsurf.c, r_main.c, gl_draw.c, glquake.h, soft_web.h,
 // brush_render_state.h and bsp_liquid.h: material and entity draw policy.
 
+use crate::shared_consts::DRF_TRANSLUCENT;
+
 // Mirror rpipestate_t / rpipeline_t. qboolean occupies a C int, not a byte.
 #[repr(C)]
 pub struct Shadow {
@@ -322,7 +324,8 @@ pub extern "C" fn h2_rs_clear_buffers(ranges: &mut Ranges) {
     *ranges = Ranges::default();
 }
 
-const DRF_TRANSLUCENT: i32 = 128;
+// Software copies the entity draw bit directly into the surface flags.
+const SURF_TRANSLUCENT: i32 = DRF_TRANSLUCENT;
 const EF_TRANSPARENT: i32 = 1 << 12;
 const EF_HOLEY: i32 = 1 << 14;
 const EF_SPECIAL_TRANS: i32 = 1 << 15;
@@ -480,10 +483,9 @@ pub extern "C" fn h2_rs_water_coverage(alpha: f32) -> i32 {
 pub extern "C" fn h2_rs_soft_brush(alpha: u8, draw: i32, flags: i32, fence: i32,
     web: i32, liquid: f32, brush: f32, coverage: &mut i32) -> Brush {
     const TURB: i32 = 0x10;
-    const MARKED: i32 = 0x80;
     const SKY_BLACK_BACKGROUND_TILED: i32 = 4 | 0x100 | 0x40 | 0x20;
     let kind = if flags & TURB != 0 { LIQUID } else if fence != 0 { CUTOUT } else { 0 };
-    let marked = flags & MARKED != 0;
+    let marked = flags & SURF_TRANSLUCENT != 0;
     let legacy = draw & DRF_TRANSLUCENT != 0 || (kind == 0 && marked);
     let numeric = web != 0 && flags & SKY_BLACK_BACKGROUND_TILED == 0 &&
         (alpha != 0 || (kind == 0 && legacy && brush >= 0.0));
@@ -818,8 +820,7 @@ pub extern "C" fn h2_rs_soft_sprite(alpha: u8, draw: i32, flags: i32, fx: f32, s
 
 #[no_mangle]
 pub extern "C" fn h2_rs_surface_flags(flags: i32, draw: i32, classified: i32) -> i32 {
-    const TRANSLUCENT: i32 = 0x80;
     if classified < 0 { flags | (draw & DRF_TRANSLUCENT) }
-    else if classified != 0 { flags | TRANSLUCENT }
-    else { flags & !TRANSLUCENT }
+    else if classified != 0 { flags | SURF_TRANSLUCENT }
+    else { flags & !SURF_TRANSLUCENT }
 }

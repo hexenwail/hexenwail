@@ -4,6 +4,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // Chunk materials from cl_effect.c and the integrated HW temp-entity reader.
 
+use crate::shared_consts::{DRF_TRANSLUCENT, MLS_ABSLIGHT};
+
 // Wire material bytes, not the model offsets below.
 pub(crate) mod material {
     pub(crate) const FLESH: i32 = 4;
@@ -89,8 +91,6 @@ pub(crate) fn directed_spin(multiplier: i32, mut random: impl FnMut() -> i32) ->
 // Both callers supply rand() % 100 at the original point in their draw order.
 // Round to float *before* comparing with double literals, notably .42 and .84.
 pub(crate) fn select(material: i32, hundredth: i32) -> Debris {
-    const TRANSLUCENT: i32 = 128;
-    const ABS_LIGHT: i32 = 7;
     let roll = (hundredth as f64 * 0.01) as f32 as f64;
     let quarter = hundredth / 25;
     let third = if roll < 0.33 { 0 } else if roll < 0.66 { 1 } else { 2 };
@@ -124,9 +124,9 @@ pub(crate) fn select(material: i32, hundredth: i32) -> Debris {
     };
     let (skin, flags) = match material {
         9 | 24 => (1, 0),
-        16 => (3, TRANSLUCENT),
-        material::ICE => (0, TRANSLUCENT | ABS_LIGHT),
-        19 => (1, TRANSLUCENT),
+        16 => (3, DRF_TRANSLUCENT),
+        material::ICE => (0, DRF_TRANSLUCENT | MLS_ABSLIGHT),
+        19 => (1, DRF_TRANSLUCENT),
         20 => (2, 0),
         _ => (0, 0),
     };

@@ -10,6 +10,8 @@
 use crate::msg_io::{
     msg_badread, MSG_ReadByte as byte, MSG_ReadCoord as coord, MSG_ReadShort as short,
 };
+#[cfg(feature = "cl_hw_serverdata")]
+use crate::shared_consts::{DRF_TRANSLUCENT, MLS_ABSLIGHT, SCALE_TYPE_XYONLY};
 use core::ptr;
 
 use crate::Text;
@@ -456,7 +458,7 @@ unsafe fn try_read_shot<'a>(
             let flight = launch(packet.yaw, packet.pitch, 800, packet.length as f64 * 0.3 / 240.0);
             let mut drop = flight.motion(packet.origin, now);
             drop.scale = packet.health;
-            drop.effect_flags = 2; // HWEX_COLLIDE
+            drop.effect_flags = COLLIDE;
             let rain = |motion: &ExplosionMotion| {
                 alloc_explosion(model).publish_shot(motion, Some(HWCL_UpdateShot), 0.0, 2, kind, muzzle); // rt_blood
             };
@@ -560,6 +562,17 @@ fn effect_direction(yaw: f32, pitch: f32, speed: f32) -> Vec3 {
     [cy * cp * speed, sy * cp * speed, sp * speed]
 }
 
+// HWEX_* bits in ExplosionMotion::effect_flags, separate from draw flags.
+#[cfg(feature = "cl_hw_serverdata")]
+const ROTATE: i32 = 1;
+#[cfg(feature = "cl_hw_serverdata")]
+const COLLIDE: i32 = 2;
+#[cfg(feature = "cl_hw_serverdata")]
+const STILL_FRAME: i32 = 4;
+// Recursive pieces start at rest, so velocity cannot identify their family.
+#[cfg(feature = "cl_hw_serverdata")]
+const GRENADE_RISING: i32 = 8;
+
 // Numeric prefix of hwcl_explosion_t. Motion steps borrow only this prefix,
 // leaving the callback and renderer bookkeeping available to the caller.
 #[cfg(feature = "cl_hw_serverdata")]
@@ -597,9 +610,6 @@ impl Flight {
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn init_shot_layer(ex: &mut ExplosionMotion, ice: bool, outer: bool, reused: bool) {
-    const ROTATE: i32 = 1;
-    const COLLIDE: i32 = 2;
-    const STILL_FRAME: i32 = 4;
     if ice {
         // Both ice layers fly through walls. The shell originally copied
         // the core's spin after allocation, zero if it recycled that slot.
@@ -610,7 +620,7 @@ fn init_shot_layer(ex: &mut ExplosionMotion, ice: bool, outer: bool, reused: boo
         ex.effect_flags = if outer { COLLIDE | STILL_FRAME } else { COLLIDE };
     }
     if outer {
-        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+        ex.flags |= DRF_TRANSLUCENT | MLS_ABSLIGHT;
         ex.light = 128;
     }
 }
@@ -704,14 +714,14 @@ fn launch_bone_piece(
             ex.origin[i] = (pos[i] + ex.velocity[i]) - 8.0 * direction[i];
         }
         ex.velocity[2] += 30.0;
-        ex.flags = 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+        ex.flags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
         ex.light = 128;
         ex.end = now + frames as f64 * 0.1;
     } else {
         // Raven's integer 1/700 was zero. ROTATE | COLLIDE went into
         // draw flags, not motion flags, so shards do not spin.
         ex.origin = *pos;
-        ex.flags = 3;
+        ex.flags = ROTATE | COLLIDE;
         ex.animation = BONE_SHARD;
         ex.end = now + (draw() % 50) as f64 / 100.0;
         for axis in &mut ex.angles { *axis = (draw() % 700) as f32; }
@@ -860,7 +870,7 @@ fn debris_motion(
     } else {
         crate::cl_debris::directed_spin(multiplier, || draw())
     };
-    ex.effect_flags = if volume { 0 } else { 1 }; // HWEX_ROTATE
+    ex.effect_flags = if volume { 0 } else { ROTATE };
     ex.start = now;
     ex.end = now + 4.0;
 }
@@ -873,9 +883,6 @@ fn sword_frame(now: f64) -> f32 {
 // Single-model HW flyers return their H2 trail, or zero for lightning balls.
 #[cfg(feature = "cl_hw_serverdata")]
 fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mut f32) -> i32 {
-    const ROTATE: i32 = 1;
-    const COLLIDE: i32 = 2;
-    const STILL_FRAME: i32 = 4;
     ex.effect_flags = COLLIDE;
     match kind {
         71 => {
@@ -893,7 +900,7 @@ fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mut f32) -> i
             ex.effect_flags = ROTATE;
             ex.angular_velocity = [200.0; 3];
             ex.scale = if kind == 76 { 230 } else { 100 };
-            if kind == 76 { ex.flags |= 128; } // translucent mega meteor
+            if kind == 76 { ex.flags |= DRF_TRANSLUCENT; } // mega meteor
             return 1; // smoke
         }
         79 | 80 => {
@@ -931,7 +938,7 @@ extern "C" fn step_shot(slot: &mut ExplosionRecord, now: f64, dt: f64) {
         }
         VORPAL => {
             slot.data = sword_frame(now);
-            ex.flags |= 7; // MLS_ABSLIGHT
+            ex.flags |= MLS_ABSLIGHT;
             ex.light = 128;
             ex.skin = 1 - ((now * 20.0) as i32 & 1);
         }
@@ -975,7 +982,7 @@ extern "C" fn try_step_chunk(
     if now + dt * 5.0 > ex.end {
         if material == METEOR {
             ex.light = if now + dt * 4.0 < ex.end { 200 } else { ex.light - 35 };
-            ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+            ex.flags |= DRF_TRANSLUCENT | MLS_ABSLIGHT;
             ex.scale = (ex.scale as f64 * 1.4) as i32;
             ex.angles[0] += 20.0;
         } else {
@@ -1111,10 +1118,6 @@ fn stop_grenade(parent: &mut ExplosionMotion) {
     parent.velocity = [0.0; 3];
     parent.acceleration = [0.0; 3];
 }
-
-// Recursive pieces start at rest, so velocity cannot identify their family.
-#[cfg(feature = "cl_hw_serverdata")]
-const GRENADE_RISING: i32 = 8;
 
 // Plan one piece at a time: only successful allocations consume motion
 // draws, and the allocator can recycle the original parent between rolls.
@@ -1289,7 +1292,7 @@ fn init_grenade_child(
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn lit_sprite(ex: &mut ExplosionMotion, start: f64, lifetime: f64, scale: i32) {
-    ex.flags |= 7; // MLS_ABSLIGHT
+    ex.flags |= MLS_ABSLIGHT;
     ex.light = 128;
     ex.skin = 0;
     ex.scale = scale;
@@ -1472,12 +1475,12 @@ unsafe extern "C" fn try_trail_sprite(
             origin, angles,
             start: now,
             end: now + if ring { 1.2 } else { 0.4 },
-            flags: 128, // DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER
+            flags: DRF_TRANSLUCENT, // SCALE_ORIGIN_CENTER
             ..Default::default()
         };
         if ring {
             sprite.scale = 150;
-            sprite.effect_flags = 4; // HWEX_STILL_FRAME
+            sprite.effect_flags = STILL_FRAME;
             sprite.animation = SMOKE_RING;
             sprite.velocity[2] = 15.0;
         }
@@ -1507,7 +1510,7 @@ unsafe extern "C" fn try_meteor_wave(
             start: now,
             end: now + 2.0,
             angular_velocity: [800.0; 3],
-            effect_flags: 1, // HWEX_ROTATE
+            effect_flags: ROTATE,
             ..Default::default()
         };
         let mut launch = || {
@@ -1632,10 +1635,10 @@ unsafe fn try_burst_sprites(
                     else { (sprite.origin[axis] - coordinate) * spread };
             }
             sprite.flags = match kind {
-                52 if pick < 2 => 7, // only the first two blue axe slots are opaque
-                52 | 53 => TRANSLUCENT | 7,
+                52 if pick < 2 => MLS_ABSLIGHT, // only the first two blue axe slots are opaque
+                52 | 53 => DRF_TRANSLUCENT | MLS_ABSLIGHT,
                 _ if full == 0 => 0,
-                _ => TRANSLUCENT | 7,
+                _ => DRF_TRANSLUCENT | MLS_ABSLIGHT,
             };
             init_blast_sprite(&mut sprite, kind, now, frames, draw);
             slot.publish(&sprite, None, 0.0);
@@ -1913,12 +1916,9 @@ fn try_point_impact(kind: i32, now: f64, mut pos: Vec3) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-const TRANSLUCENT: i32 = 128;
-
-#[cfg(feature = "cl_hw_serverdata")]
 fn spinning_flash(ex: &mut ExplosionMotion, spin: f32) {
-    ex.effect_flags = 1; // HWEX_ROTATE
-    ex.flags = TRANSLUCENT | 7; // MLS_ABSLIGHT
+    ex.effect_flags = ROTATE;
+    ex.flags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
     ex.angular_velocity[2] = spin;
     ex.light = 128;
 }
@@ -1977,7 +1977,7 @@ fn try_crossbow_hit(
                 layer.scale = 10;
                 layer.end = now + 0.3;
             } else {
-                layer.flags = TRANSLUCENT;
+                layer.flags = DRF_TRANSLUCENT;
                 layer.velocity[2] = 80.0;
                 layer.end = now + 0.35;
             }
@@ -2045,7 +2045,7 @@ unsafe fn try_read_teleport(
     let status = with_model(50, |model| {
         let mut flash = ExplosionMotion::default();
         init_flash(&mut flash, &pos, now, TELEPORT);
-        flash.flags = TRANSLUCENT | 8; // SCALE_TYPE_XYONLY
+        flash.flags = DRF_TRANSLUCENT | SCALE_TYPE_XYONLY;
         // Keep external skin indices out of the renderer.
         flash.skin = if (0..skin_count).contains(&skin) { skin } else { 0 };
         flash.scale = 100;
@@ -2054,7 +2054,7 @@ unsafe fn try_read_teleport(
     if status != 0 { return status; }
     with_model(51, |model| {
         let mut smoke = ExplosionMotion {
-            origin: pos, start: now, end: now + 0.5, flags: TRANSLUCENT, ..Default::default()
+            origin: pos, start: now, end: now + 0.5, flags: DRF_TRANSLUCENT, ..Default::default()
         };
         let upper = pos[2] + 64.0;
         // Allocation order matters when the explosion pool recycles a slot.
@@ -2149,8 +2149,8 @@ fn init_spell_layer(
             // The opaque sunstaff overlay rotates but never shrinks.
             let (life, scale) = if animation == FIREBALL { (1.0, 1) } else { (SUNBALL_LIFE, 200) };
             lit_sprite(ex, now, life, scale);
-            if animation == SUNBALL { ex.flags |= TRANSLUCENT; }
-            ex.effect_flags = 1; // HWEX_ROTATE
+            if animation == SUNBALL { ex.flags |= DRF_TRANSLUCENT; }
+            ex.effect_flags = ROTATE;
             ex.angular_velocity = [50.0; 3];
         }
         _ => unreachable!(),
@@ -2250,9 +2250,6 @@ unsafe extern "C" fn next_explosion(
 unsafe fn step_explosion(
     slot: &mut ExplosionRecord, now: f64, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
-    const ROTATE: i32 = 1;
-    const COLLIDE: i32 = 2;
-    const STILL_FRAME: i32 = 4;
     const SKIP: i32 = -1;
     let ex = &mut slot.motion;
 
@@ -2465,7 +2462,7 @@ fn place_flame(
     if ground {
         ground_flame(&mut ex.origin, empty);
     } else {
-        ex.flags |= TRANSLUCENT;
+        ex.flags |= DRF_TRANSLUCENT;
     }
     ex.origin[0] += (draw() % 8 - 4) as f32;
     ex.origin[1] += (draw() % 8 - 4) as f32;
@@ -2592,7 +2589,7 @@ unsafe extern "C" fn finish_explosion(
             ent.frame = frame;
             ent.skin = motion.skin;
             ent.drawflags = motion.flags;
-            ent.absolute_light = if motion.flags & 7 != 0 { motion.light } else { 0 }; // MLS_ABSLIGHT
+            ent.absolute_light = if motion.flags & MLS_ABSLIGHT != 0 { motion.light } else { 0 };
             ent.scale = motion.scale;
             ent.colormap = colormap;
             ptr::from_mut(ent)
