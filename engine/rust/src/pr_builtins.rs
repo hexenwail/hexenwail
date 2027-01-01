@@ -13,6 +13,7 @@
 use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteShort, MSG_WriteString};
 use crate::sizebuf::SizeBufC;
+use crate::world_consts::SOLID_NOT;
 use core::{ffi::{c_char, CStr}, ptr};
 
 use crate::{Text, Vec3};
@@ -230,9 +231,7 @@ unsafe fn bounds(ed: *mut u8, f: &Fields) -> (Vec3, Vec3, Vec3) {
 /// and valid `Fields` offsets. Free flags, occupied solids and solid bounds
 /// are readable; solid chain words are writable. `point` is a readable vector.
 #[no_mangle]
-pub unsafe extern "C" fn VM_FindRadius(
-    edicts: &Edicts, point: *const Vec3, radius: f32, not_solid: i32,
-) -> i32 {
+pub unsafe extern "C" fn VM_FindRadius(edicts: &Edicts, point: *const Vec3, radius: f32) -> i32 {
     // SAFETY: The host pins its layout separately from the mutable edict arena.
     let f = unsafe { &*edicts.fields };
     let mut chain = 0;
@@ -241,7 +240,7 @@ pub unsafe extern "C" fn VM_FindRadius(
         let ed = edicts.at(i);
         // SAFETY: This slot is in range; only occupied slots need a solid field.
         if unsafe { field::<i32>(ed, f.free) } != 0
-            || unsafe { field::<f32>(ed, f.solid) } == not_solid as f32 {
+            || unsafe { field::<f32>(ed, f.solid) } == SOLID_NOT {
             continue;
         }
         // SAFETY: The point and this solid's bounds are initialized. Do not

@@ -51,8 +51,7 @@ typedef struct world_target_facts_s
 	/* entvars_t members, relative to v (monster movement) */
 	size_t	v_enemy, v_view_ofs, v_groundentity, v_ideal_yaw, v_goalentity;
 	/* header constants */
-	int	solid_bsp, mod_brush;
-	int	solid_trigger, solid_not, max_ent_leafs, area_depth, area_nodes;
+	int	mod_brush, max_ent_leafs, area_depth, area_nodes;
 	/* SOLID_GHOST is Hexen II's alone; -1 where the protocol has none */
 	int	solid_ghost;
 	/* entity flags; HUNTFACE, NOZ and SET_TRACE are Hexen II's alone, 0

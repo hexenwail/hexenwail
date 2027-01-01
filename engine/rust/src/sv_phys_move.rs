@@ -57,7 +57,7 @@ use crate::sv_phys::Phys_MaxClients;
 use crate::sv_phys_push::{next_edict, physics_pusher};
 use crate::c_cast::cvt_c;
 use crate::movetypes::MOVETYPE_WALK;
-use crate::world_consts::{FL_MONSTER, FL_ONGROUND};
+use crate::world_consts::{FL_MONSTER, FL_ONGROUND, SOLID_PHASE};
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_PointContents;
@@ -383,7 +383,7 @@ pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
         // SAFETY: only phased bouncing missiles inspect the hit, for which
         // the collision contract supplies a resident edict.
         unsafe {
-            *v(ent, f.v_solid) == p.solid_phase as f32
+            *v(ent, f.v_solid) == SOLID_PHASE
                 && (flags(tent) & FL_MONSTER != 0 || cvt_c(*v(tent, f.v_movetype)) == MOVETYPE_WALK)
         }
     }) else { return Ok(()) };

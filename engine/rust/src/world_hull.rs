@@ -70,6 +70,7 @@ use crate::mathlib::Vec3;
 use crate::movetypes::MOVETYPE_PUSH;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::world_consts::FL_MONSTER;
+use crate::world_consts::SOLID_BSP;
 use crate::world_trace::{BoxHull, Hull};
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h: Con_Printf's flags.
@@ -116,10 +117,7 @@ pub struct WorldTargetFacts {
     pub v_groundentity: usize,
     pub v_ideal_yaw: usize,
     pub v_goalentity: usize,
-    pub solid_bsp: c_int,
     pub mod_brush: c_int,
-    pub solid_trigger: c_int,
-    pub solid_not: c_int,
     pub max_ent_leafs: c_int,
     pub area_depth: c_int,
     pub area_nodes: c_int,
@@ -341,7 +339,7 @@ pub unsafe extern "C" fn SV_HullForEntity(
     // SAFETY: Both fields belong to the supplied edict's target layout.
     let f = unsafe { facts() };
     let (solid, origin) = unsafe { (*v(ent, f.v_solid), v(ent, f.v_origin)) };
-    if solid != f.solid_bsp as f32 {
+    if solid != SOLID_BSP {
         // SAFETY: All inputs are vec3s; the server thread owns the box.
         unsafe {
             BoxHull::expand(
@@ -406,10 +404,6 @@ pub extern "C" fn WorldTargetFacts_sizeof() -> usize {
 #[no_mangle]
 pub extern "C" fn WorldTargetFacts_offsetof_hull_size() -> usize {
     core::mem::offset_of!(WorldTargetFacts, hull_size)
-}
-#[no_mangle]
-pub extern "C" fn WorldTargetFacts_offsetof_solid_bsp() -> usize {
-    core::mem::offset_of!(WorldTargetFacts, solid_bsp)
 }
 #[no_mangle]
 pub extern "C" fn WorldTargetFacts_offsetof_mod_brush() -> usize {

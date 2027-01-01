@@ -390,7 +390,9 @@ mod motion {
 
     use super::*;
     use crate::movetypes::qc;
-    use crate::world_consts::FL_ONGROUND;
+    #[cfg(feature = "world_trace_hw")]
+    use crate::world_consts::SOLID_BSP;
+    use crate::world_consts::{FL_ONGROUND, SOLID_NOT, SOLID_TRIGGER};
 
     fn add(a: Vec3, b: Vec3) -> Vec3 {
         core::array::from_fn(|i| a[i] + b[i])
@@ -447,9 +449,8 @@ mod motion {
             if min == max {
                 return true;
             }
-            let (f, _) = self.layout();
             let solid = self.slot().solid();
-            if solid == f.solid_not as f32 || solid == f.solid_trigger as f32 {
+            if solid == SOLID_NOT || solid == SOLID_TRIGGER {
                 self.flatten();
                 return true;
             }
@@ -457,13 +458,12 @@ mod motion {
         }
 
         fn carry(self, check: Self, delta: Vec3, turn: Option<Vec3>) -> VmResult<()> {
-            let (f, _) = self.layout();
             // Hexen II restores the pusher's own solid (uhexen2-3aus).
             #[cfg(not(feature = "world_trace_hw"))]
             let restore = self.slot().solid();
             #[cfg(feature = "world_trace_hw")]
-            let restore = f.solid_bsp as f32;
-            self.set_solid(f.solid_not as f32);
+            let restore = SOLID_BSP;
+            self.set_solid(SOLID_NOT);
             check.push_entity(delta)?;
             if let Some(amove) = turn {
                 check.turn(amove);
@@ -556,16 +556,15 @@ mod motion {
         #[cfg(feature = "world_trace_hw")]
         pub(super) fn push(self, delta: impl Fn() -> Vec3) -> VmResult<c_int> {
             let mut moved = self.journal(false);
-            let (f, _) = self.layout();
             let bounds = Bounds::destination(self, delta());
             let slot = self.slot();
             let origin = slot.origin();
             slot.set_origin(add(origin, delta()));
             self.link(false)?;
             for (_, check) in self.candidates(false) {
-                self.set_solid(f.solid_not as f32);
+                self.set_solid(SOLID_NOT);
                 let block = check.blocker();
-                self.set_solid(f.solid_bsp as f32);
+                self.set_solid(SOLID_BSP);
                 if block.is_some() {
                     continue;
                 }

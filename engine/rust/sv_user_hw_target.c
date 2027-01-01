@@ -15,7 +15,6 @@ const struct {
 	size_t health, angles, velocity, origin, mins, hasted, movetype, hull;
 	size_t teleport_time, gravity, waterlevel, watertype, flags, groundentity, touch;
 	int class_dwarf, fl2_crouched, hull_crouch, fl_onground;
-	int solid_bbox, solid_slidebox;
 	double frame_time;
 	func_t **player_pre_think, **player_post_think;
 } SvUserHw_TargetFacts = {
@@ -24,7 +23,7 @@ const struct {
 	V(health), V(angles), V(velocity), V(origin), V(mins), V(hasted), V(movetype), V(hull),
 	V(teleport_time), V(gravity), V(waterlevel), V(watertype), V(flags), V(groundentity), V(touch),
 	CLASS_DWARF, FL2_CROUCHED, HULL_CROUCH, FL_ONGROUND,
-	SOLID_BBOX, SOLID_SLIDEBOX, HX_FRAME_TIME,
+	HX_FRAME_TIME,
 	&sv_globals.PlayerPreThink, &sv_globals.PlayerPostThink
 };
 

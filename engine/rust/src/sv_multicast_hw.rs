@@ -23,6 +23,7 @@ use crate::svc_ops::{
     HW_SVC_PARTICLE2, HW_SVC_PARTICLE3, HW_SVC_PARTICLE4, HW_SVC_RAINEFFECT,
     HW_SVC_SOUND_UPDATE_POS, SVC_PARTICLE, SVC_SOUND, SVC_STOPSOUND,
 };
+use crate::world_consts::SOLID_BSP;
 use wire::{Particle, SoundControl, SoundResult};
 
 use crate::HW_RECIPIENTS;
@@ -50,7 +51,6 @@ struct TargetFacts {
     maxs: usize,
     solid: usize,
     spawned: c_int,
-    bsp: c_int,
     max_sounds: c_int,
     normal: c_uint,
     developer: c_uint,
@@ -208,7 +208,7 @@ unsafe fn sound_origin(entity: *mut u8, position_update: bool) -> (Vec3, Vec3) {
     let (origin, solid) = unsafe {
         (*entity.add(f.origin).cast::<Vec3>(), *entity.add(f.solid).cast::<f32>())
     };
-    let brush = solid == f.bsp as f32;
+    let brush = solid == SOLID_BSP;
     if !brush && !position_update {
         return (origin, origin);
     }

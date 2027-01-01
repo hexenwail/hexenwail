@@ -384,7 +384,6 @@ RUST_ACCESSOR(WorldTrace_offsetof_plane_dist)
 RUST_ACCESSOR(WorldTrace_offsetof_ent)
 STRUCT_ACCESSORS(WorldTargetFacts)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_hull_size)
-RUST_ACCESSOR(WorldTargetFacts_offsetof_solid_bsp)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_mod_brush)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_model_leafs)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_area_nodes)
@@ -394,7 +393,6 @@ RUST_ACCESSOR(WorldTargetFacts_offsetof_v_goalentity)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_fl_set_trace)
 RUST_ACCESSOR(PhysTargetFacts_sizeof)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_v_hoverz)
-RUST_ACCESSOR(PhysTargetFacts_offsetof_solid_phase)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_v_blocked)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_max_edicts)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_v_v_angle)
@@ -775,7 +773,6 @@ int main (void)
 
 	SIZE(world_target_facts_t, WorldTargetFacts);
 	OFF(world_target_facts_t, hull_size, WorldTargetFacts, hull_size);
-	OFF(world_target_facts_t, solid_bsp, WorldTargetFacts, solid_bsp);
 	OFF(world_target_facts_t, mod_brush, WorldTargetFacts, mod_brush);
 	OFF(world_target_facts_t, model_leafs, WorldTargetFacts, model_leafs);
 	OFF(world_target_facts_t, area_nodes, WorldTargetFacts, area_nodes);
@@ -786,7 +783,6 @@ int main (void)
 
 	SIZE(phys_target_facts_t, PhysTargetFacts);
 	OFF(phys_target_facts_t, v_hoverz, PhysTargetFacts, v_hoverz);
-	OFF(phys_target_facts_t, solid_phase, PhysTargetFacts, solid_phase);
 	OFF(phys_target_facts_t, v_blocked, PhysTargetFacts, v_blocked);
 	OFF(phys_target_facts_t, max_edicts, PhysTargetFacts, max_edicts);
 	OFF(phys_target_facts_t, v_v_angle, PhysTargetFacts, v_v_angle);

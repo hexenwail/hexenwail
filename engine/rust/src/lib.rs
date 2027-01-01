@@ -592,6 +592,15 @@ pub(crate) mod world_consts {
     pub const CONTENTS_WATER: i32 = -3;
     pub const CONTENTS_SLIME: i32 = -4;
     pub const CONTENTS_LAVA: i32 = -5;
+
+    // QuakeC stores the solid selector as a float on both protocols.
+    pub const SOLID_NOT: f32 = 0.0;
+    pub const SOLID_TRIGGER: f32 = 1.0;
+    pub const SOLID_BBOX: f32 = 2.0;
+    pub const SOLID_SLIDEBOX: f32 = 3.0;
+    pub const SOLID_BSP: f32 = 4.0;
+    pub const SOLID_PHASE: f32 = 5.0;
+
     pub const FL_FLY: i32 = 1;
     pub const FL_SWIM: i32 = 2;
     pub const FL_MONSTER: i32 = 32;

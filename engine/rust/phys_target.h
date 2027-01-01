@@ -17,7 +17,6 @@ typedef struct phys_target_facts_s
 {
 	/* entvars_t members, relative to v */
 	size_t	v_velocity, v_nextthink, v_think, v_hoverz;
-	int	solid_phase;
 	/* the pushers (sv_phys_push.rs): entvars_t members, relative to v */
 	size_t	v_ltime, v_avelocity, v_watertype, v_blocked;
 	int	max_edicts; /* sizes the pushers' moved lists */
