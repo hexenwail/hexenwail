@@ -283,6 +283,12 @@ pub(crate) mod vector {
         dot(v, v)
     }
 
+    // Keep the sum in float; callers choose the root (if any).
+    #[inline]
+    pub fn planar_squared(x: f32, y: f32) -> f32 {
+        x * x + y * y
+    }
+
     // C VectorLength rounds the sum in float before taking the double root.
     #[inline]
     pub fn length(v: Vec3) -> f64 {

@@ -11,7 +11,7 @@ use crate::movement::{
     accelerate, accelerate_along, apply_friction, basis, friction_speed,
     model_roll, set_model_facing, swim_lift, wish_velocity,
 };
-use crate::vector::{advance, length, length_f32, normalize};
+use crate::vector::{advance, length, length_f32, normalize, planar_squared};
 use core::ffi::c_int;
 
 use crate::cvar::CvarC;
@@ -316,9 +316,9 @@ mod motion {
 /// `p` is the current player's initialized entvars, exclusively accessible
 /// between traces. The world, progs and movement cvars must be installed.
 unsafe fn ground_friction(p: *mut EntVars) {
-    // SAFETY: copy velocity before the trace; sqrt takes a plain double.
+    // SAFETY: copy velocity before the trace.
     let v = unsafe { (*p).velocity };
-    let speed = crate::libm_math::sqrt((v[0] * v[0] + v[1] * v[1]) as f64) as f32;
+    let speed = crate::libm_math::sqrt(f64::from(planar_squared(v[0], v[1]))) as f32;
     if speed == 0.0 {
         return;
     }

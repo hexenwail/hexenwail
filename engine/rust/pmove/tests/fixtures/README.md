@@ -26,10 +26,11 @@ IDs. For the five outlying nudge inputs, including NaN, the driver first
 requires the target's native integer conversion and then records the input
 coordinate in that slot: x86 and AArch64 need not agree on overflow.
 
-The 676 commands include a 144-tick walk at 72 Hz (13/14 ms, exactly two
-seconds), stairs, wall and corner contacts, jump/land/latch, death, teleport
-deadline, crouch clearance, nudge, trapping, adjacent walkable slope normals,
-three liquid tapes, ledges, timer expiry, flight and both spectator modes.
+The 677 commands include a 144-tick walk at 72 Hz (13/14 ms, exactly two
+seconds), stairs with and without an overhang, wall and corner contacts,
+jump/land/latch, death, teleport deadline, crouch clearance, nudge, trapping,
+adjacent walkable slope normals, three liquid tapes, ledges, timer expiry,
+flight and both spectator modes.
 `fatal` requires a child exit of 42 only on the exact invalid point-hull
 message, not a signal. Four alternating CPU batches time just the original
 walk tape, 256 passes each (147456 commands per implementation, 2x ceiling).

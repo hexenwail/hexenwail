@@ -35,7 +35,7 @@ mod geometry {
             return [if z > 0.0 { 90.0 } else { 270.0 }, 0.0, 0.0];
         }
         let yaw = degrees(y, x, &quantize);
-        [degrees(z, root(x * x + y * y), quantize), yaw, 0.0]
+        [degrees(z, root(crate::vector::planar_squared(x, y)), quantize), yaw, 0.0]
     }
 }
 
