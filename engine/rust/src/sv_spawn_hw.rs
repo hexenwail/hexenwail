@@ -77,7 +77,7 @@ mod levelname;
 
 #[path = "sv_baseline.rs"]
 mod baseline;
-use crate::sv_appearance::{light_byte, percent_byte};
+use crate::sv_appearance::EntityStateHw;
 
 #[path = "sv_spawn_map.rs"]
 mod map;
@@ -150,15 +150,7 @@ struct TargetFacts {
     model_leafs: usize,
     leaf_size: usize,
     e_free: usize,
-    es_origin: usize,
-    es_angles: usize,
-    es_modelindex: usize,
-    es_frame: usize,
-    es_colormap: usize,
-    es_skin: usize,
-    es_scale: usize,
-    es_drawflags: usize,
-    es_abslight: usize,
+    baseline: usize,
     v_origin: usize,
     v_angles: usize,
     v_frame: usize,
@@ -338,41 +330,32 @@ unsafe fn create_baseline() -> VmResult<()> {
         if unsafe { *at::<c_int>(e, f.e_free) } != 0 {
             continue;
         }
-        // create baselines for all player slots, and any other edict that
-        // has a visible model
-        // SAFETY: only non-free non-player entities need a VM model index.
-        if number > f.max_clients && unsafe { *at::<f32>(e, f.v_modelindex) } == 0.0 {
+        // SAFETY: the VM model index belongs to this non-free edict.
+        let Some(color) = baseline::colormap(number, f.max_clients, || unsafe { *at(e, f.v_modelindex) }) else {
             continue;
-        }
-        // SAFETY: these VM and baseline fields belong to the same live edict.
-        // The target pairs each source vector with a distinct three-float field.
+        };
+        let b = at::<EntityStateHw>(e, f.baseline);
+        // SAFETY: the native baseline is the same entity_state_t used for
+        // packet deltas. Its fields are disjoint from the VM source words.
         unsafe {
-            for (src, dst) in [(f.v_origin, f.es_origin), (f.v_angles, f.es_angles)] {
-                *at::<[f32; 3]>(e, dst) = *at::<[f32; 3]>(e, src);
-            }
-            let frame = *at::<f32>(e, f.v_frame);
-            *at::<c_int>(e, f.es_frame) = cvt_c(frame);
-            *at::<c_int>(e, f.es_skin) = cvt_c(*at(e, f.v_skin));
+            (*b).origin = *at(e, f.v_origin);
+            (*b).angles = *at(e, f.v_angles);
+            [(*b).frame, (*b).skinnum] = baseline::frame_skin(*at(e, f.v_frame), *at(e, f.v_skin));
+            (*b).colormap = color;
         }
-        let name = if number > 0 && number <= f.max_clients {
-            // SAFETY: es_colormap is the writable integer field in e's baseline.
-            unsafe { *at::<c_int>(e, f.es_colormap) = number; }
+        let name = if color != 0 {
             c"models/paladin.mdl".as_ptr()
         } else {
-            // SAFETY: v_model is a VM string handle. Publish colormap before lookup.
-            unsafe {
-                *at::<c_int>(e, f.es_colormap) = 0;
-                PR_GetString(*at::<c_int>(e, f.v_model))
-            }
+            // SAFETY: the VM string handle belongs to this live edict.
+            unsafe { PR_GetString(*at(e, f.v_model)) }
         };
         // SAFETY: the model name is static or owned by the active VM.
         let index = unsafe { model_index(name) }?;
         // SAFETY: e is stable through lookup; read appearance only after it returns.
         unsafe {
-            *at::<c_int>(e, f.es_modelindex) = index;
-            *at::<c_int>(e, f.es_scale) = percent_byte(*at(e, f.v_scale)) as c_int;
-            *at::<c_int>(e, f.es_drawflags) = cvt_c(*at(e, f.v_drawflags));
-            *at::<c_int>(e, f.es_abslight) = light_byte(*at(e, f.v_abslight)) as c_int;
+            (*b).modelindex = index;
+            [(*b).scale, (*b).drawflags, (*b).abslight] =
+                baseline::appearance(*at(e, f.v_scale), *at(e, f.v_drawflags), *at(e, f.v_abslight));
         }
         // baseline.alpha stays 0: see the note in the C original.
 
@@ -383,10 +366,9 @@ unsafe fn create_baseline() -> VmResult<()> {
         // raw vector pointers so no edict borrow spans a message callback.
         unsafe {
             baseline::write(
-                msg, f.spawnbaseline, number, *at(e, f.es_modelindex),
-                [f.es_frame, f.es_colormap, f.es_skin, f.es_scale, f.es_drawflags, f.es_abslight]
-                    .map(|offset| *at::<c_int>(e, offset)),
-                at(e, f.es_origin), at(e, f.es_angles), |a| MSG_WriteAngle(msg, a),
+                msg, f.spawnbaseline, number, (*b).modelindex,
+                [(*b).frame, (*b).colormap, (*b).skinnum, (*b).scale, (*b).drawflags, (*b).abslight],
+                (&raw const (*b).origin).cast(), (&raw const (*b).angles).cast(), |a| MSG_WriteAngle(msg, a),
             );
         }
     }

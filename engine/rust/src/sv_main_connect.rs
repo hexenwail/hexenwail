@@ -75,8 +75,7 @@ use crate::msg_io::{
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
-use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
-use crate::c_cast::cvt_c;
+use crate::sv_appearance::entalpha_encode;
 use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::server_client_h2::write_angle;
 
@@ -996,11 +995,9 @@ const _: () = assert!(SIGNON_SIZE >= 29 + 2);
 fn baseline_fields(b: &mut crate::edict_h2::EntityState, vars: &crate::edict_h2::EntVars) {
     b.origin = vars.origin;
     b.angles = vars.angles;
-    b.frame = cvt_c(vars.frame) as u8;
-    b.skin = cvt_c(vars.skin) as u8;
-    b.scale = percent_byte(vars.scale) as u8;
-    b.drawflags = cvt_c(vars.drawflags) as u8;
-    b.abslight = light_byte(vars.abslight) as u8;
+    [b.frame, b.skin] = baseline::frame_skin(vars.frame, vars.skin).map(|v| v as u8);
+    [b.scale, b.drawflags, b.abslight] =
+        baseline::appearance(vars.scale, vars.drawflags, vars.abslight).map(|v| v as u8);
 }
 
 /// SV_CreateBaseline: per-entity baselines for every non-free edict with
@@ -1033,9 +1030,10 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
         }
         // SAFETY: The live edict has disjoint baseline and VM variable fields.
         let (b, vars) = unsafe { (&raw mut (*svent).baseline, &raw const (*svent).v) };
-        if entnum > maxclients && unsafe { (*vars).modelindex == 0.0 } {
+        // SAFETY: only live non-player edicts need the VM model index.
+        let Some(color) = baseline::colormap(entnum, maxclients, || unsafe { (*vars).modelindex }) else {
             continue;
-        }
+        };
         // SAFETY: Borrow these fields only for the scalar conversions, never
         // through field lookup, precache diagnostics or a message write.
         unsafe { baseline_fields(&mut *b, &*vars) };
@@ -1047,13 +1045,12 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
             // SAFETY: The returned field is still live; no callback intervened.
             entalpha_encode(ENTALPHA_DEFAULT, unsafe { *val })
         };
-        let player = entnum > 0 && entnum <= maxclients;
         // SAFETY: The baseline stays writable during spawn. Install alpha and
         // colormap before looking up a non-player's model using its VM string.
         unsafe {
             (*b).alpha = alpha;
-            (*b).colormap = if player { entnum as u8 } else { 0 };
-            (*b).modelindex = if player { 0 } else { SV_ModelIndex(PR_GetString((*vars).model)) as i16 };
+            (*b).colormap = color as u8;
+            (*b).modelindex = if color != 0 { 0 } else { SV_ModelIndex(PR_GetString((*vars).model)) as i16 };
             (*b).clear_count = [99; 32];
         }
 

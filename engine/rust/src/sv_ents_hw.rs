@@ -459,25 +459,7 @@ pub struct SvEntsHwFacts {
 /// mirrored size against the header's.
 const MAX_PACKET_ENTITIES: usize = 64;
 
-/// HexenWorld's protocol.h `entity_state_t`: ints, floats and one byte, so
-/// one layout on every target.  The harness checks it against the header.
-#[repr(C)]
-pub struct EntityStateHw {
-    pub number: c_int,
-    pub flags: c_int,
-    pub origin: [f32; 3],
-    pub angles: [f32; 3],
-    pub modelindex: c_int,
-    pub frame: c_int,
-    pub colormap: c_int,
-    pub skinnum: c_int,
-    pub effects: c_int,
-    pub scale: c_int,
-    pub drawflags: c_int,
-    pub abslight: c_int,
-    pub wpn_sound: c_int,
-    pub alpha: u8,
-}
+pub use crate::sv_appearance::EntityStateHw;
 
 /// HexenWorld's protocol.h `packet_entities_t`.
 #[repr(C)]
