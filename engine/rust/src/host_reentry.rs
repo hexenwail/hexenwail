@@ -17,10 +17,6 @@ use core::ffi::c_char;
 
 #[forbid(unsafe_code)]
 mod clients {
-    pub(super) fn team(colors: i32) -> f32 {
-        ((colors & 15) + 1) as f32
-    }
-
     // Gamecode can change the client limit. Never use a range computed
     // before ClientReEnter; stop immediately on cancellation.
     pub(super) fn visit<E>(
@@ -45,7 +41,7 @@ pub(crate) unsafe fn set_identity(ent: *mut Edict) {
     // SAFETY: the peer and edict belong to the current host thread. Register
     // the stable client name buffer, not a temporary copy or Rust reference.
     let colors = unsafe { (*host_client).colors };
-    unsafe { (*ent).v.team = clients::team(colors) };
+    unsafe { (*ent).v.team = crate::cl_colors::team(colors) };
     // SAFETY: registration uses the live string table and retains the buffer
     // address. The host owns both the client slot and the edict on return.
     let name = unsafe { PR_SetEngineString((&raw const (*host_client).name).cast()) };

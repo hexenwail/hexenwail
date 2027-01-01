@@ -219,10 +219,11 @@ unsafe extern "C" fn poll_players(_: *mut c_void) {
         let (colors, frags, seconds) = unsafe { (MSG_ReadLong(), MSG_ReadLong(), MSG_ReadLong()) };
         let mut address = [0; 64];
         unsafe { copy(&raw mut address, MSG_ReadString()); }
+        let (top, bottom) = crate::cl_colors::raw_components(colors);
         // SAFETY: both strings are terminated locals, numeric varargs are int.
         unsafe {
             CON_Printf(0, c"%s\n  frags:%3i  colors:%d %d  time:%d\n  %s\n".as_ptr(),
-                name.as_ptr(), frags, colors >> 4, colors & 15, seconds / 60, address.as_ptr());
+                name.as_ptr(), frags, top, bottom, seconds / 60, address.as_ptr());
         }
     }
     // SAFETY: only this unlinked poll owns the countdown and can reschedule itself.

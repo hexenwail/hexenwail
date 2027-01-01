@@ -172,6 +172,7 @@ derived_map() {
 	engine/rust/src/game_rules.rs           engine/hexen2/sbar.c
 	engine/rust/src/cl_colors.rs            engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_colors.rs            engine/rust/pmove/tests/serverdata.c
+	engine/rust/src/cl_colors.rs            engine/hexen2/host_identity.notice
 	engine/rust/src/cl_demo.rs              engine/rust/cl_demo/tests/cl_demo.c
 	engine/rust/src/cl_demo.rs              engine/rust/cl_entities/tests/cl_main.c
 	engine/rust/src/cl_input.rs             engine/hexen2/cl_input.notice

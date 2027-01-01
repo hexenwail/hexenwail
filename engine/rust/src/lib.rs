@@ -2441,7 +2441,10 @@ pub mod sv_ccmds_hw;
           all(feature = "net_dispatch_h2", not(feature = "h2ded_target"))))]
 mod packet_error;
 
-#[cfg(any(feature = "cl_parse_h2", feature = "cl_hw_serverdata"))]
+#[cfg(any(feature = "cl_parse_h2", feature = "cl_hw_serverdata",
+          all(feature = "net_dgrm_control", not(feature = "h2ded_target")),
+          all(feature = "engine_storage", feature = "sv_main_init"),
+          feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv")))]
 mod cl_colors;
 #[cfg(feature = "cl_hw_serverdata")]
 pub mod cl_hw_serverdata;
