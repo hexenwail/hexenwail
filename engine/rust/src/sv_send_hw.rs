@@ -56,6 +56,7 @@ use crate::svc_ops::{
     HW_SVC_UPDATEDMINFO, HW_SVC_UPDATESTATLONG, HW_SVC_UPDATE_PIV, SVC_UPDATESTAT,
 };
 use crate::vm_callback::VmResult;
+use crate::world_consts::MOVE_NORMAL;
 use crate::world_trace::trace_point;
 
 use crate::Vec3;
@@ -512,7 +513,7 @@ unsafe fn update_piv() {
 
                 // SAFETY: the current host has a live edict in the loaded
                 // world. Only local endpoints are borrowed across the trace.
-                let trace = unsafe { trace_point(&org1, &org2, 0, edict_of(*hc)) };
+                let trace = unsafe { trace_point(&org1, &org2, MOVE_NORMAL, edict_of(*hc)) };
                 // SAFETY: the partner slot and its edict survive SV_Move.
                 let partner = unsafe { edict_of(other) };
                 if trace.ent == partner.cast() {

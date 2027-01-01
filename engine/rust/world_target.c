@@ -18,6 +18,8 @@ COMPILE_TIME_ASSERT(world_entity_flags, FL_FLY == 1 && FL_SWIM == 2 &&
 	FL_MONSTER == 32 && FL_ITEM == 256 && FL_ONGROUND == 512 && FL_PARTIALGROUND == 1024);
 COMPILE_TIME_ASSERT(world_pvs_layout, CONTENTS_SOLID == -2 && MAX_MAP_LEAFS == 65535);
 COMPILE_TIME_ASSERT(world_movetype_push, MOVETYPE_PUSH == 7);
+COMPILE_TIME_ASSERT(world_move_modes, MOVE_NORMAL == 0 && MOVE_NOMONSTERS == 1 &&
+	MOVE_MISSILE == 2 && MOVE_WATER == 3 && MOVE_PHASE == 4);
 
 #define V(member)	offsetof (entvars_t, member)
 
@@ -40,7 +42,6 @@ const world_target_facts_t World_TargetFacts =
 	V(enemy), V(view_ofs), V(groundentity), V(ideal_yaw), V(goalentity),
 	SOLID_BSP, mod_brush,
 	SOLID_TRIGGER, SOLID_NOT, MAX_ENT_LEAFS, AREA_DEPTH, AREA_NODES,
-	MOVE_NOMONSTERS, MOVE_MISSILE, MOVE_WATER, MOVE_PHASE,
 #ifdef SOLID_GHOST
 	SOLID_GHOST,
 #else

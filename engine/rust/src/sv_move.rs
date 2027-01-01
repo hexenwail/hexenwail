@@ -122,6 +122,7 @@ type Point = [f32; 3];
 // server slot, NOT a borrow of its contents: a touch may free or reuse it.
 mod server {
     use super::*;
+    use crate::world_consts::{MOVE_NOMONSTERS, MOVE_NORMAL};
 
     #[derive(Clone, Copy)]
     pub(super) struct Actor(*mut u8);
@@ -228,7 +229,7 @@ mod server {
             let hull = unsafe { v(self.0, self.layout().v_hull) };
             let saved = unsafe { hull.replace(0.0) };
             // SAFETY: the world and mover are live; both endpoints are local.
-            let trace = unsafe { trace_point(&start, &stop, 1, self.0) };
+            let trace = unsafe { trace_point(&start, &stop, MOVE_NOMONSTERS, self.0) };
             // SAFETY: Restore the same slot before any diagnostic or link.
             unsafe { *hull = saved };
             trace
@@ -240,7 +241,7 @@ mod server {
             // stack vectors, and the non-linking trace retains no pointers.
             unsafe {
                 SV_Move(start.as_ptr(), v(self.0, f.v_mins), v(self.0, f.v_maxs),
-                        end.as_ptr(), 0, self.0)
+                        end.as_ptr(), MOVE_NORMAL, self.0)
             }
         }
 
