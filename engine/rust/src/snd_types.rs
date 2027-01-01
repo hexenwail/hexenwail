@@ -21,6 +21,16 @@ pub struct Effect {
     pub cache: crate::zone::CacheUserC,
 }
 
+// q_sound.h sfxcache_t up to the variable-length, native-endian PCM payload.
+#[repr(C)]
+pub struct Cache {
+    pub length: i32,
+    pub loopstart: i32,
+    pub speed: i32,
+    pub width: i32,
+    pub stereo: i32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct SamplePair {
