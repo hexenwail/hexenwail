@@ -422,7 +422,7 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_pf_sound)
 RUST_ACCESSOR(SvMainHwFacts_sizeof)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_cs_spawned)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_msg_updateuserinfo)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_max_player_class)
 /* slice H2 */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_a2c_print)
 /* slice H3: the last size_t and the last int it added */
@@ -816,7 +816,7 @@ int main (void)
 	SIZE(sv_main_hw_facts_t, SvMainHwFacts);
 	OFF(sv_main_hw_facts_t, v_next_playerclass, SvMainHwFacts, v_next_playerclass);
 	OFF(sv_main_hw_facts_t, cs_spawned, SvMainHwFacts, cs_spawned);
-	OFF(sv_main_hw_facts_t, msg_updateuserinfo, SvMainHwFacts, msg_updateuserinfo);
+	OFF(sv_main_hw_facts_t, max_player_class, SvMainHwFacts, max_player_class);
 	/* slice H2 */
 	OFF(sv_main_hw_facts_t, a2c_print, SvMainHwFacts, a2c_print);
 	/* slice H3 */

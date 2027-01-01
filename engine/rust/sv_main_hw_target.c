@@ -14,7 +14,9 @@ _Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
 _Static_assert (sizeof (server_state_t) == sizeof (int), "Rust HW server state");
 _Static_assert (svc_disconnect == 2 && svc_time == 7 && svc_print == 8, "shared server opcodes");
-_Static_assert (svc_updateping == 36 && svc_updateentertime == 37, "HW scoreboard opcodes");
+_Static_assert (svc_updateping == 36 && svc_updateentertime == 37 && svc_updateuserinfo == 40, "HW client opcodes");
+_Static_assert (svc_updatedminfo == 75 && svc_updatesiegeinfo == 76 &&
+                svc_updatesiegeteam == 77 && svc_updatesiegelosses == 78, "HW scoreboard opcodes");
 
 #define C(member)	offsetof (client_t, member)
 #define V(member)	offsetof (entvars_t, member)
@@ -53,8 +55,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (server_static_t, heartbeat_sequence),
 	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
-	svc_updatedminfo, svc_updatesiegeinfo, svc_updatesiegeteam,
-	svc_updatesiegelosses, svc_updateuserinfo,
 	_PRINT_NORMAL, FS_USERDIR, A2C_PRINT,
 	cs_connected, _PRINT_DEVEL, RD_PACKET, src_command,
 	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM,
