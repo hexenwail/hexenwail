@@ -1096,6 +1096,7 @@ mod rules {
     use crate::hw_protocol::{
         A2A_ACK, A2A_PING, A2S_ECHO, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT, PROTOCOL_VERSION_HEXENWAIL_1,
     };
+    use crate::info_str::filter_char;
     use crate::player_class::{CLASS_DEMON, CLASS_PALADIN};
     use crate::shared_consts::{HW_MAX_PLAYER_CLASS, MAX_SCOREBOARDNAME};
 
@@ -1127,19 +1128,11 @@ mod rules {
 
     // Filter to the stored width, not the rotating Info_* slot's width.
     pub(super) fn stored_name(value: &[u8], out: &mut [c_char; MAX_SCOREBOARDNAME], highchars: c_int) {
-        let mut dest = out.iter_mut().take(MAX_SCOREBOARDNAME - 1);
-        for &r in value {
-            let mut c = r as c_int;
-            if highchars == 0 {
-                c &= 127;
-                if c < 32 {
-                    continue;
-                }
-            }
-            if c != b'"' as c_int && c > 13 {
-                let Some(byte) = dest.next() else { break };
-                *byte = c as c_char;
-            }
+        let filtered = value.iter()
+            .filter_map(|&r| filter_char(highchars, r))
+            .filter(|&c| c != b'"');
+        for (byte, c) in out.iter_mut().take(MAX_SCOREBOARDNAME - 1).zip(filtered) {
+            *byte = c as c_char;
         }
         // The caller supplies a fresh zeroed buffer, including the last byte.
     }
