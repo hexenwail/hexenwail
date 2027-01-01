@@ -186,6 +186,55 @@ extern "C" {
     pub fn Cvar_SetCallback(var: *mut CvarC, func: CvarCallback);
 }
 
+// One registry node per game rule. HW advertises its mode settings and
+// starts in deathmatch; H2 selects its mode when allocating client slots.
+#[cfg(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw")))]
+pub(crate) mod game {
+    use super::CvarC;
+    use crate::shared_consts::{CVAR_ADVERTISED as ADVERTISED, CVAR_SERVERINFO};
+
+    const HW: bool = cfg!(feature = "sv_main_hw");
+    const MODE_FLAGS: u32 = if HW { CVAR_SERVERINFO } else { 0 };
+
+    #[no_mangle]
+    pub static mut fraglimit: CvarC = CvarC::new(c"fraglimit", c"0", ADVERTISED);
+    #[no_mangle]
+    pub static mut timelimit: CvarC = CvarC::new(c"timelimit", c"0", ADVERTISED);
+    #[no_mangle]
+    pub static mut teamplay: CvarC = CvarC::new(c"teamplay", c"0", ADVERTISED);
+    #[no_mangle]
+    pub static mut samelevel: CvarC = CvarC::new(c"samelevel", c"0", if HW { ADVERTISED } else { 0 });
+    #[no_mangle]
+    pub static mut noexit: CvarC = CvarC::new(c"noexit", c"0", ADVERTISED);
+    #[no_mangle]
+    pub static mut skill: CvarC = CvarC::new(c"skill", c"1", 0);
+    #[no_mangle]
+    pub static mut coop: CvarC = CvarC::new(c"coop", c"0", MODE_FLAGS);
+    #[no_mangle]
+    pub static mut deathmatch: CvarC = CvarC::new(c"deathmatch", if HW { c"1" } else { c"0" }, MODE_FLAGS);
+    #[no_mangle]
+    pub static mut randomclass: CvarC = CvarC::new(c"randomclass", c"0", MODE_FLAGS);
+}
+
+// Standalone replays register the host's independent per-case objects.
+#[cfg(not(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw"))))]
+#[allow(dead_code)]
+pub(crate) mod game {
+    use super::CvarC;
+
+    extern "C" {
+        pub static mut fraglimit: CvarC;
+        pub static mut timelimit: CvarC;
+        pub static mut teamplay: CvarC;
+        pub static mut samelevel: CvarC;
+        pub static mut noexit: CvarC;
+        pub static mut skill: CvarC;
+        pub static mut coop: CvarC;
+        pub static mut deathmatch: CvarC;
+        pub static mut randomclass: CvarC;
+    }
+}
+
 // The client archives the Game Options roll slider. Both dedicated
 // servers register the same defaults without writing them to config.
 #[cfg(any(feature = "sv_user_hw", feature = "sv_ucmd_hw", feature = "h2ded_target",

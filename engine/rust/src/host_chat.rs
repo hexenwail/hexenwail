@@ -9,7 +9,7 @@
 
 use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Args, Cmd_Argv, SRC_COMMAND};
 use crate::host_cheats::player_command;
-use crate::host_rules::teamplay;
+use crate::cvar::game::teamplay;
 use crate::server_client_h2::{host_client, svs, ServerClient, PRINT_TERMONLY};
 use crate::sv_main_connect::print_client;
 use core::ffi::{c_char, CStr};

@@ -39,7 +39,7 @@ const REP_REJECT: c_int = 0x82;
 const REP_SERVER_INFO: c_int = 0x83;
 const REP_PLAYER_INFO: c_int = 0x84;
 const REP_RULE_INFO: c_int = 0x85;
-const CVAR_SERVERINFO: u32 = 4;
+use crate::shared_consts::CVAR_SERVERINFO;
 
 mod protocol {
     #![forbid(unsafe_code)]

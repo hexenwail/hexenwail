@@ -20,18 +20,18 @@ use crate::server_client_h2::{
 };
 use crate::sizebuf::{SZ_Clear, SizeBufC};
 use crate::vm_callback::{execute, invoke, VmResult};
+use crate::cvar::game::deathmatch;
 use core::ffi::c_char;
 
 #[cfg(feature = "engine_storage")]
 use crate::{
-    cmd::cmd_source, host_rules::deathmatch, net_main_h2::NET_QSocketGetTime, player_h2::sv_player,
+    cmd::cmd_source, net_main_h2::NET_QSocketGetTime, player_h2::sv_player,
     sv_main_datagram::SV_WriteClientdataToMessage, sv_quakestats::SV_SpawnQuakeStats,
 };
 
 // The command generator and replay own their peer and program images.
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    static mut deathmatch: crate::cvar::CvarC;
     static mut sv_player: *mut Edict;
     fn NET_QSocketGetTime(socket: *const crate::net_loop_h2::QSocket) -> f64;
     fn SV_SpawnQuakeStats(client: *mut crate::server_client_h2::ServerClient);

@@ -65,19 +65,9 @@ cvar_t	allow_download_models = {"allow_download_models", "1", CVAR_NONE};
 cvar_t	allow_download_sounds = {"allow_download_sounds", "1", CVAR_NONE};
 cvar_t	allow_download_maps = {"allow_download_maps", "1", CVAR_NONE};
 
-//
-// game rules mirrored in svs.info
-//
-cvar_t	fraglimit = {"fraglimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	timelimit = {"timelimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	teamplay = {"teamplay", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	samelevel = {"samelevel", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
+// Shared game rules live in cvar::game; these limits are specific to HW.
 cvar_t	maxclients = {"maxclients","8", CVAR_SERVERINFO};
 cvar_t	maxspectators = {"maxspectators","8", CVAR_SERVERINFO};
-cvar_t	skill = {"skill","1", CVAR_NONE};		// 0 - 3
-cvar_t	coop = {"coop", "0", CVAR_SERVERINFO};			// 0 or 1
-cvar_t	deathmatch = {"deathmatch", "1", CVAR_SERVERINFO};	// 0, 1, or 2
-cvar_t	randomclass = {"randomclass", "0", CVAR_SERVERINFO};	
 cvar_t	damageScale = {"damagescale", "1.0", CVAR_SERVERINFO};
 cvar_t	shyRespawn = {"shyRespawn", "0", CVAR_SERVERINFO};
 cvar_t	spartanPrint = {"spartanPrint", "1.0", CVAR_SERVERINFO};
@@ -98,8 +88,6 @@ cvar_t	hostname = {"hostname", "unnamed", CVAR_SERVERINFO};
 
 cvar_t	sv_ce_scale = {"sv_ce_scale", "1", CVAR_ARCHIVE};
 cvar_t	sv_ce_max_size = {"sv_ce_max_size", "0", CVAR_ARCHIVE};
-
-cvar_t	noexit = {"noexit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
 
 FILE	*sv_logfile;
 FILE	*sv_fraglogfile;

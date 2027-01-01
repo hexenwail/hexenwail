@@ -64,7 +64,7 @@ use crate::world_trace::Trace;
 pub(crate) mod settings {
     use crate::cvar::CvarC;
 
-    const ADVERTISED: u32 = (1 << 1) | (1 << 2); // CVAR_NOTIFY | CVAR_SERVERINFO
+    use crate::shared_consts::CVAR_ADVERTISED as ADVERTISED;
     const H2_FLAGS: u32 = if cfg!(feature = "world_trace_hw") { 0 } else { ADVERTISED };
 
     macro_rules! setting {

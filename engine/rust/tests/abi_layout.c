@@ -126,7 +126,7 @@ cvar_t sv_update_player, sv_update_monsters, sv_update_missiles, sv_update_misc,
 /* Slice D's connect/signon accessors (#469).  Slice C's SV_SendClientMessages
  * calls SV_SendSignonBuffer, so the archive object holding it is pulled in
  * and every accessor it names must resolve; none is ever called. */
-cvar_t coop, deathmatch;
+cvar_t coop, deathmatch, fraglimit, timelimit, teamplay, samelevel, noexit;
 int sv_kingofhill;
 unsigned short pr_crc;
 int net_activeconnections;
@@ -197,8 +197,6 @@ unsigned char *SvMainHw_Clients (void) { return NULL; }
 double SvMainHw_SvTime (void) { return 0; }
 int SvMainHw_DmMode (void) { return 0; }
 int SvMainHw_ProgsHaveSiege (void) { return 0; }
-float SvMainHw_Timelimit (void) { return 0; }
-float SvMainHw_Fraglimit (void) { return 0; }
 float SvMainHw_DefLosses (void) { return 0; }
 float SvMainHw_AttLosses (void) { return 0; }
 /* Slice H2: sender and packet send for the isolated server build. */

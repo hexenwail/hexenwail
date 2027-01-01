@@ -638,10 +638,10 @@ grep -qE " [BD] sv_protocol\$" <<<"$syms" || {
 for sym in master_adr sv_logfile sv_fraglogfile host_hunklevel \
 	developer sv_mintic sv_maxtic sv_highchars sv_phs sv_namedistance \
 	allow_download allow_download_skins allow_download_models allow_download_sounds \
-	allow_download_maps fraglimit timelimit teamplay samelevel maxclients maxspectators \
-	skill coop deathmatch randomclass damageScale shyRespawn spartanPrint meleeDamScale \
+	allow_download_maps maxclients maxspectators \
+	damageScale shyRespawn spartanPrint meleeDamScale \
 	manaScale tomeMode tomeRespawn w2Respawn altRespawn fixedLevel autoItems dmMode \
-	easyFourth patternRunner spawn hostname sv_ce_scale sv_ce_max_size noexit; do
+	easyFourth patternRunner spawn hostname sv_ce_scale sv_ce_max_size; do
 	grep -qE " [BCD] $sym\$" <<<"$syms" || {
 		echo "FAIL: ${objects#"$engine_build"/} does not define $sym as global data, which the Rust slices I1 and I2 read" >&2
 		exit 1

@@ -192,7 +192,7 @@ pub(crate) unsafe fn Host_FindMaxClients() {
         crate::cvar::Cvar_Set(c"deathmatch".as_ptr(), c"1".as_ptr());
         #[cfg(not(feature = "h2ded_target"))]
         crate::cvar::Cvar_SetQuick(
-            &raw mut settings::deathmatch,
+            &raw mut crate::cvar::game::deathmatch,
             if svs.maxclients > 1 { c"1" } else { c"0" }.as_ptr(),
         );
     }
