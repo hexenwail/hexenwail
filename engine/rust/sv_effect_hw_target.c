@@ -36,8 +36,9 @@ void SV_ParseMultiEffect (sizebuf_t *sb)
 
 void SV_SaveEffects (FILE *fh)
 {
-	if (SvEffect_Save (fh).status != SV_EFFECT_FILE_OK)
-		SV_Error ("%s: bad type", "SV_SaveEffects");
+	sv_effect_file_result_t result = SvEffect_Save (fh);
+	if (result.status != SV_EFFECT_FILE_OK)
+		SV_Error ("%s", effect_file_error (result, 1, NULL));
 }
 
 void SV_LoadEffects (FILE *fh)
@@ -46,17 +47,7 @@ void SV_LoadEffects (FILE *fh)
 	if (result.status == SV_EFFECT_FILE_OK)
 		return;
 	fclose (fh);
-	switch (result.status)
-	{
-	case SV_EFFECT_BAD_COUNT:
-		SV_Error ("%s: bad numeffects", "SV_LoadEffects");
-	case SV_EFFECT_BAD_INDEX:
-		SV_Error ("%s: bad index", "SV_LoadEffects");
-	case SV_EFFECT_BAD_TYPE:
-		SV_Error ("%s: bad type", "SV_LoadEffects");
-	default:
-		SV_Error ("Error while loading effects.");
-	}
+	SV_Error ("%s", effect_file_error (result, 0, NULL));
 }
 
 extern cvar_t sv_ce_scale;

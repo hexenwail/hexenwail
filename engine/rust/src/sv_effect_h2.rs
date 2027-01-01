@@ -222,7 +222,7 @@ mod init;
 #[path = "sv_effect_save.rs"]
 mod save;
 
-pub(crate) use self::save::FileResult;
+pub(crate) use self::save::{effect_file_error, FileResult};
 pub use self::save::{SvEffect_Load, SvEffect_Save};
 use self::save::{floats, FileStatus, Saved};
 use self::logic::variant_fields;
@@ -412,46 +412,6 @@ pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
         }
     }
     EffectStatus::Ok
-}
-
-// The host owns the FILE, including on cancellation. The isolated replay
-// needs the same diagnostic after the codec has returned to its C caller.
-/// # Safety
-/// For a formatted diagnostic, text points to 128 writable bytes. The returned
-/// pointer is either null, a static string or valid only as long as text.
-#[cfg_attr(not(feature = "host_save"), no_mangle)]
-pub(crate) unsafe extern "C" fn effect_file_error(
-    result: FileResult, writing: c_int, text: *mut [c_char; 128],
-) -> *const c_char {
-    use crate::libc_ffi::q_snprintf;
-    let buf = text.cast::<c_char>();
-    let i = result.index;
-    use FileStatus::*;
-    match result.status {
-        Ok => return ptr::null(),
-        BadType if writing != 0 => return c"SV_SaveEffects: bad type".as_ptr(),
-        BadType => return c"SV_LoadEffects: bad type".as_ptr(),
-        MissingCount | BadCount => return c"SV_LoadEffects: missing or invalid effect count".as_ptr(),
-        MissingIndex | BadIndex => return c"SV_LoadEffects: bad index".as_ptr(),
-        MissingStyle => {
-            // SAFETY: the caller provides 128 bytes and i matches %d.
-            unsafe { q_snprintf(buf, 128, c"Truncated savefile: missing light style %d".as_ptr(), i) }
-        }
-        EarlyHeader => {
-            let suffix = if i == 64 { c" (jsHexen2 layout)" } else { c"" };
-            // SAFETY: two C ints and a static NUL-terminated suffix match
-            // %d%d%s; q_snprintf is bounded by the caller's storage.
-            unsafe {
-                q_snprintf(buf, 128, c"Incompatible version-5 save: %d light styles, expected %d%s".as_ptr(),
-                           i, facts().max_lightstyles, suffix.as_ptr())
-            }
-        }
-        Malformed => {
-            // SAFETY: the caller provides 128 bytes and i matches %d.
-            unsafe { q_snprintf(buf, 128, c"SV_LoadEffects: truncated or malformed effect %d".as_ptr(), i) }
-        }
-    };
-    buf
 }
 
 /// # Safety
