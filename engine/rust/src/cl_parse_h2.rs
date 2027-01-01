@@ -1421,13 +1421,18 @@ unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
     }
 }
 
-fn packed_sound_key(word: i32) -> (i32, i32) {
-    (word >> 3, word & 7)
-}
+use crate::sound_bits::{
+    h2_index_base, unpack_channel, OptionBits, CHANNEL_MASK, DEFAULT_ATTENUATION, DEFAULT_VOLUME,
+    H2, HW, HW_START_KEY, SND_LARGEENTITY,
+};
 
-fn sound_options(wire: &reader::Wire, volume: bool, attenuation: bool, units: f32) -> (i32, f32) {
-    let volume = if volume { wire.byte() } else { 255 };
-    let attenuation = if attenuation { wire.byte() as f32 / units } else { 1.0 };
+fn sound_options(wire: &reader::Wire, field: i32, bits: &OptionBits) -> (i32, f32) {
+    let volume = if field & bits.volume != 0 { wire.byte() } else { DEFAULT_VOLUME };
+    let attenuation = if field & bits.attenuation != 0 {
+        wire.byte() as f32 / bits.units
+    } else {
+        DEFAULT_ATTENUATION
+    };
     (volume, attenuation)
 }
 
@@ -1463,31 +1468,31 @@ impl SoundMessage {
             // Only HW starts embed flags. Stops and moves use the signed short.
             let mut word = wire.short();
             if starting {
-                let (volume, attenuation) = sound_options(&wire, word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
+                let (volume, attenuation) = sound_options(&wire, word, &HW);
                 self.volume = volume as f32 / 255.0;
                 self.attenuation = attenuation;
-                word &= 0x3fff;
+                word &= HW_START_KEY;
             }
-            (self.entity, self.channel) = packed_sound_key(word);
+            (self.entity, self.channel) = unpack_channel(word);
         } else {
             let mask = if starting { wire.byte() } else { 0 };
             if starting {
-                let (volume, attenuation) = sound_options(&wire, mask & 1 != 0, mask & 2 != 0, 64.0);
+                let (volume, attenuation) = sound_options(&wire, mask, &H2);
                 self.volume = (volume as f64 / 255.0) as f32;
                 self.attenuation = attenuation;
-                index_base = (mask & 12) << 6;
+                index_base = h2_index_base(mask);
             }
             // H2 packed channels use all 16 bits (edict numbers 4096..8191).
-            let word = wire.short() as u16 as i32;
-            if mask & 16 != 0 || matches!(cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
-                self.entity = word;
+            let key = wire.short() as u16 as i32;
+            if mask & SND_LARGEENTITY != 0 || matches!(cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
+                self.entity = key;
                 self.channel = wire.byte();
             } else {
-                (self.entity, self.channel) = packed_sound_key(word);
+                (self.entity, self.channel) = unpack_channel(key);
             }
         }
         if matches!(cmd, svc::STOP_SOUND | svc::STOP_LARGE) {
-            self.channel &= 7;
+            self.channel &= CHANNEL_MASK;
             return StopSound;
         }
         if starting {

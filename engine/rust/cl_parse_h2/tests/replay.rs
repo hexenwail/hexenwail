@@ -318,6 +318,31 @@ fn sparse_inventory_masks() {
 #[test]
 fn packed_channels() {
     isolated("packed_channels", || unsafe {
+        // The same all-ones short names different entities. H2 uses a
+        // separate mask (including both index extensions); HW strips flags.
+        let mut h2 = [6, 0x0f, 128, 48, 0xff, 0xff, 255, 0, 0, 0, 0, 0, 0];
+        let mut p = begin(&mut h2);
+        assert!(advance(&mut p) == Sound);
+        assert_eq!((p.sound.entity, p.sound.channel, p.sound.index), (8191, 7, 1023));
+        assert_eq!((p.sound.volume, p.sound.attenuation), (128.0 / 255.0, 0.75));
+        assert_eq!((msg_readcount, msg_badread), (13, 0));
+
+        let mut hw = [0xff, 0xff, 128, 48, 255, 0, 0, 0, 0, 0, 0];
+        let mut p = begin(&mut hw);
+        MSG_BeginReading();
+        assert!(p.sound.read(svc::SOUND, true) == Sound);
+        assert_eq!((p.sound.entity, p.sound.channel, p.sound.index), (2047, 7, 255));
+        assert_eq!((p.sound.volume, p.sound.attenuation), (128.0 / 255.0, 1.5));
+        assert_eq!((msg_readcount, msg_badread), (11, 0));
+
+        // Protocol 100's explicit channel follows the entity short.
+        let mut large = [6, 0x10, 0, 32, 5, 123, 0, 0, 0, 0, 0, 0];
+        let mut p = begin(&mut large);
+        assert!(advance(&mut p) == Sound);
+        assert_eq!((p.sound.entity, p.sound.channel, p.sound.index), (8192, 5, 123));
+        assert_eq!((p.sound.volume, p.sound.attenuation), (1.0, 1.0));
+        assert_eq!((msg_readcount, msg_badread), (12, 0));
+
         for word in 0..=u16::MAX {
             let [lo, hi] = word.to_le_bytes();
             let mut wire = [0xa5, 16, lo, hi, 1, 0x5a];

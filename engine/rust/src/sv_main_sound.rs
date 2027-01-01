@@ -57,14 +57,7 @@ use crate::svc_ops::{
     SVC_SOUND_UPDATE_POS, SVC_SOUND_UPDATE_POS_LARGE, SVC_STOPSOUND, SVC_STOPSOUND_LARGE,
 };
 
-const SND_VOLUME: c_int = 1 << 0;
-const SND_ATTENUATION: c_int = 1 << 1;
-const SND_OVERFLOW: c_int = 1 << 2;
-const SND_OVERFLOW2: c_int = 1 << 3;
-const SND_LARGEENTITY: c_int = 1 << 4;
-const SND_MAX_PACKED_ENTITY: c_int = 1 << 13;
-const DEFAULT_SOUND_PACKET_VOLUME: c_int = 255;
-const DEFAULT_SOUND_PACKET_ATTENUATION: f64 = 1.0;
+use crate::sound_bits::{h2_index_flags, CHANNEL_MASK, H2, SND_LARGEENTITY, SND_MAX_PACKED_ENTITY};
 
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
@@ -108,28 +101,6 @@ mod packet {
 
     pub(super) fn max_reliable(protocol: c_int) -> c_int {
         if protocol < PROTOCOL_UH2_114 { MAX_MSGLEN_OLD } else { NET_MAXMESSAGE as c_int }
-    }
-
-    pub(super) fn fields(
-        large: bool, volume: c_int, attenuation: f32, mut sound_num: c_int,
-    ) -> (c_int, c_int) {
-        let mut field_mask = if large { SND_LARGEENTITY } else { 0 };
-        if volume != DEFAULT_SOUND_PACKET_VOLUME {
-            field_mask |= SND_VOLUME;
-        }
-        if attenuation as f64 != DEFAULT_SOUND_PACKET_ATTENUATION {
-            field_mask |= SND_ATTENUATION;
-        }
-        // Both overflow bits may be set at once on protocol 21 (=> +768).
-        if sound_num >= MAX_SOUNDS_H2MP {
-            field_mask |= SND_OVERFLOW2;
-            sound_num -= MAX_SOUNDS_H2MP;
-        }
-        if sound_num >= MAX_SOUNDS_OLD {
-            field_mask |= SND_OVERFLOW;
-            sound_num -= MAX_SOUNDS_OLD;
-        }
-        (field_mask, sound_num)
     }
 }
 use packet::sound_entity_fits;
@@ -274,7 +245,7 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
         unsafe { SV_StopSound(entity, channel) };
         return SoundResult::Ok;
     }
-    if let Err(status) = wire::validate_sound(channel, volume, attenuation, 7) {
+    if let Err(status) = wire::validate_sound(channel, volume, attenuation, CHANNEL_MASK) {
         return status;
     }
     // SAFETY: inspect the server thread's datagram before precache lookup.
@@ -322,16 +293,17 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
         }
         return SoundResult::Ok;
     }
-    let (field_mask, low) = packet::fields(large, volume, attenuation, sound_num);
+    let mut field_mask = H2.flags(volume, attenuation) | h2_index_flags(sound_num);
+    if large { field_mask |= SND_LARGEENTITY; }
     // SAFETY: each writer uses the initialized server datagram, retaining
     // no borrow of it or the edict while the sizebuf handles overflow.
     unsafe {
         let msg = &raw mut sv.map.datagram;
         MSG_WriteByte(msg, SVC_SOUND);
         MSG_WriteByte(msg, field_mask);
-        wire::sound_options(msg, field_mask, SND_VOLUME, SND_ATTENUATION, volume, attenuation, 64.0);
+        wire::sound_options(msg, field_mask, &H2, volume, attenuation);
         wire::sound_channel(msg, ent, channel, large);
-        MSG_WriteByte(msg, low);
+        MSG_WriteByte(msg, sound_num & 0xff);
         write_sound_origin(msg, entity);
     }
     SoundResult::Ok

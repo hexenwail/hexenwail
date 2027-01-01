@@ -35,10 +35,10 @@ mutant packed 's/ent >= SND_MAX_PACKED_ENTITY/ent > SND_MAX_PACKED_ENTITY/'
 mutant stop 's/=> SVC_STOPSOUND_LARGE/=> SVC_STOPSOUND/'
 mutant position 's/=> SVC_SOUND_UPDATE_POS_LARGE/=> SVC_SOUND_UPDATE_POS/'
 mutant large-channel 's/MSG_WriteByte(msg, channel);/MSG_WriteByte(msg, ent);/' sv_event_wire
-mutant attenuation 's/attenuation, 64.0/attenuation, 63.0/'
-mutant high 's/field_mask |= SND_OVERFLOW2;/field_mask |= SND_OVERFLOW;/'
-mutant low 's/if sound_num >= MAX_SOUNDS_OLD/if sound_num > MAX_SOUNDS_OLD/'
-mutant volume 's/field_mask |= SND_VOLUME;/field_mask |= SND_ATTENUATION;/'
+mutant attenuation 's/units: 64.0/units: 63.0/' lib
+mutant high 's/const SND_OVERFLOW2: i32 = 1 << 3/const SND_OVERFLOW2: i32 = 1 << 2/' lib
+mutant low 's/const SND_OVERFLOW: i32 = 1 << 2/const SND_OVERFLOW: i32 = 0/' lib
+mutant volume 's/flags |= self.volume;/flags |= self.attenuation;/' lib
 mutant direction-room 's/(SVC_PARTICLE, 16)/(SVC_PARTICLE, 15)/'
 mutant bounds-room 's/(SVC_PARTICLE2, 36)/(SVC_PARTICLE2, 35)/'
 mutant box-room 's/(SVC_PARTICLE3, 15)/(SVC_PARTICLE3, 14)/'

@@ -17,6 +17,7 @@ use crate::cvar::visibility::sv_phs;
 use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
+use crate::sound_bits::{packed_channel, CHANNEL_MASK, HW};
 use crate::sv_event_wire as wire;
 use crate::svc_ops::{
     HW_SVC_PARTICLE2, HW_SVC_PARTICLE3, HW_SVC_PARTICLE4, HW_SVC_RAINEFFECT,
@@ -51,10 +52,6 @@ struct TargetFacts {
     spawned: c_int,
     bsp: c_int,
     max_sounds: c_int,
-    volume: c_int,
-    attenuation: c_int,
-    default_volume: c_int,
-    default_attenuation: f32,
     normal: c_uint,
     developer: c_uint,
     terminal: c_uint,
@@ -72,7 +69,7 @@ const PHS_OVERRIDE_R: c_int = 8;
 
 #[forbid(unsafe_code)]
 mod routing {
-    use super::{c_int, wire, TargetFacts, ALL, ALL_R, PHS, PHS_OVERRIDE_R, PHS_R, PVS, PVS_R};
+    use super::{c_int, ALL, ALL_R, PHS, PHS_OVERRIDE_R, PHS_R, PVS, PVS_R};
 
     // SV_CalcPHS stores rows 0..=count, each with count word-padded
     // bits for leaves 1..=count (#1131). Row zero is the fallback.
@@ -100,19 +97,6 @@ mod routing {
         } else {
             ALL
         }
-    }
-
-    pub(super) fn sound_field(
-        f: &TargetFacts, ent: c_int, channel: c_int, volume: c_int, attenuation: f32,
-    ) -> c_int {
-        let mut field = wire::packed_channel(ent, channel & 7);
-        if volume != f.default_volume {
-            field |= f.volume;
-        }
-        if attenuation != f.default_attenuation {
-            field |= f.attenuation;
-        }
-        field
     }
 }
 
@@ -268,7 +252,7 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
 ) -> SoundResult {
     let f = facts();
     let name = c"SV_StartSound".as_ptr();
-    if let Err(status) = wire::validate_sound(channel, volume, attenuation, 15) {
+    if let Err(status) = wire::validate_sound(channel, volume, attenuation, CHANNEL_MASK | PHS_OVERRIDE_R) {
         return status;
     }
     // SAFETY: the target supplies max_sounds slots and live names up to the first hole.
@@ -284,7 +268,7 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     let ent = unsafe { NUM_FOR_EDICT(entity) };
     // SAFETY: the server owns the initialized sv_phs integer.
     let to = routing::sound_to(channel, || unsafe { sv_phs.integer != 0 });
-    let field = routing::sound_field(f, ent, channel, volume, attenuation);
+    let field = packed_channel(ent, channel & CHANNEL_MASK) | HW.flags(volume, attenuation);
     // SAFETY: the edict fields remain readable after NUM_FOR_EDICT.
     let (origin, _) = unsafe { sound_origin(entity, false) };
     // SAFETY: the stage and map remain live across each individual write;
@@ -292,7 +276,7 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     unsafe {
         MSG_WriteByte(f.multicast, SVC_SOUND);
         MSG_WriteShort(f.multicast, field);
-        wire::sound_options(f.multicast, field, f.volume, f.attenuation, volume, attenuation, 32.0);
+        wire::sound_options(f.multicast, field, &HW, volume, attenuation);
         MSG_WriteByte(f.multicast, sound);
         wire::coords(f.multicast, origin.as_ptr());
         SV_Multicast(origin.as_ptr(), to);
