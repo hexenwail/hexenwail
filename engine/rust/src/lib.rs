@@ -853,6 +853,7 @@ const _: () = {
 /// `game_defs.h` client stats, shared by H2 and HW independently of player count.
 pub type ClientStats = [i32; shared_consts::MAX_CL_STATS];
 pub type QPath = [core::ffi::c_char; shared_consts::MAX_QPATH];
+pub type OsPath = [core::ffi::c_char; shared_consts::PATH_MAX];
 
 /// Three-component single-precision vector (`vec3_t`) shared across H2 and HW.
 pub type Vec3 = [f32; 3];
@@ -1314,7 +1315,7 @@ mod cfgshare {
 
     /// # Safety
     /// `name` is a live terminated filename disjoint from the output slice.
-    pub(crate) unsafe fn shared_config_path(name: *const c_char, write: bool, out: &mut [c_char]) -> bool {
+    pub(crate) unsafe fn shared_config_path(name: *const c_char, write: bool, out: &mut crate::OsPath) -> bool {
         // SAFETY: the host consumes the name synchronously and receives the
         // full writable extent. A successful redirect includes the terminator.
         unsafe { FS_SharedConfigPath(name, write.into(), out.as_mut_ptr(), out.len()) != 0 }

@@ -61,7 +61,7 @@
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
 pub use crate::shared_consts::PATH_MAX;
-pub type Path = [c_char; PATH_MAX];
+pub use crate::OsPath as Path;
 pub type FSFindC = crate::FileSearch<PATH_MAX>;
 
 /// steam.h `QUAKE_STEAM_APPID`, as the text the VDF files hold.

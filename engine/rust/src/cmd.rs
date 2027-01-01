@@ -73,13 +73,8 @@ const MAX_ALIAS_NAME: usize = 32;
 /// `MAX_ARGS` from cmd.c -- the tokenizer drops tokens beyond this.
 const MAX_ARGS: usize = 80;
 
-/// Room for the OS path FS_SharedConfigPath writes.  The C's MAX_OSPATH is
-/// PATH_MAX, 4096 on Linux; the size travels with the buffer, so a larger
-/// one is always safe.
-const CFG_OSPATH: usize = 4096;
-
 /// `MAX_MATCHES` from cmd.h -- what ListCommands/ListCvars/ListAlias cap at.
-use crate::shared_consts::MAX_MATCHES;
+use crate::shared_consts::{MAX_MATCHES, PATH_MAX};
 
 /// `sizeof(line)` in Cbuf_Execute, and `sizeof(cmd)` in Cmd_Alias_f.
 const LINE_LEN: usize = 1024;
@@ -613,7 +608,7 @@ unsafe extern "C" fn Cmd_Exec_f() {
     // SAFETY: The script is temporary low-hunk data. The loader and both
     // redirect variants accept the live filename and local path storage.
     let mark = unsafe { Hunk_LowMark() };
-    let mut cfgpath = [0 as c_char; CFG_OSPATH];
+    let mut cfgpath = [0 as c_char; PATH_MAX];
     let shared = unsafe { crate::cfgshare::shared_config_path(Cmd_Argv(1), false, &mut cfgpath) };
     // SAFETY: On success the redirect produced a terminated OS path;
     // otherwise use the original token and omit the optional path-id.
