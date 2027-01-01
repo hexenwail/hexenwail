@@ -83,7 +83,7 @@ mutant net_loop_h2 close 's/if sock.driverdata.is_null() { 0 }/if sock.driverdat
 mutant net_udp_h2 family 's/if left != right/if left != left/'
 mutant net_udp_h2 partial 's/if num > 255/if num >= 255/'
 mutant net_udp_h2 port 's/set_port(addr, (port as u16).to_be())/set_port(addr, (port as u16).wrapping_add(1).to_be())/'
-mutant net_udp_h2 bad-read 's/if err == blocked || err == refused/if err != blocked || err == refused/'
+mutant net_udp_h2 bad-read 's/if err.would_block() || err.refused()/if !err.would_block() || err.refused()/'
 mutant net_udp_h2 write 's/sys::send_to(fd, buf, len, addr.cast())/sys::send_to(fd, buf, len - 1, addr.cast())/'
 mutant net_udp_h2 truncate 's/sys::recv_from(fd, buf, len, addr.cast())/sys::recv_from(fd, buf, len - 1, addr.cast())/'
 mutant net_udp_h2 broadcast 's/Unable to make socket broadcast capable/Unable to broadcast/'

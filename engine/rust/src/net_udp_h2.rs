@@ -527,14 +527,10 @@ pub unsafe extern "C" fn check_new_connections() -> Socket {
 pub unsafe extern "C" fn read(fd: Socket, buf: *mut u8, len: c_int, addr: *mut QSockAddr) -> c_int {
     // SAFETY: the caller's receive regions match the shim's lengths.
     let ret = unsafe { sys::recv_from(fd, buf, len, addr.cast()) };
-    if ret == sys::SOCKET_ERROR {
-        // SAFETY: read the thread-local error and immutable target codes.
-        let (err, blocked, refused) = unsafe {
-            (sys::last_error(), sys::EWOULDBLOCK_ERR, sys::ECONNREFUSED_ERR)
-        };
-        if err == blocked || err == refused { return 0; }
+    if let Some(err) = sys::packet_error(ret) {
+        if err.would_block() || err.refused() { return 0; }
         // SAFETY: driver name and socket reason match the two %s arguments.
-        unsafe { CON_Printf(6, c"%s, recvfrom: %s\n".as_ptr(), driver_fn!("Read"), sys::error_string(err)) };
+        unsafe { CON_Printf(6, c"%s, recvfrom: %s\n".as_ptr(), driver_fn!("Read"), sys::error_string(err.code)) };
     }
     ret
 }
@@ -547,12 +543,10 @@ pub unsafe extern "C" fn read(fd: Socket, buf: *mut u8, len: c_int, addr: *mut Q
 pub unsafe extern "C" fn write(fd: Socket, buf: *mut u8, len: c_int, addr: *mut QSockAddr) -> c_int {
     // SAFETY: sendto only reads the supplied datagram and destination.
     let ret = unsafe { sys::send_to(fd, buf, len, addr.cast()) };
-    if ret == sys::SOCKET_ERROR {
-        // SAFETY: snapshot the send error before any diagnostic.
-        let (err, blocked) = unsafe { (sys::last_error(), sys::EWOULDBLOCK_ERR) };
-        if err == blocked { return 0; }
+    if let Some(err) = sys::packet_error(ret) {
+        if err.would_block() { return 0; }
         // SAFETY: driver name and socket reason match the two %s arguments.
-        unsafe { CON_Printf(6, c"%s, sendto: %s\n".as_ptr(), driver_fn!("Write"), sys::error_string(err)) };
+        unsafe { CON_Printf(6, c"%s, sendto: %s\n".as_ptr(), driver_fn!("Write"), sys::error_string(err.code)) };
     }
     ret
 }
