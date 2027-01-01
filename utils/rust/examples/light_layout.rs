@@ -15,6 +15,14 @@ mod samples;
 #[path = "../src/bin/light/trace.rs"]
 mod trace;
 
+// Match the engine's DotProductDBL: widen each component before multiplying.
+// The brush reader applies the offset before rounding the result to f32.
+mod vector {
+    pub fn dot_f64(a: [f32; 3], b: [f32; 3]) -> f64 {
+        crate::trace::dot(a.map(f64::from), b.map(f64::from))
+    }
+}
+
 mod brush {
     include!("../../../engine/rust/src/cl_content/brush.rs");
 
