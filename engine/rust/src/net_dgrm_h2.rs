@@ -18,6 +18,7 @@ use core::ffi::{c_char, c_int, CStr};
 use core::mem::{offset_of, size_of};
 
 use crate::libc_ffi::{CON_Printf, Sys_Error};
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 #[cfg(feature = "net_dgrm_control")]
 #[path = "net_dgrm_control.rs"]
 pub(crate) mod control;
@@ -29,7 +30,6 @@ const ACK: u32 = 0x0002_0000;
 const EOM: u32 = 0x0008_0000;
 const UNRELIABLE: u32 = 0x0010_0000;
 const CTL: u32 = 0x8000_0000;
-use crate::print_flags::PRINT_DEVEL;
 
 // h2_dgram_state_t: only the prefix up to packets_sent goes on the wire.
 #[repr(C)]
@@ -85,7 +85,7 @@ unsafe fn report_addresses(expected: *const QSockAddr, received: *const QSockAdd
         // SAFETY: the socket and aligned read address each contain 16 initialized bytes.
         let text = wire::hex(unsafe { &*addr });
         // SAFETY: both formats take a single NUL-terminated string, consumed now.
-        unsafe { CON_Printf(0, label.as_ptr(), text.as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, label.as_ptr(), text.as_ptr()) };
     }
 }
 
@@ -367,7 +367,7 @@ pub unsafe extern "C" fn Datagram_GetMessage(sock: *mut QSocket) -> c_int {
         if n == 0 { break 0; }
         if n == -1 {
             // SAFETY: literal diagnostic with no format arguments.
-            unsafe { CON_Printf(0, c"Read error\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"Read error\n".as_ptr()) };
             return -1;
         }
         // SAFETY: reselect the driver after Read. Both addresses are live and aligned.
@@ -376,7 +376,7 @@ pub unsafe extern "C" fn Datagram_GetMessage(sock: *mut QSocket) -> c_int {
         if unsafe { compare(&raw mut from.0, &raw mut (*sock).addr) } != 0 {
             // SAFETY: fixed format and addresses that survive the diagnostics.
             unsafe {
-                CON_Printf(0, c"Forged packet received\n".as_ptr());
+                CON_Printf(PRINT_NORMAL, c"Forged packet received\n".as_ptr());
                 report_addresses(&raw const (*sock).addr, &raw const from.0);
             }
             continue;

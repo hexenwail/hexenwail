@@ -57,7 +57,7 @@ mutants=(
     'net_udp_socket|disable nonblocking mode|as c_int, &mut 1)|as c_int, &mut 0)'
     'net_udp_socket|truncate send destination|to, ADDR_LEN)|to, ADDR_LEN - 1)'
     'net_udp_h2|ignore -noudp|c"-noudp"|c"-noudp2"'
-    'net_udp_h2|dedicated console flags|let address_flags = 4;|let address_flags = 6;'
+    'net_udp_h2|dedicated console flags|let address_flags = PRINT_SAFE;|let address_flags = PRINT_DEVEL | PRINT_SAFE;'
     'net_udp_socket|swap address option precedence|let i = COM_CheckParm(c"-ip"|let i = COM_CheckParm(c"-bindip"'
     'net_udp_h2|bad advertised address accepted|if ip == u32::MAX {|if ip == u32::MAX && slot != &raw mut LOCAL_ADDR {'
     'net_udp_h2|leak failed startup reference|unsafe { wins::cleanup() };\n        return|return'

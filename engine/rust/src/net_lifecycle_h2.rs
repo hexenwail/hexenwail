@@ -19,6 +19,7 @@ use core::ffi::{c_char, c_int};
 use core::ptr;
 
 use crate::libc_ffi::{atoi, host_parms, COM_CheckParm, CON_Printf, q_snprintf, Sys_DoubleTime, Sys_Error};
+use crate::print_flags::{PRINT_DEVEL, PRINT_SAFE};
 
 /// # Safety
 /// Run on the engine thread with the driver table live. Each visit must
@@ -78,7 +79,7 @@ pub unsafe extern "C" fn NET_Init() {
             unsafe { DEFAULTnet_hostport = atoi(*(*host_parms).argv.add(i as usize)) };
         } else {
             // SAFETY: the format takes one static string.
-            unsafe { CON_Printf(4, c"%s: ignoring -port argument\n".as_ptr(), c"NET_Init".as_ptr()) };
+            unsafe { CON_Printf(PRINT_SAFE, c"%s: ignoring -port argument\n".as_ptr(), c"NET_Init".as_ptr()) };
         }
     }
     // SAFETY: the initializing engine thread owns both port values.
@@ -132,7 +133,7 @@ pub unsafe extern "C" fn NET_Init() {
     // SAFETY: the address buffer is initialized by the engine and drivers.
     if unsafe { my_tcpip_address[0] != 0 } {
         // SAFETY: the nonempty address is a terminated string for %s.
-        unsafe { CON_Printf(2, c"TCP/IP address %s\n".as_ptr(), (&raw const my_tcpip_address).cast::<c_char>()) };
+        unsafe { CON_Printf(PRINT_DEVEL, c"TCP/IP address %s\n".as_ptr(), (&raw const my_tcpip_address).cast::<c_char>()) };
     }
 }
 
@@ -168,6 +169,7 @@ pub(crate) mod client {
     use super::*;
     use crate::net_bsd_h2::lan_driver;
     use crate::net_dispatch_h2::is_loop;
+    use crate::print_flags::PRINT_NORMAL;
     use crate::net_loop_h2::PollProcedure;
     use crate::net_main_h2::SchedulePollProcedure;
     use core::ffi::{c_void, CStr};
@@ -270,7 +272,7 @@ pub(crate) mod client {
         // SAFETY: this invocation owns the command argument state.
         if unsafe { Cmd_Argc() } != 2 {
             // SAFETY: the console accepts the current flag promoted to int.
-            unsafe { CON_Printf(0, c"\"listen\" is \"%d\"\n".as_ptr(), listening() as c_int) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"\"listen\" is \"%d\"\n".as_ptr(), listening() as c_int) };
             return;
         }
         // SAFETY: argument 1 is a live C string and the flag is engine-owned.
@@ -293,13 +295,13 @@ pub(crate) mod client {
         // SAFETY: the dispatcher has installed this command's arguments.
         if unsafe { Cmd_Argc() } != 2 {
             // SAFETY: the format takes the engine's current integer limit.
-            unsafe { CON_Printf(0, c"\"maxplayers\" is \"%d\"\n".as_ptr(), svs.maxclients) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"\"maxplayers\" is \"%d\"\n".as_ptr(), svs.maxclients) };
             return;
         }
         // SAFETY: the engine thread owns server state.
         if unsafe { crate::server_client_h2::sv.active != 0 } {
             // SAFETY: the literal has no format arguments.
-            unsafe { CON_Printf(0, c"maxplayers can not be changed while a server is running.\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"maxplayers can not be changed while a server is running.\n".as_ptr()) };
             return;
         }
         // SAFETY: argument 1 exists and is terminated. Read the live limit
@@ -310,7 +312,7 @@ pub(crate) mod client {
         let (n, clamped) = policy::max_players(requested, limit);
         if clamped {
             // SAFETY: n is the integer expected by the format.
-            unsafe { CON_Printf(0, c"\"maxplayers\" set to \"%d\"\n".as_ptr(), n) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"\"maxplayers\" set to \"%d\"\n".as_ptr(), n) };
         }
         // SAFETY: read the live listen flag after any console callback.
         if let Some(text) = policy::listen_change(n, unsafe { listening() }) {
@@ -332,14 +334,14 @@ pub(crate) mod client {
         // SAFETY: the dispatcher has installed the argument state.
         if unsafe { Cmd_Argc() } != 2 {
             // SAFETY: the format takes the current integer port.
-            unsafe { CON_Printf(0, c"\"port\" is \"%d\"\n".as_ptr(), net_hostport) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"\"port\" is \"%d\"\n".as_ptr(), net_hostport) };
             return;
         }
         // SAFETY: argument 1 exists and is a terminated string.
         let n = unsafe { atoi(Cmd_Argv(1)) };
         if !policy::valid_port(n) {
             // SAFETY: the literal has no format arguments.
-            unsafe { CON_Printf(0, c"Bad value, must be between 1 and 65534\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"Bad value, must be between 1 and 65534\n".as_ptr()) };
             return;
         }
         // SAFETY: the engine thread owns both ports and the listen flag.
@@ -371,8 +373,8 @@ pub(crate) mod client {
     unsafe fn header() {
         // SAFETY: both console strings are literals without conversions.
         unsafe {
-            CON_Printf(0, c"Server      Connect  Map         Users\n".as_ptr());
-            CON_Printf(0, c"----------- -------- ----------- -----\n".as_ptr());
+            CON_Printf(PRINT_NORMAL, c"Server      Connect  Map         Users\n".as_ptr());
+            CON_Printf(PRINT_NORMAL, c"----------- -------- ----------- -----\n".as_ptr());
         }
         // SAFETY: reset the engine-owned cursor only after both prints.
         unsafe { LAST_SHOWN = 0 };
@@ -410,7 +412,7 @@ pub(crate) mod client {
             unsafe { q_snprintf((&raw mut ROW).cast(), ROW_SIZE, fmt, name, service, map, users, maxusers) };
         } else {
             // SAFETY: identical format arguments; the console does not use ROW.
-            unsafe { CON_Printf(0, fmt, name, service, map, users, maxusers) };
+            unsafe { CON_Printf(PRINT_NORMAL, fmt, name, service, map, users, maxusers) };
         }
     }
 
@@ -440,7 +442,7 @@ pub(crate) mod client {
             c"No Hexen II servers found.\n\n"
         };
         // SAFETY: neither literal has formatting directives.
-        unsafe { CON_Printf(0, text.as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, text.as_ptr()) };
     }
 
     /// # Safety
@@ -469,7 +471,7 @@ pub(crate) mod client {
         if unsafe { slistSilent == 0 } {
             // SAFETY: the literal and list header use the live console.
             unsafe {
-                CON_Printf(0, c"Looking for Hexen II servers...\n".as_ptr());
+                CON_Printf(PRINT_NORMAL, c"Looking for Hexen II servers...\n".as_ptr());
                 header();
             }
         }

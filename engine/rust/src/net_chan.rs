@@ -68,6 +68,7 @@ pub(crate) mod imp {
         static mut MESSAGE: SizeBufC;
     }
     use crate::libc_ffi::{realtime, CON_Printf};
+    use crate::print_flags::PRINT_NORMAL;
 
     pub use crate::NetAdrC;
 
@@ -620,7 +621,7 @@ pub(crate) mod imp {
             unsafe {
                 (*chan).fatal_error = 1;
                 CON_Printf(
-                    0,
+                    PRINT_NORMAL,
                     c"%s:Outgoing message overflow\n".as_ptr(),
                     HWNET_AdrToString(&raw const (*chan).remote_address),
                 );
@@ -704,7 +705,7 @@ pub(crate) mod imp {
             // SAFETY: snapshot channel fields by value before calling the console.
             unsafe {
                 CON_Printf(
-                    0, c"--> s=%i(%i) a=%i(%i) %i\n".as_ptr(),
+                    PRINT_NORMAL, c"--> s=%i(%i) a=%i(%i) %i\n".as_ptr(),
                     (*chan).outgoing_sequence, send_reliable as c_int, (*chan).incoming_sequence,
                     (*chan).incoming_reliable_sequence, senddata.cursize,
                 );
@@ -783,7 +784,7 @@ pub(crate) mod imp {
             // SAFETY: live message size and decoded fields match the format.
             unsafe {
                 CON_Printf(
-                    0, c"<-- s=%u(%i) a=%u(%i) %i\n".as_ptr(),
+                    PRINT_NORMAL, c"<-- s=%u(%i) a=%u(%i) %i\n".as_ptr(),
                     sequence, reliable_message, sequence_ack, reliable_ack, (*msg).cursize,
                 );
             }
@@ -798,7 +799,7 @@ pub(crate) mod imp {
                 // immediately; the remaining arguments match %u and %i.
                 unsafe {
                     CON_Printf(
-                        0, c"%s:Out of order packet %u at %i\n".as_ptr(),
+                        PRINT_NORMAL, c"%s:Out of order packet %u at %i\n".as_ptr(),
                         HWNET_AdrToString(&raw const (*chan).remote_address),
                         sequence, (*chan).incoming_sequence,
                     );
@@ -817,7 +818,7 @@ pub(crate) mod imp {
                 // SAFETY: live address string and unsigned integers match the format.
                 unsafe {
                     CON_Printf(
-                        0, c"%s:Dropped %u packets at %u\n".as_ptr(),
+                        PRINT_NORMAL, c"%s:Dropped %u packets at %u\n".as_ptr(),
                         HWNET_AdrToString(&raw const (*chan).remote_address),
                         drop as c_uint, sequence,
                     );
