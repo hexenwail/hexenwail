@@ -378,6 +378,8 @@ pub(crate) mod libc_ffi {
     pub(crate) use crate::cl_parse_h2::cl_protocol;
     #[cfg(all(feature = "cl_demo", any(feature = "cl_entities", feature = "cl_parse_h2")))]
     pub(crate) use crate::cl_demo::intro_playing;
+    #[cfg(all(feature = "cl_demo", any(feature = "playback_client", feature = "silent_client")))]
+    pub(crate) use crate::snd_playback::snd_mute_starts;
 
     // Host_Error prints a complete console line before shutdown. Sys_Error
     // adds its own line ending on the fatal path.
@@ -609,6 +611,7 @@ pub(crate) mod libc_ffi {
         pub static mut net_time: f64;
         pub static mut net_driverlevel: c_int;
         pub static mut cmd_source: c_int;
+        #[cfg(not(any(feature = "playback_client", feature = "silent_client")))]
         pub static mut snd_mute_starts: c_int;
         pub static mut sv_kingofhill: c_int;
         pub static mut pr_globals: *mut f32;
