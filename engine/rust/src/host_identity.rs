@@ -84,8 +84,7 @@ unsafe fn update(opcode: i32) -> *mut crate::sizebuf::SizeBufC {
     // base are in the same allocation, so their slot difference is valid.
     let message = unsafe { &raw mut sv.map.reliable_datagram };
     unsafe {
-        MSG_WriteByte(message, opcode);
-        MSG_WriteByte(message, host_client.offset_from(svs.clients) as i32);
+        crate::sv_stats::write_prefix(|| message, opcode, || host_client.offset_from(svs.clients) as i32);
     }
     message
 }

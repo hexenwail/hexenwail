@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 #[path = "../../src"]
 pub mod production {
     pub mod c_cast;
@@ -240,6 +242,24 @@ fn validation() {
         g.check(&mut lines, "crossover", op.into(), 27);
     }
     assert_eq!(lines.next(), None);
+}
+
+#[test]
+fn only_branch_operand_is_signed() {
+    let f = function();
+    // IF tests global 65535 in both versions. Only v6 can jump back to 0.
+    let st = [statement(0, 0, 0, 0), statement(49, 65535, 65535, 0), statement(0, 0, 0, 0)];
+    for v6 in [1, -1, 0] {
+        let mut buf = [0; 128];
+        let msg = unsafe { VM_ValidateBytecode(st.as_ptr(), 3, &f, 1, 65536, v6, 0,
+                                                ptr::null_mut(), buf.as_mut_ptr(), buf.len()) };
+        if v6 != 0 {
+            assert!(msg.is_null());
+        } else {
+            assert_eq!(msg, buf.as_ptr());
+            assert_eq!(unsafe { CStr::from_ptr(msg) }, c"statement 1 jumps to 65536 of 3");
+        }
+    }
 }
 
 // A scalar may occupy the last word. A vector copy must start in globals,

@@ -368,6 +368,7 @@ def build_and_run(cc: str, work: Path) -> subprocess.CompletedProcess:
     cmd = [
         cc, "-std=gnu11",
         "-DGLQUAKE", "-DSDLQUAKE", "-DGL_DLSYM", "-DNO_SPLASHES",
+        f"-I{work}",
         f"-I{ROOT / 'engine/hexen2'}",
         f"-I{ROOT / 'engine/h2shared'}",
         f"-I{ROOT / 'common'}",
@@ -391,6 +392,9 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        # The sampler test needs GL declarations, not a host OpenGL SDK.
+        (work / "GL").mkdir()
+        (work / "GL/gl.h").write_text("#include <SDL3/SDL_opengl.h>\n")
         baseline = build_and_run(cc, work)
         if baseline.returncode:
             sys.stderr.write(baseline.stderr)

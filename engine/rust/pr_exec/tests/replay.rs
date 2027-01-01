@@ -31,14 +31,14 @@ fn frozen() {
         (
             "h2",
             include_str!("fixtures/h2.txt"),
-            330,
+            332,
             include_str!("fixtures/h2-images.txt"),
             36,
         ),
         (
             "hw",
             include_str!("fixtures/hw.txt"),
-            327,
+            329,
             include_str!("fixtures/hw-images.txt"),
             52,
         ),

@@ -1339,6 +1339,8 @@ pub unsafe extern "C" fn SV_CalcPing(cl: *mut u8) -> c_int {
     }))
 }
 
+use crate::sv_stats::write_prefix;
+
 /// SV_FullClientUpdate: writes all of one client's scoreboard values to a
 /// sizebuf.
 ///
@@ -1355,8 +1357,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     unsafe {
         let ent = h.client_edict.read(client);
 
-        MSG_WriteByte(buf, HW_SVC_UPDATEDMINFO);
-        MSG_WriteByte(buf, i);
+        write_prefix(|| buf, HW_SVC_UPDATEDMINFO, || i);
         MSG_WriteShort(buf, int_at(client, h.client_old_frags));
         MSG_WriteByte(
             buf,
@@ -1386,12 +1387,10 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     // SAFETY: Frames and the double start time belong to this live slot; the
     // writers use the same sizebuf and retain no references.
     unsafe {
-        MSG_WriteByte(buf, HW_SVC_UPDATEPING);
-        MSG_WriteByte(buf, i);
+        write_prefix(|| buf, HW_SVC_UPDATEPING, || i);
         MSG_WriteShort(buf, SV_CalcPing(client));
 
-        MSG_WriteByte(buf, HW_SVC_UPDATEENTERTIME);
-        MSG_WriteByte(buf, i);
+        write_prefix(|| buf, HW_SVC_UPDATEENTERTIME, || i);
         MSG_WriteFloat(
             buf,
             (realtime - *client.add(h.client_connection_started).cast::<f64>()) as f32,
@@ -1418,8 +1417,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     unsafe {
         Info_RemovePrefixedKeys(info.as_mut_ptr(), b'_' as c_char);
 
-        MSG_WriteByte(buf, HW_SVC_UPDATEUSERINFO);
-        MSG_WriteByte(buf, i);
+        write_prefix(|| buf, HW_SVC_UPDATEUSERINFO, || i);
         MSG_WriteLong(buf, int_at(client, h.client_userid));
         MSG_WriteString(buf, info.as_ptr());
     }

@@ -60,6 +60,7 @@ extern "C" {
     fn SV_UpdateEffects(msg: *mut SizeBufC);
 }
 
+use crate::sv_stats::write_prefix;
 use crate::svc_ops::{
     SVC_SETANGLE, SVC_UPDATECLASS, SVC_UPDATECOLORS,
     SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
@@ -165,17 +166,13 @@ pub unsafe extern "C" fn Host_Spawn_f() {
         // terminated name. The message writers consume all inputs inline.
         unsafe {
             let client = svs.clients.add(i as usize);
-            MSG_WriteByte(msg, SVC_UPDATENAME);
-            MSG_WriteByte(msg, i);
+            write_prefix(|| msg, SVC_UPDATENAME, || i);
             MSG_WriteString(msg, (&raw const (*client).name).cast());
-            MSG_WriteByte(msg, SVC_UPDATECLASS);
-            MSG_WriteByte(msg, i);
+            write_prefix(|| msg, SVC_UPDATECLASS, || i);
             MSG_WriteByte(msg, cvt_c((*client).playerclass));
-            MSG_WriteByte(msg, SVC_UPDATEFRAGS);
-            MSG_WriteByte(msg, i);
+            write_prefix(|| msg, SVC_UPDATEFRAGS, || i);
             MSG_WriteShort(msg, (*client).old_frags);
-            MSG_WriteByte(msg, SVC_UPDATECOLORS);
-            MSG_WriteByte(msg, i);
+            write_prefix(|| msg, SVC_UPDATECOLORS, || i);
             MSG_WriteByte(msg, (*client).colors);
         }
     }
