@@ -264,6 +264,7 @@ qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data) { (void) cha
  * outside the crate (the cvar, command, hunk, Huffman and filesystem calls
  * are the crate's in this union of features); none is ever used. */
 const sv_main_hw_init_facts_t SvMainHw_InitFacts;
+cvar_t sv_spectatormaxspeed, sv_airaccelerate, sv_wateraccelerate, sv_waterfriction;
 char *SvMainHw_LocalModels (void) { return NULL; }
 int *SvMainHw_ProtocolAddr (void) { return NULL; }
 void *SvMainHw_MemBase (void) { return NULL; }
