@@ -741,6 +741,10 @@ pub(crate) mod shared_consts {
     pub const HW_MAX_PLAYER_CLASS: usize = 6;
     pub const HW_MAX_MODELS: usize = 512;
     pub const HW_MAX_SOUNDS: usize = 256;
+    pub const H2_MAX_LIGHTSTYLES: usize = 256;
+    pub const HW_MAX_LIGHTSTYLES: usize = 64;
+    // jsHexen2 limits the H2 wire prefix, not the map or native save layout.
+    pub const JS_MAX_LIGHTSTYLES: usize = 64;
     pub const HW_MAX_DATAGRAM: i32 = 1400;
     pub const HW_MAX_INFO_STRING: usize = 196;
     pub const HW_MAX_SERVERINFO_STRING: usize = 512;

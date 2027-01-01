@@ -22,15 +22,15 @@ use core::ffi::c_char;
 pub(crate) unsafe fn lightstyles(
     out: impl Fn() -> *mut SizeBufC,
     styles: *const *const c_char,
-    count: i32,
+    count: usize,
 ) {
     for i in 0..count {
         // SAFETY: read the bounded slot only after the two byte writes;
         // MSG_WriteString consumes a null pointer as an empty string.
         unsafe {
             MSG_WriteByte(out(), SVC_LIGHTSTYLE);
-            MSG_WriteByte(out(), i);
-            MSG_WriteString(out(), *styles.add(i as usize));
+            MSG_WriteByte(out(), i as i32);
+            MSG_WriteString(out(), *styles.add(i));
         }
     }
 }

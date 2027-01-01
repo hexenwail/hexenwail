@@ -145,7 +145,7 @@ pub struct Map {
     pub model_precache: [*const c_char; MAX_MODELS],
     pub models: [*mut c_void; MAX_MODELS],
     pub sound_precache: [*const c_char; MAX_SOUNDS],
-    pub lightstyles: [*const c_char; 256],
+    pub lightstyles: [*const c_char; crate::shared_consts::H2_MAX_LIGHTSTYLES],
     effects: [Effect; 256],
     pub states: *mut ClientState2,
     pub num_edicts: i32,
