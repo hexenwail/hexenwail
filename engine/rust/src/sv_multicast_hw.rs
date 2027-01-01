@@ -82,11 +82,6 @@ mod routing {
         Some((hearable, source * ((count + 31) >> 5) * 4))
     }
 
-    // Missing leaves and solid space have no visibility bit; don't suppress.
-    pub(super) fn listener_bit(leaf: Option<usize>, count: usize) -> Option<usize> {
-        leaf.filter(|&n| n > 0 && n <= count).map(|n| n - 1)
-    }
-
     pub(super) fn sound_to(channel: c_int, use_phs: impl FnOnce() -> bool) -> c_int {
         if channel & PHS_OVERRIDE_R != 0 {
             ALL_R
@@ -168,12 +163,8 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
         point[2] += 16.0;
         // SAFETY: the stack copy and loaded world survive this BSP query.
         let leaf = unsafe { leaf_number(&point, world) };
-        let Some(bit) = routing::listener_bit(leaf, count)
-        else {
-            return true;
-        };
-        // SAFETY: listener_bit bounds this byte to the selected row.
-        if unsafe { *row.add(bit >> 3) } & (1 << (bit & 7)) != 0 {
+        // SAFETY: Only a listener in 1..=count selects a byte of this row.
+        if crate::pvs::leaf(leaf, count, |byte| unsafe { *row.offset(byte) }).unwrap_or(true) {
             return true;
         }
         // SAFETY: the map's table pointer is live, but may have changed.

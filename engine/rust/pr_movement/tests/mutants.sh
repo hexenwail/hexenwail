@@ -11,7 +11,7 @@ free slot|cast::<i32>() == 0|cast::<i32>() >= 0
 zero health|cast::<f32>() <= 0.0|cast::<f32>() < 0.0
 notarget|& fields.notarget != 0|& fields.notarget == 0
 PVS rounding|leaves.wrapping_add(7)|leaves.wrapping_add(0)
-solid leaf|leaf.wrapping_sub(1)|leaf.wrapping_sub(0)
+solid leaf|Some(leaf as usize)|Some(leaf.wrapping_add(1) as usize)
 last recipient|client > clients|client >= clients
 local text|slot: -1, text: unsafe { *args }|slot: -1, text: unsafe { *args.add(3) }
 command text|slot: client - 1, text: unsafe { *args.add(3) }|slot: client - 1, text: unsafe { *args.add(2) }

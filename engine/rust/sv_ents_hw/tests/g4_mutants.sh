@@ -21,7 +21,7 @@
 #     the same edicts with extra calls.
 set -euo pipefail
 
-# kind|name|perl -0 substitution. KILL, PVS and APPEARANCE must mismatch; CONTROL survives.
+# kind|name|perl -0 substitution. Only CONTROL survives.
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
 	'CONTROL|a comment changes|s/\/\/ ZOID visibility tracking/\/\/ visibility tracking, after ZOID/'
@@ -97,7 +97,7 @@ mutants=(
 	'KILL|entity sound cleared|s~\Qstate.wpn_sound = cvt_c(unsafe { vf(ent, h.v_wpn_sound) });\E~state.wpn_sound = 0;~'
 	'KILL|packed before the packet entities|s/(    unsafe \{ SV_EmitPacketEntities\(client, pack, msg\) \};\n)(.*?)(    unsafe \{ SV_EmitPackedEntities\(msg\) \};\n)/$3$2$1/s'
 	# the PVS test
-	'PVS|leaf bits high first|s/& \(1 << \(l & 7\)\) != 0/\& (0x80 >> (l \& 7)) != 0/'
+	'PVS_BIT|leaf bits high first|s/\Qread(bit >> 3) & (1 << (bit & 7))\E/read(bit >> 3) \& (0x80 >> (bit \& 7))/'
 	'PVS|a negative leaf count invisible|s/        i != n\n    \}/        i < n\n    }/'
 	'KILL|edict count cached across model lookups|s~\Qwhile e < unsafe { *h.num_edicts } {\E~let end = unsafe { *h.num_edicts }; while e < end {~'
 )

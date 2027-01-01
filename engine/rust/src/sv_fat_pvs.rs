@@ -41,11 +41,10 @@ mod row {
 
     // Zero leaves hide the entity; a negative count passes C's final i != n.
     #[inline(always)]
-    pub(super) fn visible(n: i32, mut leaf: impl FnMut(usize) -> (i32, u8)) -> bool {
+    pub(super) fn visible(n: i32, mut test: impl FnMut(usize) -> bool) -> bool {
         let mut i = 0;
         while i < n {
-            let (l, byte) = leaf(i as usize);
-            if byte & (1 << (l & 7)) != 0 {
+            if test(i as usize) {
                 break;
             }
             i += 1;
@@ -167,9 +166,10 @@ pub(super) unsafe fn touches_pvs(ent: *const u8, pvs: *const u8) -> bool {
         let w = facts();
         (*ent.add(w.edict_num_leafs).cast::<c_int>(), ent.add(w.edict_leafnums).cast::<c_int>())
     };
-    // SAFETY: visible visits only 0..n, and each listed leaf indexes the PVS.
+    // SAFETY: visible visits only 0..n. Linked leaves already hold signed
+    // bit indices with readable offsets relative to the supplied row.
     row::visible(n, |i| unsafe {
-        let l = *leafnums.add(i);
-        (l, *pvs.wrapping_offset((l >> 3) as isize))
+        let bit = *leafnums.add(i);
+        crate::pvs::test(bit as isize, |byte| *pvs.wrapping_offset(byte))
     })
 }

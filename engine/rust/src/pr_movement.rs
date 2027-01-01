@@ -89,12 +89,6 @@ mod movement {
         (leaves.wrapping_add(7) as usize >> 3).min(size)
     }
 
-    pub(super) fn visible_bit(leaf: i32, limit: i32) -> Option<(usize, u8)> {
-        // The first leaf is solid and has no bit in the PVS.
-        let bit = leaf.wrapping_sub(1) as usize;
-        (bit < limit as usize).then_some((bit >> 3, 1 << (bit & 7)))
-    }
-
     #[cfg(not(feature = "world_trace_hw"))]
     pub(super) fn pursuit(
         rules: &GoalRules, distance: f32, target: i32, argc: i32, flags: i32,
@@ -167,10 +161,9 @@ pub unsafe extern "C" fn VM_CachePVS(row: *mut u8, size: usize, pvs: *const u8, 
 /// `limit` is nonnegative and `row` holds that many readable visibility bits.
 #[no_mangle]
 pub unsafe extern "C" fn VM_CheckVisible(row: *const u8, leaf: i32, limit: i32) -> i32 {
-    let Some((byte, mask)) = movement::visible_bit(leaf, limit) else { return 0 };
     // SAFETY: Only a bit below the supplied limit selects a byte.
-    let value = unsafe { *row.add(byte) };
-    (value & mask != 0) as i32
+    crate::pvs::leaf(Some(leaf as usize), limit as usize, |byte| unsafe { *row.offset(byte) })
+        .unwrap_or(false) as i32
 }
 
 #[repr(C)]
