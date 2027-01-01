@@ -1223,20 +1223,17 @@ extern "C" {
     fn SvMainHw_HostInitialized() -> *mut c_int;
     fn SvMainHw_SvState() -> c_int;
     fn SvMainHw_ExeStamp() -> *const c_char;
-    fn SV_DebugMoveStep_Changed(var: *mut CvarC);
     #[cfg(feature = "vm_callbacks")]
     fn VM_RecordSysError(fmt: *const c_char, ...);
     #[cfg(feature = "vm_callbacks")]
     fn VM_RecordHostError(fmt: *const c_char, ...);
-    fn COM_Init();
-    fn PR_Init();
-    fn Mod_Init();
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
 /// spell it so the crate's declarations of the same functions agree.
 use crate::CFile;
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_EndRedirect};
+use crate::libc_ffi::{COM_Init, Mod_Init, PR_Init, SV_DebugMoveStep_Changed};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, ED_ClearEdict, EDICT_NUM, fprintf, PR_GetString, sprintf, SV_Error, Sys_ConsoleInput, Sys_DoubleTime, Sys_Error, Sys_fopen, va};
 pub use crate::NetAdrC;
 use crate::libc_ffi::{atoi, fclose, q_snprintf, q_strcasecmp, strcmp, strlen};
