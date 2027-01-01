@@ -11,4 +11,4 @@ net_main_h2 = []
 h2ded_target = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cl_input", "cmd", "cvar", "engine_storage", "host_save", "host_spawn_replay", "host_tick", "hwsv_target", "msg_io", "net_dgrm_control", "net_dgrm_h2", "net_lifecycle_h2", "net_loop_h2", "net_udp_h2", "net_udp_hw", "net_win_h2", "platform_alsa", "playback_client", "quakefs", "sizebuf", "snd_mix", "sv_ccmds_hw", "sv_main_hw", "sv_main_init", "sv_main_inv", "sv_main_sound", "sv_main_spawn", "sv_send_hw", "sv_ucmd_hw", "sys_unix_server", "zone"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cl_input", "cmd", "cvar", "engine_storage", "host_save", "host_spawn_replay", "host_tick", "hwsv_target", "msg_io", "net_dgrm_control", "net_dgrm_h2", "net_dispatch_h2", "net_lifecycle_h2", "net_loop_h2", "net_udp_h2", "net_udp_hw", "net_win_h2", "platform_alsa", "playback_client", "quakefs", "sizebuf", "snd_mix", "sv_ccmds_hw", "sv_main_hw", "sv_main_init", "sv_main_inv", "sv_main_sound", "sv_main_spawn", "sv_send_hw", "sv_ucmd_hw", "sys_unix_server", "zone"))'] }

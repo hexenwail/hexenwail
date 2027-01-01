@@ -15,7 +15,10 @@ use crate::server_client_h2::{sv, sv_globals, svs};
 use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa};
 use crate::cvar::Cvar_FindVarAfter;
 use super::driver;
-use crate::net_loop_h2::{net_activeSockets, net_freeSockets, QSockAddr, QSocket, Socket};
+use crate::net_loop_h2::{
+    net_activeSockets, net_freeSockets, QSockAddr, QSocket, Socket, NET_Close, NET_FreeQSocket,
+    NET_NewQSocket,
+};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 use core::ptr;
@@ -110,19 +113,6 @@ use crate::net_bsd_h2::net_numlandrivers;
 #[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
 extern "C" {
     static net_numlandrivers: c_int;
-}
-#[cfg(feature = "net_dispatch_h2")]
-use crate::net_dispatch_h2::NET_Close;
-#[cfg(not(feature = "net_dispatch_h2"))]
-extern "C" {
-    fn NET_Close(sock: *mut QSocket);
-}
-#[cfg(feature = "net_main_h2")]
-use crate::net_main_h2::{NET_FreeQSocket, NET_NewQSocket};
-#[cfg(not(feature = "net_main_h2"))]
-extern "C" {
-    fn NET_FreeQSocket(sock: *mut QSocket);
-    fn NET_NewQSocket() -> *mut QSocket;
 }
 
 extern "C" {

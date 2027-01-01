@@ -19,7 +19,7 @@ strlcpy = []
 strlcat = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sv_multicast_hw", "sv_main_inv", "cvar", "quakefs", "pr_exec_live", "engine_storage", "h2ded_target", "sv_main_connect", "sv_main_spawn", "sv_main_init", "net_loop_h2", "net_win_h2", "host_tick", "sv_main_ents", "sv_ents_hw", "sys_win", "cl_inlude", "sv_spawn_hw", "sv_main_hw", "sv_ccmds_hw", "sv_ucmd_hw", "sv_quakestats", "sv_send_hw", "sys_unix_server", "hwsv_target"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sv_multicast_hw", "sv_main_inv", "cvar", "quakefs", "pr_exec_live", "engine_storage", "h2ded_target", "sv_main_connect", "sv_main_spawn", "sv_main_init", "net_loop_h2", "net_main_h2", "net_dgrm_control", "net_dispatch_h2", "net_win_h2", "host_tick", "sv_main_ents", "sv_ents_hw", "sys_win", "cl_inlude", "sv_spawn_hw", "sv_main_hw", "sv_ccmds_hw", "sv_ucmd_hw", "sv_quakestats", "sv_send_hw", "sys_unix_server", "hwsv_target"))'] }
 
 [[test]]
 name = "client"

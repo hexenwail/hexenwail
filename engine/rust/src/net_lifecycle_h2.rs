@@ -8,9 +8,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cvar::Cvar_RegisterVariable;
-use crate::net_loop_h2::NET_MAXMESSAGE;
+use crate::net_loop_h2::{NET_Close, NET_MAXMESSAGE};
 use crate::net_bsd_h2::NetDriver;
-use crate::net_dispatch_h2::{driver, visit_drivers, NET_Close};
+use crate::net_dispatch_h2::{driver, visit_drivers};
 use crate::net_state_h2::*;
 use crate::server_client_h2::svs;
 use crate::net_main_h2::{NET_InitSocketPool, SetNetTime};
