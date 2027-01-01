@@ -147,7 +147,7 @@ impl Slot {
         use Action::*;
         let Some(name) = name else { return Invalid };
         if (self.client != 0 && self.kind != Kind::Delete && name.is_empty())
-            || name.first() == Some(&b'.') || name.windows(2).any(|p| p == b"..") {
+            || crate::path_checks::invalid_dots(name) {
             return Invalid;
         }
         if self.kind == Kind::Delete { Directory } else { self.check_health() }

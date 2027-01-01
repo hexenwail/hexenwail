@@ -917,6 +917,35 @@ pub mod file_kind {
     pub const FS_ENT_DIRECTORY: c_int = 1 << 1;
 }
 
+/// Byte checks shared by H2 and HW. These are not OS path normalization:
+/// even an embedded `..` in a filename is rejected.
+#[allow(dead_code)]
+pub(crate) mod path_checks {
+    #![forbid(unsafe_code)]
+
+    pub fn has_double_dot(name: &[u8]) -> bool {
+        name.windows(2).any(|pair| pair == b"..")
+    }
+
+    pub fn invalid_dots(name: &[u8]) -> bool {
+        name.starts_with(b".") || has_double_dot(name)
+    }
+
+    // A drive-relative name such as C:foo is a path too. The fake HW
+    // *gamedir permits "" and "."; only real mounts reject those separately.
+    pub fn has_path_syntax(name: &[u8]) -> bool {
+        has_double_dot(name) || name.iter().any(|&b| matches!(b, b'/' | b'\\' | b':'))
+    }
+
+    // Skin names can retain directories. Download destinations additionally
+    // require a subdirectory and checks on every filesystem component.
+    pub fn valid_asset_name(name: &[u8]) -> bool {
+        !name.is_empty() && name.len() < crate::shared_consts::MAX_QPATH
+            && !invalid_dots(name)
+            && !name.iter().any(|&b| b.is_ascii_control() || b"\\:<>\"|?*".contains(&b))
+    }
+}
+
 /// C string pointer and opaque libc `FILE` aliases shared across H2 and HW.
 pub type Text = *const core::ffi::c_char;
 pub type Buf = *mut core::ffi::c_char;

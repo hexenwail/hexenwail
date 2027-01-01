@@ -70,7 +70,7 @@ EOF counter@MESSAGES.wrapping_add(1)@MESSAGES.wrapping_add(2)
 track sign@if negative { track.wrapping_neg()@if !negative { track.wrapping_neg()
 path capacity@name.len() + extension >= PATH_MAX@name.len() + extension > PATH_MAX
 intro selection@name.eq_ignore_ascii_case(b"t9")@name == b"t9"
-record traversal@pair == b".."@pair == b"//"
+record traversal@crate::path_checks::invalid_dots(name)@name.starts_with(b".")
 interval equality@mtime < h.keys@mtime <= h.keys
 thinning interval@self.interval *= 2.0@self.interval *= 1.0
 key offset@offset: key.offset,@offset: key.offset + 1,

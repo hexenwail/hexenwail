@@ -946,11 +946,6 @@ unsafe fn stop() {
     unsafe { CON_Printf(0, c"Completed demo\n".as_ptr()) };
 }
 
-#[forbid(unsafe_code)]
-fn invalid_record_name(name: &[u8]) -> bool {
-    name.starts_with(b".") || name.windows(2).any(|pair| pair == b"..")
-}
-
 /// # Safety
 /// The local command dispatcher owns the client, filesystem and tokens.
 /// Executing map may invalidate those tokens or abort the host frame.
@@ -967,7 +962,8 @@ unsafe fn record() -> crate::vm_callback::VmResult<()> {
     // SAFETY: argc guarantees a terminated first argument. Do not retain
     // a token borrow over command execution.
     let arg = unsafe { Cmd_Argv(1) };
-    if invalid_record_name(unsafe { CStr::from_ptr(arg) }.to_bytes()) {
+    let name = unsafe { CStr::from_ptr(arg) }.to_bytes();
+    if crate::path_checks::invalid_dots(name) {
         // SAFETY: static diagnostic without arguments.
         unsafe { CON_Printf(0, c"Invalid demo name.\n".as_ptr()) };
         return Ok(());
