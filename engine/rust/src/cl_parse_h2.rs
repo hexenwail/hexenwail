@@ -21,7 +21,7 @@ use crate::lerp_flags::{FINISH, MOVESTEP, RESETANIM, RESETMOVE};
 use core::ffi::{c_char, CStr};
 use core::ptr;
 use crate::msg_io::{read_precache_path, PrecacheEntry};
-use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, MSG_ReadAngle,
+use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, read_h2_angle,
     MSG_ReadByte as byte, MSG_ReadChar as signed, MSG_ReadShort as short,
     MSG_ReadLong as long, MSG_ReadFloat as float, MSG_ReadCoord as coord,
     MSG_ReadString as string};
@@ -875,18 +875,7 @@ mod reader {
         pub(super) fn float(&self) -> f32 { unsafe { float() } }
         pub(super) fn coord(&self) -> f32 { unsafe { coord() } }
         pub(super) fn coords(&self) -> Vec3 { [self.coord(), self.coord(), self.coord()] }
-        pub(super) fn angle_byte(&self) -> f32 { unsafe { MSG_ReadAngle() } }
-        pub(super) fn angle(&self, js19: bool) -> f32 {
-            if !js19 { return self.angle_byte(); }
-            let value = self.float();
-            if !value.is_finite() {
-                // SAFETY: The read and this sticky failure share the same cursor.
-                unsafe { msg_badread = 1; }
-                0.0
-            } else if value.abs() > 360.0 * 32767.0 {
-                value % 360.0
-            } else { value }
-        }
+        pub(super) fn angle(&self, js19: bool) -> f32 { unsafe { read_h2_angle(js19) } }
         pub(super) fn string(&self) -> *const c_char {
             // SAFETY: The reader owns the disjoint MSG string scratch; the
             // pointer is only for consumption before the next string read.
@@ -1249,15 +1238,6 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
         _ => {}
     }
     Ok(())
-}
-
-
-/// # Safety
-/// Own the selected MSG reader and sticky bad-read flag on the client thread.
-pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
-    // SAFETY: The caller supplies the selected MSG reader for this field.
-    let wire = unsafe { reader::Wire::current() };
-    wire.angle(js19)
 }
 
 // Only HW remaps effect IDs and suppresses the renderer on a short read.
@@ -3089,7 +3069,7 @@ pub(super) unsafe fn hw_skip_presentation(service: i32) -> bool {
             // HW intermission carries a camera pose, not H2's episode
             // number. Angles are always bytes, independent of H2 protocol.
             wire.coords();
-            for _ in 0..3 { wire.angle_byte(); }
+            for _ in 0..3 { wire.angle(false); }
         }
         HW_SVC_UPDATEPING => { wire.byte(); wire.short(); }
         HW_SVC_TARGETUPDATE => { wire.byte(); wire.byte(); wire.byte(); }

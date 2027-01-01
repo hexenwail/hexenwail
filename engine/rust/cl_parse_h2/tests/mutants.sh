@@ -12,7 +12,7 @@ cp tests/shared_abi.rs "$work/engine/rust/tests/"
 ln -s "$PWD/../../common" "$work/common"
 for dir in h2shared hexen2; do ln -s "$PWD/../$dir" "$work/engine/$dir"; done
 cp src/{lib,brush_types,cl_clock,cl_colors,cl_parse_h2,cl_tent,msg_io,packet_error,sizebuf,stream_kind,strlcpy}.rs "$work/engine/rust/src/"
-cp src/cl_parse_h2.rs "$work/original"
+src=$PWD/src
 mkdir "$work/engine/rust/cl_parse_h2"
 cp -R cl_parse_h2/tests "$work/engine/rust/cl_parse_h2/"
 replay() {
@@ -40,12 +40,14 @@ cd "$work/engine/rust"
 "${kill_cmd[@]}" >"$work/log" 2>&1 || { cat "$work/log"; exit 2; }
 count=0
 survived=0
-while IFS='@' read -r name before after; do
+while IFS='@' read -r name before after module; do
+    file=${module:-cl_parse_h2}.rs
     BEFORE=$before AFTER=$after perl -0pe '
         s/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g == 1 or die "mutant anchor not unique\n";
-    ' "$work/original" >src/cl_parse_h2.rs
+    ' "$src/$file" >"src/$file"
     status=0
     "${kill_cmd[@]}" >"$work/log" 2>&1 || status=$?
+    cp "$src/$file" "src/$file"
     case $status in
         0) echo "SURVIVED: $name"; survived=$((survived+1)) ;;
         1)
@@ -66,7 +68,7 @@ inventory callback order@return Some((artifact_id(i), value));@return Some((16 -
 model glow@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba.map(|v| v + 1.0);
 keepalive interval@time - (unsafe { LAST_NOP }) < 5.0@time - (unsafe { LAST_NOP }) < 50.0
 packed sound channel@unpack_channel(key)@unpack_channel(key & !4)
-js angle wrapping@value % 360.0@value % 180.0
+js angle wrapping@angle % 360.0@angle % 180.0@msg_io
 static alpha@field!(e, alpha, u8) = b.alpha;@field!(e, alpha, u8) = b.alpha ^ 1;
 entity extension bit@self.bits & BIT20 != 0 && protocol@self.bits & BIT20 == 0 && protocol
 clientdata water flag@bits & SU_INWATER@bits & SU_ONGROUND
