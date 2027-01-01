@@ -103,9 +103,9 @@ extern "C" {
     static NetUDP_FIONBIO: c_ulong;
     pub static NetUDP_FamilyOffset: c_int;
     #[link_name = "NetUDP_EWOULDBLOCK"]
-    pub static EWOULDBLOCK_ERR: c_int;
+    static EWOULDBLOCK_ERR: c_int;
     #[link_name = "NetUDP_ECONNREFUSED"]
-    pub static ECONNREFUSED_ERR: c_int;
+    static ECONNREFUSED_ERR: c_int;
     #[cfg(windows)]
     #[link_name = "NetUDP_EMSGSIZE"]
     pub static EMSGSIZE_ERR: c_int;
@@ -151,6 +151,32 @@ extern "system" {
     pub fn gethostbyname(name: *const c_char) -> *mut HostEnt;
     pub fn inet_addr(name: *const c_char) -> u32;
     pub fn inet_ntoa(addr: u32) -> *const c_char;
+}
+
+pub struct PacketError {
+    pub code: c_int,
+}
+
+/// Call immediately after recvfrom or sendto. Successful calls (including
+/// empty datagrams) leave the thread's previous socket error irrelevant.
+pub fn packet_error(result: c_int) -> Option<PacketError> {
+    if result != SOCKET_ERROR {
+        return None;
+    }
+    // SAFETY: snapshot this thread's socket error once, before any reporting.
+    Some(PacketError { code: unsafe { last_error() } })
+}
+
+impl PacketError {
+    pub fn would_block(&self) -> bool {
+        // SAFETY: the native shim provides the immutable target error code.
+        self.code == unsafe { EWOULDBLOCK_ERR }
+    }
+
+    pub fn refused(&self) -> bool {
+        // SAFETY: the native shim provides the immutable target error code.
+        self.code == unsafe { ECONNREFUSED_ERR }
+    }
 }
 
 // qsockaddr storage may be byte-aligned even on a strict-alignment host.

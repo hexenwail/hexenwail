@@ -284,15 +284,11 @@ mod imp {
             sys::recv_from(NET_SOCKET, (&raw mut HUFFBUFF).cast(), MAX_UDP_PACKET as c_int, &mut from)
         };
 
-        if ret == sys::SOCKET_ERROR {
-            // SAFETY: snapshot this thread's socket error before diagnostics.
-            let (err, blocked, refused) = unsafe {
-                (sys::last_error(), sys::EWOULDBLOCK_ERR, sys::ECONNREFUSED_ERR)
-            };
-            if err == blocked {
+        if let Some(err) = sys::packet_error(ret) {
+            if err.would_block() {
                 return 0;
             }
-            if err == refused {
+            if err.refused() {
                 // SAFETY: one static name for the single %s.
                 unsafe { CON_Printf(PRINT_NORMAL, c"%s: Connection refused\n".as_ptr(), c"NET_GetPacket".as_ptr()) };
                 return 0;
@@ -301,19 +297,19 @@ mod imp {
             {
                 // SAFETY: immutable Winsock codes from the native shim.
                 let (too_big, reset) = unsafe { (sys::EMSGSIZE_ERR, sys::ECONNRESET_ERR) };
-                if err == too_big {
+                if err.code == too_big {
                     // SAFETY: on failed receives, report the previous sender.
                     unsafe { report_sender(c"Oversize packet from %s\n") };
                     return 0;
                 }
-                if err == reset {
+                if err.code == reset {
                     // SAFETY: the single %s uses the previous sender.
                     unsafe { report_sender(c"Connection reset by peer %s\n") };
                     return 0;
                 }
             }
             // SAFETY: both the operation name and error are live C strings.
-            unsafe { Sys_Error(c"%s: %s".as_ptr(), c"NET_GetPacket".as_ptr(), sys::error_string(err)) };
+            unsafe { Sys_Error(c"%s: %s".as_ptr(), c"NET_GetPacket".as_ptr(), sys::error_string(err.code)) };
         }
 
         // SAFETY: publish the new sender before either size check, just as
@@ -377,22 +373,18 @@ mod imp {
         let ret = unsafe {
             sys::send_to(NET_SOCKET, (&raw const HUFFBUFF).cast(), outlen, &addr)
         };
-        if ret == sys::SOCKET_ERROR {
-            // SAFETY: read the thread's socket error before any reporting.
-            let (err, blocked, refused) = unsafe {
-                (sys::last_error(), sys::EWOULDBLOCK_ERR, sys::ECONNREFUSED_ERR)
-            };
-            if err == blocked {
+        if let Some(err) = sys::packet_error(ret) {
+            if err.would_block() {
                 return;
             }
-            if err == refused {
+            if err.refused() {
                 // SAFETY: one static name for the single %s.
                 unsafe { CON_Printf(PRINT_NORMAL, c"%s: Connection refused\n".as_ptr(), c"NET_SendPacket".as_ptr()) };
                 return;
             }
             // SAFETY: the operation name and socket error match the two %s fields.
             unsafe { CON_Printf(PRINT_NORMAL, c"%s ERROR: %s\n".as_ptr(),
-                c"NET_SendPacket".as_ptr(), sys::error_string(err)) };
+                c"NET_SendPacket".as_ptr(), sys::error_string(err.code)) };
         }
     }
 
