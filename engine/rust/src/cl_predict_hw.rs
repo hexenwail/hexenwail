@@ -18,11 +18,7 @@ use crate::entity_update::hw::{PF_CROUCH, PF_DEAD};
 const MAX_CANDIDATES: c_int = crate::shared_consts::HW_MAX_EDICTS as c_int;
 
 use crate::libm_math::exp;
-
-fn length([x, y, z]: Vec3) -> f64 {
-    // VectorLength adds the products in float before promoting to double.
-    crate::libm_math::sqrt(f64::from(x * x + y * y + z * z))
-}
+use crate::vector::length;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

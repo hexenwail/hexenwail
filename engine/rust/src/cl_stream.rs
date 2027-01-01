@@ -177,13 +177,8 @@ pub(crate) fn fast_sqrt(d: f32) -> f32 {
 }
 
 #[forbid(unsafe_code)]
-pub(crate) fn squared(v: Vec3) -> f32 {
-    v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
-}
-
-#[forbid(unsafe_code)]
 pub(crate) fn direction(v: &mut Vec3) -> f32 {
-    let d = squared(*v);
+    let d = crate::vector::squared(*v);
     let inv = f32::from_bits(0x5f3759df - (d.to_bits() >> 1));
     // The native fast-math build squares the estimate before the correction.
     // Reassociating this changes segment positions along long beams.
@@ -460,7 +455,7 @@ mod draw {
         {
             let mut forward = [0.0; 3];
             // SAFETY: scalar libm call with no pointer arguments.
-            let length = crate::libm_math::sqrt(squared(delta) as f64) as f32;
+            let length = crate::vector::length_f32(delta);
             let length = if length < 1.0 { 600.0 } else { length };
             // SAFETY: view angles are stable, forward is writable and the
             // two unused outputs are optional.

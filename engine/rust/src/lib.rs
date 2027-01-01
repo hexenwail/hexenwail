@@ -214,6 +214,33 @@ pub(crate) mod angles {
     }
 }
 
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod vector {
+    use crate::Vec3;
+
+    #[inline]
+    pub fn dot(a: Vec3, b: Vec3) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    #[inline]
+    pub fn squared(v: Vec3) -> f32 {
+        dot(v, v)
+    }
+
+    // C VectorLength rounds the sum in float before taking the double root.
+    #[inline]
+    pub fn length(v: Vec3) -> f64 {
+        crate::libm_math::sqrt(f64::from(squared(v)))
+    }
+
+    #[inline]
+    pub fn length_f32(v: Vec3) -> f32 {
+        length(v) as f32
+    }
+}
+
 // Safe libm scalar math wrappers shared across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod libm_math {

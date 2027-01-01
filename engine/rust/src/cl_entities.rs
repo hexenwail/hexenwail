@@ -921,9 +921,7 @@ pub(crate) use presentation::relink_frame;
 pub(crate) use presentation::hw_muzzle_flash;
 
 fn distance(a: Vec3, b: Vec3) -> f64 {
-    let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    // SAFETY: libm takes a scalar sum of squares and returns a scalar.
-    crate::libm_math::sqrt(f64::from(x*x + y*y + z*z))
+    crate::vector::length(core::array::from_fn(|i| a[i] - b[i]))
 }
 
 use crate::libm_math::sin as sine;
