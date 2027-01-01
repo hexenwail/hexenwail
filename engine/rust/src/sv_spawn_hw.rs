@@ -71,7 +71,9 @@ use crate::player_hw::host_client;
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
 use crate::hw_server_state::{SS_ACTIVE, SS_DEAD, SS_LOADING};
-use crate::shared_consts::{HW_MAX_CLIENTS, MAX_QPATH, NUM_SPAWN_PARMS};
+use crate::shared_consts::{
+    HW_MAX_CLIENTS, HW_MAX_SIGNON_BUFFERS, MAX_MAP_LEAFS, MAX_QPATH, NUM_SPAWN_PARMS,
+};
 use crate::sizebuf::SizeBufC;
 use crate::shared_consts::HW_MAX_MODELS as MAX_MODELS;
 use crate::sv_localmodels::hw::LOCALMODELS;
@@ -192,8 +194,6 @@ struct TargetFacts {
     g_easy_fourth: *const *mut c_float,
     g_pattern_runner: *const *mut c_float,
     g_max_players: *const *mut c_float,
-    max_signon: c_int,
-    max_leafs: c_int,
     frame_time: c_double,
 }
 
@@ -284,7 +284,7 @@ unsafe fn flush_signon() -> VmResult<()> {
     }
     // SAFETY: the count is live and is not changed by the size check.
     let num = unsafe { *f.num_signon };
-    if num == f.max_signon - 1 {
+    if num == HW_MAX_SIGNON_BUFFERS - 1 {
         spawn_error!(c"sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1".as_ptr());
     }
     // SAFETY: the one-based count identifies the old slot; the check above
@@ -500,7 +500,7 @@ unsafe fn calc_phs() -> VmResult<()> {
 
     // SAFETY: the loaded model has the target's integer leaf count.
     let num = unsafe { *at::<c_int>(*f.world, f.model_numleafs) };
-    if num < 1 || num > f.max_leafs {
+    if num < 1 || num > MAX_MAP_LEAFS as c_int {
         spawn_error!(c"%s: invalid visible leaf count %d".as_ptr(), c"SV_CalcPHS".as_ptr(), num);
     }
     // #1131: rows are indexed by actual BSP leaf, 0..num, so the last

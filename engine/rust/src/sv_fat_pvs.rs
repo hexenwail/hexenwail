@@ -10,11 +10,13 @@
 use core::ffi::{c_char, c_int};
 
 use super::{Mod_LeafPVS, PR_GetString, FAT_PVS};
+use crate::shared_consts::MAX_MAP_LEAFS;
 use crate::world_consts::CONTENTS_SOLID;
 use crate::world_hull::facts;
 
-// MAX_MAP_LEAFS from bspfile.h; each server owns a separate scratch row.
-pub(super) const CAPACITY: usize = 65535 / 8;
+// Each server owns a separate scratch row. Unlike the decompression
+// cache, its capacity rounds down to whole bytes.
+pub(super) const CAPACITY: usize = MAX_MAP_LEAFS / 8;
 
 mod row {
     #![forbid(unsafe_code)]

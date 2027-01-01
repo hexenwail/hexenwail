@@ -13,6 +13,7 @@
 // tile. Report fatal diagnostics to C after unwinding the walk normally.
 
 use crate::brush_types::{Leaf, Node, Plane};
+use crate::shared_consts::MAX_MAP_LEAFS;
 use core::{array, ffi::c_void, ptr};
 
 use crate::Vec3;
@@ -27,7 +28,6 @@ const EPSILON: f64 = 0.01;
 // A signed BSP lump length and the smaller of the two disk node strides
 // bound even BSP2 walks. The classic 32767 node limit does not cover BSP2.
 const MAX_SPLITTERS: usize = i32::MAX as usize / 24;
-const MAX_PVS: usize = 65535; // bsp_vis.h caps the decompressed row.
 const MAX_EFRAGS: usize = 32768; // client.h, one pool shared by all leaves
 
 // A software submodel needs clipping at its first visible splitter, or
@@ -83,8 +83,8 @@ pub unsafe extern "C" fn RenderVis_InitEfrags(leaves: *mut Leaf, count: i32) {
 // visible rather than reading past the fixed decompression cache.
 #[forbid(unsafe_code)]
 fn pvs_word(row: &[u8], base: usize, left: usize) -> u32 {
-    if row.is_empty() || base >= MAX_PVS { return u32::MAX; }
-    let available = left.min(MAX_PVS - base);
+    if row.is_empty() || base >= MAX_MAP_LEAFS { return u32::MAX; }
+    let available = left.min(MAX_MAP_LEAFS - base);
     let bytes = &row[base / 8..];
     if available >= 32 {
         return u32::from_le_bytes(bytes[..4].try_into().unwrap());
@@ -100,7 +100,7 @@ fn pvs_word(row: &[u8], base: usize, left: usize) -> u32 {
 /// # Safety
 /// Supply a loaded world, live eye, and writable leaves through `count`
 /// with valid parent links. `row` must return normally without accessing
-/// the stamp slots and yield null or a stable packed row for up to MAX_PVS
+/// the stamp slots and yield null or a stable packed row for up to MAX_MAP_LEAFS
 /// leaves, disjoint from the modified BSP fields.
 #[no_mangle]
 pub unsafe extern "C" fn RenderVis_MarkLeaves(
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn RenderVis_MarkLeaves(
         &[][..]
     } else {
         // SAFETY: only borrow the logical row, never cache padding.
-        unsafe { core::slice::from_raw_parts(vis, count.min(MAX_PVS).div_ceil(8)) }
+        unsafe { core::slice::from_raw_parts(vis, count.min(MAX_MAP_LEAFS).div_ceil(8)) }
     };
     for base in (0..count).step_by(32) {
         let left = count - base;

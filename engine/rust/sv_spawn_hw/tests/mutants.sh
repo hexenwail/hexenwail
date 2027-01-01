@@ -28,7 +28,7 @@ mutants=(
 	'INDEX|SV_ModelIndex matches on a difference|s/\Qstrcmp(entry, name) == 0\E/strcmp(entry, name) != 0/'
 	'INDEX|SV_ModelIndex gives 1 for no name|s/\Qreturn Some(0);\E/return Some(1);/'
 	'KILL|SV_FlushSignon flushes one byte later|s/capacity - 100/capacity - 99/'
-	'KILL|SV_FlushSignon allows one more buffer|s/if num == f\.max_signon - 1 \{/if num == f.max_signon {/'
+	'KILL|SV_FlushSignon allows one more buffer|s/\Qnum == HW_MAX_SIGNON_BUFFERS - 1\E/num == HW_MAX_SIGNON_BUFFERS/'
 	'APPEARANCE|baseline scale multiplied in float|s~\Qvalue as f64 * 100.0\E~(value * 100.0) as f64~'
 	'BASELINE|baseline frame by a saturating cast|s/\Qcvt_c(frame)\E/frame as c_int/'
 	'BASELINE|baseline for the first non-player too|s/if number > max_clients && /if number > max_clients + 1 \&\& /'
@@ -54,6 +54,7 @@ mutants=(
 	'KILL|PHS diagnostics hidden from normal console|s/\QCON_Printf(PRINT_NORMAL,\E/CON_Printf(PRINT_DEVEL,/'
 	'KILL|developer spawn diagnostics on normal console|s/\QCON_Printf(PRINT_DEVEL,\E/CON_Printf(PRINT_NORMAL,/g'
 	'KILL|BSP path truncated a byte early|s/\Qf.modelname, MAX_QPATH);\E/f.modelname, MAX_QPATH - 1);/'
+	'KILL|PHS accepts one leaf past the BSP limit|s/\Qnum > MAX_MAP_LEAFS as c_int\E/num > MAX_MAP_LEAFS as c_int + 1/'
 )
 
 export OUT="$work/out"
