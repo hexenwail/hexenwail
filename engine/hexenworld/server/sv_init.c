@@ -25,7 +25,6 @@
 server_static_t	svs;			// persistant server info
 server_t		sv;		// local server
 
-char	localmodels[MAX_MODELS][8];	// inline model names for precache
 
 
 /* SV_ModelIndex, SV_FlushSignon, SV_CreateBaseline, SV_GetLevelname,

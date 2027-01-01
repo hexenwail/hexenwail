@@ -72,7 +72,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::pr_records::pr_functions;
-use crate::server_client_h2::{localmodels, map};
+use crate::server_client_h2::localmodels;
 use crate::server_client_h2::{PRINT_DIAG_SYS, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
 use crate::server_client_h2::{
     PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
@@ -353,28 +353,6 @@ unsafe extern "C" fn sv_protocol_f() {
     }
 }
 
-/// Write only the name and its NUL; the remaining bytes must stay untouched.
-#[forbid(unsafe_code)]
-fn write_localmodel(dst: &mut map::LocalModel, mut n: usize) {
-    const DIGITS: usize = (map::MAX_MODELS - 1).ilog10() as usize + 1;
-    const _: () = assert!(DIGITS + 2 <= core::mem::size_of::<map::LocalModel>());
-    let mut digits = [0u8; DIGITS];
-    let mut len = 0;
-    loop {
-        digits[len] = b'0' + (n % 10) as u8;
-        len += 1;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    dst[0] = b'*' as c_char;
-    for k in 0..len {
-        dst[1 + k] = digits[len - 1 - k] as c_char;
-    }
-    dst[1 + len] = 0;
-}
-
 /// `SV_Init`: register the server cvars and verbs, name the inline models,
 /// and settle the protocol from -protocol or the default.
 ///
@@ -451,10 +429,8 @@ pub unsafe extern "C" fn SV_Init() {
         Cmd_AddCommand(c"sv_protocol".as_ptr(), Some(sv_protocol_f));
     }
 
-    for i in 0..map::MAX_MODELS {
-        // SAFETY: Startup owns this slot; formatting makes no host calls.
-        write_localmodel(unsafe { &mut localmodels[i] }, i);
-    }
+    // SAFETY: Startup owns the names; formatting makes no host calls.
+    crate::sv_localmodels::init(unsafe { &mut *(&raw mut localmodels) });
 
     // initialize King of Hill to world
     // SAFETY: Startup owns map state and the argument vector. COM's index

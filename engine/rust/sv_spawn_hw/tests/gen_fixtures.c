@@ -25,7 +25,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "sv_init.c"	/* sv, svs, localmodels */
+#include "sv_init.c"	/* sv, svs */
 #ifdef VM_CALLBACKS
 #include "vm_disposition.h"
 int SV_TrySpawnServer (const char *server, const char *startspot);
@@ -78,6 +78,7 @@ size_t SvSpawnHw_TargetFactsSize (void);
 size_t SvSpawnHw_RustFactsSize (void);
 
 /* ---- the engine's storage ---- */
+char		localmodels[MAX_MODELS][8];
 sv_globals_t	sv_globals;
 int		pr_edict_size, host_hunklevel, host_string_count;
 #ifndef ENGINE_STORAGE

@@ -3,7 +3,7 @@
 // Rust replacement for the functions of engine/hexenworld/server/sv_init.c:
 // SV_ModelIndex, SV_FlushSignon, SV_CreateBaseline, SV_GetLevelname,
 // SV_SaveSpawnparms, SV_CalcPHS and SV_SpawnServer (#1136, Phase 7 of #294).
-// sv_init.c keeps sv, svs and localmodels. The C originals are frozen in
+// The C originals are frozen in
 // engine/rust/sv_spawn_hw/tests/original.c, the source of the frozen
 // signon and VM callback records.
 //
@@ -69,6 +69,7 @@ use crate::HOST_HUNKLEVEL;
 use crate::msg_io::MSG_WriteAngle;
 use crate::player_hw::host_client;
 use crate::sizebuf::SizeBufC;
+use crate::sv_localmodels::hw::{LOCALMODELS, MAX_MODELS};
 use crate::vm_callback::{spawn_error, VmResult};
 
 #[path = "sv_levelname.rs"]
@@ -117,8 +118,6 @@ struct TargetFacts {
     pvs: *mut *mut u8,
     phs: *mut *mut u8,
     dummy: *mut c_char,
-    localmodels: *mut c_char,
-    localmodel_size: usize,
     name: *mut c_char,
     startspot: *mut c_char,
     modelname: *mut c_char,
@@ -198,7 +197,6 @@ struct TargetFacts {
     g_easy_fourth: *const *mut c_float,
     g_pattern_runner: *const *mut c_float,
     g_max_players: *const *mut c_float,
-    max_models: c_int,
     max_signon: c_int,
     max_clients: c_int,
     spawn_parms: c_int,
@@ -285,8 +283,8 @@ crate::vm_export!(SV_ModelIndex, SV_TryModelIndex, model_index(name: *const c_ch
 /// current map's precache must contain only live strings up to its sentinel.
 pub(crate) unsafe fn model_index(name: *const c_char) -> VmResult<c_int> {
     let f = facts();
-    // SAFETY: the target gives the actual slot count and the caller owns the list.
-    if let Some(index) = unsafe { model_index::lookup(name, f.model_precache, f.max_models) } {
+    // SAFETY: the target checks MAX_MODELS against the map's precache capacity.
+    if let Some(index) = unsafe { model_index::lookup(name, f.model_precache, MAX_MODELS as c_int) } {
         return Ok(index);
     }
     spawn_error!(c"%s: model %s not precached".as_ptr(), c"SV_ModelIndex".as_ptr(), name);
@@ -722,14 +720,14 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     unsafe { SV_ClearWorld(); }
 
     // SAFETY: both precaches have a dummy slot and the model arrays have
-    // max_models slots. Inline names have stable target-sized storage; the
+    // MAX_MODELS slots. Inline names have stable storage; the
     // count closure consults the current world after each model load.
     unsafe {
         precache::seed(f.sound_precache, f.model_precache, f.dummy, f.modelname);
         *f.models.add(1) = *f.world;
         precache::load_inline(
-            f.model_precache, f.models, f.max_models as usize,
-            |i| f.localmodels.add(i * f.localmodel_size),
+            f.model_precache, f.models, MAX_MODELS,
+            |i| (&raw const LOCALMODELS[i]).cast(),
             || *at::<c_int>(*f.world, f.model_submodels),
         );
     }

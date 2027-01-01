@@ -11,6 +11,7 @@
 #include "sv_main_hw_target.h"
 
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
+_Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
 
 #define C(member)	offsetof (client_t, member)
@@ -60,7 +61,7 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	STATFRAMES,
 	svc_print, S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
 	&sv_globals.defLosses, &sv_globals.attLosses,
-	sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead, _PRINT_TERMONLY
+	ENGINE_VERSION, ss_dead, _PRINT_TERMONLY
 };
 
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
@@ -75,7 +76,6 @@ int SvMainHw_SetNewParms (void)		{ return *sv_globals.SetNewParms; }
 float *SvMainHw_Parms (void)		{ return sv_globals.parm; }
 double *SvMainHw_SvTimeAddr (void)	{ return &sv.time; }
 
-char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }
 /* qboolean is a 4-byte enum, which GCC gives unsigned int: written as an
  * int, true (1) is the same bytes */
 int SvMainHw_SvState (void)		{ return sv.state; }
