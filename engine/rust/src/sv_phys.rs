@@ -59,6 +59,7 @@ use crate::movement::hw::movevars;
 
 use crate::mathlib::Vec3;
 use crate::movement::clip_component;
+use crate::world_consts::{FL_MONSTER, FL_ONGROUND};
 use crate::world_hull::{edict_to_prog, facts, flags, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_Move;
@@ -477,11 +478,9 @@ pub(crate) mod slot {
         }
 
         pub(crate) fn clear_ground(self) -> bool {
-            // SAFETY: the target supplies the server's immutable flag mask.
-            let onground = unsafe { facts().fl_onground };
             let bits = self.flags();
-            self.set_flags(bits & !onground);
-            bits & onground != 0
+            self.set_flags(bits & !FL_ONGROUND);
+            bits & FL_ONGROUND != 0
         }
 
         pub(crate) fn frame_time(self) -> f64 {
@@ -737,7 +736,7 @@ pub(crate) unsafe fn fly_move(ent: *mut u8, time: f32, steptrace: *mut Trace) ->
         if motion::floor(normal[2]) && unsafe { *v(tent, f.v_solid) } == f.solid_bsp as f32 {
             // SAFETY: record the hit's offset in the mover before impact.
             unsafe {
-                *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;
+                *v(ent, f.v_flags) = (flags(ent) | FL_ONGROUND) as f32;
                 *vi(ent, f.v_groundentity) = edict_to_prog(tent);
             }
         }
@@ -772,7 +771,7 @@ pub unsafe extern "C" fn SV_FlyExtras(ent: *mut u8, _time: f32, _steptrace: *mut
     // SAFETY: all three fields belong to this writable player slot.
     let (p, vz, hoverz) = unsafe {
         let (f, p) = (facts(), pf());
-        *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;
+        *v(ent, f.v_flags) = (flags(ent) | FL_ONGROUND) as f32;
         (p, v(ent, p.v_velocity).add(2), v(ent, p.v_hoverz))
     };
     // SAFETY: read the player only on the friction path; it may be ent.
@@ -857,11 +856,11 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
     let (mt, solid) = unsafe { (*v(ent, f.v_movetype), *v(ent, f.v_solid)) };
     let action = motion::resolve(p, &trace, mt, solid,
         // SAFETY: the mover is still resident.
-        || unsafe { flags(ent) & f.fl_monster != 0 },
+        || unsafe { flags(ent) & FL_MONSTER != 0 },
         // SAFETY: only a non-null hit identifies a slot. Phase through
         // monsters and players, not all FL_CLIENT entities (some rotate).
         || !tent.is_null() && unsafe {
-            flags(tent) & f.fl_monster != 0 || *v(tent, f.v_movetype) == p.movetype_walk as f32
+            flags(tent) & FL_MONSTER != 0 || *v(tent, f.v_movetype) == p.movetype_walk as f32
         },
     );
     match action {

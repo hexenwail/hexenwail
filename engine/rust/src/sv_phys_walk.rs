@@ -90,6 +90,7 @@ use crate::libc_ffi::{CON_Printf, Sys_Error, World_GlobalSelf, World_GlobalTime,
 #[cfg(not(feature = "world_trace_hw"))]
 mod engine {
     use super::*;
+    use crate::world_consts::FL_ONGROUND;
 
     #[derive(Clone, Copy)]
     pub(super) struct Player(*mut u8);
@@ -207,7 +208,7 @@ mod engine {
             let f = unsafe { facts() };
             // Check the player's live solid after push, including any touches.
             if slot.solid() == f.solid_bsp as f32 {
-                slot.set_flags(slot.flags() | f.fl_onground);
+                slot.set_flags(slot.flags() | FL_ONGROUND);
                 // SAFETY: the trace supplies the hit slot for groundentity.
                 unsafe { *vi(self.0, f.v_groundentity) = edict_to_prog(hit.ent) };
             }

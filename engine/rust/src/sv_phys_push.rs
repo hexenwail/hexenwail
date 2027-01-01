@@ -389,6 +389,8 @@ mod motion {
     #![forbid(unsafe_code)]
 
     use super::*;
+    use crate::movetypes::MOVETYPE_PUSH;
+    use crate::world_consts::FL_ONGROUND;
 
     fn add(a: Vec3, b: Vec3) -> Vec3 {
         core::array::from_fn(|i| a[i] + b[i])
@@ -419,20 +421,20 @@ mod motion {
 
     impl Edict {
         fn candidates(self, rotating: bool) -> impl Iterator<Item = (c_int, Self)> {
-            let (f, p) = self.layout();
+            let (_, p) = self.layout();
             self.entities().filter(move |&(_, check)| {
                 if check.free() {
                     return false;
                 }
                 let mt = check.slot().movetype();
-                mt != f.movetype_push as f32 && mt != p.movetype_none as f32
+                mt != MOVETYPE_PUSH as f32 && mt != p.movetype_none as f32
                     && (!rotating || mt != p.movetype_follow as f32)
                     && mt != p.movetype_noclip as f32
             })
         }
 
         fn riding(self, pusher: Self) -> bool {
-            self.slot().flags() & self.layout().0.fl_onground != 0 && self.on(pusher)
+            self.slot().flags() & FL_ONGROUND != 0 && self.on(pusher)
         }
 
         fn unground_nonplayer(self) {

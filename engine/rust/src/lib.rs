@@ -580,9 +580,14 @@ pub(crate) mod world_consts {
     pub const CONTENTS_WATER: i32 = -3;
     pub const CONTENTS_SLIME: i32 = -4;
     pub const CONTENTS_LAVA: i32 = -5;
+    pub const FL_FLY: i32 = 1;
+    pub const FL_SWIM: i32 = 2;
+    pub const FL_MONSTER: i32 = 32;
     pub const FL_GODMODE: i32 = 64;
     pub const FL_NOTARGET: i32 = 128;
+    pub const FL_ITEM: i32 = 256;
     pub const FL_ONGROUND: i32 = 512;
+    pub const FL_PARTIALGROUND: i32 = 1024;
     pub const FL_WATERJUMP: i32 = 2048;
 }
 

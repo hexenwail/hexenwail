@@ -79,6 +79,7 @@ mod collision {
         CONTENTS_CURRENT_DOWN, CONTENTS_WATER,
     };
     use super::edicts::Edict;
+    use crate::world_consts::FL_MONSTER;
 
     #[inline]
     pub(super) fn contents(cont: c_int) -> c_int {
@@ -211,7 +212,7 @@ mod collision {
             {
                 continue;
             }
-            merge(best, sweep(touch, touch.flags() & f.fl_monster != 0), touch);
+            merge(best, sweep(touch, touch.flags() & FL_MONSTER != 0), touch);
         }
         true
     }

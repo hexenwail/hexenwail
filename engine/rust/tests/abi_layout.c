@@ -385,7 +385,7 @@ RUST_ACCESSOR(WorldTrace_offsetof_ent)
 STRUCT_ACCESSORS(WorldTargetFacts)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_hull_size)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_solid_bsp)
-RUST_ACCESSOR(WorldTargetFacts_offsetof_fl_monster)
+RUST_ACCESSOR(WorldTargetFacts_offsetof_mod_brush)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_model_leafs)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_area_nodes)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_v_classname)
@@ -776,7 +776,7 @@ int main (void)
 	SIZE(world_target_facts_t, WorldTargetFacts);
 	OFF(world_target_facts_t, hull_size, WorldTargetFacts, hull_size);
 	OFF(world_target_facts_t, solid_bsp, WorldTargetFacts, solid_bsp);
-	OFF(world_target_facts_t, fl_monster, WorldTargetFacts, fl_monster);
+	OFF(world_target_facts_t, mod_brush, WorldTargetFacts, mod_brush);
 	OFF(world_target_facts_t, model_leafs, WorldTargetFacts, model_leafs);
 	OFF(world_target_facts_t, area_nodes, WorldTargetFacts, area_nodes);
 	OFF(world_target_facts_t, v_classname, WorldTargetFacts, v_classname);

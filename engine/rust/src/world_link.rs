@@ -49,6 +49,7 @@ use crate::link_ops::{ClearLink, InsertLinkBefore, LinkC, RemoveLink};
 use crate::mathlib::{BoxOnPlaneSide, MPlane, Vec3};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, AreaNode, AREA_NODES};
 use crate::world_area::tree::Bounds;
+use crate::world_consts::FL_ITEM;
 use crate::world_hull::{edict_to_prog, facts, flags, v, SV_InitBoxHull};
 use crate::world_trace::CONTENTS_SOLID;
 
@@ -426,7 +427,7 @@ pub(crate) unsafe fn link_edict(ent: *mut u8, touch_triggers: c_int) -> VmResult
             min: *v(ent, f.v_mins).cast::<Vec3>(),
             max: *v(ent, f.v_maxs).cast::<Vec3>(),
         };
-        (*v(ent, f.v_origin).cast::<Vec3>(), local, *v(ent, f.v_solid), flags(ent) & f.fl_item != 0)
+        (*v(ent, f.v_origin).cast::<Vec3>(), local, *v(ent, f.v_solid), flags(ent) & FL_ITEM != 0)
     };
     let angles = (solid == f.solid_bsp as f32).then(|| {
         // SAFETY: a brush's angles are a readable target vec3.

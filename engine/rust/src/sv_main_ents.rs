@@ -29,7 +29,7 @@
 //
 // The harness checks the shared frame and baseline records directly against
 // the Hexen II headers. The packet writer reads the live map and settings,
-// and uses world_hull.rs for visibility limits and monster flags.
+// and uses world_hull.rs for the visibility limit.
 //
 // C SEMANTICS KEPT
 //
@@ -118,7 +118,7 @@ const EF_NODRAW: c_int = 0x80;
 const FL_CLIENT: c_int = 8;
 const FL_CLASS_DEPENDENT: c_int = 1 << 21;
 use crate::movetypes::{MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLYMISSILE, MOVETYPE_STEP};
-use crate::world_consts::CONTENTS_SOLID;
+use crate::world_consts::{CONTENTS_SOLID, FL_MONSTER};
 use crate::libc_ffi::strlen;
 use crate::server_client_h2::map::MAX_QPATH;
 const CLEAR_LIMIT: c_int = 2;
@@ -322,10 +322,10 @@ mod update {
             Self { player, monsters, missiles, misc }
         }
 
-        pub(super) fn due(&self, flags: c_long, monster: c_int, mt: f32) -> bool {
+        pub(super) fn due(&self, flags: c_long, mt: f32) -> bool {
             if flags & FL_CLIENT as c_long != 0 {
                 self.player
-            } else if flags & monster as c_long != 0 {
+            } else if flags & FL_MONSTER as c_long != 0 {
                 self.monsters
             } else if mt == MOVETYPE_FLYMISSILE as f32 || mt == MOVETYPE_BOUNCEMISSILE as f32
                 || mt == MOVETYPE_BOUNCE as f32
@@ -634,7 +634,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             // SAFETY: These fields are in the engine-visible edict prefix.
             let flagtest = cvt_c_long(unsafe { (*ent).v.flags });
             // SAFETY: The edict remains live; only visible entries need scheduling.
-            let mut ignore_ent = !do_remove && !schedule.due(flagtest, w.fl_monster, unsafe { (*ent).v.movetype });
+            let mut ignore_ent = !do_remove && !schedule.due(flagtest, unsafe { (*ent).v.movetype });
 
             // SAFETY: The sorted reference is initialized up to count. Do not
             // retain a frame borrow across any engine calls below.
