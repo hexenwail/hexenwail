@@ -1,4 +1,4 @@
-/* message_opcodes.h -- shared Hexen II and HexenWorld message numbers
+/* message_opcodes.h -- shared Hexen II and HexenWorld message numbers and defaults
  *
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 1997-1998  Raven Software Corp.
@@ -22,7 +22,7 @@
 #ifndef H2_MESSAGE_OPCODES_H
 #define H2_MESSAGE_OPCODES_H
 
-/* Only the opcode is common. Payloads follow the negotiated protocol. */
+/* Matching opcodes do not imply matching payload layouts. */
 
 // Server to client
 #define	svc_bad			0
@@ -51,6 +51,10 @@
 #define	svc_finale		31	// [string] text; H2 accepts this only in Quake modes
 #define	svc_cdtrack		32	// [byte] track; H2 also sends [byte] loop track
 #define	svc_sellscreen		33
+
+/* svc_sound defaults when the protocol-specific SND_* flags are absent. */
+#define DEFAULT_SOUND_PACKET_VOLUME		255
+#define DEFAULT_SOUND_PACKET_ATTENUATION	1.0
 
 // Client to server
 #define	clc_bad			0
