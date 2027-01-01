@@ -123,7 +123,7 @@ for i in "${!mutants[@]}"; do
 	fi
 	target="$work/target"
 	cargo build -q -j1 --release --offline --manifest-path "$work/rust/Cargo.toml" --target-dir "$target" \
-		--features sv_ccmds_hw 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
+		--features sv_ccmds_hw,server_layout 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
 	cp "$orig" "$src"
 	status=0
 	VARIANT=hwsv VM_CALLBACKS=0 HARNESS_SKIP_COVERAGE=1 HARNESS_SKIP_BENCH=1 OUT="$work/out" \

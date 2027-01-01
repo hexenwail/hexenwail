@@ -8,7 +8,8 @@ source_dir=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 crate=$work/engine/rust
-mkdir -p "$crate/sv_effect_h2"
+mkdir -p "$crate/sv_effect_h2" "$crate/tests"
+cp "$source_dir/tests/server_layout.c" "$crate/tests/"
 cp -R "$source_dir"/{src,Cargo.toml,build.rs,sv_effect_h2_target.c} "$crate/"
 cp -R "$source_dir"/sv_effect_h2/{Cargo.toml,tests} "$crate/sv_effect_h2/"
 ln -s "$source_dir/sv_effect_target.h" "$crate/"
@@ -98,7 +99,7 @@ for i in "${!mutants[@]}"; do
 	fi
 	target="$work/target"
 	cargo build -q --release --offline --manifest-path "$crate/Cargo.toml" --target-dir "$target" \
-		--features sv_effect_h2 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
+		--features sv_effect_h2,server_layout 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
 	status=0
     VARIANT=h2ded MUTANT_RUN=1 HARNESS_SKIP_BENCH=1 OUT="$work/out" \
         MUTANT_SEEDS=${MUTANT_SEEDS:-300} RUST_LIB="$target/release/libengine_rs.a" \

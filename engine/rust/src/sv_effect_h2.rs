@@ -179,11 +179,6 @@ struct TargetFacts {
     raven_112: c_int,
 }
 
-/// For the harness: the Rust side of the facts layout check.
-#[no_mangle]
-pub extern "C" fn SvEffectH2_RustFactsSize() -> usize {
-    core::mem::size_of::<TargetFacts>()
-}
 
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::Hunk_Strdup;
@@ -192,16 +187,9 @@ extern "C" {
     fn Hunk_Strdup(s: *const c_char, name: *const c_char) -> *mut c_char;
 }
 
-extern "C" {
-    static SvEffectH2_TargetFacts: TargetFacts;
-}
+server_facts!(SvEffectH2_TargetFacts, SvEffectH2_RustLayout,
+    fields, rain_flags, reliable_datagram, raven_112);
 
-#[inline(always)]
-fn facts() -> &'static TargetFacts {
-    // SAFETY: the matching target exports this immutable repr(C) table for
-    // the process lifetime. Its pointers do not borrow any mutable storage.
-    unsafe { &SvEffectH2_TargetFacts }
-}
 
 // H2-only effects; sv_effect_h2_target.c checks the wire numbers.
 const CE_SNOW: c_int = 43;

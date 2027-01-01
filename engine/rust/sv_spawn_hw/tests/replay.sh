@@ -5,7 +5,7 @@ set -euo pipefail
 # shellcheck source=engine/rust/sv_spawn_hw/tests/driver.sh
 source "$(dirname "${BASH_SOURCE[0]}")/driver.sh"
 [[ ${VARIANT:-} == hwsv ]] || { echo 'set VARIANT=hwsv' >&2; exit 2; }
-: "${RUST_LIB:?set RUST_LIB to the release archive built with --features sv_spawn_hw}"
+: "${RUST_LIB:?set RUST_LIB to the release archive built with --features sv_spawn_hw,server_layout}"
 bash "$here/gen_fixtures.sh" --check
 rust_replay "$@"
 if [[ -z ${HARNESS_SKIP_BENCH:-} ]]; then

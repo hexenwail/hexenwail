@@ -4,8 +4,7 @@
  */
 #include "command_host.h"
 
-size_t SvCcmdsHw_TargetFactsSize (void);
-size_t SvCcmdsHw_RustFactsSize (void);
+int ServerLayoutMatches (void);
 #ifdef VM_CALLBACKS
 #include "sv_main_hw/tests/vm_fault.h"
 int PR_TryExecuteProgram (func_t fnum, const char *name)
@@ -101,7 +100,7 @@ int main (int argc, char **argv)
 {
 	unsigned seed, cases;
 	phase = "facts layout";
-	CHECK (SvCcmdsHw_TargetFactsSize () == SvCcmdsHw_RustFactsSize ());
+	CHECK (ServerLayoutMatches ());
 	if (argc == 3 && !strcmp (argv[1], "--dump")) {
 		dump_seed ("rust", (unsigned) atoi (argv[2]));
 		return 0;

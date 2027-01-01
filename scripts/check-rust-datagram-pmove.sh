@@ -20,6 +20,9 @@ check_port() {
 			pmove|sv_user_hw|sv_spawn_hw) features+=,engine_storage; storage=1 ;;
 		esac
 		case $feature in
+			sv_effect_h2|sv_spawn_hw|sv_ucmd_hw|sv_ccmds_hw) features+=,server_layout ;;
+		esac
+		case $feature in
 			net_dgrm_control) runner=$crate/net_dgrm_h2/tests/replay_control.sh ;;
 			*) runner=$crate/$feature/tests/replay.sh ;;
 		esac

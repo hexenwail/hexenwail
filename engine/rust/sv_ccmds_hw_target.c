@@ -75,8 +75,3 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	CLASS_PALADIN, CLASS_CLERIC, CLASS_NECROMANCER, CLASS_THEIF, CLASS_DEMON, CLASS_DWARF,
 	ST_DEFENDER, ST_ATTACKER
 };
-
-size_t SvCcmdsHw_TargetFactsSize (void)
-{
-	return sizeof (SvCcmdsHw_TargetFacts);
-}

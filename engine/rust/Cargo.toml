@@ -17,6 +17,8 @@ crate-type = ["staticlib", "rlib"]
 default = []
 # Real binaries own storage; isolated replay hosts can supply their own.
 engine_storage = []
+# Compare target table boundaries in the standalone server replays only.
+server_layout = []
 byteorder = []
 bspx = []
 sys_files = []

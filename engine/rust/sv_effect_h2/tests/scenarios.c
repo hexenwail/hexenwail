@@ -75,8 +75,7 @@ static void SV_LoadLightstyles (FILE *file, char *buf)
 #define ENTRY(fn) fn
 #endif
 
-size_t SvEffectH2_TargetFactsSize (void);
-size_t SvEffectH2_RustFactsSize (void);
+int ServerLayoutMatches (void);
 
 /* Children leave through _exit, which skips libgcov's exit hook, so the
  * coverage build flushes its counters first. */
@@ -1672,7 +1671,7 @@ int main (int argc, char **argv)
 		fastmath = 0;
 #else
 	phase = "facts layout";
-	CHECK (SvEffectH2_TargetFactsSize () == SvEffectH2_RustFactsSize ());
+	CHECK (ServerLayoutMatches ());
 	if (argc == 2 && !strcmp (argv[1], "--slots")) {
 		slot_probes ();
 		return 0;

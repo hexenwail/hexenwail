@@ -43,8 +43,7 @@ enum side { PRIMARY, FAST_SIDE };
 #else
 enum side { PRIMARY };
 #define CALL(f, ...) f (__VA_ARGS__)
-size_t SvUcmdHw_TargetFactsSize (void);
-size_t SvUcmdHw_RustFactsSize (void);
+int ServerLayoutMatches (void);
 #endif
 
 /* Children leave through _exit, which skips libgcov's exit hook, so the
@@ -1553,7 +1552,7 @@ int main (int argc, char **argv)
 		fastmath = 0;
 #else
 	phase = "facts layout";
-	CHECK (SvUcmdHw_TargetFactsSize () == SvUcmdHw_RustFactsSize ());
+	CHECK (ServerLayoutMatches ());
 	if (argc > 1 && !strcmp (argv[1], "--properties")) {
 		properties ();
 		return 0;

@@ -17,7 +17,7 @@ if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
 # Cargo uses this entry to link the production side, never original.c.
 [[ ${VARIANT:-hwsv} == hwsv ]] || { echo 'set VARIANT=hwsv' >&2; exit 2; }
 out=$1
-features=sv_ucmd_hw
+features=sv_ucmd_hw,server_layout
 if [[ ${VM_CALLBACKS:-1} == 1 ]]; then
 	features+=,vm_callbacks
 	flags+=(-DVM_CALLBACKS -I"$engine/rust")
@@ -30,4 +30,4 @@ if [[ -z ${RUST_LIB:-} ]]; then
 	RUST_LIB=$out/engine/release/libengine_rs.a
 fi
 "$CC" "${flags[@]}" -O2 -fno-fast-math -ffp-contract=off "$here/cases.c" \
-	"$engine/rust/sv_ucmd_hw_target.c" "${common[@]}" "$RUST_LIB" "$gc" -lm -o "$out/ucmd"
+	-DSV_UCMD_HW_LAYOUT "$engine/rust/tests/server_layout.c" "${common[@]}" "$RUST_LIB" "$gc" -lm -o "$out/ucmd"

@@ -71,11 +71,10 @@ __attribute__((noreturn)) static void leave (int code)
 
 void SvSpawnHw_CalcPHS (void);
 void SvSpawnHw_CreateBaseline (void);
-size_t SvSpawnHw_TargetFactsSize (void);
+int ServerLayoutMatches (void);
 /* Native adapter doors for direct release calls. */
 #define SV_CalcPHSDoor SvSpawnHw_CalcPHS
 #define SV_CreateBaselineDoor SvSpawnHw_CreateBaseline
-size_t SvSpawnHw_RustFactsSize (void);
 
 /* ---- the engine's storage ---- */
 char		localmodels[MAX_MODELS][8];
@@ -1400,7 +1399,7 @@ int main (int argc, char **argv)
 		fastmath = 0;
 #else
 	phase = "facts layout";
-	CHECK (SvSpawnHw_TargetFactsSize () == SvSpawnHw_RustFactsSize ());
+	CHECK (ServerLayoutMatches ());
 #ifdef ENGINE_STORAGE
 	phase = "initial shared edict ceiling";
 	CHECK (sv_max_edicts == MAX_EDICTS);
