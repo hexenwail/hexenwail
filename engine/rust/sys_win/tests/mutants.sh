@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
 crate="$work/engine/rust"
 mkdir -p "$crate/src" "$crate/sys_win/tests"
-cp src/{sys_win,sys_start}.rs "$work/"
+cp src/{sys_win,sys_start,win_path}.rs "$work/"
 cp sys_win_target.c sys_target.h "$crate/"
 
 replay() {

@@ -39,11 +39,13 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 HELPER = "engine/rust/src/sys_files.rs"
+WIN_PATH = "engine/rust/src/win_path.rs"
 SYS_H = "engine/h2shared/sys.h"
 CMAKE = "engine/CMakeLists.txt"
 SYS_WIN = (
     "engine/rust/src/sys_win.rs",
     "engine/rust/sys_win_target.c",
+    WIN_PATH,
 )
 DEBUGLOG = "engine/rust/src/debuglog.rs"
 MENU = "engine/hexen2/menu.c"
@@ -148,6 +150,8 @@ def check(src):
         if "fopen" not in text:
             continue
         t = strip_rs(text)
+        if re.search(r"\bfopen\s*\(", t) and not re.search(r"\bfn fopen\s*\(", t):
+            f.append("%s: bare fopen call without a Windows Sys_fopen binding" % path)
         for m in re.finditer(r"\bfn fopen\s*\(", t):
             before = t[:m.start()].rstrip().splitlines()[-1].strip()
             if before != '#[cfg_attr(windows, link_name = "Sys_fopen")]':
@@ -159,8 +163,10 @@ def check(src):
     helper = strip_rs(src.get(HELPER, ""))
     win = c_block(helper, "#[cfg(windows)]\nmod platform") or ""
     widen = c_block(win, "fn with_path<") or ""
-    calls = re.findall(r"MultiByteToWideChar\(CP_UTF8, (\w+),", widen)
-    if len(calls) != 2 or set(calls) != {"MB_ERR_INVALID_CHARS"}:
+    paths = strip_rs(src.get(WIN_PATH, ""))
+    decode = c_block(paths, "fn wide_utf8(") or ""
+    if "MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS," not in decode \
+            or "wide_utf8(path, null_mut(), 0)" not in widen or "wide_utf8(path, dst, len)" not in widen:
         f.append("%s: with_path does not size and decode paths as strict UTF-8" % HELPER)
     for fn, call in (("Sys_fopen", "_wfopen"), ("Sys_open", "_wopen"),
                      ("Sys_FileMTime", "_wstat64")):
@@ -194,8 +200,12 @@ def check(src):
             f.append("%s: ANSI %s( takes a UTF-8 path, use the W form" % (path, m.group(1)))
         if re.search(r"\bWIN32_FIND_DATA\b", t):
             f.append("%s: WIN32_FIND_DATA is the ANSI find record" % path)
-    body = c_block(win, "fn executable(")
-    if body is None or "GetModuleFileNameW(" not in body or "WideCharToMultiByte(CP_UTF8," not in body:
+    body = c_block(win, "fn executable(") or ""
+    module = c_block(paths, "fn module_name<") or ""
+    encode = c_block(paths, "fn utf8(") or ""
+    if "module_name::<PATH_MAX>(dst, ModuleName::Directory)" not in body \
+            or "GetModuleFileNameW(" not in module or "utf8(wide, dst, N)" not in module \
+            or "WideCharToMultiByte(CP_UTF8," not in encode:
         f.append("%s: Sys_GetExeDir is not GetModuleFileNameW + CP_UTF8" % HELPER)
     for m in ANSI_FILE_APIS.finditer(win):
         f.append("%s: ANSI %s(, use the W form" % (HELPER, m.group(1)))
@@ -237,13 +247,13 @@ def add(src, path, text):
 
 
 MUTANTS = [
-    ("save files bypass Sys_fopen", lambda s: sub(s, "engine/rust/src/host_save.rs", "fn Sys_fopen(", "fn fopen(")),
+    ("save files bypass Sys_fopen", lambda s: sub(s, "engine/rust/src/host_save.rs", "Sys_fopen(", "fopen(")),
     ("bare fopen in image.c", lambda s: sub(s, "engine/h2shared/image.c", "Sys_fopen(", "fopen(")),
     ("Unix file copies bypass Sys_fopen",
-     lambda s: sub(s, "engine/rust/src/sys_unix.rs", "    fn Sys_fopen(", "    fn fopen(")),
+     lambda s: sub(s, "engine/rust/src/sys_unix.rs", "Sys_fopen(", "fopen(")),
     # hwsv's operator log files, sv_ccmds.c's until #1171
     ("sv_ccmds_hw.rs opens its logs with the ANSI fopen",
-     lambda s: sub(s, "engine/rust/src/sv_ccmds_hw.rs", "    fn Sys_fopen(", "    fn fopen(")),
+     lambda s: sub(s, "engine/rust/src/sv_ccmds_hw.rs", "Sys_fopen(", "fopen(")),
     ("new vendored-looking header calls fopen",
      lambda s: add(s, "engine/h2shared/newlib.h", "static FILE *x(void) { return fopen(\"a\", \"r\"); }\n")),
     ("cmd.rs fopen links to the ANSI CRT",
@@ -260,7 +270,7 @@ MUTANTS = [
     ("Sys_open opens the ANSI path on Windows",
      lambda s: sub(s, HELPER, "_wopen(wpath, flags, mode)", "open(path, flags, mode)")),
     ("UTF-8 decoding is lenient",
-     lambda s: sub(s, HELPER, "MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,",
+     lambda s: sub(s, WIN_PATH, "MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,",
                    "MultiByteToWideChar(CP_UTF8, 0,")),
     ("sys.h loses Sys_fopen",
      lambda s: sub(s, SYS_H, "FILE *Sys_fopen (const char *path, const char *mode);\n", "")),
@@ -272,7 +282,7 @@ MUTANTS = [
     ("h2ded find record is ANSI",
      lambda s: add(s, SYS_WIN[1], s[SYS_WIN[1]] + "\nWIN32_FIND_DATA data;\n")),
     ("exe dir is ANSI",
-     lambda s: sub(s, HELPER, "GetModuleFileNameW(null_mut(), wide,", "GetModuleFileName(null_mut(), dst,")),
+     lambda s: sub(s, WIN_PATH, "GetModuleFileNameW(null_mut(), wide,", "GetModuleFileName(null_mut(), dst,")),
     ("qconsole.log opened with the ANSI open",
      lambda s: sub(s, DEBUGLOG, "Sys_open(path.as_ptr().cast(),", "open(path.as_ptr().cast(),")),
     ("Maps menu stats the ANSI path",

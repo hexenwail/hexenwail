@@ -20,7 +20,8 @@ use crate::sys_start::devlog;
 use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
 use crate::host_args::QuakeParmsC;
-use core::ffi::{c_char, c_int, c_long, c_void, CStr};
+use crate::win_path::{complete, module_name, utf8, wide_utf8, ModuleName, MultiByteToWideChar, CP_ACP};
+use core::ffi::{c_char, c_int, c_long, CStr};
 use core::mem::{self, MaybeUninit};
 use core::ptr::{self, null, null_mut};
 
@@ -29,9 +30,6 @@ use crate::{Buf, Text as Str};
 const INVALID: Handle = usize::MAX as Handle;
 use crate::shared_consts::WIN_MAX_PATH as MAX_PATH;
 const MAX_ARGS: usize = 50;
-const CP_UTF8: u32 = 65001;
-const CP_ACP: u32 = 0;
-const MB_ERR_INVALID_CHARS: u32 = 8;
 const ERROR_NO_UNICODE_TRANSLATION: u32 = 1113;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const DIRECTORY: u32 = 0x10;
@@ -91,9 +89,6 @@ extern "system" {
     fn CommandLineToArgvW(line: *const u16, count: *mut c_int) -> *mut *const u16;
     fn LocalFree(block: Handle) -> Handle;
     fn GetLastError() -> u32;
-    fn MultiByteToWideChar(cp: u32, flags: u32, src: Str, n: i32, dst: *mut u16, cap: i32) -> i32;
-    fn WideCharToMultiByte(cp: u32, flags: u32, src: *const u16, n: i32, dst: Buf, cap: i32,
-                           default: Str, used: *mut i32) -> i32;
     fn CreateDirectoryW(path: *const u16, security: Handle) -> i32;
     fn RemoveDirectoryW(path: *const u16) -> i32;
     fn DeleteFileW(path: *const u16) -> i32;
@@ -105,8 +100,6 @@ extern "system" {
     fn FindClose(handle: Handle) -> i32;
     fn GetCurrentDirectoryW(cap: u32, dst: *mut u16) -> u32;
     fn GetCurrentDirectoryA(cap: u32, dst: Buf) -> u32;
-    fn GetModuleFileNameW(module: Handle, dst: *mut u16, cap: u32) -> u32;
-    fn GetModuleFileNameA(module: Handle, dst: Buf, cap: u32) -> u32;
     #[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
     fn LoadLibraryA(name: Str) -> Handle;
     fn GetProcAddress(module: Handle, name: Str) -> Option<unsafe extern "system" fn()>;
@@ -148,17 +141,9 @@ use crate::libc_ffi::NET_CheckReadTimeout;
 unsafe fn widen(path: Str, out: *mut u16) -> bool {
     // SAFETY: both conversions include the NUL and use the same bounded
     // destination. Read the thread's last error before any other API call.
-    let n = unsafe { MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, out, MAX_PATH as i32) };
+    let n = unsafe { wide_utf8(path, out, MAX_PATH as i32) };
     n != 0 || (unsafe { GetLastError() } == ERROR_NO_UNICODE_TRANSLATION
         && unsafe { MultiByteToWideChar(CP_ACP, 0, path, -1, out, MAX_PATH as i32) } != 0)
-}
-
-/// # Safety
-/// Provide a terminated wide path and cap separate writable bytes (or null
-/// for a zero-capacity query). cap must fit a signed Win32 count.
-pub(crate) unsafe fn utf8(path: *const u16, out: Buf, cap: usize) -> i32 {
-    // SAFETY: Win32 reads through the terminator, writing at most cap bytes.
-    unsafe { WideCharToMultiByte(CP_UTF8, 0, path, -1, out, cap as i32, null(), null_mut()) }
 }
 
 // sys_cmdline.h: preserve the shell's quoting rules and convert through
@@ -700,7 +685,7 @@ unsafe fn basedir(dst: Buf, cap: usize) -> bool {
             // SAFETY: the allocated buffer holds size UTF-16 units.
             let rc = unsafe { GetCurrentDirectoryW(size, wide) };
             // If the directory grew between calls, rc is the new required size.
-            if rc != 0 && rc < size {
+            if complete(rc, size) {
                 // SAFETY: the complete name and destination are disjoint.
                 n = unsafe { utf8(wide, dst, cap) };
             }
@@ -722,21 +707,6 @@ unsafe fn basedir(dst: Buf, cap: usize) -> bool {
     let path = unsafe { core::slice::from_raw_parts_mut(dst.cast::<u8>(), len) };
     policy::trim(path);
     true
-}
-
-/// # Safety
-/// dst must hold MAX_PATH writable bytes.
-unsafe fn program(dst: Buf) {
-    let mut buffer = Wide::uninit();
-    let wide = buffer.as_mut_ptr().cast();
-    // SAFETY: query this executable into a MAX_PATH stack buffer. Only
-    // convert a complete, terminated name into the separate destination.
-    let n = unsafe { GetModuleFileNameW(null_mut(), wide, MAX_PATH as u32) };
-    if n == 0 || n as usize >= MAX_PATH || unsafe { utf8(wide, dst, MAX_PATH) } == 0 {
-        // SAFETY: the fallback fits the same bound; force a NUL on failure or truncation.
-        let n = unsafe { GetModuleFileNameA(null_mut(), dst, MAX_PATH as u32) };
-        unsafe { *dst.add(if n == 0 { 0 } else { MAX_PATH - 1 }) = 0; }
-    }
 }
 
 // Dr. MinGW defaults to writing beside the executable, which may be read
@@ -774,7 +744,7 @@ unsafe fn client_args(p: *mut QuakeParmsC, line: Buf, module: Handle) {
     let exe = (&raw mut PROGRAM).cast();
     // SAFETY: both process-lifetime buffers are private to startup. No
     // reference to the published parameters spans the library callback.
-    unsafe { program(exe); }
+    unsafe { module_name::<MAX_PATH>(exe, ModuleName::Argv0); }
     unsafe { crash_report(module, (&raw mut CWD).cast(), exe); }
     let argv = (&raw mut ARGV).cast::<Buf>();
     // SAFETY: ARGV has MAX_ARGS slots plus one sentinel, published before

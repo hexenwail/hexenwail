@@ -1279,6 +1279,8 @@ pub mod platform_window;
 pub mod net_win_h2;
 #[cfg(feature = "sys_win")]
 pub mod sys_win;
+#[cfg(any(feature = "sys_win", all(windows, feature = "sys_files")))]
+mod win_path;
 #[cfg(any(feature = "sys_win", feature = "sys_unix"))]
 mod sys_start;
 #[cfg(feature = "sys_unix")]
