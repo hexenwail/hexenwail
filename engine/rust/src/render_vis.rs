@@ -383,6 +383,13 @@ pub unsafe extern "C" fn RenderVis_FrustumIndexes(planes: *const ClipPlane, stor
     }
 }
 
+// Software clipping promotes the rounded float dot product before subtracting
+// the plane offset. BSP splitters and lightmap tests subtract in float.
+#[inline]
+fn clip_distance(point: Vec3, normal: Vec3, dist: f32) -> f64 {
+    f64::from(dot(point, normal)) - f64::from(dist)
+}
+
 /// # Safety
 /// For each enabled flag supply a live clip plane and its corresponding
 /// initialized six-element row from `RenderVis_FrustumIndexes`.
@@ -399,7 +406,7 @@ unsafe fn soft_clip<const BRUSH: bool>(
         };
         let distance = |offset: usize| {
             let v = array::from_fn(|j| bounds[index[offset + j] as usize]);
-            dot(v, normal) as f64 - dist as f64
+            clip_distance(v, normal, dist)
         };
         if distance(0) <= 0.0 { return FULLY_CLIPPED; }
         let d = distance(3);
@@ -428,7 +435,7 @@ pub unsafe extern "C" fn RenderVis_Bmodel(
     for i in 0..4 {
         // SAFETY: i selects one of the four initialized plane equations.
         let (normal, dist) = unsafe { ((*planes.add(i)).normal, (*planes.add(i)).dist) };
-        let d = dot(*origin, normal) as f64 - dist as f64;
+        let d = clip_distance(*origin, normal, dist);
         if d <= -(radius as f64) { return FULLY_CLIPPED; }
         if d <= radius as f64 { flags |= 1 << i; }
     }
