@@ -121,6 +121,7 @@ use crate::hw_redirect::RD_NONE;
 use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED, CS_ZOMBIE};
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_MSG_SIZE, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::hw_localinfo::{LOCALINFO, MAX_LOCALINFO_STRING};
 use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
@@ -181,9 +182,6 @@ struct TargetFacts {
     max_ospath: c_int,
     max_serverinfo: c_int,
     fs_userdir: c_int,
-    cs_zombie: c_int,
-    cs_connected: c_int,
-    cs_spawned: c_int,
     ss_active: c_int,
     dm_siege: c_int,
     it_shotgun: c_int,
@@ -573,7 +571,7 @@ unsafe fn find_user(uid: c_int, spawned: bool) -> Option<*mut u8> {
         let cl = client(i);
         // SAFETY: i selects one complete slot with target-provided int fields.
         let state = unsafe { int_of(cl, f.state_off) };
-        let eligible = if spawned { state == f.cs_spawned } else { state != 0 };
+        let eligible = if spawned { state == CS_SPAWNED } else { state != CS_FREE };
         // SAFETY: read userid only for a populated slot, before any callback.
         if eligible && unsafe { int_of(cl, f.userid) } == uid {
             return Some(cl);
@@ -888,7 +886,7 @@ unsafe extern "C" fn status_f() {
     for i in 0..HW_MAX_CLIENTS as c_int {
         let cl = client(i);
         // SAFETY: i selects a complete slot, including its state field.
-        if unsafe { int_of(cl, f.state_off) } == 0 {
+        if unsafe { int_of(cl, f.state_off) } == CS_FREE {
             continue;
         }
         // SAFETY: nonfree slots have a current edict, name, and address.
@@ -896,12 +894,12 @@ unsafe extern "C" fn status_f() {
         unsafe { status_identity(cl, remote) };
         // SAFETY: re-read the live state after printing the identity.
         let state = unsafe { int_of(cl, f.state_off) };
-        if state == f.cs_connected {
+        if state == CS_CONNECTED {
             // SAFETY: plain console literal.
             unsafe { con(c"CONNECTING\n") };
             continue;
         }
-        if state == f.cs_zombie {
+        if state == CS_ZOMBIE {
             // SAFETY: plain console literal.
             unsafe { con(c"ZOMBIE\n") };
             continue;

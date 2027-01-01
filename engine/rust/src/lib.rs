@@ -37,6 +37,16 @@ pub(crate) mod hw_print_levels {
     pub const PRINT_SOUND: i32 = 4;
 }
 
+// HexenWorld server.h client_state_t. A zombie retains its slot but
+// no longer has an active connection.
+#[allow(dead_code)]
+pub(crate) mod hw_client_state {
+    pub const CS_FREE: i32 = 0;
+    pub const CS_ZOMBIE: i32 = 1;
+    pub const CS_CONNECTED: i32 = 2;
+    pub const CS_SPAWNED: i32 = 3;
+}
+
 // server.h redirect_t and protocol.h's connectionless print reply.
 #[allow(dead_code)]
 pub(crate) mod hw_redirect {

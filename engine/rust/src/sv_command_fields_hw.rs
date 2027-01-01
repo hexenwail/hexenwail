@@ -13,6 +13,7 @@
 use core::ffi::{c_float, c_int};
 
 use super::{facts, Cmd_Argv};
+use crate::hw_client_state::CS_SPAWNED;
 use crate::libc_ffi::atoi;
 use crate::player_hw::{host_client, sv_player};
 use crate::shared_consts::HW_MAX_CLIENTS;
@@ -76,7 +77,7 @@ pub(super) unsafe fn for_each_spawned(mut visit: impl FnMut(c_int, *mut u8)) {
     for i in 0..HW_MAX_CLIENTS as c_int {
         let cl = client(i);
         // SAFETY: i selects a complete client_t with an initialized state.
-        if unsafe { int_of(cl, f.state_off) } == f.cs_spawned {
+        if unsafe { int_of(cl, f.state_off) } == CS_SPAWNED {
             visit(i, cl);
         }
     }
