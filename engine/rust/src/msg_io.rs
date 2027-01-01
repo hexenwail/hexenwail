@@ -428,6 +428,19 @@ pub unsafe extern "C" fn MSG_WriteCoord(sb: *mut SizeBufC, f: c_float) {
     unsafe { MSG_WriteShort(sb, value) };
 }
 
+/// Write a contiguous XYZ triple. An overflow diagnostic can change the
+/// remaining components, so load each just before its own short reservation.
+///
+/// # Safety
+/// Uphold `MSG_WriteCoord`'s contract for all three writes. `v` must point
+/// to three aligned, readable floats outside the buffer through any callbacks.
+pub(crate) unsafe fn write_coords(sb: *mut SizeBufC, v: *const f32) {
+    for i in 0..3 {
+        // SAFETY: each live component is read by value; no borrow spans a write.
+        unsafe { MSG_WriteCoord(sb, *v.add(i)) };
+    }
+}
+
 /// # Safety
 /// Uphold `MSG_WriteByte`'s contract.
 #[no_mangle]

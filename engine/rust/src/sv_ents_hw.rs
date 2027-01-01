@@ -232,8 +232,8 @@ use core::ffi::{c_char, c_int};
 
 use crate::inventory_bits::*;
 use crate::msg_io::{
-    MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort,
-    MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
+    write_coords, MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong,
+    MSG_WriteShort, MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
 };
 use crate::player_class::CLASS_DWARF;
 use crate::world_consts::{EF_NODRAW, FL_CLASS_DEPENDENT};
@@ -1317,9 +1317,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
                 unsafe {
                     MSG_WriteByte(msg, HW_SVC_PLAYER_SOUND);
                     MSG_WriteByte(msg, j);
-                    for i in 0..3 {
-                        MSG_WriteCoord(msg, vf3(ent, w.v_origin, i));
-                    }
+                    write_coords(msg, vp(ent, w.v_origin));
                     MSG_WriteShort(msg, cvt_c(wpn_sound));
                 }
             }
@@ -1355,11 +1353,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
             MSG_WriteByte(msg, HW_SVC_PLAYERINFO);
             MSG_WriteByte(msg, j);
             MSG_WriteShort(msg, pflags);
-
-            for i in 0..3 {
-                MSG_WriteCoord(msg, vf3(ent, w.v_origin, i));
-            }
-
+            write_coords(msg, vp(ent, w.v_origin));
             MSG_WriteByte(msg, cvt_c(vf(ent, h.v_frame)));
         }
 

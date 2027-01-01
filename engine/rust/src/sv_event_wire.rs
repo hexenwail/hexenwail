@@ -13,7 +13,7 @@
 use core::ffi::{c_char, c_int};
 
 use crate::c_cast::cvt_c;
-use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
+use crate::msg_io::{write_coords, MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 use crate::sound_bits::{packed_channel, OptionBits};
 
@@ -124,16 +124,6 @@ pub(crate) unsafe fn start_sound(
     }
 }
 
-/// # Safety
-/// `msg` must remain an initialized writable sizebuf and `v` must remain
-/// readable for three aligned floats, including after each overflow callback.
-pub(crate) unsafe fn coords(msg: *mut SizeBufC, v: *const f32) {
-    for i in 0..3 {
-        // SAFETY: read only this component before the potentially reentrant write.
-        unsafe { MSG_WriteCoord(msg, *v.add(i)) };
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(crate) enum SoundControl {
     Stop,
@@ -190,12 +180,12 @@ pub(crate) unsafe fn sound_control(
 }
 
 /// # Safety
-/// `msg` and `org` must meet `coords`' contract through the opcode write too.
+/// `msg` and `org` must meet `write_coords`' contract through the opcode write too.
 pub(crate) unsafe fn effect_begin(msg: *mut SizeBufC, opcode: c_int, org: *const f32) {
     // SAFETY: the caller supplies a live buffer, including after any reset.
     unsafe { MSG_WriteByte(msg, opcode) };
     // SAFETY: the origin still covers three floats.
-    unsafe { coords(msg, org) };
+    unsafe { write_coords(msg, org) };
 }
 
 /// Each host maps these to its own opcodes and writes the header before
