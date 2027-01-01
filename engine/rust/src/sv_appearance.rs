@@ -11,9 +11,6 @@ use core::ffi::c_int;
 
 use crate::c_cast::cvt_c_f64;
 
-#[cfg(any(feature = "sv_main_ents", feature = "sv_ents_hw"))]
-pub const FL_CLASS_DEPENDENT: c_int = 1 << 21;
-
 // Replace the byte before the four-byte extension. Stop at the first NUL
 // or the path limit, and only fetch the target-specific class if it fits.
 #[cfg(any(feature = "sv_main_ents", feature = "sv_ents_hw"))]

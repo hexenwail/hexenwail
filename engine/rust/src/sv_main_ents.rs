@@ -80,7 +80,7 @@ use crate::sv_main_sound::js_protocol19;
 use crate::server_client_h2::write_angle;
 use crate::sizebuf::SizeBufC;
 use crate::c_cast::{cvt_c, cvt_c_long};
-use crate::sv_appearance::{class_model_name, entalpha_encode, light_byte, percent_byte, FL_CLASS_DEPENDENT};
+use crate::sv_appearance::{class_model_name, entalpha_encode, light_byte, percent_byte};
 use crate::edict_h2::Edict;
 use crate::world_hull::facts;
 
@@ -114,9 +114,8 @@ const ZERO_STATE2: EntityState2 = EntityState2 {
 };
 
 // Hexen II protocol.h, server.h and model.h.
-const FL_CLIENT: c_int = 8;
 use crate::movetypes::{MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLYMISSILE, MOVETYPE_STEP};
-use crate::world_consts::{EF_NODRAW, FL_MONSTER};
+use crate::world_consts::{EF_NODRAW, FL_CLASS_DEPENDENT, FL_CLIENT, FL_MONSTER};
 use crate::shared_consts::MAX_QPATH;
 const CLEAR_LIMIT: c_int = 2;
 const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;
