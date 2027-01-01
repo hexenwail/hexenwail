@@ -13,7 +13,6 @@ ln -s "$rust"/../{h2shared,hexen2,hexenworld} engine/
 ln -s "$rust/sv_main" engine/rust/
 cp -r "$rust/$port/tests" "engine/rust/$port/"
 cp -R "$rust"/{src,build.rs,Cargo.toml} engine/rust/
-source_rs=engine/rust/src/$port.rs
 if [[ ${1:-} == -- ]]; then
     shift
     cp "$rust/../../scripts/check-rust-pr-network.sh" scripts/
@@ -36,16 +35,19 @@ run_case() {
     echo "killed: $label"
 }
 mutant() {
-    sed "$2" "$rust/src/$port.rs" > "$source_rs"
-    if cmp -s "$rust/src/$port.rs" "$source_rs"; then echo "missed $1" >&2; exit 2; fi
+    local file=${3:-$port}.rs
+    sed "$2" "$rust/src/$file" > "engine/rust/src/$file"
+    if cmp -s "$rust/src/$file" "engine/rust/src/$file"; then echo "missed $1" >&2; exit 2; fi
     run_case "$1"
+    cp "$rust/src/$file" "engine/rust/src/$file"
 }
 run_case baseline
 mutant signon-reserve 's/(signon, 1024)/(signon, 512)/'
 mutant wide-angle 's/MSG_WriteFloat(buf, value)/MSG_WriteFloat(buf, -value)/'
 mutant static-reserve 's/else { 27 }/else { 26 }/'
-mutant static-scale 's/percent_byte(scale)/cvt_c(scale * 100.0) \& 255/'
-mutant static-light 's/light_byte(abslight)/percent_byte(abslight)/'
+mutant static-scale 's/percent_byte(scale)/cvt_c(scale * 100.0) \& 255/' sv_baseline
+mutant static-light 's/light_byte(light)/percent_byte(light)/' sv_baseline
+mutant static-pose 's/\*angles.add(i)/*angles.add(2 - i)/' sv_baseline
 mutant spawn-tail 's/src, dst, count);/src, dst, count - 1);/'
 mutant repeat-map 's/\*issued = 1;/*issued = 0;/'
 mutant localinfo 's/\*result == 0/*result != 0/'

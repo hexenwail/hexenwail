@@ -82,8 +82,7 @@ use crate::vm_callback::{spawn_error, VmResult};
 #[path = "sv_levelname.rs"]
 mod levelname;
 
-#[path = "sv_baseline.rs"]
-mod baseline;
+use crate::sv_baseline as baseline;
 use crate::sv_appearance::EntityStateHw;
 
 #[path = "sv_spawn_map.rs"]

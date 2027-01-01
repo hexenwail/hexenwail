@@ -2575,6 +2575,9 @@ mod sv_artifacts;
 ))]
 mod sv_appearance;
 
+#[cfg(any(feature = "pr_exec_live", feature = "sv_main_connect", feature = "sv_spawn_hw"))]
+mod sv_baseline;
+
 #[cfg(any(all(feature = "host_save", feature = "sv_main_inv"), feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_init", feature = "sv_main_connect"))]
 pub mod sv_settings_h2;
 

@@ -78,11 +78,9 @@ use crate::msg_io::{
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_appearance::entalpha_encode;
+use crate::sv_baseline as baseline;
 use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::server_client_h2::write_angle;
-
-#[path = "sv_baseline.rs"]
-mod baseline;
 
 /// # Safety
 /// `client` must have a live writable reliable buffer; `text` must be a
