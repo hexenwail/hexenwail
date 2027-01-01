@@ -9,7 +9,7 @@
 use crate::cvar::{CvarC, Cvar_SetQuick};
 use crate::fs_api::{fs_filesize, FS_FileExists, FS_LoadMallocFile};
 use crate::host_string::{Host_LoadGameTable, Lines};
-use crate::print_flags::PRINT_DEVEL;
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
 use core::ptr::{self, null, null_mut};
 use core::slice;
@@ -392,7 +392,7 @@ impl Table {
             if !for_menu {
                 // SAFETY: Both %s arguments are the same static filename.
                 unsafe {
-                    CON_Printf(0, c"Missing or incompatible gfx/language/%s; using %s\n".as_ptr(), name, name);
+                    CON_Printf(PRINT_NORMAL, c"Missing or incompatible gfx/language/%s; using %s\n".as_ptr(), name, name);
                 }
                 if self == Self::Strings {
                     // SAFETY: Registered cvar and static replacement; no

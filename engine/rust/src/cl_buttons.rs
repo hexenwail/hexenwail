@@ -16,6 +16,7 @@ use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 
 use crate::libc_ffi::atoi;
 use crate::libc_ffi::{CON_Printf, Key_GetDest};
+use crate::print_flags::PRINT_NORMAL;
 extern "C" {
     fn V_StartPitchDrift();
     fn CL_Muzzle_Attack();
@@ -183,7 +184,7 @@ unsafe fn press(button: *mut Button, key: i32) {
     // SAFETY: end the button borrow before printing can reenter the engine.
     if !unsafe { &mut *button }.press(key) {
         // SAFETY: static format with no substitutions on the engine thread.
-        unsafe { CON_Printf(0, c"Three keys down for a button!\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Three keys down for a button!\n".as_ptr()) };
     }
 }
 
