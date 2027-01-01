@@ -770,6 +770,41 @@ pub(crate) fn ptr_at<T>(base: *mut u8, offset: usize) -> *mut T {
     base.wrapping_add(offset).cast::<T>()
 }
 
+/// Native client_t::edict offset. The target adapter supplies a size_t,
+/// not a cached pointer: callbacks can replace the slot's current edict.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ClientEdictOffset(usize);
+
+#[allow(dead_code)]
+impl ClientEdictOffset {
+    /// # Safety
+    /// On the server thread, supply a live client of the matching layout
+    /// with an initialized edict field. Reload after client changes.
+    #[inline(always)]
+    pub(crate) unsafe fn read(self, client: *const u8) -> *mut u8 {
+        // SAFETY: the target offset locates the aligned pointer in this slot.
+        unsafe { *client.add(self.0).cast::<*mut u8>() }
+    }
+
+    /// # Safety
+    /// Own the matching client slot and install its server-owned edict.
+    #[inline(always)]
+    pub(crate) unsafe fn write(self, client: *mut u8, edict: *mut u8) {
+        // SAFETY: the slot has one writable pointer at this target offset.
+        unsafe { *ptr_at(client, self.0) = edict };
+    }
+}
+
+/// # Safety
+/// The supplied target offset must select a live, initialized C int.
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) unsafe fn int_at(base: *const u8, offset: usize) -> core::ffi::c_int {
+    // SAFETY: the caller supplies the matching layout and aligned field.
+    unsafe { *base.add(offset).cast() }
+}
+
 /// Address a zero-based HexenWorld slot using the host's client_t stride.
 /// This neither borrows a client nor checks that the index is in range.
 #[allow(dead_code)]

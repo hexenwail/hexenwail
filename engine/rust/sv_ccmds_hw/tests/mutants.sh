@@ -45,7 +45,7 @@ mutants=(
 	'KILL|map always without a start spot|s/let startspot = if unsafe \{ Cmd_Argc\(\) \} == 2/let startspot = if unsafe { Cmd_Argc() } >= 2/'
 	'KILL|map does not flush the clients first|s/    \Qsend_messages_to_all()?;\E\n//'
 	'KILL|kick runs ClientKill on sv_player again (#1180 undone)|s/\Qdrop_client(cl)?\E/drop_client(cl)?; **f.g_self = crate::edict_offset(*f.edicts, player()); execute(0, c"ClientKill".as_ptr())?/'
-	'KILL|kick runs ClientKill on the kicked client, self restored (#1180)|s/\Qdrop_client(cl)?\E/drop_client(cl)?; let old_self = **f.g_self; **f.g_self = crate::edict_offset(*f.edicts, edict_of(cl)); execute(0, c"ClientKill".as_ptr())?; **f.g_self = old_self/'
+	'KILL|kick runs ClientKill on the kicked client, self restored (#1180)|s/\Qdrop_client(cl)?\E/drop_client(cl)?; let old_self = **f.g_self; **f.g_self = crate::edict_offset(*f.edicts, f.edict.read(cl)); execute(0, c"ClientKill".as_ptr())?; **f.g_self = old_self/'
 	'KILL|kick sets the QuakeC clock (#1180)|s/\Qdrop_client(cl)?\E/drop_client(cl)?; **f.g_time = *f.time as c_float/'
 	'KILL|smite leaves self pointing at the victim|s/unsafe \{ \*\*f\.g_self = old_self \};//'
 	'KILL|smite at zero health|s/f\.old_health\) \} <= 0\.0/f.old_health) } < 0.0/'

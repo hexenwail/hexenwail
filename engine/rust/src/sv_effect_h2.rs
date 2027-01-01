@@ -174,7 +174,7 @@ struct TargetFacts {
     client_size: usize,
     client_active: usize,
     client_datagram: usize,
-    client_edict: usize,
+    client_edict: crate::ClientEdictOffset,
     protocol: *mut c_int,
     js_protocol19: *mut c_int,
 }
@@ -358,7 +358,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         // SAFETY: only active clients have a live edict. Copy its origin, not
         // a reference that would survive a message callback.
         let at = unsafe {
-            let edict = *client.add(f.client_edict).cast::<*mut u8>();
+            let edict = f.client_edict.read(client);
             *edict.add(f.runtime.edict_origin).cast::<Vec3>()
         };
         if logic::outside(at, origin, test_distance) {

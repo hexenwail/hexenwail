@@ -28,13 +28,7 @@ pub(super) unsafe fn arg_int(n: c_int) -> c_int {
     unsafe { atoi(Cmd_Argv(n)) }
 }
 
-/// # Safety
-/// `offset` names an initialized, aligned C int in the live object at `base`.
-#[inline(always)]
-pub(super) unsafe fn int_of(base: *mut u8, offset: usize) -> c_int {
-    // SAFETY: the caller supplies the matching target offset and object.
-    unsafe { *at::<c_int>(base, offset) }
-}
+pub(super) use crate::int_at as int_of;
 
 /// # Safety
 /// Read on the server thread only. Reacquire after callbacks can switch clients.
@@ -82,14 +76,6 @@ pub(super) unsafe fn for_each_spawned(mut visit: impl FnMut(c_int, *mut u8)) {
 }
 
 /// # Safety
-/// `cl` must point to a live client_t with an initialized edict pointer.
-#[inline(always)]
-pub(super) unsafe fn edict_of(cl: *mut u8) -> *mut u8 {
-    // SAFETY: this target supplies the pointer field's offset in client_t.
-    unsafe { *at::<*mut u8>(cl, facts().edict) }
-}
-
-/// # Safety
 /// The server thread owns the selection globals and `cl` is a live client
 /// with an initialized edict pointer.
 #[inline(always)]
@@ -97,7 +83,7 @@ pub(super) unsafe fn select_client(cl: *mut u8) {
     // SAFETY: install both globals without an intervening callback.
     unsafe {
         host_client = cl;
-        sv_player = edict_of(cl);
+        sv_player = facts().edict.read(cl);
     }
 }
 

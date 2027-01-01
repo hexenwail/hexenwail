@@ -870,7 +870,7 @@ pub struct SvMainHwFacts {
     pub client_portals: usize,
     pub client_userid: usize,
     pub client_userinfo: usize,
-    pub client_edict: usize,
+    pub client_edict: crate::ClientEdictOffset,
     pub client_name: usize,
     pub client_playerclass: usize,
     pub client_siege_team: usize,
@@ -1319,23 +1319,7 @@ pub(crate) unsafe fn serverinfo() -> (*mut c_char, usize) {
     (unsafe { h.svs.add(h.svs_info) }.cast(), HW_MAX_SERVERINFO_STRING)
 }
 
-///
-/// # Safety
-/// `p + ofs` must address a readable, aligned C int in a live target object.
-#[inline(always)]
-unsafe fn int_at(p: *const u8, ofs: usize) -> c_int {
-    // SAFETY: The caller selects a target int member.
-    unsafe { *p.add(ofs).cast::<c_int>() }
-}
-
-///
-/// # Safety
-/// `cl` must be a live client_t with an initialized edict member.
-#[inline(always)]
-unsafe fn edict_of(cl: *const u8) -> *mut u8 {
-    // SAFETY: client_edict is the target offset of the edict pointer.
-    unsafe { *cl.add(f().client_edict).cast::<*mut u8>() }
-}
+use crate::int_at;
 
 /// `ent->v.<member>`, a float.
 ///
@@ -1376,7 +1360,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     // SAFETY: The live slot and its edict supply the target scoreboard fields.
     // MSG writers consume scalar values and advance the supplied sizebuf.
     unsafe {
-        let ent = edict_of(client);
+        let ent = h.client_edict.read(client);
 
         MSG_WriteByte(buf, HW_SVC_UPDATEDMINFO);
         MSG_WriteByte(buf, i);
@@ -1555,7 +1539,7 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
             let requested = atoi(val);
             let i = rules::player_class(requested, || crate::hw_score::siege(h.def_losses),
                                         int_at(cl, h.client_portals));
-            let ent = edict_of(cl);
+            let ent = h.client_edict.read(cl);
             let next = i as f32;
             *v_float(ent, h.v_next_playerclass) = next;
             *cl.add(h.client_next_playerclass).cast::<c_int>() = cvt_c(next);
@@ -2188,7 +2172,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
             // SAFETY: Set self to this live edict before dispatch. No slot
             // borrow survives the callback or its cancellation.
             unsafe {
-                **h.global_self = edict_to_prog(edict_of(drop));
+                **h.global_self = edict_to_prog(h.client_edict.read(drop));
                 execute(**h.client_disconnect, c"ClientDisconnect".as_ptr())?;
             }
         // SAFETY: the current progs supply the optional spectator hook.
@@ -2196,7 +2180,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
             // SAFETY: A nonzero spectator hook is installed. Set its self
             // from the current slot and propagate cancellation.
             unsafe {
-                **h.global_self = edict_to_prog(edict_of(drop));
+                **h.global_self = edict_to_prog(h.client_edict.read(drop));
                 execute(*h.spectator_disconnect, c"SpectatorDisconnect".as_ptr())?;
             }
         }
@@ -2205,7 +2189,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
         // SAFETY: only siege progs expose the puzzle string handle. Test
         // its resolved string before invoking any callback.
         let puzzle = unsafe {
-            let ent = edict_of(drop);
+            let ent = h.client_edict.read(drop);
             *PR_GetString(*ent.add(h.edict_v + h.v_puzzle_inv1).cast::<c_int>()) != 0
         };
         if puzzle {
@@ -2215,7 +2199,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
             // the edict after the print and keep no borrow across the VM.
             unsafe {
                 CON_Printf(PRINT_NORMAL, c"Client in unspawned state had puzzle piece, forcing drop\n".as_ptr());
-                **h.global_self = edict_to_prog(edict_of(drop));
+                **h.global_self = edict_to_prog(h.client_edict.read(drop));
                 execute(**h.client_disconnect, c"ClientDisconnect".as_ptr())?;
             }
         }
@@ -2249,7 +2233,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
         *drop.add(h.client_connection_started).cast::<f64>() = realtime; // for zombie timeout
 
         *drop.add(h.client_old_frags).cast::<c_int>() = 0;
-        *v_float(edict_of(drop), h.v_frags) = 0.0;
+        *v_float(h.client_edict.read(drop), h.v_frags) = 0.0;
         *name = 0;
         core::ptr::write_bytes(drop.add(h.client_userinfo), 0, HW_MAX_INFO_STRING);
     }
@@ -2659,7 +2643,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     // Install the live pointer before clearing the edict.
     unsafe {
         let ent = EDICT_NUM(edictnum);
-        *newcl.add(h.client_edict).cast::<*mut u8>() = ent;
+        h.client_edict.write(newcl, ent);
         ED_ClearEdict(ent);
     }
 

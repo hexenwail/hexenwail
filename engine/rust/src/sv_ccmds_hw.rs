@@ -162,7 +162,7 @@ struct TargetFacts {
     state_off: usize,
     userid: usize,
     cl_name: usize,
-    edict: usize,
+    edict: crate::ClientEdictOffset,
     spectator: usize,
     playerclass: usize,
     siege_team: usize,
@@ -244,7 +244,7 @@ use crate::libc_ffi::{COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, str
 #[path = "sv_command_fields_hw.rs"]
 mod fields;
 use fields::{
-    arg_int, at, client, edict_of, for_each_spawned, host, int_of, is_spectator, player,
+    arg_int, at, client, for_each_spawned, host, int_of, is_spectator, player,
     progs_have_siege, select_client, set_qc_context,
 };
 
@@ -771,7 +771,7 @@ unsafe fn smite() -> VmResult<()> {
         // client's edict belongs to this VM. Keep only scalar values across QC.
         let old_self = unsafe {
             let old_self = **f.g_self;
-            set_qc_context(edict_of(cl));
+            set_qc_context(f.edict.read(cl));
             old_self
         };
         // SAFETY: SmitePlayer is bound and the current self and time are set.
@@ -908,7 +908,7 @@ unsafe fn status_identity(cl: *mut u8, remote: bool) {
         unsafe {
             CON_Printf(PRINT_NORMAL, c"%-16.16s  ".as_ptr(), name);
             CON_Printf(PRINT_NORMAL, c"%6i %5i".as_ptr(), int_of(cl, f.userid),
-                       cvt_c(*at::<c_float>(edict_of(cl), f.v_frags)));
+                       cvt_c(*at::<c_float>(f.edict.read(cl), f.v_frags)));
         }
         // SAFETY: the spectator field is a live int; both suffixes are plain.
         let spectator = unsafe { is_spectator(cl) };
@@ -921,7 +921,7 @@ unsafe fn status_identity(cl: *mut u8, remote: bool) {
     } else {
         // SAFETY: live edict and client provide frags and id as two ints.
         unsafe {
-            CON_Printf(PRINT_NORMAL, c"%5i %6i ".as_ptr(), cvt_c(*at::<c_float>(edict_of(cl), f.v_frags)),
+            CON_Printf(PRINT_NORMAL, c"%5i %6i ".as_ptr(), cvt_c(*at::<c_float>(f.edict.read(cl), f.v_frags)),
                        int_of(cl, f.userid));
         }
         // SAFETY: address and name storage remain terminated through padding.

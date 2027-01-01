@@ -326,7 +326,7 @@ pub struct SvEntsHwFacts {
     pub client_spectator: usize,
     pub client_lastcmd: usize,
     pub client_localtime: usize,
-    pub client_edict: usize,
+    pub client_edict: crate::ClientEdictOffset,
     pub client_spec_track: usize,
     pub client_incoming_sequence: usize,
     pub client_size: usize,
@@ -1301,7 +1301,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
 
         // SAFETY: Both client records are live; only copy scalar fields.
         let (ent, spectator, spec_track) = unsafe {
-            (*cl.add(h.client_edict).cast::<*mut u8>(),
+            (h.client_edict.read(cl),
              *cl.add(h.client_spectator).cast::<c_int>() != 0,
              *client.add(h.client_spec_track).cast::<c_int>())
         };
@@ -1556,7 +1556,7 @@ pub unsafe extern "C" fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut Siz
     // SAFETY: The target tables, sequence and client edict are live on this map.
     let (w, sequence, clent) = unsafe {
         let sequence = *client.add(h.client_incoming_sequence).cast::<c_int>();
-        (facts(), sequence, *client.add(h.client_edict).cast::<*mut u8>())
+        (facts(), sequence, h.client_edict.read(client))
     };
     // SAFETY: The mask selects the current frame within the client's ring.
     let frame = unsafe { client.add(h.client_frames + crate::hw_frame_offset(sequence, h.client_frame_size)) };

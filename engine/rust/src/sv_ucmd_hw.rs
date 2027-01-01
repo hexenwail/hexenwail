@@ -151,7 +151,7 @@ struct TargetFacts {
     localtime: usize,
     cl_maxspeed: usize,
     entgravity: usize,
-    edict: usize,
+    edict: crate::ClientEdictOffset,
     name: usize,
     siege_team: usize,
     next_playerclass: usize,
@@ -406,7 +406,7 @@ mod rules {
 #[path = "sv_command_fields_hw.rs"]
 mod fields;
 use fields::{
-    arg_int, at, client, edict_of, for_each_spawned, host, int_of, is_spectator, player,
+    arg_int, at, client, for_each_spawned, host, int_of, is_spectator, player,
     progs_have_siege, select_client, set_qc_context,
 };
 
@@ -481,7 +481,7 @@ unsafe fn new_f() {
     }
     // SAFETY: NUM_FOR_EDICT gets the current client's edict; reload host afterwards.
     let (edict, spectator) = unsafe {
-        (NUM_FOR_EDICT(edict_of(host())), is_spectator(host()))
+        (NUM_FOR_EDICT(f.edict.read(host())), is_spectator(host()))
     };
     let number = rules::player_number(edict, spectator);
     // SAFETY: level and music strings are live, and the server thread owns
@@ -631,7 +631,7 @@ unsafe fn spawn_f() {
     }
 
     // SAFETY: current progs describe the allocated edict's four-byte words.
-    let ent = unsafe { edict_of(host()) };
+    let ent = unsafe { f.edict.read(host()) };
     // SAFETY: initialize only this edict's QC field block, using target offsets.
     unsafe {
         let fields = int_of((*f.progs).cast_mut(), f.entityfields);
@@ -999,8 +999,8 @@ unsafe fn receives_chat(cl: *mut u8, team: bool, sender_team: &[c_char; 32]) -> 
         unsafe {
             let hc = host();
             rules::siege_chat(
-                *at::<c_float>(edict_of(hc), f.v_skin),
-                *at::<c_float>(edict_of(cl), f.v_skin),
+                *at::<c_float>(f.edict.read(hc), f.v_skin),
+                *at::<c_float>(f.edict.read(cl), f.v_skin),
                 int_of(hc, f.siege_team),
                 int_of(cl, f.siege_team),
             )
@@ -1237,7 +1237,7 @@ unsafe fn execute_user_command(s: *const c_char) -> VmResult<()> {
     // SAFETY: rebind sv_player to the post-tokenization host before redirecting.
     unsafe {
         Cmd_TokenizeString(s);
-        sv_player = edict_of(host());
+        sv_player = f.edict.read(host());
         SV_BeginRedirect(RD_CLIENT);
     }
 
@@ -1370,7 +1370,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                 // SAFETY: the originating client supplies the target edict.
                 unsafe {
                     let item = MSG_ReadByte();
-                    *at::<c_float>(edict_of(cl), f.v_inventory) = item as c_float;
+                    *at::<c_float>(f.edict.read(cl), f.v_inventory) = item as c_float;
                 }
             }
             HW_CLC_GET_EFFECT => {
