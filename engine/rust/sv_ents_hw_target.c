@@ -1,8 +1,6 @@
 /* sv_ents_hw_target.c -- the facts engine/rust/src/sv_ents_hw.rs needs from
- * hwsv’s own headers and the
- * server globals it reads.  See sv_ents_hw_target.h.  Nothing here is game
- * logic: each value is an offsetof, a sizeof, a header constant or a global
- * read as it stands.
+ * hwsv's headers and fixed addresses of the server storage it reads.
+ * See sv_ents_hw_target.h.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
@@ -17,6 +15,7 @@ COMPILE_TIME_ASSERT(hw_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 {
+	(unsigned char *) svs.clients, &sv.num_edicts,
 	offsetof (qmodel_t, numleafs),
 	offsetof (entvars_t, frame), offsetof (entvars_t, scale),
 	offsetof (entvars_t, model), offsetof (edict_t, baseline),
@@ -78,7 +77,3 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	PF_CROUCH, PF_EFFECTS2, PF_DRAWFLAGS, PF_SCALE, PF_ABSLIGHT,
 	PF_SOUND, &sv_globals.defLosses
 };
-
-/* slice G4 */
-unsigned char *SvEntsHw_Clients (void)	{ return (unsigned char *) svs.clients; }
-int SvEntsHw_NumEdicts (void)		{ return sv.num_edicts; }

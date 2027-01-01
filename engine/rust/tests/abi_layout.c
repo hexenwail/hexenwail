@@ -173,11 +173,8 @@ int sv_magicmissmodel, sv_ravenmodel, sv_raven2model;
  * HexenWorld SV_ResolveAlphaField walks; none is ever used. */
 int ED_NumFieldDefs (void) { abort (); }
 void *ED_FieldDefAt (int i) { (void) i; abort (); }
-/* Slice G4: the player models sv_send_hw.rs holds and the server globals
- * sv_ents_hw_target.c reads; none is ever used. */
+/* Slice G4: the player models and game mode; neither is used here. */
 int sv_playermodel[6];
-unsigned char *SvEntsHw_Clients (void) { return NULL; }
-int SvEntsHw_NumEdicts (void) { return 0; }
 cvar_t dmMode;
 /* The isolated ABI build only inspects the server table layout. */
 const sv_main_hw_facts_t SvMainHw_TargetFacts;

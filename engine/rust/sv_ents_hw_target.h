@@ -22,6 +22,9 @@
 
 typedef struct sv_ents_hw_facts_s
 {
+	/* G4: fixed addresses of the client array and live edict count. */
+	unsigned char *clients;
+	const int *num_edicts;
 	/* qmodel_t: the world model's visible leaf count */
 	size_t	model_numleafs;
 	/* entvars_t members, relative to v */
@@ -105,10 +108,5 @@ typedef struct sv_ents_hw_facts_s
 } sv_ents_hw_facts_t;
 
 extern const sv_ents_hw_facts_t	SvEntsHw_TargetFacts;
-
-/* G4: what SV_WriteEntitiesToClient and SV_WritePlayersToClient read from
- * the server's own globals, at call time: svs.clients and sv.num_edicts. */
-unsigned char	*SvEntsHw_Clients (void);
-int		SvEntsHw_NumEdicts (void);
 
 #endif	/* SV_ENTS_HW_TARGET_H */
