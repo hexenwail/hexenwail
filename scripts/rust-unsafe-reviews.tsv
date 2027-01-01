@@ -50,7 +50,7 @@ engine/rust/src/host_save.rs	#2113: Only validated slot paths reach the shared m
 engine/rust/src/host_shutdown.rs	#2113: Keep client state live through disconnect callbacks and propagate cancellation before continuing teardown; do not retain client references across VM calls.
 engine/rust/src/host_spawn.rs	#2113: The live or replay player pointer must select an edict in the active map. Initialize the client and argument slots before VM entry; propagate cancellation before signon or publication.
 engine/rust/src/host_stats.rs	#2113: Sample initialized host statistics on the main thread; bound effect slots and level name reads, and pass only terminated title buffers to the window callback.
-engine/rust/src/host_string.rs	#2113: The loaded string table owns initialized offsets and terminated strings until reload. Validate the requested index before returning a pointer.
+engine/rust/src/host_string.rs	#2113: Consume each bounded bundle path synchronously while the mounted game and bundle names stay live. The loaded string table owns initialized offsets and terminated strings until reload. Validate the requested index before returning a pointer.
 engine/rust/src/host_tick.rs	#2113: Use a stable frame input and writable result storage while scheduling ticks; callbacks run only outside borrowed state.
 engine/rust/src/host_view.rs	#2113: Use the live view entity and current model bounds on the host thread; no model borrow survives a loading callback.
 engine/rust/src/pr_animation.rs	#2113: Use the active entity and validated VM field offsets; copy operands before committing frame and timing results.
