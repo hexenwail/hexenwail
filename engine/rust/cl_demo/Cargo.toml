@@ -15,11 +15,12 @@ name = "web"
 path = "tests/web.rs"
 
 [features]
-default = ["sizebuf", "quakefs", "strlcpy", "strlcat"]
+default = ["msg_io", "sizebuf", "quakefs", "strlcpy", "strlcat"]
+msg_io = []
 sizebuf = []
 quakefs = []
 strlcpy = []
 strlcat = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cvar", "cmd", "zone", "crc", "sys_win", "sys_unix", "h2ded_target", "hwsv_target", "engine_storage", "net_loop_h2", "platform_web_soft", "sv_main_hw", "sv_main_init", "sys_unix_server"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cl_entities_hw", "cl_hw_serverdata", "cl_input", "cmd", "crc", "cvar", "engine_storage", "h2ded_target", "host_save", "host_spawn_replay", "host_tick", "hwsv_target", "net_dgrm_control", "net_dgrm_h2", "net_lifecycle_h2", "net_loop_h2", "net_udp_h2", "net_udp_hw", "net_win_h2", "platform_alsa", "platform_web_soft", "playback_client", "render_frame", "snd_mix", "sv_ccmds_hw", "sv_main_hw", "sv_main_init", "sv_main_inv", "sv_main_spawn", "sv_send_hw", "sv_ucmd_hw", "sys_unix", "sys_unix_server", "sys_win", "zone"))'] }

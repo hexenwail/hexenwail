@@ -114,7 +114,7 @@ fn sparse_rewind_index() {
         assert_eq!(history.interval as usize, stride);
     }
     let stride = 8;
-    for half in -10..=2060 {
+    for half in -10i32..=2060 {
         let target = f64::from(half) / 2.0;
         let expected = 1 + ((half / 2).clamp(1, 1025) - 1) as usize / stride * stride;
         let key = history.rewind(target).unwrap().unwrap();

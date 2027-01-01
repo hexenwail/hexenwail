@@ -22,12 +22,7 @@ extern "C" {
 }
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
-#[cfg(feature = "cvar")]
 use crate::cvar::Cvar_SetQuick;
-#[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_SetQuick(var: *mut CvarC, value: Text);
-}
 #[cfg(feature = "cvar")]
 pub(super) use crate::cvar::Cvar_SetValueQuick;
 #[cfg(not(feature = "cvar"))]

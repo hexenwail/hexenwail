@@ -24,6 +24,8 @@
 // The state is process-global, as the real Info_ValueForKey's static buffers
 // are, so the replay serialises its tests with one lock.
 
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 use core::ffi::{c_char, c_uint, CStr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;

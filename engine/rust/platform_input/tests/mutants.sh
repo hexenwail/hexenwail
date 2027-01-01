@@ -12,14 +12,15 @@ src=engine/rust/src
 mkdir -p "$src" "$port"
 ln -s "$root/"{common,oslibs} .
 ln -s "$root/engine/"{hexen2,h2shared,hexenworld} engine/
-cp -r "$root/$src/"{platform_input.rs,platform_input,cvar.rs} "$src/"
+cp -r "$root/$src/"{lib.rs,platform_input.rs,platform_input,cvar.rs} "$src/"
 cp -r "$here" "$port/"
 if [[ ${1:-} == -- ]]; then
     shift
     run=("$@")
     cp "$root/engine/rust/"{Cargo.toml,build.rs} engine/rust/
-    cp "$root/$src/lib.rs" "$src/"
 else
+    mkdir -p engine/rust/tests
+    cp "$here/../../tests/shared_abi.rs" engine/rust/tests/
     cp "$here/../"{Cargo.toml,build.rs} "$port/"
     run=(cargo test --release --offline --manifest-path "$port/Cargo.toml")
 fi

@@ -11,7 +11,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::{CvarC, CvarCallback, Cvar_RegisterVariable};
+use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
 use crate::quakefs::MzZipArchive;
 use crate::quakestore::{join, PATH_MAX};
 use core::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr};
@@ -26,7 +26,6 @@ use crate::libc_ffi::{fclose, fread, free, FS_LoadMallocFile, FS_QuakeMode, fsee
 const FS_QUAKE_NONE: c_int = 0;
 
 extern "C" {
-    fn Cvar_SetCallback(var: *mut CvarC, callback: CvarCallback);
     fn FS_QuakeGeneration() -> c_uint;
     fn FS_QuakePak() -> Text;
 }
