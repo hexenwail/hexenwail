@@ -197,7 +197,6 @@ struct TargetFacts {
     max_lightstyles: c_int,
     spawn_parms_count: c_int,
     max_ospath: c_int,
-    dead_no: c_int,
 }
 
 /// client_t's name[32], pinned by sv_ucmd_hw_target.c.
@@ -257,7 +256,7 @@ extern "C" {
 use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
 server_facts!(SvUcmdHw_TargetFacts, SvUcmdHw_RustLayout,
-    g_time, client_size, max_lightstyles, dead_no);
+    g_time, client_size, max_lightstyles, max_ospath);
 
 mod rules {
     #![forbid(unsafe_code)]
@@ -1109,7 +1108,7 @@ unsafe fn kill_f() -> VmResult<()> {
         let p = player();
         (*at::<c_float>(p, f.v_health), *at::<c_float>(p, f.v_deadflag))
     };
-    if crate::player_commands::already_dead(health, deadflag, f.dead_no as f32) {
+    if crate::player_commands::already_dead(health, deadflag) {
         // SAFETY: the client is active and the print takes no arguments.
         unsafe { SV_ClientPrintf(host(), PRINT_HIGH, c"Can't suicide -- already dead!\n".as_ptr()) };
         return Ok(());

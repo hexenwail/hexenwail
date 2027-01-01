@@ -492,6 +492,9 @@ int main (void)
 	CHECK (player.v.health == 0 && amounts == 2, "missing give h amount did not clear health");
 	coop = 0;
 	argv_[1] = "2";
+	player.v.items = 128;
+	Host_Give_f ();
+	CHECK (player.v.items == 129 && amounts == 2, "give 2 lost the high weapon bit or missed the first");
 	player.v.items = 3e9f;
 	Host_Give_f ();
 	CHECK (player.v.items == 2147483648.0f, "give used the HW overflow conversion");

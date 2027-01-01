@@ -141,7 +141,6 @@ pub unsafe extern "C" fn Host_Give_f() {
     let key = unsafe { *Cmd_Argv(1) as u8 };
     cheats::give(
         key,
-        1,
         |v| v as i32,
         // SAFETY: only the non-reentrant weapon update borrows the items field.
         || unsafe { &mut (*sv_player).v.items },
