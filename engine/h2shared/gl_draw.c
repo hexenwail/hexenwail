@@ -84,7 +84,7 @@ cvar_t		r_simd = {"r_simd", "1", CVAR_NONE};
 static cvar_t	r_embeddedmipmaps = {"r_embeddedmipmaps", "0", CVAR_ARCHIVE};
 static cvar_t	gl_constretch = {"gl_constretch", "0", CVAR_ARCHIVE};
 static cvar_t	gl_texturemode = {"gl_texturemode", "", CVAR_ARCHIVE};
-static cvar_t	gl_menu_linear = {"gl_menu_linear", "-1", CVAR_ARCHIVE};
+static cvar_t	gl_menu_linear = {"gl_menu_linear", "0", CVAR_ARCHIVE};
 static cvar_t	gl_hud_linear = {"gl_hud_linear", "0", CVAR_ARCHIVE};
 cvar_t	gl_texture_anisotropy = {"gl_texture_anisotropy", "8", CVAR_ARCHIVE};
 /* Compress engine-generated textures to BC7 on upload.  Default off, matching
@@ -1264,7 +1264,7 @@ void Draw_ApplyExternalFonts (void)
 	char_smalltexture = Draw_ExternalFont ("gfx/menu/tinyfont", char_smalltexture_lmp,
 					       TEX_UI_FONT|TEX_NEAREST|TEX_UNCOMPRESSED);
 	char_menufonttexture = Draw_ExternalFont ("gfx/menu/bigfont2", char_menufonttexture_lmp,
-						  TEX_UI_FONT|TEX_LINEAR|TEX_UNCOMPRESSED);
+						  TEX_UI_FONT|TEX_NEAREST|TEX_UNCOMPRESSED);
 	conback = Draw_ExternalFont ("gfx/menu/conback", conback_lmp,
 				     TEX_LINEAR|TEX_UNCOMPRESSED).texnum;
 }
@@ -1501,7 +1501,7 @@ void Draw_Init (void)
 		if (p->data[i] == 0)
 			p->data[i] = 255;	// proper transparent color
 	}
-	char_menufonttexture = Draw_LoadFont ("menufont", p->data, p->width, p->height, TEX_LINEAR);
+	char_menufonttexture = Draw_LoadFont ("menufont", p->data, p->width, p->height, TEX_NEAREST);
 
 	// load the console background
 	p = (qpic_t *)FS_LoadTempFile ("gfx/menu/conback.lmp", NULL);
