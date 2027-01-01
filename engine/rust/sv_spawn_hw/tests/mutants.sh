@@ -39,7 +39,7 @@ mutants=(
 	'KILL|PVS padding bit kept|s/\(1u8 << \(n & 7\)\) - 1;/(1u8 << (n \& 7)) | ((1u8 << (n \& 7)) - 1);/'
 	'KILL|visible count includes row 0|s/if i != 0 \{\n            \*vcount/if i < usize::MAX {\n            *vcount/'
 	'KILL|spawn parms go to the old host_client|s/let client = host_client;\n\s*let parms/let parms/'
-	'KILL|skill clamped to 4|s/clamp\(0, 3\)/clamp(0, 4)/'
+	'KILL|skill clamped to 4|s/\Qmap::latch_skill(f.current_skill, 3)\E/map::latch_skill(f.current_skill, 4)/'
 	'EDICTS|realtime moves once|s/\Qrules::settle(\E/let mut advanced = false;\n    rules::settle(/; s/\Q*clock += step;\E/if !advanced { *clock += step; advanced = true; }/'
 	'KILL|changelevel_issued left set|s/    \*f\.changelevel_issued = 0;/    *f.changelevel_issued = 1;/'
 	'LEVEL|last level title unreachable|s/idx <= count/idx < count/'

@@ -28,7 +28,8 @@ export MAP_MUTATION=1 CARGO_INCREMENTAL=1
 src="$crate/src/sv_main_spawn.rs"
 shared="$crate/src/sv_spawn_edicts.rs"
 precache="$crate/src/sv_spawn_precache.rs"
-sources=("$src" "$shared" "$precache")
+map="$crate/src/sv_spawn_map.rs"
+sources=("$src" "$shared" "$precache" "$map")
 for file in "${sources[@]}"; do cp "$file" "$work/${file##*/}.orig"; done
 filter="${1:-}"
 
@@ -62,7 +63,7 @@ kill_cmd() {
 }
 
 # name|perl substitution. "shared: " selects sv_spawn_edicts.rs and
-# "precache: " selects sv_spawn_precache.rs. \Q..\E quotes the text.
+# "precache: " and "map: " select the corresponding sv_spawn_*.rs files.
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
 	# SV_SpawnServer: the prologue
@@ -78,16 +79,16 @@ mutants=(
 	'flush_textures on the wrong build|s~\Qif !f.flush_textures.is_null() {\E~if f.flush_textures.is_null() {~'
 	'flush_textures compares 63 chars|s~\Q(&raw mut sv.name).cast::<c_char>(), 64)\E~(&raw mut sv.name).cast::<c_char>(), 63)~'
 	'flush_textures inverted|s~\Q, 64) != 0) as c_int\E~, 64) == 0) as c_int~'
-	'coop test inverted (deathmatch)|s~\Qif unsafe { coop.integer } != 0 {\E~if unsafe { coop.integer } == 0 {~'
-	'deathmatch forced to 1|s~\Qc"deathmatch".as_ptr(), c"0".as_ptr()\E~c"deathmatch".as_ptr(), c"1".as_ptr()~'
-	'EQUIVALENT skill floor test < 1|s~\Qif *current_skill < 0 {\E~if *current_skill < 1 {~'
-	'skill floor test < -1|s~\Qif *current_skill < 0 {\E~if *current_skill < -1 {~'
-	'skill floor stores 1|s~\Q*current_skill = 0;\E~*current_skill = 1;~'
-	'skill ceiling 5|s~\Qif *current_skill > 4 {\E~if *current_skill > 5 {~'
-	'skill set unclamped|s~\QCvar_SetValue(c"skill".as_ptr(), *current_skill as c_float);\E~Cvar_SetValue(c"skill".as_ptr(), skill.integer as c_float);~'
+	'map: coop test inverted (deathmatch)|s~\Qif unsafe { coop.integer } != 0 {\E~if unsafe { coop.integer } == 0 {~'
+	'map: deathmatch forced to 1|s~\Qc"deathmatch".as_ptr(), c"0".as_ptr()\E~c"deathmatch".as_ptr(), c"1".as_ptr()~'
+	'map: EQUIVALENT skill floor test < 1|s~\Qif *current_skill < 0 {\E~if *current_skill < 1 {~'
+	'map: skill floor test < -1|s~\Qif *current_skill < 0 {\E~if *current_skill < -1 {~'
+	'map: skill floor stores 1|s~\Q*current_skill = 0;\E~*current_skill = 1;~'
+	'skill ceiling 5|s~\Qmap::latch_skill(&raw mut server::current_skill, 4)\E~map::latch_skill(&raw mut server::current_skill, 5)~'
+	'map: skill set unclamped|s~\QCvar_SetValue(c"skill".as_ptr(), *current_skill as c_float);\E~Cvar_SetValue(c"skill".as_ptr(), skill.integer as c_float);~'
 	'Host_ClearMemory dropped|s~\Qunsafe { clear_memory()?; }\E~~'
-	'startspot copied when NULL|s~\Qif !startspot.is_null() {\E~if true {~'
-	'startspot never copied|s~\Qif !startspot.is_null() {\E~if false {~'
+	'map: startspot copied when NULL|s~\Qif !startspot.is_null() {\E~if true {~'
+	'map: startspot never copied|s~\Qif !startspot.is_null() {\E~if false {~'
 	'map_checks or developer -> and|s~\Qmap_checks.integer != 0 || developer.integer != 0\E~map_checks.integer != 0 && developer.integer != 0~'
 	'mapchecks.active not set|s~\Qsv.map.mapchecks.active = 1;\E~sv.map.mapchecks.active = 0;~'
 	'loading total 99|s~\Q*(*f.loading).total = 100;\E~*(*f.loading).total = 99;~'
@@ -123,7 +124,7 @@ mutants=(
 	'max_edicts floor test <=|s~\Qif limit < MIN_EDICTS {\E~if limit < MIN_EDICTS - 1 {~'
 	'max_edicts ceiling -1|s~\Qlimit = MAX_EDICTS;\E~limit = MAX_EDICTS - 1;~'
 	'max_edicts ceiling test|s~\Qif limit > MAX_EDICTS {\E~if limit > MAX_EDICTS + 1 {~'
-	'edicts allocation one edict short|s~\Q(*sv_max_edicts).wrapping_mul(server::pr_edict_size)\E~(*sv_max_edicts - 1).wrapping_mul(server::pr_edict_size)~'
+	'shared: edicts allocation one edict short|s~\Qlimit.wrapping_mul(pr_edict_size)\E~(limit - 1).wrapping_mul(pr_edict_size)~'
 	'datagram one byte short|s~\Qarray_len(&raw const sv.map.datagram_buf) as c_int,\E~array_len(&raw const sv.map.datagram_buf) as c_int - 1,~'
 	'datagram name|s~\Qc"sv.datagram".as_ptr()\E~c"sv.datagrm".as_ptr()~'
 	'reliable datagram on the datagram buffer|s~\Q(&raw mut sv.map.reliable_datagram_buf).cast(),\E~(&raw mut sv.map.datagram_buf).cast(),~'
@@ -143,9 +144,9 @@ mutants=(
 	'temp loop runs one long|s~\Qwhile i < unsafe { max_temp_edicts.integer }\E~while i <= unsafe { max_temp_edicts.integer }~'
 	'state set active while loading|s~\Qsv.map.state = SS_LOADING;\E~sv.map.state = SS_ACTIVE;~'
 	'paused left set|s~\Qsv.paused = 0;\E~sv.paused = 1;~'
-	'time 2.0|s~\Qsv.time = 1.0;\E~sv.time = 2.0;~'
-	'second name copy dropped|s~\Q    q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));\E\n(\s*)\Qq_snprintf(\E~    q_snprintf(~'
-	'model name format|s~\Qc"maps/%s.bsp".as_ptr()\E~c"maps/%s.bs".as_ptr()~'
+	'map: time 2.0|s~\Q*time = 1.0;\E~*time = 2.0;~'
+	'map: second name copy dropped|s~\Qq_strlcpy(self.name, self.server, self.name_size);\E(?=\s*q_snprintf\()~~'
+	'map: model name format|s~\Qc"maps/%s.bsp".as_ptr()\E~c"maps/%s.bs".as_ptr()~'
 	'world loaded with crash true|s~\QMod_ForName((&raw mut sv.map.modelname).cast::<c_char>(), 0)\E~Mod_ForName((&raw mut sv.map.modelname).cast::<c_char>(), 1)~'
 	# the failure path
 	'failure leaves sv active|s~\Qsv.active = 0;\E~sv.active = 1;~'
@@ -197,10 +198,10 @@ mutants=(
 	'mapname is the startspot|s~\QPR_SetEngineString((&raw mut sv.name).cast::<c_char>());\E~PR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());~'
 	'startspot is the mapname|s~\QPR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());\E~PR_SetEngineString((&raw mut sv.name).cast::<c_char>());~'
 	'serverflags off by one|s~\Q= svs.serverflags as c_float;\E~= (svs.serverflags + 1) as c_float;~'
-	'loading +5 before the entities is 4|s~\Qloading_step(5)?;\E(?=\s*\Qedicts::load_entities\E)~loading_step(4)?;~'
-	'entities from the map name|s~\Qedicts::load_entities(brush::entities(worldmodel()))\E~edicts::load_entities((&raw mut sv.name).cast::<c_char>())~'
+	'loading +5 before the entities is 4|s~\Qloading_step(5)?;\E(?=\s*\Qedicts::spawn_and_settle\E)~loading_step(4)?;~'
+	'entities from the map name|s~\Qbrush::entities(worldmodel()),\E~(&raw mut sv.name).cast::<c_char>(),~'
 	# activation, settle frames, baselines, serverinfo
-	'not marked active|s~\Q    sv.active = 1;\E~    sv.active = 0;~'
+	'not marked active|s~\Q|| sv.active = 1,\E~|| sv.active = 0,~'
 	'left loading|s~\Q        SS_ACTIVE,\E~        SS_LOADING,~'
 	'settle frametime 0.2|s~\Q        0.1,\E~        0.2,~'
 	'shared: one settle frame|s~\Qfor _ in 0..2 {\E~for _ in 0..1 {~'
@@ -293,6 +294,9 @@ for m in "${mutants[@]}"; do
 	elif [[ $name == 'precache: '* ]]; then
 		target=$precache
 		name=${name#precache: }
+	elif [[ $name == 'map: '* ]]; then
+		target=$map
+		name=${name#map: }
 	fi
 	before="$work/${target##*/}.orig"
 	[ -n "$filter" ] && ! grep -qE -- "$filter" <<<"$name" && continue
