@@ -6,10 +6,6 @@
  */
 #include "quakedef.h"
 
-/* sv_ccmds.c's, non-static for this table since #1171 */
-extern qboolean sv_allow_cheats;
-extern int fp_messages, fp_persecond, fp_secondsdead;
-extern char fp_msg[255];
 /* sv_send.c's */
 extern redirect_t sv_redirected;
 
@@ -25,7 +21,6 @@ _Static_assert (sizeof (((client_t *) 0)->netchan.frame_rate) == sizeof (float) 
 		sizeof (((client_t *) 0)->netchan.drop_count) == sizeof (int) &&
 		sizeof (((client_t *) 0)->netchan.incoming_sequence) == sizeof (int), "netchan widths");
 _Static_assert (sizeof (((client_t *) 0)->name) == 32, "sv_ccmds_hw.rs: client name size");
-_Static_assert (sizeof (fp_msg) == 255, "fp_msg is char[255]");
 _Static_assert (MAX_QPATH <= 256 && MAX_OSPATH <= 4096, "sv_ccmds_hw.rs: path buffers");
 _Static_assert (STATFRAMES == 100, "sv_ccmds_hw.rs: STATFRAMES");
 _Static_assert (A2A_PING >= 0 && A2A_PING < 256 && PORT_MASTER < 65536, "ping byte, master port");
@@ -39,7 +34,6 @@ typedef struct {
 	client_t	*clients;
 	edict_t		**edicts;
 	double		*last_heartbeat;
-	qboolean	*allow_cheats;
 	const double	*latched_active, *latched_idle;
 	const int	*latched_packets;
 	const double	*time;
@@ -47,8 +41,6 @@ typedef struct {
 	const int	*state;
 	const int	*redirected;
 	char		*info, *localinfo;
-	int		*fp_messages, *fp_persecond, *fp_secondsdead;
-	char		*fp_msg;
 	/* each &sv_globals.x: PR_LoadProgs repoints them per map */
 	void		*g_time, *g_self, *g_smite_player, *g_def_losses, *g_att_losses;
 	size_t		client_size, state_off, userid, cl_name, edict, spectator, playerclass;
@@ -65,11 +57,9 @@ typedef struct {
 
 const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	svs.clients, &sv.edicts, &svs.last_heartbeat,
-	&sv_allow_cheats,
 	&svs.stats.latched_active, &svs.stats.latched_idle, &svs.stats.latched_packets,
 	&sv.time, sv.name, (const int *) &sv.state,
 	(const int *) &sv_redirected, svs.info, localinfo,
-	&fp_messages, &fp_persecond, &fp_secondsdead, fp_msg,
 	GLOBAL(time), GLOBAL(self), GLOBAL(SmitePlayer),
 	GLOBAL(defLosses), GLOBAL(attLosses),
 	sizeof (client_t), CL(state), CL(userid), CL(name), CL(edict), CL(spectator), CL(playerclass),

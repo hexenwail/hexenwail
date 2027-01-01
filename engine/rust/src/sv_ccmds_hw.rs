@@ -10,9 +10,9 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// hwsv only.  sv_ccmds.c keeps the storage: the cheats flag and the flood
-// protection settings, which sv_ucmd_hw.rs reads too. The isolated harness
-// records each call into another subsystem.
+// hwsv only. The server owns the cheat flag here and shares the flood
+// settings with sv_ucmd_hw.rs. The isolated harness supplies the slots
+// and records each call into another subsystem.
 // Layouts, globals and constants come from engine/rust/sv_ccmds_hw_target.c.
 // The C is frozen in engine/rust/sv_ccmds_hw/tests/original.c; the
 // release tests replay the recorded command results and status lines.
@@ -119,8 +119,17 @@ use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_MSG_SIZE, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::player_commands::cheats::{self, Give};
 use crate::vm_callback::{execute, VmResult};
+
+#[cfg(feature = "engine_storage")]
+static mut ALLOW_CHEATS: c_int = 0;
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    #[link_name = "sv_allow_cheats"]
+    static mut ALLOW_CHEATS: c_int;
+}
 
 /// sv_ccmds_hw_target.c's `sv_ccmds_hw_facts_t`, field for field.
 #[repr(C)]
@@ -128,7 +137,6 @@ struct TargetFacts {
     clients: *mut u8,
     edicts: *const *mut u8,
     last_heartbeat: *mut c_double,
-    allow_cheats: *mut c_int,
     latched_active: *const c_double,
     latched_idle: *const c_double,
     latched_packets: *const c_int,
@@ -138,10 +146,6 @@ struct TargetFacts {
     redirected: *const c_int,
     info: *mut c_char,
     localinfo: *mut c_char,
-    fp_messages: *mut c_int,
-    fp_persecond: *mut c_int,
-    fp_secondsdead: *mut c_int,
-    fp_msg: *mut c_char,
     g_time: *const *mut c_float,
     g_self: *const *mut c_int,
     g_smite_player: *const *mut c_int,
@@ -200,8 +204,6 @@ const QPATH_BUF: usize = 256;
 const OSPATH_BUF: usize = 4096;
 /// SV_ConSay_f's text[1024].
 const SAY_SIZE: usize = 1024;
-/// sizeof (fp_msg), pinned by sv_ccmds_hw_target.c.
-const FP_MSG_SIZE: usize = 255;
 /// STATFRAMES, pinned by sv_ccmds_hw_target.c.
 const STATFRAMES: c_int = 100;
 use crate::print_flags::PRINT_NORMAL;
@@ -391,8 +393,8 @@ unsafe fn con(fmt: &CStr) {
 /// # Safety
 /// Called during a server command with the cheat flag and console live.
 unsafe fn no_cheats() -> bool {
-    // SAFETY: sv_ccmds.c owns this flag throughout command dispatch.
-    if unsafe { *facts().allow_cheats } == 0 {
+    // SAFETY: startup and command dispatch run on the same server thread.
+    if unsafe { ALLOW_CHEATS } == 0 {
         // SAFETY: plain literal on the server console.
         unsafe { con(c"You must run the server with -cheats to enable this command.\n") };
         return true;
@@ -1186,17 +1188,16 @@ unsafe extern "C" fn sv_gamedir() {
 /// # Safety
 /// The server thread owns the command arguments and flood settings.
 unsafe extern "C" fn floodprot_f() {
-    let f = facts();
     // SAFETY: command frame is live.
     let argc = unsafe { Cmd_Argc() };
     if argc == 1 {
         // SAFETY: the three server-owned settings have C int storage.
-        if unsafe { *f.fp_messages } != 0 {
+        if unsafe { FP_MESSAGES } != 0 {
             // SAFETY: three live ints for the three %d conversions.
             unsafe {
                 CON_Printf(PRINT_NORMAL,
                            c"Current floodprot settings: \nAfter %d msgs per %d seconds, silence for %d seconds\n".as_ptr(),
-                           *f.fp_messages, *f.fp_persecond, *f.fp_secondsdead);
+                           FP_MESSAGES, FP_PERSECOND, FP_SECONDSDEAD);
             }
             return;
         }
@@ -1222,11 +1223,11 @@ unsafe extern "C" fn floodprot_f() {
         return;
     }
 
-    // SAFETY: writable C settings; commit only after all three validate.
+    // SAFETY: the server thread commits only after all three validate.
     unsafe {
-        *f.fp_messages = arg1;
-        *f.fp_persecond = arg2;
-        *f.fp_secondsdead = arg3;
+        FP_MESSAGES = arg1;
+        FP_PERSECOND = arg2;
+        FP_SECONDSDEAD = arg3;
     }
 }
 
@@ -1235,20 +1236,20 @@ unsafe extern "C" fn floodprot_f() {
 /// # Safety
 /// The server thread owns the command and the terminated flood message.
 unsafe extern "C" fn floodprotmsg_f() {
-    let f = facts();
     // SAFETY: command frame is live.
     let argc = unsafe { Cmd_Argc() };
+    let msg = (&raw mut FP_MSG).cast::<c_char>();
     if argc == 1 {
         // SAFETY: server message is a terminated string for %s.
-        unsafe { CON_Printf(PRINT_NORMAL, c"Current msg: %s\n".as_ptr(), f.fp_msg) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Current msg: %s\n".as_ptr(), msg) };
         return;
     } else if argc != 2 {
         // SAFETY: plain console literal.
         unsafe { con(c"Usage: floodprotmsg \"<message>\"\n") };
         return;
     }
-    // SAFETY: present string argument and target-asserted 255-byte buffer.
-    unsafe { q_snprintf(f.fp_msg, FP_MSG_SIZE, c"%s".as_ptr(), Cmd_Argv(1)) };
+    // SAFETY: present string argument and the full writable message array.
+    unsafe { q_snprintf(msg, FP_MSG_SIZE, c"%s".as_ptr(), Cmd_Argv(1)) };
 }
 
 /// SV_Gamedir_f: sets the gamedir and path to a different directory.
@@ -1318,7 +1319,7 @@ pub unsafe extern "C" fn SV_InitOperatorCommands() {
     if unsafe { COM_CheckParm(c"-cheats".as_ptr()) } != 0 {
         // SAFETY: server owns the flag and target-sized info during startup.
         unsafe {
-            *f.allow_cheats = 1;
+            ALLOW_CHEATS = 1;
             Info_SetValueForStarKey(f.info, c"*cheats".as_ptr(), c"ON".as_ptr(), f.max_serverinfo as usize);
         }
     }

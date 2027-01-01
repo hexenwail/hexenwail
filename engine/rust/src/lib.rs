@@ -1484,6 +1484,35 @@ pub mod sv_spawn_hw;
 pub mod sv_effect_hw;
 #[cfg(any(feature = "sv_effect_hw", all(feature = "engine_storage", feature = "cl_entities", feature = "cl_parse_h2")))]
 mod effect_seed;
+// Operator commands set the flood policy that client chat enforces. The
+// detached command hosts each supply their own copy of these server slots.
+#[cfg(any(feature = "sv_ccmds_hw", feature = "sv_ucmd_hw"))]
+mod hw_flood {
+    use core::ffi::{c_char, c_int};
+
+    pub const FP_MSG_SIZE: usize = 255;
+    #[cfg(feature = "engine_storage")]
+    pub static mut FP_MESSAGES: c_int = 4;
+    #[cfg(feature = "engine_storage")]
+    pub static mut FP_PERSECOND: c_int = 4;
+    #[cfg(feature = "engine_storage")]
+    pub static mut FP_SECONDSDEAD: c_int = 10;
+    #[cfg(feature = "engine_storage")]
+    pub static mut FP_MSG: [c_char; FP_MSG_SIZE] = [0; FP_MSG_SIZE];
+
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        #[link_name = "fp_messages"]
+        pub static mut FP_MESSAGES: c_int;
+        #[link_name = "fp_persecond"]
+        pub static mut FP_PERSECOND: c_int;
+        #[link_name = "fp_secondsdead"]
+        pub static mut FP_SECONDSDEAD: c_int;
+        #[link_name = "fp_msg"]
+        pub static mut FP_MSG: [c_char; FP_MSG_SIZE];
+    }
+}
+
 // #1151: HexenWorld's client string commands and message execution (hwsv only).
 #[cfg(feature = "sv_ucmd_hw")]
 pub mod sv_ucmd_hw;
