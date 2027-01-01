@@ -14,7 +14,7 @@ use crate::edict_h2::EntVars;
 use crate::server_client_h2::{UserCommand, INVENTORY_PAGES};
 use crate::server_client_h2::map::effect_types::Effect;
 use crate::server_client_h2::map::{MAX_CLIENT_STATES, MAX_EDICTS, MAX_MODELS, MAX_SOUNDS};
-use crate::shared_consts::MAX_VISEDICTS;
+use crate::shared_consts::{H2_MAX_LIGHTSTYLES, MAX_DLIGHTS, MAX_VISEDICTS};
 use core::ffi::c_char;
 use core::mem::{align_of, size_of, zeroed};
 
@@ -138,10 +138,10 @@ pub(crate) static mut cl_entities: [RenderEntity; MAX_EDICTS as usize] = unsafe 
 pub(crate) static mut cl_static_entities: [RenderEntity; MAX_STATICS as usize] = unsafe { zeroed() };
 // SAFETY: the style length, character buffer and intensity admit all zeros.
 #[no_mangle]
-pub(crate) static mut cl_lightstyle: [Style; 256] = unsafe { zeroed() };
+pub(crate) static mut cl_lightstyle: [Style; H2_MAX_LIGHTSTYLES] = unsafe { zeroed() };
 // SAFETY: all Light components are numeric; zero radius means inactive.
 #[no_mangle]
-pub(crate) static mut cl_dlights: [Light; 128] = unsafe { zeroed() };
+pub(crate) static mut cl_dlights: [Light; MAX_DLIGHTS] = unsafe { zeroed() };
 #[no_mangle]
 pub(crate) static mut cl_numvisedicts: i32 = 0;
 #[no_mangle]

@@ -11,6 +11,7 @@
 
 use crate::brush_types::{Plane, Style};
 use crate::cvar::CvarC;
+use crate::shared_consts::H2_MAX_LIGHTSTYLES;
 use core::{array, ffi::c_char, ptr};
 
 #[no_mangle]
@@ -25,8 +26,8 @@ extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static r_lightstyle_time: *const f64;
     #[cfg(not(feature = "engine_storage"))]
-    static mut cl_lightstyle: [Style; 256];
-    static mut d_lightstylevalue: [i32; 256];
+    static mut cl_lightstyle: [Style; H2_MAX_LIGHTSTYLES];
+    static mut d_lightstylevalue: [i32; H2_MAX_LIGHTSTYLES];
     static r_dlightmark_layout: Layout;
 }
 use crate::libc_ffi::CON_Printf;
@@ -49,7 +50,10 @@ fn level(letter: c_char) -> i32 {
 }
 
 #[forbid(unsafe_code)]
-fn animate(styles: &[Style; 256], values: &mut [i32; 256], time: f64, flat: i32, lerp: bool) {
+fn animate(
+    styles: &[Style; H2_MAX_LIGHTSTYLES], values: &mut [i32; H2_MAX_LIGHTSTYLES],
+    time: f64, flat: i32, lerp: bool,
+) {
     // Most maps use only the low slots. Clear stale values from the last map.
     let count = styles.iter().rposition(|s| s.len != 0).map_or(0, |i| i + 1);
     values[count..].fill(256);
@@ -210,7 +214,7 @@ unsafe fn record(surface: *mut u8, head: &mut *mut Mark, entity: Entity, light: 
 
 /// # Safety
 /// Run on the render thread after the surface's first mark this frame and
-/// before adding `light` (0..128) to its mask. The native layout, entities
+/// before adding `light` (0..MAX_DLIGHTS) to its mask. The native layout, entities
 /// and current-frame mark links must remain live and exclusively managed.
 #[no_mangle]
 pub unsafe extern "C" fn R_DlightMark_Shared(surface: *mut u8, light: i32, entity: Entity, frame: i32) {
@@ -262,7 +266,7 @@ impl Face<'_> {
 
 /// # Safety
 /// Supply a live surface with this frame's marks and native layout, a light
-/// index in 0..128, readable world coordinates and a separate writable vec3.
+/// index in 0..MAX_DLIGHTS, readable world coordinates and a separate writable vec3.
 /// The model transform must return normally and leave the BSP, entities
 /// and frame-local pool live throughout the walk.
 #[no_mangle]

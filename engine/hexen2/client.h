@@ -423,9 +423,9 @@ extern	cvar_t	cl_mwheelpitch;
  * lightning-bolt system Hexen II does not have, and its "GL upload" is a
  * counter our r_speeds 2 already covers from the other side.  In their place go
  * the two per-frame object pools Hexen II does have and Quake does not --
- * cl.Effects (rain, snow, sheepinator trails; MAX_EFFECTS) and cl_Streams
- * (the lightning-like stream entities; MAX_STREAMS), which is what Hexen II's
- * CL_UpdateTEnts drives.  uhexen2-a5nn.34 */
+ * cl.Effects (rain, snow, sheepinator trails; MAX_EFFECTS) and the stream
+ * entities rendered in the previous pass (segments, layers and end caps,
+ * not the number of active beams).  uhexen2-a5nn.34 */
 typedef struct
 {
 	int		packetsize;
@@ -676,7 +676,6 @@ void CL_RestoreFixAngle (double hold);
 // cl_tent
 //
 void CL_PrecacheTEntSounds (void);
-void CL_ClearTEnts (void);
 
 /* Player skin and setup preview: two masks followed by ten 256-byte ramps. */
 void CL_PlayerTranslationIndices (byte *dest, const byte *rows, int colors);
@@ -698,7 +697,6 @@ void CL_DemoKeyframe (void);
 void CL_DemoKeys_Clear (void);
 qboolean CL_TestFixtureAllowed (void);	/* testparticles, testentity: #340 P3b */
 void CL_ParseTEnt (void);
-void CL_UpdateTEnts (void);
 
 //
 // chase

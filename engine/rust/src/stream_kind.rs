@@ -5,6 +5,10 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // H2 stream identities after HW wire translation, shared with generated beams.
 
+// The wire decoder and HW map cache fill the same ordered model slots.
+pub(crate) type Layers<T> = [T; 4];
+pub(crate) type Models = Layers<*mut u8>;
+
 pub(crate) const ATTACHED: i32 = 16;
 pub(crate) const SMALL: i32 = 24;
 pub(crate) const CHAIN: i32 = 25;

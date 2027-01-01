@@ -136,6 +136,7 @@ mod host_state { pub(super) use super::realtime; }
 mod cl_muzzle { extern "C" { pub fn acknowledge(ack: i32, enabled: bool, now: f64); } }
 mod host_stats { extern "C" { pub fn sample(); } }
 mod cl_entities { extern "C" { pub fn relink_frame() -> i32; } }
+mod cl_stream { extern "C" { pub fn update(); } }
 #[path = "@FRAME@"] mod client_frame;
 #[no_mangle]
 unsafe extern "C" fn frame() -> i32 { client_frame::frame().is_err() as i32 }
@@ -245,7 +246,7 @@ static int cancel_trail;
 int relink_frame(void) { if (world) assert(stage==3); stage=4; return cancel_trail; }
 void CL_UpdateEffects(void) { assert(stage==(world ? 5 : 4)); stage=6; }
 void CL_Muzzle_ApplyEffects(void) { assert(stage==6); stage=7; }
-void CL_UpdateTEnts(void) { assert(stage==7); stage=8; }
+void update(void) { assert(stage==7); stage=8; }
 void sample(void) { assert(stage==(world ? 9 : 8)); stage=10; }
 void CL_DemoKeyframe(void) {}	/* demo rewind keyframes, #76 */
 static void Host_Propagate(int failed) { if (failed) longjmp(abort_join,1); }

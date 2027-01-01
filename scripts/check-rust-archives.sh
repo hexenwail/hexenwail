@@ -159,7 +159,6 @@ for target in hexenwail h2ded hwsv; do
             for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_MovePacket \
                        cl_protocol LastServerMessageSize player_models \
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
-                       CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryPrecacheTEntSounds cl_truelightning \
                        HWCL_TryParseTempEntity \
                        HWCL_StepPuff \
@@ -261,6 +260,8 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" Host_PlanTicks "$h2"
             check_count "$file" Host_PhysInterval "$h2"
         fi
+        check_count "$file" CL_ClearTEnts 0
+        check_count "$file" CL_UpdateTEnts 0
         check_count "$file" Host_NextTick 0
         check_count "$file" Host_DriveTicks 0
         check_count "$file" Host_TryRenderFrame "$wad"

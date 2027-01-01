@@ -28,7 +28,8 @@ use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, MSG_ReadAngle,
 use crate::shared_consts::HW_MAX_CLIENTS;
 use crate::sizebuf::SizeBufC;
 
-use crate::shared_consts::{H2_MAX_CLIENT_STATES, H2_MAX_EDICTS as EDICTS, H2_MAX_MODELS, H2_MAX_SOUNDS, MAX_QPATH};
+use crate::shared_consts::{H2_MAX_CLIENT_STATES, H2_MAX_EDICTS as EDICTS, H2_MAX_LIGHTSTYLES,
+    H2_MAX_MODELS, H2_MAX_SOUNDS, MAX_QPATH};
 const MODELS: i32 = H2_MAX_MODELS as i32;
 const SOUNDS: i32 = H2_MAX_SOUNDS as i32;
 const STATES: usize = H2_MAX_CLIENT_STATES * 2;
@@ -609,7 +610,7 @@ struct Fields {
     playback: *const i32, seeking: *const i32, signon: *mut i32,
     recording: *const i32, forced: *const i32, music_type: *const *const c_char,
     active: *const i32, precache: *const i32, gl: i32,
-    styles: *mut [crate::brush_types::Style; 256],
+    styles: *mut [crate::brush_types::Style; H2_MAX_LIGHTSTYLES],
     stats: *mut ClientStats, viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
     live_velocity: *mut Vec3,
     punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
@@ -1639,7 +1640,7 @@ unsafe fn hw_print(service: i32) -> i32 {
 // The full byte range names valid styles. H2 treats a missing index as
 // fatal before reading the map; HW still attempts the string read.
 /// # Safety
-/// Own the selected MSG reader and the disjoint 256-style client table.
+/// Own the selected MSG reader and the disjoint H2_MAX_LIGHTSTYLES client table.
 pub(crate) unsafe fn read_lightstyle(hw: bool) -> bool {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };

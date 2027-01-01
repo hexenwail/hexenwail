@@ -2683,12 +2683,13 @@ const COLOR_STREAM: &core::ffi::CStr = c"models/stclrbm.mdl";
 // The generated powered sunstaff swaps the first two layers; wire type
 // 27 instead uses a fifth model and leaves its second layer empty.
 fn stream_layers(kind: i32) -> &'static [(i32, &'static core::ffi::CStr)] {
-    const SUN: [(i32, &core::ffi::CStr); 4] = [
+    const SUN: stream::Layers<(i32, &core::ffi::CStr)> = [
         (57, SUNSTAFF_MODELS[0]), (58, SUNSTAFF_MODELS[1]),
         (59, SUNSTAFF_MODELS[2]), (60, SUNSTAFF_MODELS[3]),
     ];
     match kind {
-        stream::SUNSTAFF1 | stream::SUNSTAFF2 => &SUN,
+        stream::SUNSTAFF1 => &SUN,
+        stream::SUNSTAFF2 => &[SUN[1], SUN[0], SUN[2], SUN[3]],
         stream::LIGHTNING => &[(85, LIGHTNING_STREAM)],
         stream::COLOR => &[(86, COLOR_STREAM)],
         stream::ICE => &[(84, ICE_STREAM)],
@@ -2705,7 +2706,7 @@ static mut TENT_STREAMS: i32 = 0;
 extern "C" {
     fn HWCL_ReplayBeam(
         kind: i32, entity: i32, flags: i32, tag: i32, duration: f32, skin: i32,
-        models: &[*mut u8; 4], source: &Vec3, dest: &Vec3, attachment: Option<&Vec3>,
+        models: &stream::Models, source: &Vec3, dest: &Vec3, attachment: Option<&Vec3>,
     ) -> i32;
 }
 
@@ -2734,12 +2735,10 @@ fn try_beam(
     // Rejected source keys still consume the cube skin draw, but must
     // not touch the model cache.
     if !(0..crate::cl_parse_h2::HW_MAX_ENTITIES as i32).contains(&entity) { return Ok(false); }
-    let mut models = [core::ptr::null_mut(); 4];
-    let layers = stream_layers(kind);
-    for (index, model) in models.iter_mut().take(layers.len()).enumerate() {
-        // Swap before lookup: a cancelled load must leave later slots untouched.
-        let layer = if kind == stream::SUNSTAFF2 && index < 2 { 1 - index } else { index };
-        if let Some(handle) = hw_models::lookup(layers[layer].0)? {
+    let mut models = stream::Models::default();
+    // Resolve in draw order: a cancelled load must leave later slots untouched.
+    for (model, &(id, _)) in models.iter_mut().zip(stream_layers(kind)) {
+        if let Some(handle) = hw_models::lookup(id)? {
             *model = handle.as_ptr();
         }
     }
@@ -3343,7 +3342,7 @@ mod live {
 
 #[derive(Default)]
 pub struct Effect {
-    pub(crate) models: [Option<&'static core::ffi::CStr>; 4],
+    pub(crate) models: stream::Layers<Option<&'static core::ffi::CStr>>,
     pub pos: [f32; 3],
     pub dest: [f32; 3],
     pub kind: i32,
