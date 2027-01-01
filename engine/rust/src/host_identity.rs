@@ -9,7 +9,9 @@
 
 use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Args, Cmd_Argv, SRC_COMMAND};
 #[cfg(not(feature = "h2ded_target"))]
-use crate::cvar::{CvarC, Cvar_Set, Cvar_SetValue};
+use crate::cl_init::{cl_color, cl_name, cl_playerclass};
+#[cfg(not(feature = "h2ded_target"))]
+use crate::cvar::{Cvar_Set, Cvar_SetValue};
 use crate::host_class;
 use crate::msg_io::{MSG_WriteByte, MSG_WriteString};
 use crate::pr_records::progs;
@@ -51,13 +53,6 @@ mod identity {
 use crate::libc_ffi::{CON_Printf, PR_SetEngineString};
 extern "C" {
     fn PR_ChangePlayerWeapon();
-}
-
-#[cfg(not(feature = "h2ded_target"))]
-extern "C" {
-    static cl_name: CvarC;
-    static cl_color: CvarC;
-    static cl_playerclass: CvarC;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

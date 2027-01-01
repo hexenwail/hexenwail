@@ -570,8 +570,11 @@ mod stream {
         let (class, artifact) = (1.0, 0);
         #[cfg(not(feature = "h2ded_target"))]
         let (class, artifact) = {
+            #[cfg(feature = "engine_storage")]
+            use crate::cl_init::cl_playerclass;
             extern "C" {
-                static cl_playerclass: crate::cvar::CvarC;
+                #[cfg(not(feature = "engine_storage"))]
+                static mut cl_playerclass: crate::cvar::CvarC;
                 fn SB_GetSelectedArtifact() -> c_int;
             }
             // SAFETY: the listen host publishes the selection and class.

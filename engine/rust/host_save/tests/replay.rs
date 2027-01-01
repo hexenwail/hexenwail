@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 // Include in this module to construct the actual private cursor and snapshot
 // fields, not copies of their layouts. Exercise the production cursor logic.
 include!("../../src/host_save.rs");
 
 use std::ffi::CString;
 use std::ptr::{null, null_mut};
+use libc_ffi::{fclose, fread, ftell, fwrite};
 use stream::{step_gip, Host_ReadSaveTitle, save_comment, save_info, slot_step_raw};
 
 const HOSTS: [(i32, &str); 2] = [(1, include_str!("listen.txt")), (0, include_str!("h2ded.txt"))];
 
 extern "C" {
     fn tmpfile() -> *mut c_void;
-    fn fclose(file: *mut c_void) -> c_int;
-    fn fwrite(data: *const u8, size: usize, n: usize, file: *mut c_void) -> usize;
-    fn fread(data: *mut u8, size: usize, n: usize, file: *mut c_void) -> usize;
     fn rewind(file: *mut c_void);
-    fn ftell(file: *mut c_void) -> std::ffi::c_long;
 }
 
 struct File(*mut c_void);
@@ -24,7 +23,7 @@ impl File {
         unsafe {
             let f = Self(tmpfile());
             assert!(!f.0.is_null());
-            assert_eq!(fwrite(bytes.as_ptr(), 1, bytes.len(), f.0), bytes.len());
+            assert_eq!(fwrite(bytes.as_ptr().cast(), 1, bytes.len(), f.0), bytes.len());
             rewind(f.0);
             f
         }
@@ -34,10 +33,10 @@ impl File {
     }
     fn expect_written(&self, expected: &[u8]) {
         assert_eq!(self.position(), expected.len());
-        let mut bytes = vec![0; expected.len()];
+        let mut bytes = vec![0u8; expected.len()];
         unsafe {
             rewind(self.0);
-            assert_eq!(fread(bytes.as_mut_ptr(), 1, bytes.len(), self.0), bytes.len());
+            assert_eq!(fread(bytes.as_mut_ptr().cast(), 1, bytes.len(), self.0), bytes.len());
         }
         assert_eq!(bytes, expected);
     }

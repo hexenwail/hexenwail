@@ -20,15 +20,12 @@ use core::ptr::null;
 use crate::libc_ffi::{loading_stage, CON_Printf, Key_SetDest, SCR_BeginLoadingPlaque, SCR_SetLoadingStatus};
 
 #[cfg(not(feature = "h2ded_target"))]
+use crate::cl_init::cl_playerclass;
+#[cfg(not(feature = "h2ded_target"))]
 use crate::client_static::cls;
 
 extern "C" {
     fn PR_LatchGamecode();
-}
-
-#[cfg(not(feature = "h2ded_target"))]
-extern "C" {
-    static mut cl_playerclass: crate::cvar::CvarC;
 }
 
 #[forbid(unsafe_code)]

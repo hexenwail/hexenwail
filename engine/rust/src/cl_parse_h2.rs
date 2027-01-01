@@ -655,7 +655,8 @@ use crate::libc_ffi::FS_QuakeMode;
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
-use crate::libc_ffi::{fs_gamedir_nopath, loading_stage, net_message, realtime, sv_kingofhill};
+use crate::libc_ffi::{current_loading_size, loading_stage, total_loading_size};
+use crate::libc_ffi::{fs_gamedir_nopath, net_message, realtime, sv_kingofhill};
 pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
 use crate::libc_ffi::{CL_DemoKeys_Clear, Cmd_TryInvoke, COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, Host_TryPrecacheSound, SCR_BeginLoadingPlaque, SCR_LoadingTick};
 
@@ -827,8 +828,6 @@ extern "C" {
     static mut v_punchangles: [Vec3; 2];
     static mut intro_playing: i32;
     static mut host_string_count: i32;
-    static mut current_loading_size: i32;
-    static mut total_loading_size: i32;
     static H2_ParseRenderer: Renderer;
     #[cfg(feature = "engine_storage")]
     static mut bgmtype: crate::cvar::CvarC;
