@@ -89,10 +89,10 @@ use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
 use crate::hw_protocol::PROTOCOL_VERSION_EXT;
-use crate::movement::hw::movevars;
+use crate::movement::hw::write_movevars;
 use crate::msg_io::{
     msg_badread, read_coords, write_text, TextOpcode::Byte, MSG_ReadByte, MSG_ReadString,
-    MSG_ReadUsercmd, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
+    MSG_ReadUsercmd, MSG_WriteByte, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
 };
 use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
@@ -490,16 +490,7 @@ unsafe fn new_f() {
         MSG_WriteByte(out(), number);
         let levelname = SV_GetLevelname();
         MSG_WriteString(out(), levelname);
-        MSG_WriteFloat(out(), movevars.gravity);
-        MSG_WriteFloat(out(), movevars.stopspeed);
-        MSG_WriteFloat(out(), movevars.maxspeed);
-        MSG_WriteFloat(out(), movevars.spectatormaxspeed);
-        MSG_WriteFloat(out(), movevars.accelerate);
-        MSG_WriteFloat(out(), movevars.airaccelerate);
-        MSG_WriteFloat(out(), movevars.wateraccelerate);
-        MSG_WriteFloat(out(), movevars.friction);
-        MSG_WriteFloat(out(), movevars.waterfriction);
-        MSG_WriteFloat(out(), movevars.entgravity);
+        write_movevars(|| out());
         MSG_WriteByte(out(), SVC_CDTRACK);
         MSG_WriteByte(out(), *f.cd_track as c_int);
         write_text(|| out(), Byte(HW_SVC_MIDI_NAME), || f.midi_name);

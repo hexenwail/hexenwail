@@ -16,18 +16,51 @@ use crate::mathlib::{AngleVectors, Vec3};
 // without linking player prediction. The pmove layout replay checks every field.
 #[cfg(any(feature = "pmove", feature = "sv_ucmd_hw", all(feature = "sv_phys", feature = "world_trace_hw")))]
 pub(super) mod hw {
-    #[repr(C)]
-    pub(crate) struct MoveVars {
-        pub gravity: f32,
-        pub stopspeed: f32,
-        pub maxspeed: f32,
-        pub spectatormaxspeed: f32,
-        pub accelerate: f32,
-        pub airaccelerate: f32,
-        pub wateraccelerate: f32,
-        pub friction: f32,
-        pub waterfriction: f32,
-        pub entgravity: f32,
+    // SV_New_f and the client agree on movevars_t declaration order. Keep the
+    // protocol 24 defaults here too: that protocol sends no floats at all.
+    macro_rules! movevars_record {
+        ($($field:ident: $default:literal,)+) => {
+            #[repr(C)]
+            pub(crate) struct MoveVars {
+                $(pub $field: f32,)+
+            }
+
+            #[cfg(feature = "cl_hw_serverdata")]
+            impl MoveVars {
+                pub(crate) fn serverdata(present: bool, mut read: impl FnMut() -> f32) -> Self {
+                    if present {
+                        Self { $($field: read(),)+ }
+                    } else {
+                        Self { $($field: $default,)+ }
+                    }
+                }
+            }
+
+            /// # Safety
+            /// The server thread owns initialized movevars and `out` supplies
+            /// the current client's writable channel for each float.
+            #[cfg(feature = "sv_ucmd_hw")]
+            pub(crate) unsafe fn write_movevars(out: impl Fn() -> *mut crate::sizebuf::SizeBufC) {
+                // SAFETY: reload both operands after each possible overflow
+                // callback. No borrow of the snapshot spans a write.
+                unsafe {
+                    $(crate::msg_io::MSG_WriteFloat(out(), movevars.$field);)+
+                }
+            }
+        };
+    }
+
+    movevars_record! {
+        gravity: 800.0,
+        stopspeed: 100.0,
+        maxspeed: 360.0,
+        spectatormaxspeed: 500.0,
+        accelerate: 10.0,
+        airaccelerate: 0.7,
+        wateraccelerate: 10.0,
+        friction: 4.0,
+        waterfriction: 1.0,
+        entgravity: 1.0,
     }
 
     #[cfg(all(feature = "pmove", feature = "engine_storage"))]

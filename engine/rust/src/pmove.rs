@@ -76,8 +76,9 @@ pub(super) use crate::libc_ffi::realtime;
 pub(super) unsafe fn read_movevars(present: bool) {
     use crate::msg_io::MSG_ReadFloat;
 
-    // SAFETY: the parser owns a live message cursor for each ordered read.
-    let vars = prediction::serverdata(present, || unsafe { MSG_ReadFloat() });
+    // SAFETY: the parser owns the cursor for each ordered read. Protocol 24
+    // resets prediction without reading a snapshot or setting live overrides.
+    let vars = MoveVars::serverdata(present, || unsafe { MSG_ReadFloat() });
     // SAFETY: signon owns the prediction settings during the reset.
     unsafe { movevars = vars };
 }
@@ -221,8 +222,6 @@ pub unsafe extern "C" fn PlayerMove() {
 #[forbid(unsafe_code)]
 mod prediction {
     use super::{c_int, Command, PmTrace, Vec3};
-    #[cfg(feature = "cl_hw_serverdata")]
-    use super::MoveVars;
     use crate::button_bits::BUTTON_JUMP;
     use crate::c_cast::cvt_c;
     use crate::movement::{
@@ -234,39 +233,6 @@ mod prediction {
 
     use crate::movetypes::{MOVETYPE_FLY, MOVETYPE_NONE};
     use crate::world_consts::CONTENTS_SLIME;
-
-    #[cfg(feature = "cl_hw_serverdata")]
-    pub(super) fn serverdata(present: bool, mut read: impl FnMut() -> f32) -> MoveVars {
-        if !present {
-            // Protocol 24: reset prediction to hwsv defaults on every signon,
-            // but leave the server's cleared per-player overrides alone.
-            return MoveVars {
-                gravity: 800.0,
-                stopspeed: 100.0,
-                maxspeed: 360.0,
-                spectatormaxspeed: 500.0,
-                accelerate: 10.0,
-                airaccelerate: 0.7,
-                wateraccelerate: 10.0,
-                friction: 4.0,
-                waterfriction: 1.0,
-                entgravity: 1.0,
-            };
-        }
-        // SV_New_f writes these in movevars_t field order.
-        MoveVars {
-            gravity: read(),
-            stopspeed: read(),
-            maxspeed: read(),
-            spectatormaxspeed: read(),
-            accelerate: read(),
-            airaccelerate: read(),
-            wateraccelerate: read(),
-            friction: read(),
-            waterfriction: read(),
-            entgravity: read(),
-        }
-    }
 
     #[inline]
     fn trapped(hit: &PmTrace) -> bool {
