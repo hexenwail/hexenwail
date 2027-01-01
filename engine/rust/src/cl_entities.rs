@@ -17,6 +17,7 @@ use core::{ffi::{c_char, CStr}, ptr};
 pub(crate) mod diagnostics;
 
 use crate::Vec3;
+use crate::lerp_flags::{FINISH, FLASH_HELD, MOVESTEP, RESETANIM, RESETMOVE};
 use crate::libc_ffi::Glow;
 
 // Match the engine pools and the standalone C replay (cl_entities.h).
@@ -503,23 +504,18 @@ fields!(Entities, Entity,
     previous_angle: Vec3, current_angle: Vec3, start: f64, window: f32, flags: i32, finish: f64,
     effects: i32, alpha: u8, draw: i32,
 );
-const STEP: i32 = 1;
-const RESET_MOVE: i32 = 2;
-const RESET_ANIM: i32 = 4;
-const FINISH: i32 = 16;
-const FLASH_HELD: i32 = 64;
 
 #[forbid(unsafe_code)]
 impl Entity<'_> {
     fn step_move(&mut self, now: f64, pos: Vec3, angle: Vec3) {
-        if *self.flags() & RESET_MOVE != 0 {
+        if *self.flags() & RESETMOVE != 0 {
             *self.start() = 0.0;
             *self.window() = 0.1;
             *self.previous() = pos;
             *self.current() = pos;
             *self.previous_angle() = angle;
             *self.current_angle() = angle;
-            *self.flags() &= !RESET_MOVE;
+            *self.flags() &= !RESETMOVE;
         }
         // Advance the old window before retargeting. A monster can move
         // every tick while airborne, or only every think on the ground.
@@ -549,8 +545,8 @@ impl Entity<'_> {
         let [angle, old] = *self.angles();
         let teleport = fresh && (0..3).any(|i| (pos[i] - last[i]).abs() > 100.0);
         let force = *self.force() != 0;
-        if force || teleport { *self.flags() |= RESET_MOVE | RESET_ANIM; }
-        if !force && !viewer && frame.step != 0 && *self.flags() & STEP != 0 {
+        if force || teleport { *self.flags() |= RESETMOVE | RESETANIM; }
+        if !force && !viewer && frame.step != 0 && *self.flags() & MOVESTEP != 0 {
             self.step_move(frame.pool.time, pos, angle);
         } else if force || !fresh {
             // BE_ON holds a delta-coded entity at its last destination. Its
