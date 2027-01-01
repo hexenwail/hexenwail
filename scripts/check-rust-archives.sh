@@ -508,6 +508,10 @@ for target in hexenwail h2ded hwsv; do
     if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi
     check_count "$archive" SV_ReplayCommands "$hwents"
     check_count "$binary" SV_ReplayCommands "$hwents"
+    # HW delivery publishes its mask inside Rust; Siege counts belong to QC.
+    for sym in clients_multicast defLosses attLosses; do
+        check_count "$binary" "$sym" 0
+    done
     # Slice G2 owns packet entities and the per-map alpha field offset.
     # Slice G3 likewise: the inventory update.  Slice G4 likewise: the player
     # and entity frame, which hwsv's own C defined before (sv_ents.c, gone).

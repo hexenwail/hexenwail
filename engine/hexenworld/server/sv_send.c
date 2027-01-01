@@ -22,8 +22,6 @@
 
 #include "quakedef.h"
 
-unsigned int	clients_multicast;
-
 /* Print policy, redirect storage and wire framing: sv_redirect_hw.rs.
  * These synchronous actions keep the engine's callbacks (including recursive
  * console prints from the transport and sizebuf) outside Rust. */
