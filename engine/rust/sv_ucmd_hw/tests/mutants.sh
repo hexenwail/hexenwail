@@ -49,7 +49,7 @@ mutants=(
 	'KILL|ptrack off by one|s/i \+ 1 \/\/ tracking numbers/i \/\/ tracking numbers/'
 	'KILL|setinfo sets privileged keys|s/if unsafe \{ \*Cmd_Argv\(1\) \} == b.\*. as c_char \{/if false {/'
 	'KILL|string commands keep the old sv_player|s/\Qsv_player = edict_of(host());\E//'
-	'KILL|siege team without the siege progs check|s/if progs_have_siege\(\) \{/if crate::cvar::hw_game::dmMode.integer == f.dm_siege {/'
+	'KILL|siege team without the siege progs check|s/if progs_have_siege\(\) \{/if crate::cvar::hw_game::dmMode.integer == crate::hw_score::DM_SIEGE {/'
 	'KILL|spectator spot search from the first non-client|s/let mut i = HW_MAX_CLIENTS as c_int - 1;/let mut i = HW_MAX_CLIENTS as c_int + 1;/'
 	'KILL|team chat reaches spectators|s/strcmp\(sender_team\.as_ptr\(\), t2\) == 0 \&\& !is_spectator\(cl\)/strcmp(sender_team.as_ptr(), t2) == 0/'
 	'KILL|default gamedir h2|s/gamedir = c"hw"/gamedir = c"h2"/'

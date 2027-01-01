@@ -418,7 +418,7 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_entalpha_default)
 RUST_ACCESSOR(SvMainHwFacts_sizeof)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_max_info_string)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_class_demon)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_def_losses)
 /* slice H2 */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_fs_userdir)
 /* slice H3: the last size_t and the last int it added */
@@ -808,7 +808,7 @@ int main (void)
 	SIZE(sv_main_hw_facts_t, SvMainHwFacts);
 	OFF(sv_main_hw_facts_t, v_next_playerclass, SvMainHwFacts, v_next_playerclass);
 	OFF(sv_main_hw_facts_t, max_info_string, SvMainHwFacts, max_info_string);
-	OFF(sv_main_hw_facts_t, class_demon, SvMainHwFacts, class_demon);
+	OFF(sv_main_hw_facts_t, def_losses, SvMainHwFacts, def_losses);
 	/* slice H2 */
 	OFF(sv_main_hw_facts_t, fs_userdir, SvMainHwFacts, fs_userdir);
 	/* slice H3 */

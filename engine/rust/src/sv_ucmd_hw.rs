@@ -201,7 +201,6 @@ struct TargetFacts {
     spawn_parms_count: c_int,
     max_ospath: c_int,
     max_info_string: c_int,
-    dm_siege: c_int,
     dead_no: c_int,
 }
 

@@ -656,6 +656,7 @@ pub(crate) mod world_consts {
     pub const FL_ONGROUND: i32 = 512;
     pub const FL2_CROUCHED: i32 = 4096;
     pub const HULL_CROUCH: i32 = 4;
+    pub const EF_NODRAW: i32 = 0x80;
     pub const FL_PARTIALGROUND: i32 = 1024;
     pub const FL_WATERJUMP: i32 = 2048;
     pub const FL_MOVECHAIN_ANGLE: i32 = 32768;
@@ -2226,13 +2227,15 @@ mod hw_score {
     #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
     use crate::{c_cast::cvt_c, msg_io::MSG_WriteByte, sizebuf::SizeBufC};
 
+    pub(super) const DM_SIEGE: i32 = 3;
+
     /// # Safety
     /// The server thread owns the mode and the live defLosses binding slot.
     #[cfg(any(feature = "sv_main_hw", feature = "sv_ents_hw", feature = "sv_send_hw",
               feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"))]
-    pub(super) unsafe fn siege(mode: i32, def_losses: *const *mut f32) -> bool {
+    pub(super) unsafe fn siege(def_losses: *const *mut f32) -> bool {
         // SAFETY: older progs leave the slot null. Never follow its value here.
-        unsafe { crate::cvar::hw_game::dmMode.integer == mode && !(*def_losses).is_null() }
+        unsafe { crate::cvar::hw_game::dmMode.integer == DM_SIEGE && !(*def_losses).is_null() }
     }
 
     #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]

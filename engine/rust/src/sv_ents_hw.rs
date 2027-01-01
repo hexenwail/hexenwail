@@ -90,8 +90,7 @@
 //
 // G4: the client_t members the two functions read (state, spectator,
 // lastcmd, localtime, edict, spec_track, netchan.incoming_sequence) and its
-// size, the entvars members not already listed, EF_NODRAW,
-// DM_SIEGE and ENTALPHA_DEFAULT come from
+// size, the entvars members not already listed and ENTALPHA_DEFAULT come from
 // sv_ents_hw_target.c, along with the addresses of svs.clients, sv.num_edicts
 // and the defLosses binding slot. The VM supplies pr_edict_size directly.
 // usercmd_t is msg_io.rs's UsercmdC. SV_WritePlayersToClient compares all
@@ -238,6 +237,7 @@ use crate::msg_io::{
     MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
 };
 use crate::player_class::CLASS_DWARF;
+use crate::world_consts::EF_NODRAW;
 use crate::sizebuf::SizeBufC;
 use crate::entity_update::{hw::*, U_ALPHA};
 use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
@@ -346,8 +346,6 @@ pub struct SvEntsHwFacts {
     // slice G2
     pub protocol_hexenwail_1: c_int,
     // slice G4
-    pub ef_nodraw: c_int,
-    pub dm_siege: c_int,
     pub entalpha_default: c_int,
     pub def_losses: *const *mut f32,
 }
@@ -1191,7 +1189,7 @@ use visibility::touches_pvs;
 #[inline(always)]
 unsafe fn siege() -> bool {
     // SAFETY: the server owns the mode and the live binding slot.
-    unsafe { crate::hw_score::siege(hf().dm_siege, hf().def_losses) }
+    unsafe { crate::hw_score::siege(hf().def_losses) }
 }
 
 mod player {
@@ -1314,7 +1312,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
         let mut invis_level: c_int = 0;
         if ent != clent && !(spec_track != 0 && spec_track.wrapping_sub(1) == j) {
             // SAFETY: The spawned player's edict has a readable effects field.
-            if cvt_c(unsafe { vf(ent, h.v_effects) }) & h.ef_nodraw != 0 {
+            if cvt_c(unsafe { vf(ent, h.v_effects) }) & EF_NODRAW != 0 {
                 // SAFETY: Only consult the active viewer's class in siege mode.
                 if unsafe { siege() && vf(clent, h.v_playerclass) == CLASS_DWARF as f32 } {
                     invis_level = 0;
@@ -1483,7 +1481,7 @@ unsafe fn add_to_frame(pack: *mut PacketEntitiesHw, e: c_int, ent: *mut u8, pvs:
     }
 
     // SAFETY: The edict remains live after model lookup.
-    if cvt_c(unsafe { vf(ent, h.v_effects) }) & h.ef_nodraw != 0 {
+    if cvt_c(unsafe { vf(ent, h.v_effects) }) & EF_NODRAW != 0 {
         return;
     }
 

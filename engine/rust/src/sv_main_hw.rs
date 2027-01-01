@@ -917,9 +917,6 @@ pub struct SvMainHwFacts {
     pub svs_last_heartbeat: usize,
     pub svs_heartbeat_sequence: usize,
     pub max_info_string: c_int,
-    pub dm_siege: c_int,
-    pub class_paladin: c_int,
-    pub class_demon: c_int,
     pub fs_userdir: c_int,
     pub a2a_ping: c_int,
     pub a2a_ack: c_int,
@@ -955,7 +952,7 @@ macro_rules! accessor {
 accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
 accessor!(SvMainHwFacts_offsetof_max_info_string, core::mem::offset_of!(SvMainHwFacts, max_info_string));
-accessor!(SvMainHwFacts_offsetof_class_demon, core::mem::offset_of!(SvMainHwFacts, class_demon));
+accessor!(SvMainHwFacts_offsetof_def_losses, core::mem::offset_of!(SvMainHwFacts, def_losses));
 accessor!(SvMainHwFacts_offsetof_fs_userdir, core::mem::offset_of!(SvMainHwFacts, fs_userdir));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
 accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
@@ -1113,6 +1110,7 @@ mod rules {
         c_char, c_int, c_uint, CStr, IpFilter, SvMainHwFacts, FREE, HEARTBEAT_SECONDS,
         LOG_FLUSH, LOG_HIGHWATER, MAX_CLIENTS, NEWNAME,
     };
+    use crate::player_class::{CLASS_DEMON, CLASS_PALADIN};
     use crate::shared_consts::HW_MAX_PLAYER_CLASS;
 
     // Truncate before filtering. A name of spaces retains its first space;
@@ -1181,11 +1179,11 @@ mod rules {
         1.0 / i as f64
     }
 
-    pub(super) fn player_class(h: &SvMainHwFacts, mut i: c_int, siege: bool, portals: c_int) -> c_int {
-        if i > h.class_demon && !siege {
-            i = h.class_paladin;
+    pub(super) fn player_class(mut i: c_int, siege: impl FnOnce() -> bool, portals: c_int) -> c_int {
+        if i > CLASS_DEMON && !siege() {
+            i = CLASS_PALADIN;
         }
-        if i < 0 || i > HW_MAX_PLAYER_CLASS as c_int || (portals == 0 && i == h.class_demon) {
+        if i < 0 || i > HW_MAX_PLAYER_CLASS as c_int || (portals == 0 && i == CLASS_DEMON) {
             i = 0;
         }
         i
@@ -1415,7 +1413,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
     }
 
     // SAFETY: The server owns the current mode and loaded progs.
-    if unsafe { crate::hw_score::siege(h.dm_siege, h.def_losses) } {
+    if unsafe { crate::hw_score::siege(h.def_losses) } {
         // SAFETY: Only siege progs provide the two loss globals. The slot and
         // output remain live for the synchronous message writes.
         unsafe {
@@ -1582,8 +1580,8 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
         val = Info_ValueForKey(userinfo, c"playerclass".as_ptr());
         if *val != 0 {
             let requested = atoi(val);
-            let siege = requested > h.class_demon && crate::hw_score::siege(h.dm_siege, h.def_losses);
-            let i = rules::player_class(h, requested, siege, int_at(cl, h.client_portals));
+            let i = rules::player_class(requested, || crate::hw_score::siege(h.def_losses),
+                                        int_at(cl, h.client_portals));
             let ent = edict_of(cl);
             let next = i as f32;
             *v_float(ent, h.v_next_playerclass) = next;
@@ -2236,7 +2234,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
             }
         }
     // SAFETY: the current mode and loaded progs describe siege support.
-    } else if unsafe { crate::hw_score::siege(h.dm_siege, h.def_losses) } {
+    } else if unsafe { crate::hw_score::siege(h.def_losses) } {
         // SAFETY: only siege progs expose the puzzle string handle. Test
         // its resolved string before invoking any callback.
         let puzzle = unsafe {

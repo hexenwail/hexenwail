@@ -183,7 +183,6 @@ struct TargetFacts {
     max_ospath: c_int,
     max_serverinfo: c_int,
     fs_userdir: c_int,
-    dm_siege: c_int,
     it_shotgun: c_int,
     st_defender: c_int,
     st_attacker: c_int,

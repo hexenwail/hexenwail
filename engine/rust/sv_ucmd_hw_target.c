@@ -71,7 +71,7 @@ typedef struct {
 	size_t		v_skin, v_inventory;
 	int		protocol_ext, max_sounds, max_models, max_datagram;
 	int		max_lightstyles, spawn_parms_count;
-	int		max_ospath, max_info_string, dm_siege, dead_no;
+	int		max_ospath, max_info_string, dead_no;
 } sv_ucmd_hw_facts_t;
 
 const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
@@ -103,5 +103,5 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	V(skin), V(inventory),
 	PROTOCOL_VERSION_EXT, MAX_SOUNDS, MAX_MODELS, MAX_DATAGRAM,
 	MAX_LIGHTSTYLES, NUM_SPAWN_PARMS,
-	MAX_OSPATH, MAX_INFO_STRING, DM_SIEGE, DEAD_NO
+	MAX_OSPATH, MAX_INFO_STRING, DEAD_NO
 };
