@@ -1426,7 +1426,6 @@ mod player {
 /// writable `msg`. Model indices and progs must belong to this map.
 unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u8, msg: *mut SizeBufC) {
     let h = hf();
-    let clients = h.clients;
     // SAFETY: The active server supplies the world offsets.
     let w = unsafe { facts() };
     // Declared once for the whole loop in the C and never reset, so once any
@@ -1434,9 +1433,8 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
     let mut playermodel = false;
 
     for j in 0..h.max_clients {
-        // SAFETY: j is below the linked target's client count.
-        let cl = unsafe { clients.add(j as usize * h.client_size) };
-        // SAFETY: Every slot has a state; read other fields only if spawned.
+        let cl = crate::hw_client_at(h.clients, h.client_size, j as usize);
+        // SAFETY: j selects a complete slot. Read fields beyond state only if spawned.
         if unsafe { *cl.add(h.client_state).cast::<c_int>() } != h.cs_spawned {
             continue;
         }
