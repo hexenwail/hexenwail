@@ -5,7 +5,7 @@ use std::{env, fs, path::PathBuf};
 
 pub fn generate() {
     println!("cargo:rerun-if-changed=../src/lib.rs");
-    println!("cargo:rustc-check-cfg=cfg(feature, values(\"cfgfile\", \"cl_demo\", \"cl_entities\", \"cl_parse_h2\", \"platform_web_soft\"))");
+    println!("cargo:rustc-check-cfg=cfg(feature, values(\"cfgfile\", \"cl_demo\", \"cl_entities\", \"cl_parse_h2\", \"platform_web_soft\", \"sv_ucmd_hw\"))");
     let root = fs::read_to_string("../src/lib.rs").unwrap();
     let (_, abi) = root.split_once("// BEGIN shared replay ABI\n").unwrap();
     let (abi, _) = abi.split_once("// END shared replay ABI").unwrap();

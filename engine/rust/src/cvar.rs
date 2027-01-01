@@ -188,13 +188,13 @@ extern "C" {
 
 // The client archives the Game Options roll slider. Both dedicated
 // servers register the same defaults without writing them to config.
-#[cfg(any(feature = "sv_user_hw", feature = "h2ded_target",
+#[cfg(any(feature = "sv_user_hw", feature = "sv_ucmd_hw", feature = "h2ded_target",
           all(feature = "engine_storage", feature = "sv_main_init")))]
 pub(crate) mod roll {
     use super::CvarC;
     use crate::shared_consts::CVAR_ARCHIVE;
 
-    const CLIENT: bool = !cfg!(any(feature = "h2ded_target", feature = "sv_user_hw"));
+    const CLIENT: bool = !cfg!(any(feature = "h2ded_target", feature = "sv_user_hw", feature = "sv_ucmd_hw"));
 
     #[no_mangle]
     pub static mut cl_rollspeed: CvarC = CvarC::new(c"cl_rollspeed", c"200", 0);

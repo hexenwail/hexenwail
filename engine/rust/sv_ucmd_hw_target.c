@@ -6,8 +6,6 @@
  */
 #include "quakedef.h"
 
-/* Shared Rust roll settings and sv_user.c's spectator and taunt settings. */
-extern cvar_t cl_rollspeed, cl_rollangle, sv_spectalk, sv_allowtaunts;
 /* sv_main.c's and sv_ccmds.c's */
 extern cvar_t allow_download, allow_download_skins, allow_download_models;
 extern cvar_t allow_download_sounds, allow_download_maps;
@@ -61,8 +59,6 @@ typedef struct {
 	void		*g_time, *g_self, *g_parm, *g_client_connect, *g_put_client_in_server;
 	void		*g_client_kill, *g_def_losses;
 	func_t		*spectator_connect;
-	cvar_t		*rollspeed, *rollangle, *spectalk, *allowtaunts;
-	const int	*spectalk_integer, *allowtaunts_integer;
 	const int	*dm_mode, *allow_download, *allow_skins, *allow_models, *allow_sounds, *allow_maps;
 	const float	*maxspeed;
 	const int	*fp_messages, *fp_persecond, *fp_secondsdead;
@@ -101,8 +97,6 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	GLOBAL(time), GLOBAL(self), GLOBAL(parm), GLOBAL(ClientConnect), GLOBAL(PutClientInServer),
 	GLOBAL(ClientKill), GLOBAL(defLosses),
 	&SpectatorConnect,
-	&cl_rollspeed, &cl_rollangle, &sv_spectalk, &sv_allowtaunts,
-	&sv_spectalk.integer, &sv_allowtaunts.integer,
 	&dmMode.integer, &allow_download.integer, &allow_download_skins.integer,
 	&allow_download_models.integer, &allow_download_sounds.integer, &allow_download_maps.integer,
 	&sv_maxspeed.value,

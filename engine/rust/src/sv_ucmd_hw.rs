@@ -10,9 +10,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// hwsv only.  sv_user.c keeps sv_player, its four cvars, the roll cvar
-// pointers and the pmove area walk. A clc_move runs sv_user_hw.rs's replay
-// directly when it is linked. Layouts, globals and constants come from
+// hwsv only.  sv_user.c keeps sv_player. A clc_move runs sv_user_hw.rs's
+// replay directly when it is linked. Layouts, globals and constants come from
 // engine/rust/sv_ucmd_hw_target.c.  The C is frozen in
 // engine/rust/sv_ucmd_hw/tests/original.c, which supplies the command
 // and message records for the replay.
@@ -76,12 +75,19 @@ use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use core::ptr;
 
 use crate::c_cast::cvt_c;
+use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
+use crate::cvar::{CvarC, Cvar_RegisterVariable};
 use crate::msg_io::{
     msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
     MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
 };
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::vm_callback::{execute, VmResult};
+
+#[no_mangle]
+pub static mut sv_spectalk: CvarC = CvarC::new(c"sv_spectalk", c"1", 0);
+#[no_mangle]
+pub static mut sv_allowtaunts: CvarC = CvarC::new(c"sv_allowtaunts", c"1", 0);
 
 /// sv_ucmd_hw_target.c's `sv_ucmd_hw_facts_t`, field for field.
 #[repr(C)]
@@ -121,12 +127,6 @@ struct TargetFacts {
     g_client_kill: *const *mut c_int,
     g_def_losses: *const *mut c_float,
     spectator_connect: *const c_int,
-    rollspeed: *mut c_void,
-    rollangle: *mut c_void,
-    spectalk: *mut c_void,
-    allowtaunts: *mut c_void,
-    spectalk_integer: *const c_int,
-    allowtaunts_integer: *const c_int,
     dm_mode: *const c_int,
     allow_download: *const c_int,
     allow_skins: *const c_int,
@@ -248,7 +248,6 @@ use crate::libc_ffi::{atoi, fclose, fread, memset, q_snprintf, strcmp, strlen};
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
-use crate::cvar::Cvar_RegisterVariable;
 #[cfg(feature = "info_str")]
 use crate::info_str::{Info_Print, Info_SetValueForKey, Info_ValueForKey};
 #[cfg(not(feature = "info_str"))]
@@ -1052,7 +1051,7 @@ unsafe fn receives_chat(cl: *mut u8, team: bool, sender_team: &[c_char; 32]) -> 
     let f = facts();
     // SAFETY: read the live sender and spectator setting for each recipient.
     let audience = unsafe {
-        rules::audience(is_spectator(host()), *f.spectalk_integer != 0, team)
+        rules::audience(is_spectator(host()), sv_spectalk.integer != 0, team)
     };
     match audience {
         Audience::Everyone => return true,
@@ -1101,7 +1100,7 @@ unsafe fn say(team: bool) {
     }
     // SAFETY: the host and cvar are read after the team lookup.
     let audience = unsafe {
-        rules::audience(is_spectator(host()), *f.spectalk_integer != 0, team)
+        rules::audience(is_spectator(host()), sv_spectalk.integer != 0, team)
     };
     let prefix = match audience {
         rules::Audience::Spectators => c"[SPEC] %s: ",
@@ -1119,7 +1118,7 @@ unsafe fn say(team: bool) {
     // before any console or client callback can replace the command.
     let (p, quoted) = unsafe { crate::chat_tail::open(Cmd_Args()) };
     // SAFETY: p points at the first byte (possibly NUL) inside that tail.
-    let taunt = if unsafe { *p == b'`' as c_char && !is_spectator(host()) && *f.allowtaunts_integer != 0 } {
+    let taunt = if unsafe { *p == b'`' as c_char && !is_spectator(host()) && sv_allowtaunts.integer != 0 } {
         // SAFETY: the backtick is non-NUL, so the suffix is a C string.
         rules::taunt(unsafe { atoi(p.add(1)) }, f.print_sound)
     } else {
@@ -1474,11 +1473,12 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
 /// Call on the server thread during startup with the cvar registry ready.
 #[no_mangle]
 pub unsafe extern "C" fn SV_UserInit() {
-    let f = facts();
-    // Registration order is observable in the cvar registry.
-    for var in [f.rollspeed, f.rollangle, f.spectalk, f.allowtaunts] {
-        // SAFETY: the C target supplies four distinct static cvar_t objects.
-        unsafe { Cvar_RegisterVariable(var.cast()) };
+    // SAFETY: register these process-lifetime cvars once, in registry order.
+    unsafe {
+        Cvar_RegisterVariable(&raw mut cl_rollspeed);
+        Cvar_RegisterVariable(&raw mut cl_rollangle);
+        Cvar_RegisterVariable(&raw mut sv_spectalk);
+        Cvar_RegisterVariable(&raw mut sv_allowtaunts);
     }
 }
 
