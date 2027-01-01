@@ -35,7 +35,7 @@ pub static mut sv_idealpitchscale: CvarC = CvarC::new(c"sv_idealpitchscale", c"0
 #[no_mangle]
 pub static mut sv_idealrollscale: CvarC = CvarC::new(c"sv_idealrollscale", c"0.8", 0);
 
-use crate::world_consts::{FL_ONGROUND, FL_WATERJUMP};
+use crate::world_consts::{FL_ONGROUND, FL_WATERJUMP, MOVE_NOMONSTERS};
 use crate::movetypes::MOVETYPE_WALK;
 const MOVETYPE_NONE: f32 = crate::movetypes::MOVETYPE_NONE as f32;
 use crate::movetypes::qc::{FLY as MOVETYPE_FLY, NOCLIP as MOVETYPE_NOCLIP};
@@ -73,7 +73,7 @@ pub unsafe extern "C" fn SV_SetIdealPitch() {
             allsolid: solid,
             fraction,
             ..
-        } = unsafe { trace_point(&top, &bottom, 1, sv_player.cast()) };
+        } = unsafe { trace_point(&top, &bottom, MOVE_NOMONSTERS, sv_player.cast()) };
         if solid != 0 || fraction == 1.0 {
             // SAFETY: restore the same player's hull on early exit, too.
             unsafe { (*p).hull = hull };
@@ -326,7 +326,7 @@ unsafe fn ground_friction(p: *mut EntVars) {
     // hull on return, before reading any post-trace friction settings.
     let (start, stop) = motion::edge_probe(unsafe { &*p }, v, speed);
     let hull = unsafe { core::mem::replace(&mut (*p).hull, 0.0) };
-    let fraction = unsafe { trace_point(&start, &stop, 1, sv_player.cast()) }.fraction;
+    let fraction = unsafe { trace_point(&start, &stop, MOVE_NOMONSTERS, sv_player.cast()) }.fraction;
     unsafe { (*p).hull = hull };
     // SAFETY: progs and cvars belong to this server frame. The calculation
     // only borrows the player's fields until it returns, without callbacks.
