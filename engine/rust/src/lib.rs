@@ -656,6 +656,32 @@ pub(crate) mod svc_ops {
     pub const HW_SVC_PLAYERSKIPPED: i32 = 83;
 }
 
+// HW crossbow and sheepinator start records carry five possible poses.
+// The update command encodes eight indices: the VM supports all eight,
+// but the client must reject indices outside its five rendered children.
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod volley_wire {
+    pub const BOLTS: usize = 5;
+    pub const FULL: i32 = BOLTS as i32;
+    pub const MASK: i32 = (1 << BOLTS) - 1;
+
+    pub struct Bolt {
+        pub index: usize,
+        pub remove: bool,
+        // On removal the same bit requests immediate expiry instead.
+        pub turn: bool,
+    }
+
+    pub fn bolt(cmd: i32) -> Bolt {
+        Bolt {
+            index: ((cmd >> 4) & 7) as usize,
+            remove: cmd & 1 != 0,
+            turn: cmd & 128 != 0,
+        }
+    }
+}
+
 // SV_StartParticle through SV_StartParticle4. Only the first opcode is
 // common. Hexen II's admission margins are not encoded packet lengths.
 #[allow(dead_code)]

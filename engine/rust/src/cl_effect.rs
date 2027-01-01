@@ -13,6 +13,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::volley_wire as volley;
+
 #[path = "effect_ids.rs"]
 mod ids;
 
@@ -50,7 +52,7 @@ unsafe fn hw_effect_end(
             }
             // SAFETY: the complete header fits in the caller's packet.
             let turned = unsafe { *packet.add((cursor + header - 2) as usize) };
-            header + 8 * (turned & 31).count_ones() as i32
+            header + 8 * (i32::from(turned) & volley::MASK).count_ones() as i32
         }
         _ => return -1,
     };
@@ -280,26 +282,26 @@ mod live {
         x.angle = angles;
         if sheep == 0 {
             // SAFETY: only the crossbow carries these two checked bytes.
-            (x.bolts, x.seed) = unsafe { (byte().min(5), byte()) };
+            (x.bolts, x.seed) = unsafe { (byte().min(volley::FULL), byte()) };
         } else {
-            x.bolts = 5;
+            x.bolts = volley::FULL;
         }
         // SAFETY: both variants end the header with two checked masks.
-        (x.turned, x.active) = unsafe { (byte() & 31, byte() & 31) };
+        (x.turned, x.active) = unsafe { (byte() & volley::MASK, byte() & volley::MASK) };
         let mut right = [0.0; 3];
         // SAFETY: input and outputs are disjoint; up is optional.
         unsafe { AngleVectors(&x.angle, &mut x.velocity, &mut right, ptr::null_mut()) };
         crate::cl_stream::direction(&mut x.velocity);
         // SAFETY: the client exclusively owns this rewindable seed.
         unsafe { HW_EFFECT_SEED = x.seed as u32 };
-        x.ent = [-1; 5];
+        x.ent = [-1; volley::BOLTS];
         let v = Volley {
             origin,
             right,
             sheep,
         };
         let name = match (sheep, x.bolts) {
-            (0, 5) => c"models/flaming.mdl",
+            (0, volley::FULL) => c"models/flaming.mdl",
             (0, _) => c"models/arrow.mdl",
             _ => c"models/polymrph.spr",
         };
@@ -481,11 +483,11 @@ mod live {
             Family::Volley => {
                 // SAFETY: both volley kinds use the same crossbow payload.
                 let x = unsafe { &mut e.data.xbow };
-                let bolt = (command >> 4) & 7;
-                if bolt >= 5 || bolt >= x.bolts {
+                let bolt = volley::bolt(command);
+                let b = bolt.index;
+                if b >= bolt_count(x) {
                     return;
                 }
-                let b = bolt as usize;
                 // A late correction can refer to a bolt already released.
                 let slot = x.ent[b] as usize;
                 if slot >= ENTITY_COUNT {
@@ -496,12 +498,12 @@ mod live {
                 let ent = unsafe { &raw mut EFFECT_ENTITIES[slot] };
                 unsafe { CL_Muzzle_HWEffectMoved(idx, ent); }
                 let ent = unsafe { &mut *ent };
-                if command & 1 != 0 {
+                if bolt.remove {
                     x.active &= !(1 << b);
-                    if x.bolts == 5 {
+                    if x.bolts == volley::FULL {
                         // SAFETY: snapshot the current client clock.
                         let now = unsafe { cl.time };
-                        x.gone[b] = if command & 128 != 0 {
+                        x.gone[b] = if bolt.turn {
                             now as f32
                         } else {
                             (x.gone[b] as f64 + now) as f32
@@ -514,7 +516,7 @@ mod live {
                     // synchronously and does not mutate this child.
                     unsafe { projectile_impact(kind, command, &ent.origin) };
                 } else {
-                    if command & 128 != 0 {
+                    if bolt.turn {
                         x.origin[b] = *origin;
                     }
                     redirect(ent, angles, x.origin[b], &mut x.vel[b]);
@@ -711,7 +713,7 @@ mod live {
             let decal = match kind {
                 73 if command == RED_FLESH => BLOOD,
                 71 if command & 14 == RED_FLESH => BLOOD,
-                71 if command & 128 == 0 => IMPACT,
+                71 if !crate::volley_wire::bolt(command).turn => IMPACT,
                 _ => return,
             };
             // SAFETY: the renderer consumes the borrowed origin synchronously.
@@ -1600,7 +1602,7 @@ mod live {
                 }
             } else {
                 // Only five-bolt crossbows keep a stuck bolt and then explode it.
-                if kind != 71 || x.bolts != 5 || x.state[i] >= 2 {
+                if kind != 71 || x.bolts != volley::FULL || x.state[i] >= 2 {
                     continue;
                 }
                 // SAFETY: this thread owns the current client clock.

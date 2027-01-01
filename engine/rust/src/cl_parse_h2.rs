@@ -3581,14 +3581,15 @@ pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
         49 => extra = msg.short(),
         44 | 52 | 54 => {
             command = msg.byte();
+            let bolt = crate::volley_wire::bolt(command);
             if wire == 54 && command == 0 {
                 origin = msg.coords();
                 extra = msg.byte();
-            } else if wire != 54 && command & 1 != 0 {
+            } else if wire != 54 && bolt.remove {
                 value = msg.coord();
             } else {
                 angles = [-msg.angle(false), msg.angle(false), 0.0];
-                if wire == 54 || command & 128 != 0 {
+                if wire == 54 || bolt.turn {
                     origin = msg.coords();
                 }
             }

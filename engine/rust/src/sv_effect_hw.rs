@@ -146,6 +146,7 @@ mod kinds;
 pub use self::init::SvEffect_Parse;
 use self::init::{EffectStatus, Params};
 use self::kinds::*;
+use crate::volley_wire::{BOLTS, FULL, MASK};
 use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
 use crate::svc_ops::HW_SVC_START_EFFECT as START_EFFECT;
@@ -168,9 +169,9 @@ struct TargetFacts {
     chain_material: Field<c_int>,
     chain_tag: Field<c_int>,
     missile_speed: Field<c_float>,
-    xbow_origin: Field<[Vec3; 6]>,
+    xbow_origin: Field<[Vec3; BOLTS + 1]>,
     xbow_angle: Field<Vec3>,
-    xbow_vel: Field<[Vec3; 5]>,
+    xbow_vel: Field<[Vec3; BOLTS]>,
     xbow_activebolts: Field<c_int>,
     xbow_turnedbolts: Field<c_int>,
     xbow_bolts: Field<c_int>,
@@ -255,7 +256,7 @@ mod logic {
         let mut do_test = scale > 0.0;
         let mut test = [0.0; 3];
         match e.kind() {
-            CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => test = e.get(f.xbow_origin.element(5)),
+            CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => test = e.get(f.xbow_origin.element(BOLTS)),
             CE_SCARABCHAIN | CE_TRIPMINE => test = e.get(f.chain_origin),
             CE_TRIPMINESTILL => do_test = false,
             // HW tests this origin even though the effect has no wire payload.
@@ -279,7 +280,7 @@ mod logic {
     fn turned_bolts(msg: Message, e: Effect) {
         let f = facts();
         let turned = e.get(f.xbow_turnedbolts);
-        for i in 0..5 {
+        for i in 0..BOLTS {
             if (1 << i) & turned != 0 {
                 msg.coords(e.get(f.xbow_origin.element(i)));
                 let vel = e.get(f.xbow_vel.element(i));
@@ -314,7 +315,7 @@ mod logic {
             }
             CE_TRIPMINESTILL | CE_TRIPMINE => msg.motion(e, f.chain_origin, f.chain_velocity),
             CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
-                msg.coords(e.get(f.xbow_origin.element(5)));
+                msg.coords(e.get(f.xbow_origin.element(BOLTS)));
                 let angle = e.get(f.xbow_angle);
                 msg.angle(angle[0]);
                 msg.angle(angle[1]);
@@ -361,13 +362,13 @@ mod logic {
             }
             CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
                 let origin = p.vector(1);
-                for i in 0..6 {
+                for i in 0..=BOLTS {
                     e.set(f.xbow_origin.element(i), origin);
                 }
                 e.set(f.xbow_angle, p.vector(2));
                 if kind == CE_HWSHEEPINATOR {
-                    e.set(f.xbow_bolts, 5);
-                    e.set(f.xbow_activebolts, 31);
+                    e.set(f.xbow_bolts, FULL);
+                    e.set(f.xbow_activebolts, MASK);
                     e.set(f.xbow_randseed, 0);
                     e.set(f.xbow_turnedbolts, 0);
                     init::expire_in(e, 7.0);
@@ -376,7 +377,7 @@ mod logic {
                     e.set(f.xbow_bolts, bolts);
                     e.set(f.xbow_randseed, cvt_c(p.float(4)));
                     e.set(f.xbow_turnedbolts, 0);
-                    e.set(f.xbow_activebolts, if bolts == 3 { 7 } else { 31 });
+                    e.set(f.xbow_activebolts, if bolts == 3 { 7 } else { MASK });
                     init::expire_in(e, 15.0);
                 }
             }
@@ -413,7 +414,7 @@ mod logic {
                 visit(Saved::Int(f.chain_tag));
             }
             CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
-                floats(visit, f.xbow_origin.element(5));
+                floats(visit, f.xbow_origin.element(BOLTS));
                 floats(visit, f.xbow_angle);
                 visit(Saved::Int(f.xbow_bolts));
                 visit(Saved::Int(f.xbow_activebolts));
