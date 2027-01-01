@@ -72,7 +72,7 @@ void SV_Error (const char *error, ...)
 
 
 /* SV_FinalMessage is engine/rust/src/sv_main_hw.rs (#469 slice I1); it
- * keeps its server.h prototype, and SV_Error above and sv_ccmds.c's quit
+ * keeps its server.h prototype, and SV_Error above and the operator quit
  * command call it. */
 
 

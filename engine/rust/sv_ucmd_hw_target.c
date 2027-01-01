@@ -6,10 +6,6 @@
  */
 #include "quakedef.h"
 
-/* sv_ccmds.c's */
-extern int fp_messages, fp_persecond, fp_secondsdead;
-extern char fp_msg[];
-
 _Static_assert (sizeof (client_state_t) == sizeof (int) && sizeof (redirect_t) == sizeof (int),
 		"client state and redirect are ints");
 _Static_assert (sizeof (qboolean) == sizeof (int) && sizeof (string_t) == sizeof (int) &&
@@ -55,8 +51,6 @@ typedef struct {
 	void		*g_time, *g_self, *g_parm, *g_client_connect, *g_put_client_in_server;
 	void		*g_client_kill, *g_def_losses;
 	func_t		*spectator_connect;
-	const int	*fp_messages, *fp_persecond, *fp_secondsdead;
-	const char	*fp_msg;
 	const int	*file_from_pak;
 	size_t		client_size;
 	size_t		state_off, protocol, spectator, sendinfo, portals, userinfo, localtime;
@@ -91,7 +85,7 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	GLOBAL(time), GLOBAL(self), GLOBAL(parm), GLOBAL(ClientConnect), GLOBAL(PutClientInServer),
 	GLOBAL(ClientKill), GLOBAL(defLosses),
 	&SpectatorConnect,
-	&fp_messages, &fp_persecond, &fp_secondsdead, fp_msg, &file_from_pak,
+	&file_from_pak,
 	sizeof (client_t),
 	CL(state), CL(protocol), CL(spectator), CL(sendinfo), CL(portals), CL(userinfo), CL(localtime),
 	CL(maxspeed), CL(entgravity), CL(edict), CL(name), CL(siege_team), CL(next_playerclass),

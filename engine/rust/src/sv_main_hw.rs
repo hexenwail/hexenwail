@@ -44,8 +44,8 @@
 // INTERFACE
 //
 // The three keep their server.h prototypes and are exported under their C
-// names: sv_main.c's SV_DropClient and SVC_Status, sv_send.c, sv_user.c and
-// sv_ccmds.c call them, and so does the slice harness.
+// names. SV_DropClient, SVC_Status, the send loop, client and operator
+// commands and the slice harness call them.
 //
 // LAYOUTS
 //
@@ -351,7 +351,7 @@
 // puzzle piece, so the piece is left behind), prints the removal, closes a
 // download, leaves the slot a zombie stamped with realtime, clears its
 // frags, name and userinfo, and sends everyone its emptied scoreboard.
-// sv_user.c (drop and the flood kicks), sv_ccmds.c (kick), sv_send.c
+// sv_ucmd_hw.rs (drop and the flood kicks), sv_ccmds_hw.rs (kick), sv_send.c
 // (overflowed clients), SVC_DirectConnect (a reconnect) and SV_CheckTimeouts
 // call it.  SV_CheckTimeouts, each frame, drops a connected or spawned
 // client no packet has come from in `timeout' seconds (65) and frees a
@@ -651,7 +651,7 @@
 // SLICE I1: THE MASTERS, THE FINAL MESSAGE, THE SHUTDOWN AND THE NETWORK
 //
 // A HexenWorld server can report to up to MAX_MASTERS (8) master servers,
-// which the setmaster command (sv_ccmds.c) fills in.  Master_Heartbeat, the
+// which the setmaster command fills in. Master_Heartbeat, the
 // last call of every SV_Frame, does nothing until HEARTBEAT_SECONDS (300)
 // have passed since the last heartbeat; then it notes the time, counts the
 // connected and spawned clients, and sends each master with a port the

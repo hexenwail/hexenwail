@@ -78,6 +78,7 @@ use crate::c_cast::cvt_c;
 use crate::cvar::movement::sv_maxspeed;
 use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
 use crate::cvar::{download, CvarC, Cvar_RegisterVariable};
+use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::movement::hw::movevars;
 use crate::msg_io::{
     msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
@@ -126,10 +127,6 @@ struct TargetFacts {
     g_client_kill: *const *mut c_int,
     g_def_losses: *const *mut c_float,
     spectator_connect: *const c_int,
-    fp_messages: *const c_int,
-    fp_persecond: *const c_int,
-    fp_secondsdead: *const c_int,
-    fp_msg: *const c_char,
     file_from_pak: *const c_int,
     client_size: usize,
     state_off: usize,
@@ -998,8 +995,8 @@ unsafe fn begin_download_f() {
 /// Flood protection permits at most ten messages in its configured window.
 unsafe fn chat_blocked() -> bool {
     let f = facts();
-    // SAFETY: fp_messages is the server thread's flood control setting.
-    let messages = unsafe { *f.fp_messages };
+    // SAFETY: the server thread owns the flood settings and chat history.
+    let messages = unsafe { FP_MESSAGES };
     if messages == 0 {
         return false;
     }
@@ -1017,20 +1014,20 @@ unsafe fn chat_blocked() -> bool {
     let head = unsafe { int_of(hc, f.whensaidhead) };
     let (oldest, next) = rules::history(head, messages);
     // SAFETY: head and messages keep the wrapped index in the ten-slot array.
-    let (said, window) = unsafe { (*at::<c_double>(hc, f.whensaid).add(oldest as usize), *f.fp_persecond) };
+    let (said, window) = unsafe { (*at::<c_double>(hc, f.whensaid).add(oldest as usize), FP_PERSECOND) };
     if rules::flooding(said, now, window) {
-        // SAFETY: write the lock before printing. fp_msg is a terminated
+        // SAFETY: write the lock before printing. FP_MSG is a terminated
         // server buffer, and the fallback takes the integer timeout.
         unsafe {
-            *at::<c_double>(hc, f.lockedtill) = now + *f.fp_secondsdead as c_double;
-            if *f.fp_msg != 0 {
-                SV_ClientPrintf(hc, f.print_chat, c"FloodProt: %s\n".as_ptr(), f.fp_msg);
+            *at::<c_double>(hc, f.lockedtill) = now + FP_SECONDSDEAD as c_double;
+            if FP_MSG[0] != 0 {
+                SV_ClientPrintf(hc, f.print_chat, c"FloodProt: %s\n".as_ptr(), (&raw const FP_MSG).cast::<c_char>());
             } else {
                 SV_ClientPrintf(
                     hc,
                     f.print_chat,
                     c"FloodProt: You can't talk for %d seconds.\n".as_ptr(),
-                    *f.fp_secondsdead,
+                    FP_SECONDSDEAD,
                 );
             }
         }

@@ -148,8 +148,7 @@ hwinv_symbols=(SV_WriteInventory)
 # SV_WritePlayersToClient is private to sv_ents_hw.rs, and the MGNET arm's
 # cardioid_rating is gone.
 hwplayers_symbols=(SV_WriteEntitiesToClient)
-# Slice H1: HexenWorld's alone, for its sv_main.c, sv_send.c, sv_user.c and
-# sv_ccmds.c.
+# Slice H1: HexenWorld's alone, for its server, send loop and commands.
 hwuserinfo_symbols=(SV_CalcPing SV_FullClientUpdate SV_ExtractFromUserinfo)
 # Slice H2: HexenWorld's alone, static in its sv_main.c before and exported
 # now for SV_InitLocal (the four commands) and SV_ReadPackets.  StringToFilter
@@ -181,7 +180,7 @@ hwframe_symbols=(SV_Frame)
 hwframe_private=(SV_ReadPackets)
 hwframe_private_rs=(sv_read_packets)
 # Slice I1: Master_Heartbeat, SV_FinalMessage and SV_Shutdown keep their
-# server.h prototypes (SV_Frame, SV_Error, sv_ccmds.c and the platform's
+# server.h prototypes (SV_Frame, SV_Error, operator commands and the platform's
 # Sys_Quit and Sys_Error call them); SV_InitNet, static in sv_main.c before,
 # is exported for SV_Init; Master_Shutdown, static there too, is private to
 # sv_main_hw.rs.
@@ -505,11 +504,8 @@ for sym in "${hwucmd_private[@]}"; do
 	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_ucmd_hw.rs" >&2; exit 1; }
 done
 echo "  hwsv: the client commands and message execution are sv_ucmd_hw.rs's alone"
-# #1171: the operator commands are hwsv's archive's (sv_ccmds_hw.rs), and the
-# HexenWorld sv_ccmds.c object, which keeps the cheats flag and the flood
-# protection settings, defines none of them.  The commands were static
-# there and are private to the Rust, so the binary has no symbol of those
-# names either, in their C or their Rust spelling.
+# #1171: the operator commands and their settings are private to Rust,
+# apart from the startup entry point in hwsv's archive.
 hwccmds_symbols=(SV_InitOperatorCommands)
 hwccmds_private=(SV_SetMaster_f SV_Quit_f SV_Logfile_f SV_Fraglogfile_f SV_SetPlayer SV_God_f
 	SV_Noclip_f SV_Give_f SV_Map_f SV_Kick_f SV_Smite_f SV_Status_f SV_ConSay_f SV_Heartbeat_f
@@ -521,15 +517,10 @@ for sym in "${hwccmds_symbols[@]}"; do
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
 done
-objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_ccmds.c.o' -o -name 'sv_ccmds.c.obj' \) | sort)
-[ -n "$objects" ] || { echo "FAIL: no HexenWorld sv_ccmds.c object in the build" >&2; exit 1; }
-while IFS= read -r obj; do
-	osyms=$(nm "$obj")
-	for sym in "${hwccmds_symbols[@]}" "${hwccmds_private[@]}"; do
-		n=$(grep -cE " [Tt] $sym\$" <<<"$osyms" || true)
-		[ "$n" -eq 0 ] || { echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2; exit 1; }
-	done
-done <<<"$objects"
+for sym in sv_allow_cheats fp_messages fp_persecond fp_secondsdead fp_msg; do
+	n=$(grep -cE " [BbDd] $sym\$" <<<"$bsyms" || true)
+	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to Rust" >&2; exit 1; }
+done
 for sym in "${hwccmds_private[@]}"; do
 	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
 	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_ccmds_hw.rs" >&2; exit 1; }

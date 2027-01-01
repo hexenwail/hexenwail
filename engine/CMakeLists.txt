@@ -1118,7 +1118,7 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_effect_hw)
 # SV_ExecuteUserCommand, SV_ExecuteClientMessage and SV_UserInit.  hwsv only;
 # engine/rust/sv_ucmd_hw_target.c carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ucmd_hw)
-# HexenWorld's operator console commands, sv_ccmds.c (#1171).  hwsv only;
+# HexenWorld's operator console commands and settings (#1171). hwsv only;
 # engine/rust/sv_ccmds_hw_target.c carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ccmds_hw sv_redirect_hw)
 
@@ -1697,9 +1697,7 @@ else()
         # the server proper
         # sv_effect.c is engine/rust/src/sv_effect_hw.rs (#1153)
         ${RUST_ENGINE_RS_DIR}/sv_effect_hw_target.c
-        # only the cheats flag and the flood protection settings: the
-        # operator commands are engine/rust/src/sv_ccmds_hw.rs (#1171)
-        ${HW_TOP}/server/sv_ccmds.c
+        # operator commands and settings are Rust-owned (#1171)
         ${RUST_ENGINE_RS_DIR}/sv_ccmds_hw_target.c
         # sv_ents.c is engine/rust/src/sv_ents_hw.rs (#469 slice G)
         # only the server's globals: the functions are
