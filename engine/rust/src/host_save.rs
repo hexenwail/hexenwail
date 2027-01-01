@@ -565,14 +565,8 @@ mod stream {
     /// server state. The private snapshot must not yet have been submitted.
     unsafe fn snapshot(sd: &mut Snapshot) {
         use crate::server_client_h2::{current_skill, sv, svs};
-        use crate::sv_settings_h2::{coop, deathmatch, info_mask, info_mask2};
-        #[cfg(feature = "engine_storage")]
-        use crate::host_rules::{randomclass, teamplay};
-        #[cfg(not(feature = "engine_storage"))]
-        extern "C" {
-            static mut randomclass: crate::cvar::CvarC;
-            static mut teamplay: crate::cvar::CvarC;
-        }
+        use crate::cvar::game::{coop, deathmatch, randomclass, teamplay};
+        use crate::sv_settings_h2::{info_mask, info_mask2};
         #[cfg(feature = "h2ded_target")]
         let (class, artifact) = (1.0, 0);
         #[cfg(not(feature = "h2ded_target"))]

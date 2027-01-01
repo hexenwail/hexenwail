@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
-use crate::host_rules::{coop, deathmatch};
+use crate::cvar::game::{coop, deathmatch};
 use crate::server_client_h2::{map::MAX_QPATH, sv, svs, PRINT_NORMAL};
 use crate::strlcpy::q_strlcpy;
 use crate::sv_settings_h2::{info_mask, info_mask2};

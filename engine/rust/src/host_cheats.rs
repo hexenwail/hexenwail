@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
-use crate::host_rules::skill;
+use crate::cvar::game::skill;
 use crate::player_h2::sv_player;
 use crate::server_client_h2::sv_globals;
 use crate::player_commands::cheats::{self, Give};

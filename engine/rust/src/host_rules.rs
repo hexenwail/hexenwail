@@ -13,31 +13,15 @@ use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
 use crate::server_client_h2::{sv, svs, PRINT_NORMAL};
 use core::ffi::c_char;
 
-const CVAR_NOTIFY: u32 = 1 << 1;
-const CVAR_SERVERINFO: u32 = 1 << 2;
-const ADVERTISED: u32 = CVAR_NOTIFY | CVAR_SERVERINFO;
+use crate::cvar::game::{
+    coop, deathmatch, fraglimit, noexit, randomclass, samelevel, skill, teamplay, timelimit,
+};
 
-#[no_mangle]
-pub static mut fraglimit: CvarC = CvarC::new(c"fraglimit", c"0", ADVERTISED);
-#[no_mangle]
-pub static mut timelimit: CvarC = CvarC::new(c"timelimit", c"0", ADVERTISED);
-#[no_mangle]
-pub static mut teamplay: CvarC = CvarC::new(c"teamplay", c"0", ADVERTISED);
-#[no_mangle]
-pub static mut samelevel: CvarC = CvarC::new(c"samelevel", c"0", 0);
-#[no_mangle]
-pub static mut noexit: CvarC = CvarC::new(c"noexit", c"0", ADVERTISED);
 // Quake rerelease progs read these directly; campaign 1 selects an episode.
 #[no_mangle]
 pub static mut campaign: CvarC = CvarC::new(c"campaign", c"0", 0);
 #[no_mangle]
 pub static mut horde: CvarC = CvarC::new(c"horde", c"0", 0);
-#[no_mangle]
-pub static mut skill: CvarC = CvarC::new(c"skill", c"1", 0);
-#[no_mangle]
-pub static mut coop: CvarC = CvarC::new(c"coop", c"0", 0);
-#[no_mangle]
-pub static mut deathmatch: CvarC = CvarC::new(c"deathmatch", c"0", 0);
 #[cfg(not(feature = "h2ded_target"))]
 #[no_mangle]
 pub static mut sv_autoload: CvarC = CvarC::new(c"sv_autoload", c"2", 1);
@@ -45,8 +29,6 @@ pub static mut sv_autoload: CvarC = CvarC::new(c"sv_autoload", c"2", 1);
 pub(crate) static mut sv_autosave: CvarC = CvarC::new(c"sv_autosave", c"1", crate::cvar::CVAR_ARCHIVE);
 #[cfg(not(feature = "h2ded_target"))]
 pub(crate) static mut sv_autosave_interval: CvarC = CvarC::new(c"sv_autosave_interval", c"30", crate::cvar::CVAR_ARCHIVE);
-#[no_mangle]
-pub static mut randomclass: CvarC = CvarC::new(c"randomclass", c"0", 0);
 #[no_mangle]
 pub static mut pausable: CvarC = CvarC::new(c"pausable", c"1", 0);
 #[no_mangle]

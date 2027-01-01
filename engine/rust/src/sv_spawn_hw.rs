@@ -64,6 +64,7 @@ use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
 use crate::c_cast::cvt_c;
+use crate::cvar::game;
 use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
 use crate::vm_callback::{spawn_error, VmResult};
@@ -194,12 +195,7 @@ struct TargetFacts {
     g_easy_fourth: *const *mut c_float,
     g_pattern_runner: *const *mut c_float,
     g_max_players: *const *mut c_float,
-    coop_integer: *const c_int,
-    skill_integer: *const c_int,
     temp_edicts: *const c_int,
-    coop: *const c_float,
-    deathmatch: *const c_float,
-    randomclass: *const c_float,
     damage_scale: *const c_float,
     shy_respawn: *const c_float,
     spartan_print: *const c_float,
@@ -778,7 +774,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     }
 
     // SAFETY: coop is registered and both setter arguments are static strings.
-    if unsafe { *f.coop_integer } != 0 {
+    if unsafe { game::coop.integer } != 0 {
         // SAFETY: cvars are live; re-read their values after the callback.
         unsafe { Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr()); }
     }
@@ -786,9 +782,9 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // SAFETY: PR_LoadProgs bound the required floats. Only v0.12 and later
     // bind spartanPrint and maxPlayers; test those slots before writing.
     unsafe {
-        set_global(f.g_coop, f.coop);
-        set_global(f.g_deathmatch, f.deathmatch);
-        set_global(f.g_randomclass, f.randomclass);
+        **f.g_coop = game::coop.value;
+        **f.g_deathmatch = game::deathmatch.value;
+        **f.g_randomclass = game::randomclass.value;
         set_global(f.g_damage_scale, f.damage_scale);
         set_global(f.g_shy_respawn, f.shy_respawn);
         if !(*f.g_spartan_print).is_null() {
@@ -814,7 +810,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // the skill cvar and its latch are live throughout the setter.
     unsafe {
         **f.g_startspot = PR_SetEngineString(f.startspot);
-        *f.current_skill = (*f.skill_integer).clamp(0, 3);
+        *f.current_skill = game::skill.integer.clamp(0, 3);
         Cvar_SetValue(c"skill".as_ptr(), *f.current_skill as c_float);
     }
 

@@ -52,8 +52,8 @@
 // The client_t, client_frame_t, edict_t and entvars_t members, the widths of
 // name and userinfo, sizeof (client_t), the svc numbers and the other header
 // constants come from engine/rust/sv_main_hw_target.c, compiled with hwsv's
-// headers; so do svs.clients, realtime, sv.time, dmMode.integer,
-// SV_PROGS_HAVE_SIEGE, timelimit.value, fraglimit.value and the two loss
+// headers; so do svs.clients, sv.time, dmMode.integer,
+// SV_PROGS_HAVE_SIEGE, and the two loss
 // counts, read at call time.  Info_ValueForKey, Info_SetValueForKey and
 // Info_RemovePrefixedKeys are info_str.rs's, the MSG_Write* functions
 // msg_io.rs's, and q_strlcpy, q_strcasecmp, q_snprintf, sprintf, atoi, ceil,
@@ -756,13 +756,9 @@
 // SV_Init keeps its host.h prototype and C name.  SV_InitLocal and
 // SV_Callback_Serverinfo were static in sv_main.c and are private here: the
 // engine reaches the callback only through the pointer SV_InitLocal hands
-// Cvar_SetCallback, and the harness calls it the same way.  The cvars stay
-// C objects where they were defined (sv_main.c's, sys_unix.c's or
-// sys_win.c's sys_nostdout, sv_phys.c's, pr_cmds.c's sv_aim and
-// sv_move.c's sv_debugmovestep) or this
-// module's statics (timeout, zombietime, password, spectator_password,
-// rcon_password, filterban); engine/rust/sv_main_hw_target.c hands their
-// addresses over in a table of their own (sv_main_hw_init_facts_t), with
+// Cvar_SetCallback, and the harness calls it the same way. The shared game
+// rules live in cvar::game. The target supplies the remaining addresses
+// through sv_main_hw_init_facts_t in engine/rust/sv_main_hw_target.c, with
 // sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
 // _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
 // host_parms' membase and memsize, &host_hunklevel and
@@ -829,7 +825,7 @@
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
+use crate::cvar::{game, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
     Info_ValueForKey,
@@ -993,15 +989,8 @@ pub struct SvMainHwInitFacts {
     pub spectator_password: *mut CvarC,
     pub sv_mintic: *mut CvarC,
     pub sv_maxtic: *mut CvarC,
-    pub deathmatch: *mut CvarC,
-    pub coop: *mut CvarC,
-    pub fraglimit: *mut CvarC,
-    pub timelimit: *mut CvarC,
-    pub teamplay: *mut CvarC,
-    pub samelevel: *mut CvarC,
     pub maxclients: *mut CvarC,
     pub maxspectators: *mut CvarC,
-    pub randomclass: *mut CvarC,
     pub damagescale: *mut CvarC,
     pub shyrespawn: *mut CvarC,
     pub spartanprint: *mut CvarC,
@@ -1018,9 +1007,7 @@ pub struct SvMainHwInitFacts {
     pub patternrunner: *mut CvarC,
     pub spawn: *mut CvarC,
     pub hostname: *mut CvarC,
-    pub noexit: *mut CvarC,
     pub sv_maxspeed: *mut CvarC,
-    pub skill: *mut CvarC,
     pub timeout: *mut CvarC,
     pub zombietime: *mut CvarC,
     pub sv_maxvelocity: *mut CvarC,
@@ -1155,8 +1142,6 @@ extern "C" {
     fn SvMainHw_SvTime() -> f64;
     fn SvMainHw_DmMode() -> c_int;
     fn SvMainHw_ProgsHaveSiege() -> c_int;
-    fn SvMainHw_Timelimit() -> f32;
-    fn SvMainHw_Fraglimit() -> f32;
     fn SvMainHw_DefLosses() -> f32;
     fn SvMainHw_AttLosses() -> f32;
 
@@ -1552,8 +1537,8 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
         // output remain live for the synchronous message writes.
         unsafe {
             MSG_WriteByte(buf, h.msg_updatesiegeinfo);
-            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(SvMainHw_Timelimit() as f64)));
-            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(SvMainHw_Fraglimit() as f64)));
+            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(game::timelimit.value as f64)));
+            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(game::fraglimit.value as f64)));
 
             MSG_WriteByte(buf, h.msg_updatesiegeteam);
             MSG_WriteByte(buf, i);
@@ -3422,15 +3407,15 @@ unsafe fn sv_init_local() {
 
     let serverinfo: Option<unsafe extern "C" fn(*mut CvarC)> = Some(sv_callback_serverinfo);
     for var in [
-        g.deathmatch,
-        g.coop,
-        g.fraglimit,
-        g.timelimit,
-        g.teamplay,
-        g.samelevel,
+        &raw mut game::deathmatch,
+        &raw mut game::coop,
+        &raw mut game::fraglimit,
+        &raw mut game::timelimit,
+        &raw mut game::teamplay,
+        &raw mut game::samelevel,
         g.maxclients,
         g.maxspectators,
-        g.randomclass,
+        &raw mut game::randomclass,
         g.damagescale,
         g.shyrespawn,
         g.spartanprint,
@@ -3447,7 +3432,7 @@ unsafe fn sv_init_local() {
         g.patternrunner,
         g.spawn,
         g.hostname,
-        g.noexit,
+        &raw mut game::noexit,
         g.sv_maxspeed,
     ] {
         // SAFETY: Each target variable and the serverinfo callback outlive registration.
@@ -3455,17 +3440,17 @@ unsafe fn sv_init_local() {
     }
 
     for var in [
-        g.fraglimit,
-        g.timelimit,
-        g.teamplay,
-        g.samelevel,
+        &raw mut game::fraglimit,
+        &raw mut game::timelimit,
+        &raw mut game::teamplay,
+        &raw mut game::samelevel,
         g.maxclients,
         g.maxspectators,
         g.hostname,
-        g.skill,
-        g.coop,
-        g.deathmatch,
-        g.randomclass,
+        &raw mut game::skill,
+        &raw mut game::coop,
+        &raw mut game::deathmatch,
+        &raw mut game::randomclass,
         g.damagescale,
         g.meleedamscale,
         g.shyrespawn,
@@ -3481,7 +3466,7 @@ unsafe fn sv_init_local() {
         g.easyfourth,
         g.patternrunner,
         g.spawn,
-        g.noexit,
+        &raw mut game::noexit,
         g.timeout,
         g.zombietime,
         g.sv_maxvelocity,

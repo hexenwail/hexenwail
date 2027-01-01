@@ -281,6 +281,9 @@ pub(crate) mod shared_consts {
     pub const GAME_REGISTERED: u32 = 1 << 4;
     pub const GAME_PORTALS: u32 = 1 << 7;
     pub const CVAR_ARCHIVE: u32 = 1 << 0;
+    pub const CVAR_NOTIFY: u32 = 1 << 1;
+    pub const CVAR_SERVERINFO: u32 = 1 << 2;
+    pub const CVAR_ADVERTISED: u32 = CVAR_NOTIFY | CVAR_SERVERINFO;
 }
 
 /// `netadr_t` from engine/hexenworld/shared/net.h, shared across HW modules.
@@ -630,11 +633,6 @@ pub(crate) mod libc_ffi {
         #[cfg(not(all(feature = "engine_storage", feature = "sv_main_init")))]
         #[cfg(any(feature = "cvar", feature = "quakefs", feature = "sv_main_spawn", feature = "playback_client", feature = "snd_mix"))]
         pub static mut developer: crate::cvar::CvarC;
-        #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "host_spawn_replay",
-                  all(feature = "host_save", feature = "sv_main_inv")))]
-        pub static mut skill: crate::cvar::CvarC;
-        #[cfg(any(feature = "cvar", feature = "sv_main_spawn"))]
-        pub static mut randomclass: crate::cvar::CvarC;
         #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "net_loop_h2",
                   feature = "net_dgrm_control", feature = "engine_storage"))]
         pub static mut hostname: crate::cvar::CvarC;
@@ -868,7 +866,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "render_frame", feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv"), feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_connect", feature = "sv_user_h2", feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "cl_entities", feature = "lightmap_policy", feature = "sys_win", feature = "sys_unix", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "sv_ucmd_hw", feature = "sv_ccmds_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "render_frame", feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv"), feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_connect", feature = "sv_user_h2", feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "cl_entities", feature = "lightmap_policy", feature = "sys_win", feature = "sys_unix", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "sv_spawn_hw", feature = "sv_ucmd_hw", feature = "sv_ccmds_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // Dedicated binaries have no client zone or UI commands. A graphical

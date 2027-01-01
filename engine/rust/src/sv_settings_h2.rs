@@ -8,12 +8,6 @@
 
 use crate::cvar::CvarC;
 
-// Host cvars are shared with the console and can change during a callback.
-extern "C" {
-    pub static mut coop: CvarC;
-    pub static mut deathmatch: CvarC;
-}
-
 // Isolated replays supply per-case objects. Production registers these same
 // addresses with the console and exposes them to the remaining C callers.
 #[cfg(feature = "engine_storage")]

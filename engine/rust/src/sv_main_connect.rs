@@ -63,7 +63,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::sv_settings_h2::{coop, deathmatch};
+use crate::cvar::game::{coop, deathmatch};
 use crate::server_client_h2::map::{MAX_MODELS, MAX_SOUNDS, SIGNON_BUFFERS, SIGNON_SIZE, SV_ClientInventoryPage};
 use crate::server_client_h2::{
     PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,

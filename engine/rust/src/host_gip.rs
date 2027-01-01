@@ -33,7 +33,7 @@ use crate::quakefs::FS_MakePath_BUF;
 #[cfg(feature = "sv_main_connect")]
 use crate::sv_main_connect::SV_ModelIndex;
 #[cfg(feature = "engine_storage")]
-use crate::{host_restart::old_svtime, host_rules::skill};
+use crate::host_restart::old_svtime;
 
 const LISTEN: i32 = (!cfg!(feature = "h2ded_target")) as i32;
 const FL_ARCHIVE_OVERRIDE: i32 = 1 << 20;
@@ -43,8 +43,7 @@ use crate::libc_ffi::{com_token, CON_Printf, EDICT_NUM, fflush, PR_SetEngineStri
 use crate::libc_ffi::PR_GetString;
 #[cfg(not(feature = "h2ded_target"))]
 use crate::libc_ffi::SCR_EndLoadingPlaque;
-#[cfg(not(feature = "engine_storage"))]
-use crate::libc_ffi::skill;
+use crate::cvar::game::skill;
 #[cfg(not(feature = "cvar"))]
 use crate::libc_ffi::Cvar_SetValue;
 #[cfg(not(feature = "sv_main_connect"))]

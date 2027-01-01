@@ -83,7 +83,7 @@
 
 use crate::cvar::CvarC;
 use crate::pr_records::{pr_functions, progs};
-use crate::sv_settings_h2::{coop, deathmatch};
+use crate::cvar::game::{coop, deathmatch, randomclass, skill};
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
 use crate::edict_h2::Edict;
 use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
@@ -179,7 +179,7 @@ use crate::libc_ffi::SV_ClearWorld;
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
 use crate::libc_ffi::Hunk_AllocName;
-use crate::libc_ffi::{developer, host_frametime, hostname, pr_edict_size, randomclass, skill};
+use crate::libc_ffi::{developer, host_frametime, hostname, pr_edict_size};
 
 crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
     SV_Physics, Phys_TryPhysics, ());
