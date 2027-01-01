@@ -175,6 +175,7 @@ FILES = {
     "clmain": "engine/rust/src/cl_receive.rs",
     "hostvm": "engine/hexen2/host_vm.inc",
     "clhw": "engine/hexen2/cl_hw.c",
+    "parse": "engine/rust/src/cl_parse_h2.rs",
     "tentfx": "engine/hexen2/cl_hw_tent_fx.inc",
     "tent": "engine/hexen2/cl_hw_tent.inc",
     "muzzleh": "engine/hexen2/cl_muzzle.h",
@@ -3212,6 +3213,40 @@ def run_fixture(cc, s, td):
     return None
 
 
+def engine_archive(td, parse_src):
+    base = (ROOT / FILES["parse"]).read_text()
+    if parse_src == base:
+        archive = Path(td) / "release/libengine_rs.a"
+        if not archive.exists():
+            subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
+                            "--offline", "--release", "--features", "cl_entities_hw,cl_hw_serverdata",
+                            "--target-dir", td], check=True)
+        return archive, None
+    root = Path(td) / "mut_engine"
+    rust = root / "rust"
+    src = rust / "src"
+    if not src.exists():
+        src.mkdir(parents=True)
+        (root / "hexenworld").symlink_to(ROOT / "engine/hexenworld")
+        for item in (ROOT / "engine/rust").iterdir():
+            if item.name not in ("src", "target"):
+                (rust / item.name).symlink_to(item)
+        for item in (ROOT / "engine/rust/src").iterdir():
+            if item.name != "cl_parse_h2.rs":
+                (src / item.name).symlink_to(item)
+    dest = src / "cl_parse_h2.rs"
+    target = Path(td) / "mut_target"
+    archive = target / "release/libengine_rs.a"
+    if not archive.exists() or not dest.exists() or dest.read_text() != parse_src:
+        dest.write_text(parse_src)
+        r = subprocess.run(["cargo", "build", "--manifest-path", str(rust / "Cargo.toml"),
+                            "--offline", "--release", "--features", "cl_entities_hw,cl_hw_serverdata",
+                            "--target-dir", str(target)], capture_output=True, text=True)
+        if r.returncode:
+            return None, "does not build against the harness:\n" + r.stderr[-3000:]
+    return archive, None
+
+
 def run_runtime(cc, s, td):
     """cl_muzzle.c's own slot code, compiled against stubs."""
     try:
@@ -3227,11 +3262,9 @@ def run_runtime(cc, s, td):
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
     # Use the production packet baseline, pooled projectile and pose helpers.
-    archive = Path(td) / "release/libengine_rs.a"
-    if not archive.exists():
-        subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
-                        "--offline", "--release", "--features", "cl_entities_hw,cl_hw_serverdata",
-                        "--target-dir", td], check=True)
+    archive, err = engine_archive(td, s["parse"])
+    if err:
+        return err
     gc = "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections"
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                         "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"),
@@ -3640,9 +3673,10 @@ MUTANTS = [
      "\t\tif (m->state != MZ_SLIDING || m->parent >= 0 || m->flown ||", 1),
     ("the wings keep the entity's stale origin as first seen", "muzzle",
      "\t\t\t\tVectorCopy (seen, m->seen);\n", "\t\t\t\t(void) seen;\n", 1),
-    # slice 4, cl_hw.c
-    ("a model change is not a new entity", "clhw",
-     "state, new_update, model_changed);", "state, new_update, false);", 1),
+    # slice 4, cl_parse_h2.rs and cl_hw.c
+    ("a model change is not a new entity", "parse",
+     "        let reset = base.flags & BE_ON == 0 || model_changed;\n",
+     "        let reset = base.flags & BE_ON == 0;\n", 1),
     ("a player's slot is judged as a shot", "clhw",
      "\tif (reset && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", "\tif (reset)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", 1),
     ("no packet entity handed over", "clhw",
