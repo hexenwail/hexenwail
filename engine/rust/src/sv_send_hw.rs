@@ -117,8 +117,6 @@ struct TargetFacts {
     spawned: c_int,
     nodraw: c_int,
     siege: c_int,
-    high: c_int,
-    normal: c_uint,
 }
 
 #[cfg(all(feature = "net_chan", any(unix, windows)))]
@@ -154,6 +152,8 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::model_index,
 use crate::libc_ffi::hw_print::SV_BroadcastPrintf;
 server_facts!(SvSendHw_TargetFacts);
 use crate::libc_ffi::{strcmp, CON_Printf, GetEdictFieldValue, PR_GetString};
+use crate::hw_print_levels::PRINT_HIGH;
+use crate::print_flags::PRINT_NORMAL;
 
 use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_MAX_PLAYER_CLASS};
 
@@ -404,7 +404,7 @@ unsafe fn send_client_datagram(cl: *mut u8) -> VmResult<()> {
     // SAFETY: the client owns this initialized sizebuf.
     if unsafe { (*datagram).overflowed } != 0 {
         // SAFETY: the client's name is a live C string for %s.
-        unsafe { CON_Printf(f.normal, c"WARNING: datagram overflowed for %s\n".as_ptr(), name) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"WARNING: datagram overflowed for %s\n".as_ptr(), name) };
     } else {
         // SAFETY: the staged bytes are disjoint from the stack buffer.
         unsafe { sv_clientdata::append(msg, datagram) };
@@ -423,7 +423,7 @@ unsafe fn send_client_datagram(cl: *mut u8) -> VmResult<()> {
     if unsafe { (*msg).overflowed } != 0 {
         // SAFETY: name is terminated and msg still refers to stack storage.
         unsafe {
-            CON_Printf(f.normal, c"WARNING: msg overflowed for %s\n".as_ptr(), name);
+            CON_Printf(PRINT_NORMAL, c"WARNING: msg overflowed for %s\n".as_ptr(), name);
             SZ_Clear(msg);
         }
     }
@@ -706,8 +706,8 @@ pub(crate) unsafe fn send_client_messages() -> VmResult<()> {
             // SAFETY: name stays terminated across both diagnostics. The
             // drop callback receives a live slot and may cancel the frame.
             unsafe {
-                SV_BroadcastPrintf(f.high, c"%s overflowed\n".as_ptr(), name);
-                CON_Printf(f.normal, c"WARNING: reliable overflow for %s\n".as_ptr(), name);
+                SV_BroadcastPrintf(PRINT_HIGH, c"%s overflowed\n".as_ptr(), name);
+                CON_Printf(PRINT_NORMAL, c"WARNING: reliable overflow for %s\n".as_ptr(), name);
                 drop_client(c)?;
             }
             // SAFETY: dropping does not deallocate the slot or its channel.

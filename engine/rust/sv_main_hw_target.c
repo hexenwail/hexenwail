@@ -11,6 +11,7 @@
 
 _Static_assert (MAX_CLIENTS == 32 && MAX_PLAYER_CLASS == 6, "Rust HW client and class limits");
 _Static_assert (UPDATE_BACKUP == 64, "Rust HW client frame history");
+_Static_assert (RD_PACKET == 2 && A2C_PRINT == 'n' && src_command == 1, "HW console replies");
 _Static_assert (_PRINT_NORMAL == 0 && _PRINT_TERMONLY == 1 && _PRINT_DEVEL == 2, "Rust console print flags");
 _Static_assert (PRINT_HIGH == 2, "Rust HW high print level");
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
@@ -59,8 +60,8 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (server_static_t, heartbeat_sequence),
 	cs_spawned, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON,
-	FS_USERDIR, A2C_PRINT,
-	cs_connected, RD_PACKET, src_command,
+	FS_USERDIR,
+	cs_connected,
 	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM,
 	cs_free, cs_zombie,
 	CVAR_CHANGED, MAX_SERVERINFO_STRING,

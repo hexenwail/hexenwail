@@ -1109,7 +1109,7 @@ pub unsafe extern "C" fn HWCL_TryReply(
     connecting: c_int, accept_channel: unsafe extern "C" fn(), remember: unsafe extern "C" fn(),
 ) -> c_int {
     const S2C_CONNECTION: c_int = b'j' as c_int;
-    const A2C_PRINT: c_int = b'n' as c_int;
+    use crate::hw_redirect::A2C_PRINT;
 
     // SAFETY: HWCL_ProcessPacket selected the reader at the checked marker.
     let reply = unsafe { MSG_ReadLong(); MSG_ReadByte() };

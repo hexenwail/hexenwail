@@ -15,6 +15,7 @@ use core::ffi::{c_char, c_int, c_uint};
 
 use crate::cvar::visibility::sv_phs;
 use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sound_bits::{packed_channel, CHANNEL_MASK, HW};
@@ -52,9 +53,6 @@ struct TargetFacts {
     solid: usize,
     spawned: c_int,
     max_sounds: c_int,
-    normal: c_uint,
-    developer: c_uint,
-    terminal: c_uint,
 }
 
 server_facts!(SvMulticastHw_TargetFacts);
@@ -182,7 +180,7 @@ pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
         // SAFETY: the map's table pointer is live, but may have changed.
         if row == unsafe { *f.pvs } {
             // SAFETY: static format without arguments on the server thread.
-            unsafe { CON_Printf(f.terminal, c"suppressed multicast to all!!!\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_TERMONLY, c"suppressed multicast to all!!!\n".as_ptr()) };
         }
         false
     };
@@ -260,7 +258,7 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     let Some(sound) = sound else {
         // Campaign maps that exhausted the precache warned at map load.
         // SAFETY: live overflow flag and two terminated strings for the format.
-        let flags = if unsafe { *f.overflow } != 0 { f.developer } else { f.normal };
+        let flags = if unsafe { *f.overflow } != 0 { PRINT_DEVEL } else { PRINT_NORMAL };
         unsafe { CON_Printf(flags, c"%s: %s not precached\n".as_ptr(), name, sample) };
         return SoundResult::Ok;
     };

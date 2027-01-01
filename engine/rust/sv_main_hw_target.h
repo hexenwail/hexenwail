@@ -4,8 +4,7 @@
  *
  * hwsv alone compiles this, through engine/rust/sv_main_hw_target.c, with
  * HexenWorld's headers: client_t is hexenworld/server/server.h's, entvars_t
- * hexenworld/shared/progdefs.h's, A2C_PRINT
- * hexenworld/shared/protocol.h's and netadr_t hexenworld/shared/net.h's.
+ * hexenworld/shared/progdefs.h's and netadr_t hexenworld/shared/net.h's.
  *
  * Field order is the contract with sv_main_hw.rs's SvMainHwFacts, and
  * engine/rust/tests/abi_layout.c checks it either side of the size_t/int
@@ -70,15 +69,13 @@ typedef struct sv_main_hw_facts_s
 	 * CLASS_PALADIN and CLASS_DEMON */
 	int	cs_spawned, max_info_string;
 	int	dm_siege, class_paladin, class_demon;
-	/* H2: FS_USERDIR for writeip's FS_MakePath, and A2C_PRINT, the fifth
-	 * byte of SV_SendBan's packet */
-	int	fs_userdir, a2c_print;
-	/* H3: cs_connected; RD_PACKET, the redirect the replies go through;
-	 * src_command, the source rcon's command runs as; the one-character
+	/* H2: FS_USERDIR for writeip's FS_MakePath */
+	int	fs_userdir;
+	/* H3: cs_connected and the one-character
 	 * requests and replies A2A_PING, A2A_ACK, A2A_NACK and A2S_ECHO, as
 	 * the C's char literals read; and MAX_DATAGRAM, which sizes SVC_Log's
 	 * buffer */
-	int	cs_connected, rd_packet, src_command;
+	int	cs_connected;
 	int	a2a_ping, a2a_ack, a2a_nack, a2s_echo, max_datagram;
 	/* H4a: cs_free and cs_zombie; CVAR_CHANGED, the flag SV_CheckVars
 	 * tests and clears; and MAX_SERVERINFO_STRING, the size of svs.info */

@@ -4,6 +4,7 @@
  */
 #include "quakedef.h"
 
+_Static_assert (PRINT_HIGH == 2 && _PRINT_NORMAL == 0, "HW overflow reporting");
 _Static_assert (MAX_CLIENTS == 32 && sizeof (client_state_t) == sizeof (int), "client mask and state");
 _Static_assert (cs_free == 0 && cs_zombie < cs_connected && cs_connected < cs_spawned, "client state order");
 _Static_assert (MAX_DATAGRAM == 1400, "send buffer size");
@@ -38,8 +39,6 @@ const struct {
 	size_t origin, angles, effects, mins, maxs, hull, frags, weaponmodel, level, deadflag;
 	size_t fixangle, wpn_sound, targ_ang, targ_pitch, targ_dist, dmg_take, dmg_save, dmg_inflictor;
 	int max_models, stat_weapon, connected, spawned, nodraw, siege;
-	int high;
-	unsigned int normal;
 } SvSendHw_TargetFacts = {
 	svs.clients, &sv.edicts, &sv.num_edicts, sv.model_precache,
 	&sv.time, &sv.next_PIV_time, &sv_globals.defLosses, &sv_globals.attLosses,
@@ -49,6 +48,5 @@ const struct {
 	C(netchan.message), C(netchan.cleartime), C(PIV), C(LastPIV),
 	V(origin), V(angles), V(effects), V(mins), V(maxs), V(hull), V(frags), V(weaponmodel), V(level), V(deadflag),
 	V(fixangle), V(wpn_sound), V(targAng), V(targPitch), V(targDist), V(dmg_take), V(dmg_save), V(dmg_inflictor),
-	MAX_MODELS, STAT_WEAPON, cs_connected, cs_spawned, EF_NODRAW, DM_SIEGE,
-	PRINT_HIGH, _PRINT_NORMAL
+	MAX_MODELS, STAT_WEAPON, cs_connected, cs_spawned, EF_NODRAW, DM_SIEGE
 };

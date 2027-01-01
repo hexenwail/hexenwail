@@ -12,13 +12,11 @@
 use core::ffi::{c_char, c_int, c_uint, CStr};
 use core::ptr;
 
-const RD_NONE: c_int = 0;
-const RD_CLIENT: c_int = 1;
-const RD_PACKET: c_int = 2;
+use crate::hw_redirect::{A2C_PRINT, RD_CLIENT, RD_NONE, RD_PACKET};
+use crate::hw_print_levels::PRINT_HIGH;
 use crate::print_flags::{PRINT_DEVEL as DEVEL, PRINT_TERMONLY as TERM_ONLY};
-const PRINT_HIGH: c_int = 2;
 use crate::svc_ops::{SVC_PRINT, SVC_STUFFTEXT};
-const PACKET_HEADER: [u8; 5] = [0xff, 0xff, 0xff, 0xff, b'n']; // A2C_PRINT
+const PACKET_HEADER: [u8; 5] = [0xff, 0xff, 0xff, 0xff, A2C_PRINT as u8];
 const CAPACITY: usize = 8000;
 
 struct Output {

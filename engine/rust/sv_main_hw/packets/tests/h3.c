@@ -1307,7 +1307,6 @@ int main (int argc, char **argv)
 	 || h->svs_log_buf != offsetof (server_static_t, log_buf)
 	 || h->sizebuf_size != sizeof (sizebuf_t) || h->log_buf_size != sizeof (svs.log_buf[0])
 	 || h->cs_connected != cs_connected
-	 || h->rd_packet != RD_PACKET || h->src_command != src_command
 	 || h->a2a_ping != A2A_PING || h->a2a_ack != A2A_ACK || h->a2a_nack != A2A_NACK
 	 || h->a2s_echo != A2S_ECHO || h->max_datagram != MAX_DATAGRAM
 	 || MAX_DATAGRAM + 64 > 4096	/* sv_main_hw.rs's LOG_DATA */

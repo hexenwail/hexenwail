@@ -62,7 +62,7 @@ mutants=(
 	'KILL|ping answered with A2A_NACK|s/\Qlet mut data = f().a2a_ack as c_char;\E/let mut data = f().a2a_nack as c_char;/'
 	# SVC_Status
 	'KILL|status not retokenized|s/\Q    Cmd_TokenizeString(c"status".as_ptr());\E\n//'
-	'KILL|status redirected to a client|s/\Q        SV_BeginRedirect(h.rd_packet);\E\n\Q        CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), h.svs.add(h.svs_info));\E\n\Q\E/        SV_BeginRedirect(h.rd_packet - 1);\n        CON_Printf(PRINT_NORMAL, c"%s\\n".as_ptr(), h.svs.add(h.svs_info));\n/'
+	'KILL|status redirected to a client|s/\Q        SV_BeginRedirect(RD_PACKET);\E\n\Q        CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), h.svs.add(h.svs_info));\E\n\Q\E/        SV_BeginRedirect(RD_PACKET - 1);\n        CON_Printf(PRINT_NORMAL, c"%s\\n".as_ptr(), h.svs.add(h.svs_info));\n/'
 	'KILL|serverinfo without its newline|s/\QCON_Printf(PRINT_NORMAL, c"%s\E\\n\Q".as_ptr(), h.svs\E/CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), h.svs/'
 	'KILL|spectators listed|s/\Q && int_at(cl, h.client_spectator) == 0\E//'
 	'KILL|spectator test as 1|s/\Qint_at(cl, h.client_spectator) == 0\E/int_at(cl, h.client_spectator) != 1/'
@@ -98,14 +98,14 @@ mutants=(
 	'KILL|the first character compared|s/\Qstrcmp(Cmd_Argv(1), password) != 0\E/*Cmd_Argv(1) != *password/'
 	'KILL|the password from argv 2|s/\Qstrcmp(Cmd_Argv(1), password)\E/strcmp(Cmd_Argv(2), password)/'
 	# SVC_RemoteCommand
-	'KILL|a bad password answered outside the redirect|s/\Q            SV_BeginRedirect(h.rd_packet);\E\n\Q            CON_Printf(PRINT_NORMAL, c"Bad rcon_password.\n".as_ptr());\E\n\Q\E/            CON_Printf(PRINT_NORMAL, c"Bad rcon_password.\\n".as_ptr());\n            SV_BeginRedirect(h.rd_packet);\n/'
+	'KILL|a bad password answered outside the redirect|s/\Q            SV_BeginRedirect(RD_PACKET);\E\n\Q            CON_Printf(PRINT_NORMAL, c"Bad rcon_password.\n".as_ptr());\E\n\Q\E/            CON_Printf(PRINT_NORMAL, c"Bad rcon_password.\\n".as_ptr());\n            SV_BeginRedirect(RD_PACKET);\n/'
 	'KILL|the packet printed from its fifth byte|s/\Q(*message).data.add(4)\E/(*message).data.add(5)/'
 	'KILL|Rcon line without its newline|s/\Qc"Rcon from %s:\n%.*s\n"\E/c"Rcon from %s:\\n%.*s"/'
-	'KILL|the command not redirected|s/\Q            SV_BeginRedirect(h.rd_packet);\E\n\Q\E//'
+	'KILL|the command not redirected|s/\Q            SV_BeginRedirect(RD_PACKET);\E\n\Q\E//'
 	'KILL|the password in the command|s/\Q        let mut i: c_int = 2;\E\n\Q\E/        let mut i: c_int = 1;\n/'
 	'KILL|no separator|s/\Q            q_strlcat(remaining.as_mut_ptr(), c" ".as_ptr(), REMAINING);\E\n//'
 	'KILL|the command one byte shorter|s/\Qq_strlcat(remaining.as_mut_ptr(), Cmd_Argv(i), REMAINING);\E/q_strlcat(remaining.as_mut_ptr(), Cmd_Argv(i), REMAINING - 1);/'
-	'KILL|run as from a client|s/\Qexecute_string(remaining.as_ptr(), h.src_command)\E/execute_string(remaining.as_ptr(), h.src_command - 1)/'
+	'KILL|run as from a client|s/\Qexecute_string(remaining.as_ptr(), SRC_COMMAND)\E/execute_string(remaining.as_ptr(), SRC_COMMAND - 1)/'
 	'KILL|the rcon redirect left open|s/\Q    unsafe { SV_EndRedirect() };\E\n\Q\E//'
 )
 

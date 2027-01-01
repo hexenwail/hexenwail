@@ -37,6 +37,14 @@ pub(crate) mod hw_print_levels {
     pub const PRINT_SOUND: i32 = 4;
 }
 
+// server.h redirect_t and protocol.h's connectionless print reply.
+#[allow(dead_code)]
+pub(crate) mod hw_redirect {
+    pub const RD_NONE: i32 = 0;
+    pub const RD_CLIENT: i32 = 1;
+    pub const RD_PACKET: i32 = 2;
+    pub const A2C_PRINT: i32 = b'n' as i32;
+}
 // engine/h2shared/server_defs.h: edict movetype values shared across H2 and HW.
 #[allow(dead_code)]
 pub(crate) mod movetypes {

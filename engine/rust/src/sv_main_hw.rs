@@ -832,7 +832,8 @@ use crate::msg_io::{
     MSG_WriteShort, MSG_WriteString,
 };
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
-use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP};
+use crate::hw_redirect::{A2C_PRINT, RD_PACKET};
+use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, SRC_COMMAND};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::svc_ops::{
     HW_SVC_UPDATEDMINFO, HW_SVC_UPDATEENTERTIME, HW_SVC_UPDATEPING, HW_SVC_UPDATESIEGEINFO,
@@ -919,10 +920,7 @@ pub struct SvMainHwFacts {
     pub class_paladin: c_int,
     pub class_demon: c_int,
     pub fs_userdir: c_int,
-    pub a2c_print: c_int,
     pub cs_connected: c_int,
-    pub rd_packet: c_int,
-    pub src_command: c_int,
     pub a2a_ping: c_int,
     pub a2a_ack: c_int,
     pub a2a_nack: c_int,
@@ -961,7 +959,7 @@ accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
 accessor!(SvMainHwFacts_offsetof_cs_spawned, core::mem::offset_of!(SvMainHwFacts, cs_spawned));
 accessor!(SvMainHwFacts_offsetof_class_demon, core::mem::offset_of!(SvMainHwFacts, class_demon));
-accessor!(SvMainHwFacts_offsetof_a2c_print, core::mem::offset_of!(SvMainHwFacts, a2c_print));
+accessor!(SvMainHwFacts_offsetof_fs_userdir, core::mem::offset_of!(SvMainHwFacts, fs_userdir));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
 accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
 accessor!(SvMainHwFacts_offsetof_v_puzzle_inv1, core::mem::offset_of!(SvMainHwFacts, v_puzzle_inv1));
@@ -1807,7 +1805,7 @@ pub unsafe extern "C" fn SV_WriteIP_f() {
 pub unsafe extern "C" fn SV_SendBan() {
     #[rustfmt::skip]
     let mut data: [u8; 15] = [
-        0xff, 0xff, 0xff, 0xff, f().a2c_print as u8,
+        0xff, 0xff, 0xff, 0xff, A2C_PRINT as u8,
         b'\n', b'b', b'a', b'n', b'n', b'e', b'd', b'.', b'\n', 0,
     ];
 
@@ -1897,7 +1895,7 @@ unsafe fn svc_status() {
     // and the target offset selects the terminated svs.info array.
     unsafe {
         Cmd_TokenizeString(c"status".as_ptr());
-        SV_BeginRedirect(h.rd_packet);
+        SV_BeginRedirect(RD_PACKET);
         CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), h.svs.add(h.svs_info));
     }
     for cl in client_slots() {
@@ -2053,7 +2051,6 @@ unsafe fn rcon_validate() -> c_int {
 /// The server thread owns the packet, its command tokens, the console and
 /// VM. net_message has an initialized backing array of maxsize >= 4 bytes.
 unsafe fn svc_remote_command() -> VmResult<()> {
-    let h = f();
     let message = &raw mut MESSAGE;
 
     // SAFETY: The password cvar and packet tokens are live.
@@ -2069,7 +2066,7 @@ unsafe fn svc_remote_command() -> VmResult<()> {
                 (*message).maxsize - 4,
                 (*message).data.add(4),
             );
-            SV_BeginRedirect(h.rd_packet);
+            SV_BeginRedirect(RD_PACKET);
             CON_Printf(PRINT_NORMAL, c"Bad rcon_password.\n".as_ptr());
         }
     } else {
@@ -2084,7 +2081,7 @@ unsafe fn svc_remote_command() -> VmResult<()> {
                 (*message).maxsize - 4,
                 (*message).data.add(4),
             );
-            SV_BeginRedirect(h.rd_packet);
+            SV_BeginRedirect(RD_PACKET);
         }
         let mut remaining = [0 as c_char; REMAINING];
 
@@ -2102,7 +2099,7 @@ unsafe fn svc_remote_command() -> VmResult<()> {
 
         // SAFETY: The bounded local command stays live through dispatch. On
         // cancellation propagate immediately as for the other VM calls.
-        unsafe { execute_string(remaining.as_ptr(), h.src_command) }?;
+        unsafe { execute_string(remaining.as_ptr(), SRC_COMMAND) }?;
     }
 
     // SAFETY: Balance the redirect opened on either completed path.
@@ -2506,7 +2503,7 @@ unsafe fn direct_connect() -> VmResult<()> {
             // before accepting any more packets.
             unsafe {
                 CON_Printf(PRINT_NORMAL, c"%s:spectator password failed\n".as_ptr(), NET_AdrToString(net_from()));
-                connect_reply(net_from(), h.a2c_print, *b"\0\nrequires a spectator password\n\n");
+                connect_reply(net_from(), A2C_PRINT, *b"\0\nrequires a spectator password\n\n");
             }
             return Ok(());
         }
@@ -2530,7 +2527,7 @@ unsafe fn direct_connect() -> VmResult<()> {
             // through the synchronous diagnostic and refusal.
             unsafe {
                 CON_Printf(PRINT_NORMAL, c"%s:password failed\n".as_ptr(), NET_AdrToString(net_from()));
-                connect_reply(net_from(), h.a2c_print, *b"\0\nserver requires a password\n\n");
+                connect_reply(net_from(), A2C_PRINT, *b"\0\nserver requires a password\n\n");
             }
             return Ok(());
         }
@@ -2637,7 +2634,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         // local packet is retained.
         unsafe {
             CON_Printf(PRINT_NORMAL, c"%s:full connect\n".as_ptr(), NET_AdrToString(&adr));
-            connect_reply(&adr, h.a2c_print, *b"\0\nserver is full\n\n");
+            connect_reply(&adr, A2C_PRINT, *b"\0\nserver is full\n\n");
         }
         return Ok(());
     }
@@ -3447,7 +3444,7 @@ unsafe fn init() -> VmResult<()> {
         // no map specified on the command line: spawn demo1.map
         // SAFETY: The VM and command registry are live and the map command
         // has static storage.
-        unsafe { execute_string(c"map demo1".as_ptr(), h.src_command) }?;
+        unsafe { execute_string(c"map demo1".as_ptr(), SRC_COMMAND) }?;
     }
     // SAFETY: Map startup can change the state; read it again after dispatch.
     if unsafe { *h.sv_state } == h.ss_dead {

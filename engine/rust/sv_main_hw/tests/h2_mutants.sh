@@ -76,7 +76,7 @@ mutants=(
 	'KILL|file left open|s/\Q    unsafe { fclose(fp) };\E\n\Q\E//'
 	'KILL|writing announced after the open|s/\Q        CON_Printf(PRINT_NORMAL, c"Writing %s.\n".as_ptr(), name);\E\n\Q\E\n\Q        let fp = Sys_fopen(name, c"wb".as_ptr());\E\n\Q\E/        let fp = Sys_fopen(name, c"wb".as_ptr());\n        CON_Printf(PRINT_NORMAL, c"Writing %s.\\n".as_ptr(), name);\n/'
 	# SV_SendBan
-	'KILL|wrong print byte|s/f\(\).a2c_print as u8,/f().a2c_print as u8 + 1,/'
+	'KILL|wrong print byte|s/A2C_PRINT as u8,/A2C_PRINT as u8 + 1,/'
 	'KILL|terminator not sent|s/NET_SendPacket\(15, /NET_SendPacket(14, /'
 	'KILL|ban text changed|s/b.b., b.a., b.n., b.n., b.e., b.d.,/b'"'"'b'"'"', b'"'"'a'"'"', b'"'"'n'"'"', b'"'"'n'"'"', b'"'"'e'"'"', b'"'"'D'"'"',/'
 	# SV_FilterPacket
