@@ -26,6 +26,15 @@ include!("../../src/cl_entities.rs");
 use std::mem::{offset_of, size_of, zeroed};
 
 #[test]
+fn angle_blend_preserves_half_turn_ties_and_corrects_only_once() {
+    let old = [0.0; 3];
+    let new = [180.0, -180.0, 720.0];
+    assert_eq!(blend(old, new, 0.5, true), [90.0, -90.0, 180.0]);
+    assert_eq!(blend(new, old, 0.5, true), [90.0, -90.0, 540.0]);
+    assert_eq!(blend(old, new, 0.5, false), [90.0, -90.0, 360.0]);
+}
+
+#[test]
 fn chunk_scale_rounding_and_model_draw_order() {
     use cl_debris::ChunkScale;
     for count in 0..=255 {

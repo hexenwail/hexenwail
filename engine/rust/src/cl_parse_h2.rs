@@ -1636,14 +1636,10 @@ fn particle_tail(wire: &reader::Wire, hw: Option<&ParticleMap>) -> (i32, i32, i3
 
 // Retain Raven's two-stage wrapping: adding and subtracting a turn even
 // for small positive angles affects rounding in the eight-step interpolation.
-fn half_turn(mut a: f32) -> f32 {
-    if a > 180.0 { a -= 360.0; } else if a < -180.0 { a += 360.0; }
-    a
-}
 fn normalized(mut a: f32) -> f32 {
     if a >= 360.0 { a -= (360 * (a / 360.0) as i32) as f32; }
     else if a <= 360.0 { a += (360 * (1 + (-a / 360.0) as i32)) as f32; }
-    half_turn(a)
+    crate::angles::half_turn(a)
 }
 // H2 rejects a bad index before reading its value. HW discards the
 // complete record instead, so the next command stays aligned.
@@ -1721,7 +1717,7 @@ fn set_angles(wire: &reader::Wire, dest: &mut Vec3, interpolate: bool, js19: boo
     for current in dest {
         let new = wire.angle(js19);
         *current = if interpolate {
-            let delta = half_turn(normalized(new) - normalized(*current));
+            let delta = crate::angles::half_turn(normalized(new) - normalized(*current));
             normalized(*current + delta / 8.0)
         } else { new };
     }

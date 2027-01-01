@@ -16,8 +16,7 @@ use crate::Vec3 as Vector;
 
 #[no_mangle]
 pub extern "C" fn VM_Degrees(angle: f32, sine: i32) -> f32 {
-    // The C builtin rounds to float before calling the double-precision libm.
-    let radians = (angle as f64 * core::f64::consts::PI * 2.0 / 360.0) as f32;
+    let radians = crate::angles::radians(angle);
     (if sine != 0 { crate::libm_math::sin(radians.into()) } else { crate::libm_math::cos(radians.into()) }) as f32
 }
 

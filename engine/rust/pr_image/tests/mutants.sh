@@ -30,7 +30,9 @@ if [[ ${1:-} == -- ]]; then
     ln -s "$root/scripts" "$work/scripts"
     run=("$@")
 else
-    cp -R "$port/tests" "$port/Cargo.toml" "$work/$port/"
+    cp -R "$port/tests" "$port/Cargo.toml" "$port/build.rs" "$work/$port/"
+    mkdir -p "$work/engine/rust/tests"
+    cp engine/rust/tests/shared_abi.rs "$work/engine/rust/tests/"
     run=(replay)
 fi
 cd "$work"
@@ -60,7 +62,7 @@ image@save short@field.live, saved, field.bytes@field.live, saved, field.bytes -
 image@restore omission@saved, field.live, field.bytes@saved, field.live, 0
 image@precache ceiling@first > -builtins@first >= -builtins
 image@precache store@OP_STORE_S | OP_STORE_V@OP_STORE_S
-animation@degrees rounding@/ 360.0) as f32;@/ 360.0) as f64;
+animation@degrees rounding@crate::angles::radians(angle)@angle as f64 * core::f64::consts::PI * 2.0 / 360.0
 animation@HW direction@if hw != 0 && !back@if hw == 0 && !back
 animation@last status@if *frame == end { 2.0 }@if *frame == end { 1.0 }
 animation@weapon wrap@return 2.0; // wrapped@return 1.0; // wrapped

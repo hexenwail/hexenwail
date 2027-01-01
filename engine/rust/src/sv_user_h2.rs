@@ -96,7 +96,7 @@ mod motion {
         if p.flags as i32 & FL_ONGROUND == 0 || p.movetype == MOVETYPE_FLY {
             return None;
         }
-        Some((p.angles[1] as f64 * core::f64::consts::PI * 2.0 / 360.0) as f32)
+        Some(crate::angles::radians(p.angles[1]))
     }
 
     pub(super) fn pitch_probe(origin: Vec3, eye: f32, s: f32, c: f32, i: usize) -> (Vec3, Vec3) {

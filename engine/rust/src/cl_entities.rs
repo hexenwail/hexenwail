@@ -468,11 +468,8 @@ fn lerp(time: &mut f64, msg: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32
 #[forbid(unsafe_code)]
 fn blend(old: Vec3, new: Vec3, fraction: f32, angles: bool) -> Vec3 {
     core::array::from_fn(|i| {
-        let mut d = new[i] - old[i];
-        if angles {
-            if d > 180.0 { d -= 360.0; }
-            else if d < -180.0 { d += 360.0; }
-        }
+        let d = new[i] - old[i];
+        let d = if angles { crate::angles::half_turn(d) } else { d };
         old[i] + fraction * d
     })
 }
