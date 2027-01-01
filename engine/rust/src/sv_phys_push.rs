@@ -43,7 +43,7 @@
 // own static list, which behaves the same: none of these is re-entered
 // (QuakeC runs inside them, but no builtin reaches the physics), and each
 // list is written before it is read.  Its size is the target's MAX_EDICTS,
-// checked against phys_target.c's on every call.
+// checked against the C headers at compile time in phys_target.c.
 //
 // FLOAT ARITHMETIC
 //
@@ -79,7 +79,7 @@ use crate::shared_consts::YAW;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::shared_consts::DIST_EPSILON;
 
-use crate::libc_ffi::{abort, pr_edict_size, CON_Printf, NUM_FOR_EDICT, PR_GetString};
+use crate::libc_ffi::{pr_edict_size, CON_Printf, NUM_FOR_EDICT, PR_GetString};
 
 use crate::libc_ffi::{Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
@@ -166,10 +166,6 @@ mod engine {
         }
 
         pub(super) fn journal(self, rotating: bool) -> Journal {
-            if self.layout().1.max_edicts as usize != MAX_EDICTS {
-                // SAFETY: the target and moved-list capacities must match.
-                unsafe { abort() }
-            }
             let storage = if rotating {
                 &raw mut PUSHROTATE_MOVED
             } else {

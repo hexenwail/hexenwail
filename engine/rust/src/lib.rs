@@ -610,6 +610,7 @@ pub(crate) mod world_consts {
     pub const FL_ONGROUND: i32 = 512;
     pub const FL_PARTIALGROUND: i32 = 1024;
     pub const FL_WATERJUMP: i32 = 2048;
+    pub const FL_MOVECHAIN_ANGLE: i32 = 32768;
 
     pub const MOVE_NORMAL: i32 = 0;
     pub const MOVE_NOMONSTERS: i32 = 1;

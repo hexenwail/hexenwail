@@ -666,8 +666,7 @@ int main (int argc, char **argv)
 #endif
 
 	if (Phys_TargetFacts.v_movechain != offsetof (entvars_t, movechain) ||
-	    Phys_TargetFacts.edict_spawnwalk != offsetof (edict_t, spawnwalk) ||
-	    Phys_TargetFacts.fl_movechain_angle != FL_MOVECHAIN_ANGLE)
+	    Phys_TargetFacts.edict_spawnwalk != offsetof (edict_t, spawnwalk))
 	{
 		fprintf (stderr, "harness bug: the target shims are not this build's\n");
 		return 2;

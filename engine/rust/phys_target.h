@@ -19,7 +19,6 @@ typedef struct phys_target_facts_s
 	size_t	v_velocity, v_nextthink, v_think, v_hoverz;
 	/* the pushers (sv_phys_push.rs): entvars_t members, relative to v */
 	size_t	v_ltime, v_avelocity, v_watertype, v_blocked;
-	int	max_edicts; /* sizes the pushers' moved lists */
 	/* walking (sv_phys_walk.rs): entvars_t members, relative to v */
 	size_t	v_oldorigin, v_waterlevel, v_v_angle;
 	/* the movetype dispatch (sv_phys_move.rs): entvars_t members, relative
@@ -27,9 +26,6 @@ typedef struct phys_target_facts_s
 	size_t	v_movechain, v_chainmoved, v_lastruntime;
 	/* edict_t's spawnwalk, outside v (#138) */
 	size_t	edict_spawnwalk;
-	/* header constants; max_clients is HexenWorld's MAX_CLIENTS (0 in
-	 * Hexen II, which walks svs.maxclients) */
-	int	fl_movechain_angle, max_clients;
 	size_t	v_frame, edict_sendinterval; /* jsHexen2 timing, Hexen II only */
 } phys_target_facts_t;
 
