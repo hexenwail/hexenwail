@@ -27,7 +27,7 @@ _Static_assert (sizeof (((client_t *) 0)->netchan.frame_rate) == sizeof (float) 
 		sizeof (((client_t *) 0)->netchan.incoming_sequence) == sizeof (int), "netchan widths");
 _Static_assert (sizeof (((client_t *) 0)->name) == 32, "sv_ccmds_hw.rs: client name size");
 _Static_assert (sizeof (svs.info) == MAX_SERVERINFO_STRING, "HW server info capacity");
-_Static_assert (MAX_QPATH == 64 && MAX_OSPATH <= 4096, "sv_ccmds_hw.rs: path buffers");
+_Static_assert (MAX_QPATH == 64, "sv_ccmds_hw.rs: path buffers");
 _Static_assert (ST_DEFENDER == 1 && ST_ATTACKER == 2, "HW siege teams");
 
 #define CL(field)	offsetof (client_t, field)
@@ -51,8 +51,7 @@ typedef struct {
 	size_t		client_size, state_off, userid, cl_name, edict, spectator, playerclass;
 	size_t		siege_team, userinfo, remote_address, frame_rate, drop_count;
 	size_t		incoming_sequence, old_health, old_flags2;
-	size_t		v_flags, v_movetype, v_items, v_health, v_frags, cvar_string;
-	int		max_ospath;
+	size_t		v_flags, v_movetype, v_items, v_health, v_frags;
 } sv_ccmds_hw_facts_t;
 
 const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
@@ -65,7 +64,5 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	sizeof (client_t), CL(state), CL(userid), CL(name), CL(edict), CL(spectator), CL(playerclass),
 	CL(siege_team), CL(userinfo), CL(netchan.remote_address), CL(netchan.frame_rate),
 	CL(netchan.drop_count), CL(netchan.incoming_sequence), CL(old_v.health), CL(old_v.flags2),
-	V(flags), V(movetype), V(items), V(health), V(frags),
-	offsetof (cvar_t, string),
-	MAX_OSPATH
+	V(flags), V(movetype), V(items), V(health), V(frags)
 };

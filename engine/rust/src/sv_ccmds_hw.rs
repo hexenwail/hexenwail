@@ -117,7 +117,7 @@
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use crate::fs_bases::MAKEPATH_USERDIR;
-use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_SERVERINFO_STRING, MAX_QPATH};
+use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_SERVERINFO_STRING, MAX_QPATH, PATH_MAX};
 use crate::hw_protocol::{A2A_PING, PORT_MASTER};
 use crate::hw_redirect::RD_NONE;
 use core::ptr;
@@ -178,12 +178,8 @@ struct TargetFacts {
     v_items: usize,
     v_health: usize,
     v_frags: usize,
-    cvar_string: usize,
-    max_ospath: c_int,
 }
 
-/// At least MAX_OSPATH, pinned by sv_ccmds_hw_target.c.
-const OSPATH_BUF: usize = 4096;
 /// SV_ConSay_f's text[1024].
 const SAY_SIZE: usize = 1024;
 use crate::chat_tail::{open, Ending, Message};
@@ -240,7 +236,7 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::spawn_server,
     SV_SpawnServer, SV_TrySpawnServer, (server: *const c_char, startspot: *const c_char));
 
 server_facts!(SvCcmdsHw_TargetFacts, SvCcmdsHw_RustLayout,
-    g_time, client_size, siege_team, max_ospath);
+    g_time, client_size, siege_team, v_frags);
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
 
@@ -491,8 +487,7 @@ unsafe extern "C" fn logfile_f() {
 /// # Safety
 /// The server thread owns the frag log slot (null or open FILE) and filesystem.
 unsafe extern "C" fn fraglogfile_f() {
-    let f = facts();
-    let mut name: [c_char; OSPATH_BUF] = [0; OSPATH_BUF];
+    let mut name = [0 as c_char; PATH_MAX];
 
     // SAFETY: the slot is live even with logging disabled.
     if unsafe { !sv_fraglogfile.is_null() } {
@@ -508,11 +503,11 @@ unsafe extern "C" fn fraglogfile_f() {
     let mut i: c_int = 0;
     let mut tail = [0; 16];
     while i < 1000 {
-        // SAFETY: the int fits the tail format; the target pins MAX_OSPATH
-        // within name. The resulting strings are local and NUL terminated.
+        // SAFETY: the int fits the tail format. Both local buffers include
+        // the terminator and stay live through the open calls.
         unsafe {
             q_snprintf(tail.as_mut_ptr(), tail.len(), c"frag_%i.log".as_ptr(), i);
-            FS_MakePath_BUF(MAKEPATH_USERDIR, ptr::null_mut(), name.as_mut_ptr(), f.max_ospath as usize, tail.as_ptr());
+            FS_MakePath_BUF(MAKEPATH_USERDIR, ptr::null_mut(), name.as_mut_ptr(), name.len(), tail.as_ptr());
             sv_fraglogfile = Sys_fopen(name.as_ptr(), c"r".as_ptr());
         }
         // SAFETY: the read probe has populated the server's slot.
@@ -1060,7 +1055,7 @@ unsafe extern "C" fn serverinfo_f() {
         // locks and callback, not through a borrow of its old value (#1180).
         unsafe {
             Cvar_SetQuick(var, Cmd_Argv(2));
-            *at::<*const c_char>(var.cast(), f.cvar_string)
+            (*var).string.cast_const()
         }
     };
     // SAFETY: both strings are live; the target pins the writable info
