@@ -27,25 +27,6 @@ pub(crate) unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &c
     status
 }
 
-// Build from the terminator back so even INT_MIN needs no scratch copy.
-#[forbid(unsafe_code)]
-pub(crate) fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
-    let value = value.into();
-    let mut start = dst.len();
-    let mut n = value.unsigned_abs();
-    loop {
-        start -= 1;
-        dst[start] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 { break; }
-    }
-    if value < 0 {
-        start -= 1;
-        dst[start] = b'-';
-    }
-    start
-}
-
 // Write reports and wire commands backwards in the final buffer. Reserve
 // each label plus 11 bytes per signed field, both suffixes and the NUL.
 #[forbid(unsafe_code)]
@@ -59,7 +40,7 @@ pub(crate) fn numeric_report<'a>(
     start -= tail.len();
     text[start..start + tail.len()].copy_from_slice(tail);
     for &(label, number) in fields.iter().rev() {
-        let digits = prepend_decimal(&mut text[..start], number);
+        let digits = crate::prepend_decimal(&mut text[..start], number);
         start = digits - label.len();
         text[start..digits].copy_from_slice(label);
     }
