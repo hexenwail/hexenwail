@@ -193,8 +193,8 @@ mod algorithm {
     #[cfg(any(feature = "world_move", feature = "pmovetst"))]
     #[inline]
     pub(crate) fn local_segment(start: Vec3, end: Vec3, offset: Vec3, angles: Option<Vec3>) -> (Vec3, Vec3) {
-        let from = core::array::from_fn(|i| start[i] - offset[i]);
-        let to = core::array::from_fn(|i| end[i] - offset[i]);
+        let from = crate::vector::sub(start, offset);
+        let to = crate::vector::sub(end, offset);
         if let Some(angles) = angles {
             let rotate = rotation(angles);
             (rotate(from), rotate(to))

@@ -220,6 +220,11 @@ pub(crate) mod vector {
     use crate::Vec3;
 
     #[inline]
+    pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    #[inline]
     pub fn dot(a: Vec3, b: Vec3) -> f32 {
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     }
@@ -244,6 +249,16 @@ pub(crate) mod vector {
     #[inline]
     pub fn length_f32(v: Vec3) -> f32 {
         length(v) as f32
+    }
+
+    #[inline]
+    pub fn distance(a: Vec3, b: Vec3) -> f64 {
+        length(sub(a, b))
+    }
+
+    #[inline]
+    pub fn distance_f32(a: Vec3, b: Vec3) -> f32 {
+        distance(a, b) as f32
     }
 
     // VectorNormalize rounds both the length and the reciprocal to float.

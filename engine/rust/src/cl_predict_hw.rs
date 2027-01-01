@@ -19,7 +19,7 @@ use crate::entity_update::hw::{PF_CROUCH, PF_DEAD};
 const MAX_CANDIDATES: c_int = crate::shared_consts::HW_MAX_EDICTS as c_int;
 
 use crate::libm_math::exp;
-use crate::vector::length;
+use crate::vector::{length, sub};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -173,7 +173,7 @@ impl Predictor {
         // The server never transmits the jump latch or water-jump timer.
         self.ack_state = last.after;
         self.error_valid = 1;
-        self.error = core::array::from_fn(|k| last.after.origin[k] - origin[k]);
+        self.error = sub(last.after.origin, origin);
         last.after.origin = origin;
         last.after.velocity = velocity;
         // Another ack can arrive before a replay. Settle both this command
@@ -182,9 +182,7 @@ impl Predictor {
             let index = self.index(newer);
             let entry = &mut self.ring[index];
             if entry.predicted != 0 {
-                for k in 0..3 {
-                    entry.after.origin[k] -= self.error[k];
-                }
+                entry.after.origin = sub(entry.after.origin, self.error);
             }
         }
     }
