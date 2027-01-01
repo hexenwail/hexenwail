@@ -16,6 +16,7 @@
 /* Shared Rust world_consts and movetypes, checked with each target's headers. */
 COMPILE_TIME_ASSERT(world_entity_flags, FL_FLY == 1 && FL_SWIM == 2 &&
 	FL_MONSTER == 32 && FL_ITEM == 256 && FL_ONGROUND == 512 && FL_PARTIALGROUND == 1024);
+COMPILE_TIME_ASSERT(world_pvs_layout, CONTENTS_SOLID == -2 && MAX_MAP_LEAFS == 65535);
 COMPILE_TIME_ASSERT(world_movetype_push, MOVETYPE_PUSH == 7);
 
 #define V(member)	offsetof (entvars_t, member)
@@ -34,6 +35,7 @@ const world_target_facts_t World_TargetFacts =
 	offsetof (mnode_t, children), sizeof (mleaf_t),
 	offsetof (qmodel_t, mins), offsetof (qmodel_t, maxs),
 	offsetof (qmodel_t, nodes), offsetof (qmodel_t, leafs),
+	offsetof (qmodel_t, numleafs),
 	V(size), V(owner), V(classname),
 	V(enemy), V(view_ofs), V(groundentity), V(ideal_yaw), V(goalentity),
 	SOLID_BSP, mod_brush,

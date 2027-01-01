@@ -68,8 +68,7 @@
 // LAYOUTS
 //
 // The edict, node and world model members, and the world model itself, come
-// from world_target.c (world_hull.rs's facts); the frame and scale members,
-// the world model’s leaf count and CONTENTS_SOLID come from
+// from world_target.c (world_hull.rs's facts); frame and scale come from
 // engine/rust/sv_ents_hw_target.c, compiled with hwsv’s headers. It checks
 // the wire opcodes in svc_ops against protocol.h. The projectile indices
 // come directly from sv_send_hw and are read where SV_AddMissileUpdate read them.
@@ -260,7 +259,6 @@ const MAX_MISSILES: usize = 32;
 pub struct SvEntsHwFacts {
     clients: *mut u8,
     num_edicts: *const c_int,
-    pub model_numleafs: usize,
     pub v_frame: usize,
     pub v_scale: usize,
     // slice G2
@@ -346,7 +344,6 @@ pub struct SvEntsHwFacts {
     pub v_playerclass: usize,
     pub v_colormap: usize,
     pub v_wpn_sound: usize,
-    pub contents_solid: c_int,
     // slice G2
     pub update_mask: c_int,
     pub protocol_hexenwail_1: c_int,
@@ -387,7 +384,6 @@ macro_rules! accessor {
 accessor!(SvEntsHwFacts_sizeof, core::mem::size_of::<SvEntsHwFacts>());
 accessor!(SvEntsHwFacts_offsetof_v_scale, core::mem::offset_of!(SvEntsHwFacts, v_scale));
 accessor!(SvEntsHwFacts_offsetof_ddef_s_name, core::mem::offset_of!(SvEntsHwFacts, ddef_s_name));
-accessor!(SvEntsHwFacts_offsetof_contents_solid, core::mem::offset_of!(SvEntsHwFacts, contents_solid));
 accessor!(SvEntsHwFacts_offsetof_protocol_hexenwail_1, core::mem::offset_of!(SvEntsHwFacts, protocol_hexenwail_1));
 accessor!(SvEntsHwFacts_offsetof_v_max_mana, core::mem::offset_of!(SvEntsHwFacts, v_max_mana));
 accessor!(SvEntsHwFacts_offsetof_v_wpn_sound, core::mem::offset_of!(SvEntsHwFacts, v_wpn_sound));
@@ -460,11 +456,8 @@ static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
 pub unsafe extern "C" fn SV_FatPVS(org: *const f32) -> *mut u8 {
     // SAFETY: The server has a live world model in this target's layout.
     let world = unsafe { World_SvWorldModel() };
-    let h = hf();
-    // SAFETY: The target supplies the offset of the model's int leaf count.
-    let numleafs = unsafe { *world.add(h.model_numleafs).cast::<c_int>() };
     // SAFETY: This snapshot owns the row and the world outlives the traversal.
-    unsafe { visibility::build(org, world, numleafs, h.contents_solid, SV_Error) }
+    unsafe { visibility::build(org, world, SV_Error) }
 }
 
 // --- the packed missiles and ravens -------------------------------------------

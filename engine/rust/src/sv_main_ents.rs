@@ -117,7 +117,7 @@ const ZERO_STATE2: EntityState2 = EntityState2 {
 const EF_NODRAW: c_int = 0x80;
 const FL_CLIENT: c_int = 8;
 use crate::movetypes::{MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLYMISSILE, MOVETYPE_STEP};
-use crate::world_consts::{CONTENTS_SOLID, FL_MONSTER};
+use crate::world_consts::FL_MONSTER;
 use crate::shared_consts::MAX_QPATH;
 const CLEAR_LIMIT: c_int = 2;
 const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;
@@ -179,10 +179,8 @@ static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
 unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
     // SAFETY: The active map provides a world model in this target's layout.
     let world = unsafe { sv.map.worldmodel.cast::<u8>() };
-    // SAFETY: Read the leaf count from that model before walking its BSP.
-    let numleafs = unsafe { crate::sv_model_h2::numleafs(world) };
     // SAFETY: This snapshot owns the scratch row; org is one complete vec3.
-    unsafe { visibility::build(org.as_ptr(), world, numleafs, CONTENTS_SOLID, Host_Error) }
+    unsafe { visibility::build(org.as_ptr(), world, Host_Error) }
 }
 
 // --- sizes and priorities ---------------------------------------------------

@@ -107,6 +107,7 @@ pub struct WorldTargetFacts {
     pub model_maxs: usize,
     pub model_nodes: usize,
     pub model_leafs: usize,
+    pub model_numleafs: usize,
     pub v_size: usize,
     pub v_owner: usize,
     pub v_classname: usize,
@@ -421,6 +422,10 @@ pub extern "C" fn WorldTargetFacts_offsetof_mod_brush() -> usize {
 #[no_mangle]
 pub extern "C" fn WorldTargetFacts_offsetof_model_leafs() -> usize {
     core::mem::offset_of!(WorldTargetFacts, model_leafs)
+}
+#[no_mangle]
+pub extern "C" fn WorldTargetFacts_offsetof_model_numleafs() -> usize {
+    core::mem::offset_of!(WorldTargetFacts, model_numleafs)
 }
 #[no_mangle]
 pub extern "C" fn WorldTargetFacts_offsetof_area_nodes() -> usize {

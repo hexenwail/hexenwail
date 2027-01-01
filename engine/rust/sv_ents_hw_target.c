@@ -11,7 +11,6 @@
 
 #define V(member)	offsetof (entvars_t, member)
 
-COMPILE_TIME_ASSERT(hw_pvs_capacity, MAX_MAP_LEAFS == 65535);
 _Static_assert (svc_playerinfo == 42 && svc_nails == 43 &&
 		svc_packetentities == 47 && svc_deltapacketentities == 48 &&
 		svc_update_inv == 58 && svc_packmissile == 67 &&
@@ -38,7 +37,6 @@ _Static_assert (PF_MSEC == (1 << 0) && PF_COMMAND == (1 << 1) && PF_VELOCITY1 ==
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 {
 	(unsigned char *) svs.clients, &sv.num_edicts,
-	offsetof (qmodel_t, numleafs),
 	offsetof (entvars_t, frame), offsetof (entvars_t, scale),
 	offsetof (entvars_t, model), offsetof (edict_t, baseline),
 	offsetof (client_t, protocol), offsetof (client_t, playerclass),
@@ -68,7 +66,7 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	sizeof (client_t),
 	V(velocity), V(skin), V(effects), V(drawflags), V(abslight),
 	V(weaponframe), V(playerclass), V(colormap), V(wpn_sound),
-	CONTENTS_SOLID, UPDATE_MASK,
+	UPDATE_MASK,
 	PROTOCOL_VERSION_HEXENWAIL_1,
 	cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
 	MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT,
