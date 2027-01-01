@@ -378,6 +378,7 @@ derived_map() {
 	engine/rust/src/pr_validate.rs        engine/h2shared/pr_cross_globals.h
 	engine/rust/src/pr_image.rs           engine/h2shared/pr_cmds.c
 	engine/rust/src/pr_strings.rs         engine/h2shared/pr_edict.c
+	engine/rust/src/pr_mod_cvars.rs       engine/h2shared/pr_edict.c
 	engine/rust/src/pr_persist.rs         engine/h2shared/pr_edict.c
 	engine/rust/src/pr_persist.rs         common/pr_comp.h
 	engine/rust/src/pr_animation.rs       engine/h2shared/pr_cmds.c

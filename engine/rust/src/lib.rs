@@ -923,6 +923,8 @@ pub mod link_ops;
 
 #[cfg(any(feature = "host_spawn_replay", feature = "pr_exec", feature = "sv_main_init", feature = "sv_main_spawn"))]
 pub mod pr_records;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "sv_main_hw")))]
+mod pr_mod_cvars;
 
 #[cfg(feature = "pr_exec")]
 pub mod pr_exec;
