@@ -234,20 +234,7 @@ use crate::info_str::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, 
 #[cfg(not(feature = "info_str"))]
 use crate::libc_ffi::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey};
 use crate::libc_ffi::Sys_Quit;
-#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
-use crate::net_udp_hw::{
-    HWNET_SendPacket as NET_SendPacket,
-    HWNET_AdrToString as NET_AdrToString,
-    HWNET_StringToAdr as NET_StringToAdr,
-    HWNET_BaseAdrToString as NET_BaseAdrToString,
-};
-#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
-extern "C" {
-    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const crate::NetAdrC);
-    fn NET_AdrToString(a: *const crate::NetAdrC) -> *const c_char;
-    fn NET_StringToAdr(s: *const c_char, a: *mut crate::NetAdrC) -> c_int;
-    fn NET_BaseAdrToString(a: *const crate::NetAdrC) -> *const c_char;
-}
+use crate::hw_transport::{NET_AdrToString, NET_BaseAdrToString, NET_SendPacket, NET_StringToAdr};
 #[cfg(feature = "quakefs")]
 use crate::quakefs::{FS_FileExists, FS_Gamedir, FS_GetGamedir, FS_MakePath, FS_MakePath_BUF};
 #[cfg(not(feature = "quakefs"))]
