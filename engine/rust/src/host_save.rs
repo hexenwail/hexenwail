@@ -863,14 +863,18 @@ mod stream {
             fn Host_Reconnect_f();
             fn SB_SetSelectedArtifact(id: c_int);
         }
-        #[cfg(not(feature = "engine_storage"))]
+        #[cfg(not(any(feature = "engine_storage", feature = "h2ded_target", target_arch = "wasm32")))]
+        use crate::libc_ffi::Host_WaitForSaveThread;
+        #[cfg(not(any(feature = "engine_storage", feature = "h2ded_target")))]
         use crate::libc_ffi::CL_Disconnect;
-        use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_WaitForSaveThread, Key_SetDest, q_snprintf};
+        #[cfg(not(feature = "h2ded_target"))]
+        use crate::libc_ffi::Key_SetDest;
+        use crate::libc_ffi::{CON_Printf, EDICT_NUM, q_snprintf};
         #[cfg(not(feature = "cmd"))]
         use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
         #[cfg(not(feature = "cvar"))]
         use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
-        #[cfg(not(feature = "strlcpy"))]
+        #[cfg(not(any(feature = "strlcpy", feature = "h2ded_target")))]
         use crate::libc_ffi::q_strlcpy;
         #[cfg(not(feature = "quakefs"))]
         use crate::libc_ffi::FS_MakePath_BUF;

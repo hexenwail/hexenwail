@@ -2,12 +2,16 @@
 // Copyright (C) 2026 Hexenwail contributors.
 use std::{env, fs, path::PathBuf, process::Command};
 
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
+
 fn main() {
+    shared_abi::generate();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     // The wrappers live at the no_std crate root. Take their definitions
     // unchanged rather than implementing a second callback ABI in the test.
     let root = fs::read_to_string("../src/lib.rs").unwrap();
-    let mut modules = String::new();
+    let mut modules = String::from("include!(\"shared_abi.rs\");\n");
     for start in ["macro_rules! vm_call ", "pub mod vm_callback ", "macro_rules! vm_export "] {
         let def = &root[root.find(start).expect("callback definition")..];
         modules.push_str(&def[..def.find("\n}\n").unwrap() + 3]);
@@ -18,7 +22,7 @@ fn main() {
     fs::write(out.join("callbacks.rs"), modules).unwrap();
     for file in ["../src/lib.rs", "tests/build_native.sh", "tests/native.c", "tests/vm_commands.inc",
                  "../vm_disposition.h", "../pr_boundary/tests/disposition.c",
-                 "../../../scripts/build-vm-disposition.sh", "../src/host_create.rs",
+                 "../../../scripts/build-vm-disposition.sh", "../src/host_recovery.rs", "../src/host_create.rs",
                  "../src/host_kill.rs", "../src/player_commands.rs",
                  "../../hexen2/host.c", "../../hexen2/host_lifecycle.inc", "../src/host_fatal.rs",
                  "../../hexenworld/server/sv_main.c", "../../h2shared/common.c", "../../../common/qsnprint.c"] {

@@ -9,7 +9,9 @@
 
 use crate::edict_h2::Edict;
 use crate::pr_records::{Function, Program};
-use crate::libc_ffi::{skill, CON_Printf, PR_GetString};
+use crate::libc_ffi::{CON_Printf, PR_GetString};
+#[cfg(not(feature = "engine_storage"))]
+use crate::libc_ffi::skill;
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
 use crate::server_client_h2::{sv, sv_globals, svs, PRINT_NORMAL};

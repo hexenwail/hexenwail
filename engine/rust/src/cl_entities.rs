@@ -754,6 +754,7 @@ mod presentation {
         static mut chase_active: CvarC;
         static mut r_dlight_profiles: CvarC;
     }
+    #[cfg(not(feature = "engine_storage"))]
     use crate::libc_ffi::host_frametime;
 
     /// # Safety

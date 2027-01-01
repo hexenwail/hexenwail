@@ -13,6 +13,7 @@ use crate::quakefs::{fs_gamedir_nopath, gameflags};
 extern "C" {
     static mut gameflags: c_uint;
 }
+#[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::fs_gamedir_nopath;
 const PORTALS: c_uint = 1 << 7;
 const OLD_DEMO: c_uint = 1 << 11;
