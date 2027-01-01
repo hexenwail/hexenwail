@@ -10,6 +10,8 @@
 // never borrow a client field, command token or key across those calls.
 
 use crate::cmd::{cmd_source, execute_string, Cbuf_InsertText, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
+#[cfg(all(feature = "engine_storage", feature = "host_tick", not(feature = "h2ded_target")))]
+use crate::host_render::host_framecount;
 use crate::packet_error::{trace_text, Fixed};
 use crate::fs_bases::MAKEPATH_USERDIR;
 use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakePath_BUF, FS_OpenFileHandle};
@@ -35,6 +37,7 @@ use crate::client_static::{cls, COMMAND_SIZE, DEMO_LABEL_SIZE, DEMO_STEM_SIZE};
 pub static mut intro_playing: c_int = 0;
 
 extern "C" {
+    #[cfg(not(all(feature = "engine_storage", feature = "host_tick", not(feature = "h2ded_target"))))]
     static mut host_framecount: c_int;
     #[cfg(not(feature = "engine_storage"))]
     static CL_TEnts_Regions: [Region; 3];
