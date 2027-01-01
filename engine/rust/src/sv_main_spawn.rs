@@ -81,9 +81,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::CvarC;
 use crate::pr_records::{pr_functions, progs};
-use crate::cvar::game::{coop, deathmatch, randomclass, skill};
+use crate::cvar::game::{coop, deathmatch, max_temp_edicts, randomclass, skill};
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
 use crate::edict_h2::Edict;
 use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
@@ -191,7 +190,6 @@ static mut PRECACHE_DUMMY: [c_char; 8] = [0; 8];
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
-    static mut max_temp_edicts: CvarC;
     #[cfg(not(feature = "sv_main_connect"))]
     fn SV_SendReconnect();
     fn PR_HasField(name: *const c_char) -> c_int;
