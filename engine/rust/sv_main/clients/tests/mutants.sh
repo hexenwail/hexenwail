@@ -26,7 +26,7 @@ for mutant in "$@"; do
 		ents) file=src/sv_cleanup.rs; change='s/1\.\.count/2..count/' ;;
 		datagram) change='s/sv_datagram_dropped = 0/sv_datagram_dropped = 1/' ;;
 		datagram-clientdata) file=src/lib.rs; change='s/SU_IDEALROLL: i32 = 1 << 8/SU_IDEALROLL: i32 = 1 << 9/' ;;
-		datagram-mask) file=src/sv_artifacts.rs; change='s/presence(sc2) << 4/presence(sc2) << 3/' ;;
+		datagram-mask) file=src/sv_artifacts.rs; change='s/second << MASK_BYTES/second << 3/' ;;
 		datagram-page)
 			# $id is a literal Rust macro metavariable, not a shell variable.
 			# shellcheck disable=SC2016

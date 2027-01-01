@@ -646,6 +646,28 @@ pub(crate) mod inventory_bits {
     pub const SC2_OBJ: i32 = 1 << 22;
     pub const SC2_OBJ2: i32 = 1 << 23;
 
+    // The two SC masks share one header byte. Extended H2 pages use
+    // the same low nibble and the next bit for chain continuation.
+    pub const MASK_BYTES: usize = core::mem::size_of::<i32>();
+    pub const PAGE_MORE: i32 = 1 << MASK_BYTES;
+    pub const ITEM_HAS_ID: i32 = 1 << 7;
+    pub const ITEM_COUNT_MASK: i32 = ITEM_HAS_ID - 1;
+
+    pub fn mask_slots(header: i32) -> impl Iterator<Item = usize> {
+        (0..MASK_BYTES).filter(move |&i| header & (1 << i) != 0)
+    }
+
+    // Transmit only changed slots, lowest first, including the sign bit.
+    pub fn changed_slots(mask: i32) -> impl Iterator<Item = usize> {
+        let mut bits = mask as u32;
+        core::iter::from_fn(move || {
+            if bits == 0 { return None; }
+            let slot = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            Some(slot)
+        })
+    }
+
     // H2 redraws the status bar for stats through the counts, or armor.
     pub const SC1_STAT_BAR: i32 = SC1_ARTIFACT_ACTIVE - 1;
     pub const SC2_STAT_BAR: i32 = SC2_AMULET | SC2_BRACER | SC2_BREASTPLATE | SC2_HELMET;

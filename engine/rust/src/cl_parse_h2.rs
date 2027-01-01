@@ -2635,8 +2635,8 @@ unsafe fn inventory_tail(sc1: i32, sc2: i32, hw: bool) {
 
 fn mask(wire: &reader::Wire, test: i32) -> i32 {
     let mut bits = 0;
-    for i in 0..4 {
-        if test & (1 << i) != 0 { bits |= wire.byte() << (i * 8); }
+    for i in mask_slots(test) {
+        bits |= wire.byte() << (i * 8);
     }
     bits
 }
@@ -2647,7 +2647,7 @@ unsafe fn inventory_masks() -> (i32, i32) {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let groups = wire.byte();
-    (mask(&wire, groups), mask(&wire, groups >> 4))
+    (mask(&wire, groups), mask(&wire, groups >> MASK_BYTES))
 }
 
 impl Packet {
@@ -2695,16 +2695,15 @@ impl Packet {
                 self.sc3 = mask(&wire, test);
                 // -1 on an exhausted reader has the continuation bit set.
                 if wire.failed() { break; }
-                let more = test & 16 != 0;
+                let more = test & PAGE_MORE != 0;
                 // Drain the whole chain even after exhausting local storage.
-                for i in 0..32 {
-                    if self.sc3 & (1 << i) == 0 { continue; }
+                for i in changed_slots(self.sc3) {
                     let count = wire.byte();
-                    if count & 128 != 0 {
+                    if count & ITEM_HAS_ID != 0 {
                         let id = wire.byte();
                         if let Some(p) = page { pages[p].item[i] = id; }
                     }
-                    if let Some(p) = page { pages[p].count[i] = count & 127; }
+                    if let Some(p) = page { pages[p].count[i] = count & ITEM_COUNT_MASK; }
                 }
                 page = page.and_then(|p| bounds::next_page(pool, pages, p, more, serial));
                 if !more { break; }
