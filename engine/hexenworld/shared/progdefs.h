@@ -66,44 +66,7 @@ typedef struct
 	 * not in v0.09. */
 	float	coop;
 	float	teamplay;
-	float	serverflags;
-	float	total_secrets;
-	float	total_monsters;
-	float	found_secrets;
-	float	killed_monsters;
-	float	chunk_cnt;
-	float	done_precache;
-	float	parm1;
-	float	parm2;
-	float	parm4;
-	float	parm5;
-	float	parm6;
-	float	parm7;
-	float	parm8;
-	float	parm9;
-	float	parm10;
-	float	parm11;
-	float	parm12;
-	float	parm13;
-	float	parm14;
-	float	parm15;
-	float	parm16;
-	string_t	parm3;
-	vec3_t	v_forward;
-	vec3_t	v_up;
-	vec3_t	v_right;
-	float	trace_allsolid;
-	float	trace_startsolid;
-	float	trace_fraction;
-	vec3_t	trace_endpos;
-	vec3_t	trace_plane_normal;
-	float	trace_plane_dist;
-	int	trace_ent;
-	float	trace_inopen;
-	float	trace_inwater;
-	int	msg_entity;
-	float	cycle_wrapped;
-	float	crouch_cnt;
+#include "progs_global_fields.inc"
 	float	modelindex_assassin;
 	float	modelindex_crusader;
 	float	modelindex_paladin;
@@ -113,16 +76,7 @@ typedef struct
 	float	exp_mult;
 	/* max_players, defLosses and attLosses
 	 * are for Siege:  not in v0.11. */
-	func_t	main;
-	func_t	StartFrame;
-	func_t	PlayerPreThink;
-	func_t	PlayerPostThink;
-	func_t	ClientKill;
-	func_t	ClientConnect;
-	func_t	PutClientInServer;
-	func_t	ClientReEnter;
-	func_t	ClientDisconnect;
-	func_t	ClassChangeWeapon;
+#include "progs_global_callbacks.inc"
 	func_t	SetNewParms;
 	func_t	SetChangeParms;
 	/* SmitePlayer only in v0.15 */
@@ -158,44 +112,7 @@ typedef struct
 	float	patternRunner;
 	float	coop;
 	float	teamplay;
-	float	serverflags;
-	float	total_secrets;
-	float	total_monsters;
-	float	found_secrets;
-	float	killed_monsters;
-	float	chunk_cnt;
-	float	done_precache;
-	float	parm1;
-	float	parm2;
-	float	parm4;
-	float	parm5;
-	float	parm6;
-	float	parm7;
-	float	parm8;
-	float	parm9;
-	float	parm10;
-	float	parm11;
-	float	parm12;
-	float	parm13;
-	float	parm14;
-	float	parm15;
-	float	parm16;
-	string_t	parm3;
-	vec3_t	v_forward;
-	vec3_t	v_up;
-	vec3_t	v_right;
-	float	trace_allsolid;
-	float	trace_startsolid;
-	float	trace_fraction;
-	vec3_t	trace_endpos;
-	vec3_t	trace_plane_normal;
-	float	trace_plane_dist;
-	int	trace_ent;
-	float	trace_inopen;
-	float	trace_inwater;
-	int	msg_entity;
-	float	cycle_wrapped;
-	float	crouch_cnt;
+#include "progs_global_fields.inc"
 	float	modelindex_assassin;
 	float	modelindex_crusader;
 	float	modelindex_paladin;
@@ -205,16 +122,7 @@ typedef struct
 	float	exp_mult;
 	/* max_players, defLosses and attLosses
 	 * are for Siege:  not in v0.11. */
-	func_t	main;
-	func_t	StartFrame;
-	func_t	PlayerPreThink;
-	func_t	PlayerPostThink;
-	func_t	ClientKill;
-	func_t	ClientConnect;
-	func_t	PutClientInServer;
-	func_t	ClientReEnter;
-	func_t	ClientDisconnect;
-	func_t	ClassChangeWeapon;
+#include "progs_global_callbacks.inc"
 	func_t	SetNewParms;
 	func_t	SetChangeParms;
 	/* SmitePlayer only in v0.15 */
@@ -250,44 +158,7 @@ typedef struct
 	float	patternRunner;
 	float	coop;
 	float	teamplay;
-	float	serverflags;
-	float	total_secrets;
-	float	total_monsters;
-	float	found_secrets;
-	float	killed_monsters;
-	float	chunk_cnt;
-	float	done_precache;
-	float	parm1;
-	float	parm2;
-	float	parm4;
-	float	parm5;
-	float	parm6;
-	float	parm7;
-	float	parm8;
-	float	parm9;
-	float	parm10;
-	float	parm11;
-	float	parm12;
-	float	parm13;
-	float	parm14;
-	float	parm15;
-	float	parm16;
-	string_t	parm3;
-	vec3_t	v_forward;
-	vec3_t	v_up;
-	vec3_t	v_right;
-	float	trace_allsolid;
-	float	trace_startsolid;
-	float	trace_fraction;
-	vec3_t	trace_endpos;
-	vec3_t	trace_plane_normal;
-	float	trace_plane_dist;
-	int	trace_ent;
-	float	trace_inopen;
-	float	trace_inwater;
-	int	msg_entity;
-	float	cycle_wrapped;
-	float	crouch_cnt;
+#include "progs_global_fields.inc"
 	float	modelindex_assassin;
 	float	modelindex_crusader;
 	float	modelindex_paladin;
@@ -300,16 +171,7 @@ typedef struct
 	float	exp_mult;
 	/* defLosses and attLosses are
 	 * for Siege:  v0.14 and newer.  */
-	func_t	main;
-	func_t	StartFrame;
-	func_t	PlayerPreThink;
-	func_t	PlayerPostThink;
-	func_t	ClientKill;
-	func_t	ClientConnect;
-	func_t	PutClientInServer;
-	func_t	ClientReEnter;
-	func_t	ClientDisconnect;
-	func_t	ClassChangeWeapon;
+#include "progs_global_callbacks.inc"
 	func_t	SetNewParms;
 	func_t	SetChangeParms;
 	/* SmitePlayer only in v0.15 */
@@ -345,44 +207,7 @@ typedef struct
 	float	patternRunner;
 	float	coop;
 	float	teamplay;
-	float	serverflags;
-	float	total_secrets;
-	float	total_monsters;
-	float	found_secrets;
-	float	killed_monsters;
-	float	chunk_cnt;
-	float	done_precache;
-	float	parm1;
-	float	parm2;
-	float	parm4;
-	float	parm5;
-	float	parm6;
-	float	parm7;
-	float	parm8;
-	float	parm9;
-	float	parm10;
-	float	parm11;
-	float	parm12;
-	float	parm13;
-	float	parm14;
-	float	parm15;
-	float	parm16;
-	string_t	parm3;
-	vec3_t	v_forward;
-	vec3_t	v_up;
-	vec3_t	v_right;
-	float	trace_allsolid;
-	float	trace_startsolid;
-	float	trace_fraction;
-	vec3_t	trace_endpos;
-	vec3_t	trace_plane_normal;
-	float	trace_plane_dist;
-	int	trace_ent;
-	float	trace_inopen;
-	float	trace_inwater;
-	int	msg_entity;
-	float	cycle_wrapped;
-	float	crouch_cnt;
+#include "progs_global_fields.inc"
 	float	modelindex_assassin;
 	float	modelindex_crusader;
 	float	modelindex_paladin;
@@ -397,16 +222,7 @@ typedef struct
 	 * for Siege:  v0.14 and newer.  */
 	float	defLosses;
 	float	attLosses;
-	func_t	main;
-	func_t	StartFrame;
-	func_t	PlayerPreThink;
-	func_t	PlayerPostThink;
-	func_t	ClientKill;
-	func_t	ClientConnect;
-	func_t	PutClientInServer;
-	func_t	ClientReEnter;
-	func_t	ClientDisconnect;
-	func_t	ClassChangeWeapon;
+#include "progs_global_callbacks.inc"
 	func_t	SetNewParms;
 	func_t	SetChangeParms;
 	/* SmitePlayer only in v0.15 */
@@ -442,44 +258,7 @@ typedef struct
 	float	patternRunner;
 	float	coop;
 	float	teamplay;
-	float	serverflags;
-	float	total_secrets;
-	float	total_monsters;
-	float	found_secrets;
-	float	killed_monsters;
-	float	chunk_cnt;
-	float	done_precache;
-	float	parm1;
-	float	parm2;
-	float	parm4;
-	float	parm5;
-	float	parm6;
-	float	parm7;
-	float	parm8;
-	float	parm9;
-	float	parm10;
-	float	parm11;
-	float	parm12;
-	float	parm13;
-	float	parm14;
-	float	parm15;
-	float	parm16;
-	string_t	parm3;
-	vec3_t	v_forward;
-	vec3_t	v_up;
-	vec3_t	v_right;
-	float	trace_allsolid;
-	float	trace_startsolid;
-	float	trace_fraction;
-	vec3_t	trace_endpos;
-	vec3_t	trace_plane_normal;
-	float	trace_plane_dist;
-	int	trace_ent;
-	float	trace_inopen;
-	float	trace_inwater;
-	int	msg_entity;
-	float	cycle_wrapped;
-	float	crouch_cnt;
+#include "progs_global_fields.inc"
 	float	modelindex_assassin;
 	float	modelindex_crusader;
 	float	modelindex_paladin;
@@ -494,16 +273,7 @@ typedef struct
 	 * for Siege:  v0.14 and newer.  */
 	float	defLosses;
 	float	attLosses;
-	func_t	main;
-	func_t	StartFrame;
-	func_t	PlayerPreThink;
-	func_t	PlayerPostThink;
-	func_t	ClientKill;
-	func_t	ClientConnect;
-	func_t	PutClientInServer;
-	func_t	ClientReEnter;
-	func_t	ClientDisconnect;
-	func_t	ClassChangeWeapon;
+#include "progs_global_callbacks.inc"
 	func_t	SetNewParms;
 	func_t	SetChangeParms;
 	func_t	SmitePlayer;	/* in v0.15 */
