@@ -15,11 +15,13 @@
 
 #include "quakedef.h"
 
-/* sv_phys.c's cvars, which stay sv_phys.c's storage; the harness defines them */
+/* The harness supplies the original physics settings and HW tick bounds. */
 extern	cvar_t	sv_maxvelocity;
 #ifndef H2W
 extern	cvar_t	sv_gravity;
 extern	cvar_t	sv_freezenonclients;
+#else
+extern	cvar_t	sv_mintic, sv_maxtic;
 #endif
 
 const char *Phys_WaterSound (void);	/* phys_target.c */
