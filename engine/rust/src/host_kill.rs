@@ -8,11 +8,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::player_commands::already_dead;
-#[cfg(not(feature = "engine_storage"))]
-use super::sv_player;
-use crate::libc_ffi::h2_print::SV_ClientPrintf;
-#[cfg(feature = "engine_storage")]
-use crate::player_h2::sv_player;
+use crate::edict_h2::Edict;
+use crate::libc_ffi::{h2_print::SV_ClientPrintf, sv_player};
 use crate::server_client_h2::{sv, sv_globals, PRINT_NORMAL};
 use crate::vm_callback::execute;
 
@@ -29,7 +26,11 @@ pub unsafe extern "C" fn Host_Kill_f() {
         return;
     }
     // SAFETY: the current client has a live player edict in this map.
-    if unsafe { already_dead((*sv_player).v.health, (*sv_player).v.deadflag, 0.0) } {
+    let dead = unsafe {
+        let player = sv_player.cast::<Edict>();
+        already_dead((*player).v.health, (*player).v.deadflag, 0.0)
+    };
+    if dead {
         // SAFETY: the current client owns the reply stream; no format arguments.
         unsafe { SV_ClientPrintf(PRINT_NORMAL, c"Can't suicide -- already dead!\n".as_ptr()) };
         return;

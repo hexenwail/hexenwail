@@ -10,7 +10,7 @@
 use crate::c_cast::cvt_c;
 use crate::cmd_api::cmd_source;
 use crate::edict_h2::Edict;
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, Sys_DoubleTime};
+use crate::libc_ffi::{sv_player, CON_Printf, EDICT_NUM, Sys_DoubleTime};
 use crate::msg_io::{
     MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort, MSG_WriteString,
 };
@@ -27,14 +27,13 @@ use core::ffi::c_char;
 
 #[cfg(feature = "engine_storage")]
 use crate::{
-    net_main_h2::NET_QSocketGetTime, player_h2::sv_player,
+    net_main_h2::NET_QSocketGetTime,
     sv_main_datagram::SV_WriteClientdataToMessage, sv_quakestats::SV_SpawnQuakeStats,
 };
 
 // The command generator and replay own their peer and program images.
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    static mut sv_player: *mut Edict;
     fn NET_QSocketGetTime(socket: *const crate::net_loop_h2::QSocket) -> f64;
     fn SV_SpawnQuakeStats(client: *mut crate::server_client_h2::ServerClient);
     fn SV_WriteClientdataToMessage(
@@ -45,7 +44,7 @@ extern "C" {
 }
 
 // The fixture generator and command replay both build this H2 host module
-// without the live command registry. Share its player and VM bindings.
+// without the live command registry.
 #[cfg(not(feature = "engine_storage"))]
 #[path = "player_commands.rs"]
 mod player_commands;
@@ -113,7 +112,7 @@ unsafe fn enter() -> VmResult<()> {
     // argument is the byte offset of this player in the current edict pool.
     let connect = unsafe {
         *sv_globals.time = sv.time as f32;
-        *sv_globals.self_entity = (sv_player as usize).wrapping_sub(sv.map.edicts as usize) as i32;
+        *sv_globals.self_entity = crate::edict_offset(sv.map.edicts.cast(), sv_player.cast());
         *sv_globals.client_connect
     };
     // SAFETY: spawn arguments are installed and the VM is unborrowed.
@@ -237,7 +236,7 @@ pub unsafe extern "C" fn Host_Spawn_f() {
         write_angle(msg, (*ent).v.angles[0], js);
         write_angle(msg, (*ent).v.angles[1], js);
         write_angle(msg, 0.0, js);
-        SV_WriteClientdataToMessage(host_client, sv_player, msg);
+        SV_WriteClientdataToMessage(host_client, sv_player.cast(), msg);
         MSG_WriteByte(msg, SVC_SIGNONNUM);
         MSG_WriteByte(msg, 3);
         (*host_client).sendsignon = 1;

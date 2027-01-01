@@ -772,7 +772,7 @@ pub unsafe extern "C" fn SV_FlyExtras(ent: *mut u8, _time: f32, _steptrace: *mut
     };
     // SAFETY: read the player only on the friction path; it may be ent.
     let updated = motion::hover(unsafe { *vz }, unsafe { *hoverz }, || unsafe {
-        *v(sv_player, p.v_velocity).add(2)
+        *v(sv_player.cast(), p.v_velocity).add(2)
     });
     // SAFETY: vz and hoverz are distinct float fields.
     unsafe { (*vz, *hoverz) = updated };
