@@ -12,7 +12,7 @@ use crate::entity_update::PoseField::{Angle, Origin};
 pub use crate::cl_clock::Clock;
 use crate::cl_parse_h2::{hw_baseline, Baseline};
 use crate::msg_io::{
-    msg_badread, MSG_ReadAngle, MSG_ReadByte as byte, MSG_ReadCoord, MSG_ReadLong,
+    msg_badread, read_coords, MSG_ReadAngle, MSG_ReadByte as byte, MSG_ReadCoord, MSG_ReadLong,
     MSG_ReadShort as short, MSG_ReadUsercmd, UsercmdC,
 };
 
@@ -46,6 +46,10 @@ mod message {
         pub(super) fn coord(&mut self) -> f32 {
             // SAFETY: this consumes one checked short from the selected packet.
             unsafe { MSG_ReadCoord() }
+        }
+        pub(super) fn coords(&mut self) -> [f32; 3] {
+            // SAFETY: read lends the active cursor through all three shorts.
+            unsafe { read_coords() }
         }
         pub(super) fn angle(&mut self) -> f32 {
             // SAFETY: this consumes one checked byte from the selected packet.
@@ -365,7 +369,7 @@ fn player<'a>(
     let flags = msg.short() & 0xffff;
     state.active = 1;
     state.playerflags = flags;
-    state.origin = [msg.coord(), msg.coord(), msg.coord()];
+    state.origin = msg.coords();
     state.frame = msg.byte();
     if flags & PF_MSEC != 0 { msg.byte(); }
     if flags & PF_COMMAND != 0 { msg.skip_command(); }
