@@ -15,16 +15,16 @@
 
 #if defined(SV_EFFECT_H2_LAYOUT)
 #include "../sv_effect_h2_target.c"
-LAYOUT (sv_effect_h2_facts_t, SvEffectH2_RustLayout, fields, rain_flags, reliable_datagram, raven_112);
+LAYOUT (sv_effect_h2_facts_t, SvEffectH2_RustLayout, fields, rain_flags, reliable_datagram, js_protocol19);
 #elif defined(SV_SPAWN_HW_LAYOUT)
 #include "../sv_spawn_hw_target.c"
 LAYOUT (sv_spawn_hw_facts_t, SvSpawnHw_RustLayout, datagram, g_self, client_spawn_parms, frame_time);
 #elif defined(SV_UCMD_HW_LAYOUT)
 #include "../sv_ucmd_hw_target.c"
-LAYOUT (sv_ucmd_hw_facts_t, SvUcmdHw_RustLayout, lightstyles, g_time, client_size, max_ospath);
+LAYOUT (sv_ucmd_hw_facts_t, SvUcmdHw_RustLayout, lightstyles, g_time, client_size, v_inventory);
 #elif defined(SV_CCMDS_HW_LAYOUT)
 #include "../sv_ccmds_hw_target.c"
-LAYOUT (sv_ccmds_hw_facts_t, SvCcmdsHw_RustLayout, g_time, client_size, siege_team, max_ospath);
+LAYOUT (sv_ccmds_hw_facts_t, SvCcmdsHw_RustLayout, g_time, client_size, siege_team, v_frags);
 #else
 #error Select a server replay adapter
 #endif

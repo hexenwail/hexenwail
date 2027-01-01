@@ -257,7 +257,7 @@ mod encode {
             self.motion(e, f.smoke_origin, f.smoke_velocity);
             self.float(e.get(f.smoke_framelength));
             #[cfg(feature = "sv_effect_h2")]
-            if protocol() > facts().raven_111 {
+            if protocol() > PROTOCOL_RAVEN_111 {
                 self.float(e.get(f.smoke_frame));
             }
         }

@@ -12,6 +12,9 @@
 
 use crate::cl_colors::color_components;
 use crate::clientdata_bits::*;
+use crate::h2_protocol::{
+    is_js19, PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
+};
 use crate::inventory_bits::*;
 use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use core::ffi::{c_char, CStr};
@@ -31,10 +34,6 @@ const SIGNONS: i32 = 4;
 const QHUD_QUAKE: i32 = 1;
 const QUAKEMAPS: i32 = 1;
 const STAT_QUAKEHUD: usize = 31;
-const RAVEN_111: i32 = 18;
-const RAVEN_112: i32 = 19;
-const UH2: i32 = 21;
-const HEXENWAIL: i32 = 100;
 
 #[cfg(any(feature = "cl_entities_hw", feature = "cl_hw_serverdata"))]
 use crate::svc_ops::*;
@@ -1067,18 +1066,10 @@ pub(crate) unsafe fn renderer_colormap() -> *mut u8 {
 
 /// # Safety
 /// Read protocol state only on the engine thread.
-unsafe fn js() -> bool {
+pub(crate) unsafe fn wire_protocol() -> (i32, bool) {
     // SAFETY: The client thread owns both protocol selectors.
     let (protocol, enabled) = unsafe { (cl_protocol, *F.js) };
-    protocol == RAVEN_112 && enabled != 0
-}
-/// # Safety
-/// Read protocol state only on the engine thread.
-#[cfg(feature = "engine_storage")]
-pub(crate) unsafe fn effect_protocol() -> (i32, i32) {
-    // SAFETY: No callback separates these client-thread reads.
-    let (protocol, js19) = unsafe { (cl_protocol, js()) };
-    (protocol, js19 as i32)
+    (protocol, is_js19(protocol, enabled))
 }
 
 const SERVICES: [&CStr; 59] = [
@@ -1109,8 +1100,8 @@ fn service_name(cmd: i32) -> &'static CStr {
 /// Read protocol state only on the engine thread.
 unsafe fn protocol_hint() -> &'static [u8] {
     // SAFETY: Protocol and angle format belong to the active connection.
-    if unsafe { cl_protocol } != RAVEN_112 { b"" }
-    else if unsafe { js() } { b"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
+    if unsafe { cl_protocol } != PROTOCOL_RAVEN_112 { b"" }
+    else if unsafe { wire_protocol().1 } { b"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
     else { b"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
 }
 
@@ -1180,7 +1171,8 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
             let version = unsafe { cl_protocol };
             let mut text = [0; 128];
             fragment!(numeric_report(&mut text, &[(b"Server returned version ", version),
-                (b", not ", RAVEN_112), (b", ", 20), (b", ", UH2), (b" or ", HEXENWAIL)], b"\n", b""));
+                (b", not ", PROTOCOL_RAVEN_112), (b", ", PROTOCOL_UQE_113),
+                (b", ", PROTOCOL_UH2_114), (b" or ", PROTOCOL_HEXENWAIL_1)], b"\n", b""));
         }
         (BadClients, _) => {
             // SAFETY: the rejected count remains live until the print.
@@ -1410,7 +1402,7 @@ unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
         svc::RAIN_EFFECT => {
             let mut size = wire.coords();
             // SAFETY: Only H2 uses the client-thread protocol selector.
-            let js19 = hw.is_none() && unsafe { js() };
+            let js19 = hw.is_none() && unsafe { wire_protocol().1 };
             let x = wire.angle(js19) as i32;
             let y = wire.angle(js19) as i32;
             let (color, count) = (wire.short(), wire.short());
@@ -1455,7 +1447,7 @@ impl SoundMessage {
         if cmd == svc::SPAWN_STATIC_SOUND {
             self.origin = wire.coords();
             // SAFETY: Only H2 consults the live protocol for this width.
-            self.index = if hw || unsafe { cl_protocol } == RAVEN_111 { wire.byte() } else { wire.short() };
+            self.index = if hw || unsafe { cl_protocol } == PROTOCOL_RAVEN_111 { wire.byte() } else { wire.short() };
             // Ambient volume and attenuation arrive in mixer units (255 and 64).
             self.volume = wire.byte() as f32;
             self.attenuation = wire.byte() as f32;
@@ -1700,7 +1692,7 @@ unsafe fn read_view(cmd: i32, entity: *mut i32, flags: *mut i32, hw: bool) -> Ac
         }
         SET_ANGLE | INTERPOLATE => {
             // SAFETY: The angles are disjoint from protocol state and the MSG reader.
-            let (angles, js19) = unsafe { (&mut *F.viewangles, !hw && js()) };
+            let (angles, js19) = unsafe { (&mut *F.viewangles, !hw && wire_protocol().1) };
             set_angles(&wire, angles, cmd == INTERPOLATE, js19);
             return Latch;
         }
@@ -2046,7 +2038,7 @@ pub(crate) unsafe fn hw_baseline() -> Baseline {
 /// Own the active MSG reader and protocol fields, disjoint from the baseline.
 unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
     // SAFETY: The client owns the reader and protocol selectors without reentry.
-    let (wire, js19) = unsafe { (reader::Wire::current(), js()) };
+    let (wire, js19) = unsafe { (reader::Wire::current(), wire_protocol().1) };
     let b = wire.baseline(js19, |model| {
         if (0..MODELS).contains(&model) { return Ok(()); }
         // Keep the rejected model, but leave the rest of the old baseline alone.
@@ -2278,8 +2270,8 @@ impl Packet {
             }
         }
         // SAFETY: The client owns both dialect selectors.
-        let (protocol, js19) = unsafe { (cl_protocol, js()) };
-        if self.bits & BIT20 != 0 && protocol != HEXENWAIL && !js19 { return Unsupported; }
+        let (protocol, js19) = unsafe { wire_protocol() };
+        if self.bits & BIT20 != 0 && protocol != PROTOCOL_HEXENWAIL_1 && !js19 { return Unsupported; }
         // SAFETY: Signon is exclusively accessible until the next action.
         let signon = unsafe { &mut *F.signon };
         if *signon == SIGNONS - 1 {
@@ -2414,7 +2406,7 @@ impl Packet {
             (&mut field!(e, msg_origins, [Vec3; 2]), &mut field!(e, msg_angles, [Vec3; 2]))
         };
         // SAFETY: No host call can change the dialect within this pose.
-        let (protocol, js19) = unsafe { (cl_protocol, js()) };
+        let (protocol, js19) = unsafe { wire_protocol() };
         for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
             if bits & origin != 0 { v.origin[i] = wire.coord(); }
             if bits & angle != 0 { v.angles[i] = wire.angle(js19); }
@@ -2433,7 +2425,7 @@ impl Packet {
             field!(e, scale, i32) = read!(U_SCALE, scale);
             field!(e, abslight, i32) = read!(U_SCALE, abslight);
         }
-        if bits & U_ALPHA != 0 && protocol == HEXENWAIL { v.alpha = wire.byte() as u8; }
+        if bits & U_ALPHA != 0 && protocol == PROTOCOL_HEXENWAIL_1 { v.alpha = wire.byte() as u8; }
         // SAFETY: The renderer stores alpha as a byte.
         unsafe { field!(e, alpha, u8) = v.alpha; }
         if let Some(slot) = self.state {
@@ -2711,7 +2703,7 @@ impl Packet {
         // SAFETY: Every artifact callback has returned before the tail is read.
         unsafe { inventory_tail(self.sc1, self.sc2, false); }
         // SAFETY: The current protocol determines whether objectives follow.
-        if unsafe { cl_protocol } > RAVEN_111 {
+        if unsafe { cl_protocol } > PROTOCOL_RAVEN_111 {
             // SAFETY: The two objective outputs are distinct client-owned words.
             unsafe {
                 if self.sc2 & SC2_OBJ != 0 { *F.objectives = long() as u32; }
@@ -2762,7 +2754,7 @@ unsafe fn level_name() {
     let old = !matches!(game, 0 | 1);
     // SAFETY: Only the client thread writes these protocol fields.
     unsafe {
-        EXTENDED = protocol >= UH2 && !old;
+        EXTENDED = protocol >= PROTOCOL_UH2_114 && !old;
         *F.gametype = if old { 0 } else { game };
     }
     if old && game >= 0 {
@@ -2784,7 +2776,7 @@ unsafe fn level_name() {
         }
         // SAFETY: Without a path, replay the peek as the start of a string.
         unsafe { msg_readcount = start; }
-    } else if game == 1 && protocol > RAVEN_111 {
+    } else if game == 1 && protocol > PROTOCOL_RAVEN_111 {
         // SAFETY: Only this reader updates the active king-of-hill index.
         unsafe { sv_kingofhill = short(); }
     }
@@ -2799,7 +2791,7 @@ impl Packet {
         // SAFETY: Decode once and publish on the packet thread.
         let version = unsafe { long() };
         unsafe { cl_protocol = version; }
-        if matches!(version, 18..=21 | HEXENWAIL) { Protocol }
+        if matches!(version, PROTOCOL_RAVEN_111..=PROTOCOL_UH2_114 | PROTOCOL_HEXENWAIL_1) { Protocol }
         else if self.cmd == svc::SERVER_INFO { WrongProtocol }
         else { BadVersion }
     }
@@ -2828,7 +2820,11 @@ impl Packet {
             PrecacheEntry::Full => { self.s = c"sound precaches".as_ptr(); TooMany }
             PrecacheEntry::End => {
                 // SAFETY: the packet thread owns the protocol used for reporting.
-                self.x = match unsafe { cl_protocol } { 18 => 256, 19 | 20 => 512, _ => SOUNDS };
+                self.x = match unsafe { cl_protocol } {
+                    PROTOCOL_RAVEN_111 => 256,
+                    PROTOCOL_RAVEN_112 | PROTOCOL_UQE_113 => 512,
+                    _ => SOUNDS,
+                };
                 Report
             }
         }
@@ -2842,7 +2838,7 @@ impl Packet {
         // SAFETY: The caller owns the selected MSG reader on this thread.
         let wire = unsafe { reader::Wire::current() };
         // SAFETY: The live protocol determines the extension format.
-        if unsafe { cl_protocol } >= UH2 {
+        if unsafe { cl_protocol } >= PROTOCOL_UH2_114 {
             let mut effects = 1;
             loop {
                 // SAFETY: The current string remains terminated until the next outer iteration.
@@ -3385,7 +3381,8 @@ unsafe fn packet_error(p: &Packet) -> i32 {
         // SAFETY: protocol and signon are live on the packet thread.
         BadVersion => numeric_report(&mut text, &[
             (b"CL_ParseServerMessage: Server is protocol ", unsafe { cl_protocol }),
-            (b" instead of ", RAVEN_112), (b", ", 20), (b", ", UH2), (b" or ", HEXENWAIL),
+            (b" instead of ", PROTOCOL_RAVEN_112), (b", ", PROTOCOL_UQE_113),
+            (b", ", PROTOCOL_UH2_114), (b" or ", PROTOCOL_HEXENWAIL_1),
         ], b"", hint),
         BadSignon => numeric_report(&mut text, &[
             (b"Received signon ", p.x), (b" when at ", unsafe { *F.signon }),
@@ -4293,7 +4290,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             }
             Protocol => {
                 // SAFETY: The protocol action selects the live client dialect.
-                let (protocol, is_js) = unsafe { (cl_protocol, js()) };
+                let (protocol, is_js) = unsafe { wire_protocol() };
                 let tail: &[u8] = if is_js { b" (jsHexen2)\n" } else { b"\n" };
                 numbers!(Host_TryPacketMap, (b"Server protocol: ", protocol); tail);
             }

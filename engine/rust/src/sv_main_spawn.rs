@@ -85,7 +85,7 @@ use crate::pr_records::{pr_functions, progs};
 use crate::cvar::game::{coop, deathmatch, max_temp_edicts, randomclass};
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
 use crate::edict_h2::Edict;
-use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
+use crate::h2_protocol::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
 use crate::server_client_h2::{INVENTORY_PAGES, MAX_ITEMS};
 use crate::sv_model_h2::{self as brush, TextureHeader};
 use crate::server_client_h2::map::{MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, SV_ClientInventoryPage};

@@ -6798,9 +6798,8 @@ unsafe fn old_protocol_requested() -> bool {
     // hwsv has no Hexen II protocol selector. Standalone filesystem
     // replays supply the same global as the original C session.
     #[cfg(feature = "sv_main_init")]
-    use crate::server_client_h2::{sv_protocol, PROTOCOL_RAVEN_111};
-    #[cfg(not(feature = "sv_main_init"))]
-    use crate::shared_consts::PROTOCOL_RAVEN_111;
+    use crate::server_client_h2::sv_protocol;
+    use crate::h2_protocol::PROTOCOL_RAVEN_111;
     #[cfg(not(feature = "sv_main_init"))]
     extern "C" { static sv_protocol: c_int; }
     // SAFETY: HWSV short-circuits before accessing the Hexen II server global.

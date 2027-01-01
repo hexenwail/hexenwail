@@ -75,7 +75,7 @@ use crate::msg_io::{
 use crate::sizebuf::{SZ_Clear, SZ_Init, SizeBufC};
 use crate::sv_clientdata;
 use crate::sv_main_ents::{SV_CleanupEnts, SV_PrepareClientEntities};
-use crate::server_client_h2::{PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
+use crate::h2_protocol::{PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
 use crate::net_loop_h2::{MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::server_client_h2::write_angle;

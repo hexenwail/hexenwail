@@ -74,6 +74,21 @@ pub(crate) mod hw_redirect {
     pub const RD_PACKET: i32 = 2;
 }
 
+// Hexen II protocol.h. Raven and jsHexen2 share the version number, not
+// the angle encoding or the meaning of entity update bit 20.
+#[allow(dead_code)]
+pub(crate) mod h2_protocol {
+    pub const PROTOCOL_RAVEN_111: i32 = 18;
+    pub const PROTOCOL_RAVEN_112: i32 = 19;
+    pub const PROTOCOL_UQE_113: i32 = 20;
+    pub const PROTOCOL_UH2_114: i32 = 21;
+    pub const PROTOCOL_HEXENWAIL_1: i32 = 100;
+
+    pub const fn is_js19(protocol: i32, enabled: i32) -> bool {
+        protocol == PROTOCOL_RAVEN_112 && enabled != 0
+    }
+}
+
 // HexenWorld protocol.h. Clients can read legacy v24; servers negotiate v25+.
 #[allow(dead_code)]
 pub(crate) mod hw_protocol {
@@ -738,7 +753,6 @@ pub(crate) mod shared_consts {
     pub const OFS_RETURN: usize = 1;
     pub const OFS_PARM0: usize = 4;
     pub const NUM_SPAWN_PARMS: usize = 16;
-    pub const PROTOCOL_RAVEN_111: core::ffi::c_int = 18;
     pub const H2_MAX_EDICTS: i32 = 32000;
     pub const H2_MAX_CLIENTS: usize = 16;
     pub const HW_MAX_EDICTS: usize = 768;
@@ -759,6 +773,18 @@ pub(crate) mod shared_consts {
     pub const PTR_ALIGN: usize = core::mem::align_of::<*mut core::ffi::c_void>();
     pub const MAX_QPATH: usize = 64;
     pub const WIN_MAX_PATH: usize = 260;
+
+    /// `MAX_OSPATH` from common/q_stdinc.h, which is the C library's PATH_MAX:
+    /// 4096 on glibc and emscripten's musl, 260 on mingw-w64, 1024 on Apple
+    /// and the BSDs. The Win32 replay also targets the Windows ABI.
+    #[cfg(any(windows, feature = "sys_win"))]
+    pub const PATH_MAX: usize = WIN_MAX_PATH;
+    #[cfg(all(not(feature = "sys_win"), any(target_vendor = "apple", target_os = "freebsd",
+              target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
+    pub const PATH_MAX: usize = 1024;
+    #[cfg(not(any(windows, feature = "sys_win", target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
+                  target_os = "openbsd", target_os = "dragonfly")))]
+    pub const PATH_MAX: usize = 4096;
     pub const HWNET_MAX_MSGLEN: usize = 7500;
     pub const NET_MAXMESSAGE: usize = 32768;
     pub const PITCH: usize = 0;

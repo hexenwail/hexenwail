@@ -151,6 +151,7 @@ use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
 use crate::svc_ops::SVC_START_EFFECT as START_EFFECT;
 use crate::cvar::game::{sv_ce_max_size, sv_ce_scale};
+use crate::h2_protocol::PROTOCOL_RAVEN_111;
 use crate::shared_consts::H2_MAX_LIGHTSTYLES;
 use crate::sizebuf::SizeBufC;
 
@@ -176,8 +177,6 @@ struct TargetFacts {
     client_edict: usize,
     protocol: *mut c_int,
     js_protocol19: *mut c_int,
-    raven_111: c_int,
-    raven_112: c_int,
 }
 
 
@@ -189,7 +188,7 @@ extern "C" {
 }
 
 server_facts!(SvEffectH2_TargetFacts, SvEffectH2_RustLayout,
-    fields, rain_flags, reliable_datagram, raven_112);
+    fields, rain_flags, reliable_datagram, js_protocol19);
 
 
 // H2-only effects; sv_effect_h2_target.c checks the wire numbers.
@@ -322,10 +321,9 @@ fn protocol() -> c_int {
 }
 
 fn js_protocol19() -> bool {
-    let f = facts();
-    // SAFETY: js_protocol19 points at the server's static qboolean (C int).
-    let js = unsafe { *f.js_protocol19 };
-    js != 0 && protocol() == f.raven_112
+    // SAFETY: sample the server's static qboolean before the live protocol.
+    let enabled = unsafe { *facts().js_protocol19 };
+    crate::h2_protocol::is_js19(protocol(), enabled)
 }
 
 /// # Safety

@@ -74,7 +74,7 @@
 use crate::pr_records::pr_functions;
 use crate::server_client_h2::localmodels;
 use crate::server_client_h2::{PRINT_DIAG_SYS, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
-use crate::server_client_h2::{
+use crate::h2_protocol::{
     PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
 };
 use crate::server_client_h2::{is_js19, sv, sv_protocol, sv_protocol_userset};

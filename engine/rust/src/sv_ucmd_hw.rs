@@ -98,7 +98,7 @@ use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::shared_consts::{
     HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_LIGHTSTYLES, HW_MAX_MODELS,
-    HW_MAX_SOUNDS, NUM_SPAWN_PARMS,
+    HW_MAX_SOUNDS, NUM_SPAWN_PARMS, PATH_MAX,
 };
 use crate::hw_redirect::RD_CLIENT;
 use crate::vm_callback::{execute, VmResult};
@@ -197,16 +197,13 @@ struct TargetFacts {
     v_deadflag: usize,
     v_skin: usize,
     v_inventory: usize,
-    max_ospath: c_int,
 }
 
 /// client_t's name[32], pinned by sv_ucmd_hw_target.c.
 const NAME_SIZE: usize = 32;
-/// At least MAX_OSPATH, pinned by sv_ucmd_hw_target.c.
-const OSPATH_BUF: usize = 4096;
 use crate::chat_tail::{open, Ending, Message};
 use crate::print_flags::{PRINT_NORMAL, PRINT_TERMONLY};
-use crate::libc_ffi::{atoi, fclose, fread, memset, realtime, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, fread, memset, realtime, strcmp};
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
@@ -257,7 +254,7 @@ extern "C" {
 use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
 server_facts!(SvUcmdHw_TargetFacts, SvUcmdHw_RustLayout,
-    lightstyles, g_time, client_size, max_ospath);
+    lightstyles, g_time, client_size, v_inventory);
 
 mod rules {
     #![forbid(unsafe_code)]
@@ -881,12 +878,11 @@ unsafe fn refuse_download() {
 /// (including any owned download stream) are live on this thread.
 unsafe fn begin_download_f() {
     let f = facts();
-    let mut buffer = [0u8; OSPATH_BUF];
-    // SAFETY: MAX_OSPATH is positive and pinned to fit the local buffer.
-    let len = unsafe {
-        q_strlcpy(buffer.as_mut_ptr().cast(), Cmd_Argv(1), f.max_ospath as usize);
-        strlen(buffer.as_ptr().cast())
-    };
+    let mut buffer = [0u8; PATH_MAX];
+    // SAFETY: the active argument is terminated and disjoint from buffer.
+    // q_strlcpy reports the source length, even when the copy was truncated.
+    let len = unsafe { q_strlcpy(buffer.as_mut_ptr().cast(), Cmd_Argv(1), buffer.len()) }
+        .min(buffer.len() - 1);
     // SAFETY: The server thread reads its registered cvars by value before any file I/O.
     let allow = unsafe {
         rules::Downloads {

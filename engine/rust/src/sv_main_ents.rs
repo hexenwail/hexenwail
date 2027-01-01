@@ -737,7 +737,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             // SAFETY: Both the interval flag and protocol are server-owned.
             if js && unsafe { (*ent).sendinterval } != 0 {
                 bits |= U_LERPFINISH;
-            } else if unsafe { sv_protocol } >= crate::server_client_h2::PROTOCOL_HEXENWAIL_1 {
+            } else if unsafe { sv_protocol } >= crate::h2_protocol::PROTOCOL_HEXENWAIL_1 {
                 // SAFETY: The VM resolves this static field name on the active edict.
                 let val = unsafe { GetEdictFieldValue(ent.cast(), c"alpha".as_ptr()) };
                 let newalpha = if val.is_null() {
