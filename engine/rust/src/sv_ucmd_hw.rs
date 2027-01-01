@@ -95,7 +95,7 @@ use crate::msg_io::{
 };
 use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
-use crate::shared_consts::HW_MAX_CLIENTS;
+use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_MODELS, HW_MAX_SOUNDS};
 use crate::hw_redirect::RD_CLIENT;
 use crate::vm_callback::{execute, VmResult};
 
@@ -194,13 +194,9 @@ struct TargetFacts {
     v_skin: usize,
     v_inventory: usize,
     protocol_ext: c_int,
-    max_sounds: c_int,
-    max_models: c_int,
-    max_datagram: c_int,
     max_lightstyles: c_int,
     spawn_parms_count: c_int,
     max_ospath: c_int,
-    max_info_string: c_int,
     dead_no: c_int,
 }
 
@@ -525,10 +521,10 @@ unsafe fn new_f() {
 /// # Safety
 /// `first` is 0 or 1, `list` covers `max` live precache entries (null or
 /// C string), and a connected client owns the current outgoing channel.
-unsafe fn classic_list(list: *const *const c_char, first: c_int, max: c_int) -> bool {
+unsafe fn classic_list(list: *const *const c_char, first: usize, max: usize) -> bool {
     for i in first..max {
         // SAFETY: first is 0 or 1; the loop never inspects the slot at max.
-        let name = unsafe { *list.add(i as usize) };
+        let name = unsafe { *list.add(i) };
         if name.is_null() {
             return false;
         }
@@ -543,9 +539,9 @@ unsafe fn classic_list(list: *const *const c_char, first: c_int, max: c_int) -> 
 unsafe fn list_f(models: bool) {
     let f = facts();
     let (list, max, svc, kind, func) = if models {
-        (f.model_precache, f.max_models, HW_SVC_MODELLIST, c"modellist", c"SV_Modellist_f")
+        (f.model_precache, HW_MAX_MODELS, HW_SVC_MODELLIST, c"modellist", c"SV_Modellist_f")
     } else {
-        (f.sound_precache, f.max_sounds, HW_SVC_SOUNDLIST, c"soundlist", c"SV_Soundlist_f")
+        (f.sound_precache, HW_MAX_SOUNDS, HW_SVC_SOUNDLIST, c"soundlist", c"SV_Soundlist_f")
     };
     // SAFETY: read protocol before the signon checks, as in the C handlers.
     let protocol = unsafe { int_of(host(), f.protocol) };
@@ -562,7 +558,7 @@ unsafe fn list_f(models: bool) {
         };
         if full && models {
             // SAFETY: switch bases rather than reading off the end of the models.
-            unsafe { classic_list(f.sound_precache, 0, f.max_sounds) };
+            unsafe { classic_list(f.sound_precache, 0, HW_MAX_SOUNDS) };
         }
         // SAFETY: terminate the list on the active channel.
         unsafe { MSG_WriteByte(out(), 0) };
@@ -589,7 +585,7 @@ unsafe fn list_f(models: bool) {
         // SAFETY: the unsigned bound leaves room for the skipped spawn dummy.
         let name = unsafe { *list.add(1 + n as usize) };
         // SAFETY: out points to the active client's embedded sizebuf.
-        if name.is_null() || unsafe { (*out()).cursize } >= f.max_datagram / 2 {
+        if name.is_null() || unsafe { (*out()).cursize } >= HW_MAX_DATAGRAM / 2 {
             break;
         }
         // SAFETY: the name is a non-null level string.
@@ -1223,10 +1219,10 @@ unsafe fn setinfo_f() {
         return; // privileged key
     }
 
-    // SAFETY: the target pins both capacities. Copy the info result before
+    // SAFETY: the adapter checks both client arrays. Copy the info result before
     // another lookup and re-read host for each update after engine calls.
     unsafe {
-        Info_SetValueForKey(at(host(), f.userinfo), Cmd_Argv(1), Cmd_Argv(2), f.max_info_string as usize);
+        Info_SetValueForKey(at(host(), f.userinfo), Cmd_Argv(1), Cmd_Argv(2), HW_MAX_INFO_STRING);
         let name = Info_ValueForKey(at(host(), f.userinfo), c"name".as_ptr());
         q_strlcpy(at(host(), f.name), name, NAME_SIZE);
         *at::<c_int>(host(), f.sendinfo) = 1;
