@@ -3123,7 +3123,7 @@ def source_checks(s):
         if ef.count("CL_Muzzle_HWEffectMoved(idx, ent);") != 3:
             errs.append("cl_effect.rs: turns, drill and bolt updates must each drop a slide the server moves")
         hwb = cm[cm.index("if unsafe { HWCL_Active() } != 0 {"):cm.index("advance_time()?")]
-        if "crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);" not in hwb:
+        if "crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_state::realtime);" not in hwb:
             errs.append("CL_ReadFromServer must report the HexenWorld ack to cl_muzzle")
         if not re.search(r"invoke\(CL_UpdateEffects\)\?;\s+invoke\(CL_Muzzle_ApplyEffects\)\?;", cm):
             errs.append("CL_ReadFromServer's HexenWorld branch must run CL_Muzzle_ApplyEffects after CL_UpdateEffects")
@@ -3257,7 +3257,7 @@ def check(cc, s, td):
         size = re.search(r"#define MAX_EDICTS (\d+)", ENT_STUBS)[1]
         layout = "mod server_client_h2 { pub mod map { pub const MAX_EDICTS: i32 = " + size + "; } }\n"
         layout += "mod cl_storage { pub struct Client { pub time: f64 } #[allow(non_upper_case_globals)] pub static mut cl: Client = Client { time: 0.0 }; }\n"
-        layout += 'mod host_frame { extern "C" { #[link_name="packet_now"] pub static realtime: f64; } }\n'
+        layout += 'mod host_state { extern "C" { #[link_name="packet_now"] pub static mut realtime: f64; } }\n'
         layout += 'mod cl_init { #[repr(C)] pub struct Cvar { pub integer:i32 } extern "C" { #[link_name="packet_enabled"] pub static cl_muzzle_hw:Cvar; } }\n'
         layout += '#[no_mangle] pub unsafe extern "C" fn acknowledge(ack:i32, enabled:bool, now:f64) { engine::acknowledge(ack,enabled,now); }\n'
         subprocess.run(["rustc", "--cfg=test", "--edition=2021", "--crate-type=lib", "--emit=obj", '--cfg=feature="cl_hw_serverdata"',
@@ -3387,7 +3387,7 @@ MUTANTS = [
     ("no slide in the HexenWorld frame", "clmain",
      "        invoke(CL_Muzzle_ApplyEffects)?;\n", "", 1),
     ("no ack fed in", "clmain",
-     "                crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);\n", "", 1),
+     "                crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_state::realtime);\n", "", 1),
     # slice 2: the temp-entity flyers, cl_muzzle_math.h
     ("the axe blade pairs with the vorpal sword", "math",
      '\tcase MZ_TE_AXE:\n\t\treturn "models/axe.mdl";\n', '\tcase MZ_TE_AXE:\n\t\treturn "models/vorpal.mdl";\n', 1),

@@ -10,7 +10,7 @@
 use crate::client_static::cls;
 use crate::cl_storage::cl;
 use crate::cvar::{CvarC, CVAR_ARCHIVE};
-use crate::host_frame::host_frametime;
+use crate::host_state::host_frametime;
 use crate::host_rules::skill;
 use crate::server_client_h2::sv;
 use core::ffi::c_char;

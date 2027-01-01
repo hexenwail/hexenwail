@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::client_static::cls;
-use crate::host_frame::host_frametime;
+use crate::host_state::host_frametime;
 use crate::host_rules::{sv_autosave, sv_autosave_interval};
 use crate::player_h2::sv_player;
 use crate::quakestore::PATH_MAX;

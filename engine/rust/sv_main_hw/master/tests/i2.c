@@ -1189,7 +1189,7 @@ int main (int argc, char **argv)
 	 || h->protocol_version_hexenwail_1 != PROTOCOL_VERSION_HEXENWAIL_1
 	 || SvMainHw_LocalModels () != localmodels[0] || SvMainHw_ProtocolAddr () != &sv_protocol
 	 || SvMainHw_MemBase () != fake_hunk[1] || SvMainHw_MemSize () != 4242
-	 || SvMainHw_HostHunkLevel () != &host_hunklevel || (void *) SvMainHw_HostInitialized () != (void *) &host_initialized
+	 || SvMainHw_HostHunkLevel () != &host_hunklevel
 	 || (sv.state = ss_loading, SvMainHw_SvState () != ss_loading)
 	 || strcmp (SvMainHw_ExeStamp (), stamp) || SvMainHw_Svs () != (unsigned char *) &svs)
 	{

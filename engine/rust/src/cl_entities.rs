@@ -690,7 +690,7 @@ unsafe fn alias_flash(renderer: i32, index: i32, event: bool) {
 mod presentation {
     use super::*;
     #[cfg(feature = "engine_storage")]
-    use crate::{cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, cl_numvisedicts}, host_frame::host_frametime};
+    use crate::cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, cl_numvisedicts};
 
     // Interpolation and light hints survive level changes, unlike the pools.
     // SAFETY: the hints, counters and scratch light contain only numeric values.
@@ -752,7 +752,6 @@ mod presentation {
         static mut chase_active: CvarC;
         static mut r_dlight_profiles: CvarC;
     }
-    #[cfg(not(feature = "engine_storage"))]
     use crate::libc_ffi::host_frametime;
 
     /// # Safety

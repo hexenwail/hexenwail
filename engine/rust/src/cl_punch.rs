@@ -6,7 +6,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::{cl_storage::cl, host_frame::host_frametime};
+use crate::{cl_storage::cl, host_state::host_frametime};
 
 use crate::Vec3;
 // [current, previous], shared with Hexen II clientdata and demo rewind.

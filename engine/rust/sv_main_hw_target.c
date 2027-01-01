@@ -65,7 +65,6 @@ extern int	sv_protocol;
 extern cvar_t	maxspectators;
 
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
-double SvMainHw_Realtime (void)		{ return realtime; }
 double SvMainHw_SvTime (void)		{ return sv.time; }
 int SvMainHw_DmMode (void)		{ return dmMode.integer; }
 int SvMainHw_ProgsHaveSiege (void)	{ return SV_PROGS_HAVE_SIEGE ? 1 : 0; }
@@ -88,7 +87,6 @@ cvar_t *SvMainHw_MaxClients (void)	{ return &maxclients; }
 cvar_t *SvMainHw_MaxSpectators (void)	{ return &maxspectators; }
 int SvMainHw_SetNewParms (void)		{ return *sv_globals.SetNewParms; }
 float *SvMainHw_Parms (void)		{ return sv_globals.parm; }
-double *SvMainHw_RealtimeAddr (void)	{ return &realtime; }
 double *SvMainHw_SvTimeAddr (void)	{ return &sv.time; }
 unsigned char *SvMainHw_MasterAdr (void)	{ return (unsigned char *) master_adr; }
 FILE **SvMainHw_LogFileAddr (void)	{ return &sv_logfile; }
@@ -146,7 +144,6 @@ int SvMainHw_MemSize (void)		{ return host_parms->memsize; }
 int *SvMainHw_HostHunkLevel (void)	{ return &host_hunklevel; }
 /* qboolean is a 4-byte enum, which GCC gives unsigned int: written as an
  * int, true (1) is the same bytes */
-int *SvMainHw_HostInitialized (void)	{ return (int *) &host_initialized; }
 int SvMainHw_SvState (void)		{ return sv.state; }
 /* the C printed sv_main.c's own stamp; this is this file's */
 const char *SvMainHw_ExeStamp (void)	{ return "Exe: " __TIME__ " " __DATE__ "\n"; }

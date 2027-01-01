@@ -77,7 +77,7 @@ mutants=(
 	'KILL|the high-water mark inclusive|s/\Qsize > LOG_HIGHWATER\E/size >= LOG_HIGHWATER/'
 	'KILL|ten minutes inclusive|s/\Qelapsed() > LOG_FLUSH\E/elapsed() >= LOG_FLUSH/'
 	'KILL|an empty buffer swapped|s/\Q && size != 0)\E/)/'
-	'KILL|the swap time not kept|s/\Q        *logtime() = SvMainHw_Realtime();\E\n//'
+	'KILL|the swap time not kept|s/\Q        *logtime() = realtime;\E\n//'
 	'KILL|the sequence saturates|s/\Q(*seq).wrapping_add(1)\E/(*seq).saturating_add(1)/'
 	'KILL|the new buffer not emptied|s/\Q            (*sz).cursize = 0;\E\n\Q\E//'
 	'KILL|the old buffer emptied|s/\Q            sz = log_sizebuf(*seq);\E\n\Q            (*sz).cursize = 0;\E\n\Q\E/            (*sz).cursize = 0;\n            sz = log_sizebuf(*seq);\n/'

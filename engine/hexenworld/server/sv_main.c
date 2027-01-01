@@ -27,10 +27,6 @@
  * H4b), reads it through engine/rust/sv_main_hw_target.c; SV_Init sets it. */
 int	sv_protocol = 0;
 
-quakeparms_t	*host_parms;
-
-qboolean	host_initialized;		// true if into command execution (compatability)
-
 /* The shared progs code (h2shared/pr_edict.c) allocates edicts against a
  * RUNTIME limit now, not the compile-time MAX_EDICTS it used to -- Hexen II
  * grew a max_edicts cvar and ED_Alloc follows it.  HexenWorld has no such
@@ -38,9 +34,6 @@ qboolean	host_initialized;		// true if into command execution (compatability)
  * the shared file free of #ifdefs and leaves the obvious place to hang a
  * cvar on if HexenWorld ever wants one. */
 int		sv_max_edicts = MAX_EDICTS;
-
-double		host_frametime;
-double		realtime;			// without any filtering or bounding
 
 int			host_hunklevel;
 
@@ -254,8 +247,8 @@ two.
 
 /* SV_Init is engine/rust/src/sv_main_hw.rs (#469 slice I2), and keeps its
  * host.h prototype: sys_unix.c and sys_win.c call it.  It sets sv_protocol
- * from -protocol, and host_hunklevel and host_initialized, which stay
- * here.  Its "Exe:" line prints sv_main_hw_target.c's __TIME__ and
+ * from -protocol and host_hunklevel here, then publishes host_initialized
+ * in shared host storage. Its "Exe:" line prints sv_main_hw_target.c's __TIME__ and
  * __DATE__, the build stamp of that file rather than of this one.  The C
  * original moved verbatim into engine/rust/sv_main_hw/tests/sv_main_hw_i2.c.
  * SV_Error, above, stays C: it is variadic, and the Rust SV_Init calls it. */

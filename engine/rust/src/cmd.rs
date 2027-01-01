@@ -231,22 +231,10 @@ use crate::strlcat::q_strlcat;
 use crate::libc_ffi::q_strlcat;
 use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark, Hunk_LowMark, Z_Free, Z_Malloc, Z_Strdup};
 
-use crate::libc_ffi::{com_token, host_parms, COM_Parse, CON_Printf, fprintf, q_strncasecmp, strcpy, Sys_Error};
+use crate::libc_ffi::{com_token, host_initialized, host_parms, COM_Parse, CON_Printf, fprintf, q_strncasecmp, strcpy, Sys_Error};
 #[cfg(feature = "vm_callbacks")]
 use crate::libc_ffi::Cmd_TryInvoke;
 extern "C" {
-    /// `host_parms` from engine/hexen2/host.h.  com_argc/com_argv are macros
-    /// over its argc/argv (common.h:92-93), so there is no symbol to bind.
-
-    /// `host_initialized` from engine/hexen2/host.h: Cmd_AddCommand refuses
-    /// once it is set, because a hunk allocation then would be stomped.
-    static mut host_initialized: c_int;
-
-    /// The real function behind the `Con_Printf(fmt, ...)` macro.  Variadic,
-    /// and Rust performs no C default argument promotions: integer arguments
-    /// are passed already widened to c_int.
-
-
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
 }
 

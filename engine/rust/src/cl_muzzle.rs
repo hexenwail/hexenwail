@@ -168,7 +168,7 @@ pub unsafe extern "C" fn CL_Muzzle_HWSent(sequence: i32) {
         MZ_HW_Record(
             (&raw mut mz_hw_ring).cast(),
             sequence,
-            crate::host_frame::realtime,
+            crate::host_state::realtime,
             V_ViewOrigin,
             V_ViewAngles,
         );
