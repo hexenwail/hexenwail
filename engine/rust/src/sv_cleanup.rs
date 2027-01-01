@@ -9,8 +9,7 @@
 use crate::c_cast::cvt_c;
 use crate::libc_ffi::pr_edict_size;
 use crate::ptr_at;
-
-const EF_MUZZLEFLASH: i32 = 2;
+use crate::world_consts::EF_MUZZLEFLASH;
 
 /// Skip the world, but visit every other slot, including free edicts.
 /// The VM controls the byte stride. Only HW has a one-frame weapon sound.

@@ -236,11 +236,11 @@ use crate::msg_io::{
     MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
 };
 use crate::player_class::CLASS_DWARF;
-use crate::world_consts::EF_NODRAW;
+use crate::world_consts::{EF_NODRAW, FL_CLASS_DEPENDENT};
 use crate::sizebuf::SizeBufC;
 use crate::entity_update::{hw::*, U_ALPHA};
 use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
-use crate::sv_appearance::{class_model_name, entalpha_encode, light_byte, percent_byte, FL_CLASS_DEPENDENT};
+use crate::sv_appearance::{class_model_name, entalpha_encode, light_byte, percent_byte};
 use crate::sv_artifacts as inventory;
 use crate::svc_ops::{
     HW_SVC_DELTAPACKETENTITIES, HW_SVC_NAILS, HW_SVC_PACKETENTITIES, HW_SVC_PACKMISSILE,

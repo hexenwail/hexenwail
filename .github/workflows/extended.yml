@@ -141,6 +141,9 @@ jobs:
       - name: centerprint and plaque line bounds
         run: python3 tools/test_centerprint_bounds.py
 
+      - name: Big menu font point-samples by default
+        run: python3 tools/test_menufont_filter.py
+
       - name: HexenWorld pmove carry-over
         run: python3 tools/test_hw_pmove_carry.py
 

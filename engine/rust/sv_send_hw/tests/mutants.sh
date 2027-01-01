@@ -34,7 +34,7 @@ mutants=(
 	'sv_send_hw|truncate fractional scores before comparison|s/\Qlet frags = || unsafe { *at::<f32>(edict_of(*hc), f.frags) };\E/let frags = || unsafe { cvt_c(*at::<f32>(edict_of(*hc), f.frags)) as f32 };/'
 	'sv_send_hw|wrong siege losses|s/\Qf.def_losses, f.att_losses\E/f.def_losses, f.def_losses/'
 	'sv_cleanup|leave weapon sounds|s/\Qunsafe { *ptr_at::<f32>(ent, offset) = 0.0 };\E//'
-	'sv_cleanup|leave muzzle flashes|s/EF_MUZZLEFLASH: i32 = 2/EF_MUZZLEFLASH: i32 = 0/'
+	'lib|leave muzzle flashes|s/EF_MUZZLEFLASH: i32 = 2/EF_MUZZLEFLASH: i32 = 0/'
 	'sv_send_hw|leave disconnect choked|s/\Qf.cleartime) = 0.0\E/f.cleartime) = 42.0/'
 	'sv_send_hw|saturating choke|s/\Q(*choke).wrapping_add(1)\E/(*choke).saturating_add(1)/'
 	'sv_send_hw|send-all skips zombies|s/\Qif unsafe { state(c) } != CS_FREE as c_uint {\E/if unsafe { state(c) } > 1 {/'
