@@ -123,31 +123,14 @@ sv_effect_file_result_t SvEffect_LoadLightstyles (FILE *fh, char str[32768]);
 sv_effect_status_t SvEffect_Update (sizebuf_t *sb);
 #endif
 
-static inline const char *SvEffect_Diagnostic (sv_effect_status_t status)
-{
-	switch (status)
-	{
-	case SV_EFFECT_OK:
-		return NULL;
-	case SV_EFFECT_FULL:
-		return "MAX_EFFECTS reached";
-	case SV_EFFECT_BAD_PARSE:
-		return "SV_ParseEffect: bad type";
-	case SV_EFFECT_BAD_SEND:
-		return "SV_SendEffect: bad type";
-	case SV_EFFECT_BAD_MULTI:
-		return "SV_ParseMultiEffect: bad type";
-	}
-	return NULL;
-}
+const char *SvEffect_Diagnostic (sv_effect_status_t status);
 
 /* Only the C caller delivers the QC diagnostic, after the effect code has
  * returned. Do not substitute Host_Error: PR_RunError records VM history. */
 static inline void SvEffect_Finish (sv_effect_status_t status)
 {
-	const char *message = SvEffect_Diagnostic (status);
-	if (message)
-		PR_RunError ("%s", message);
+	if (status != SV_EFFECT_OK)
+		PR_RunError ("%s", SvEffect_Diagnostic (status));
 }
 
 #endif

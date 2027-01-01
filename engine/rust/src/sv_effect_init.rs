@@ -28,6 +28,19 @@ pub enum EffectStatus {
     BadMulti,
 }
 
+/// Return a static diagnostic. Only the C caller may raise a QC error,
+/// after all Rust frames involved in the effect have returned.
+#[no_mangle]
+pub extern "C" fn SvEffect_Diagnostic(status: EffectStatus) -> *const c_char {
+    match status {
+        EffectStatus::Ok => ptr::null(),
+        EffectStatus::Full => c"MAX_EFFECTS reached".as_ptr(),
+        EffectStatus::BadParse => c"SV_ParseEffect: bad type".as_ptr(),
+        EffectStatus::BadSend => c"SV_SendEffect: bad type".as_ptr(),
+        EffectStatus::BadMulti => c"SV_ParseMultiEffect: bad type".as_ptr(),
+    }
+}
+
 /// Keep the address of pr_globals, not a borrow or a snapshot of VM memory.
 #[derive(Clone, Copy)]
 pub(super) struct Params(*const *mut c_float);

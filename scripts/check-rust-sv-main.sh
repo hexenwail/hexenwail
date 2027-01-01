@@ -464,7 +464,7 @@ echo "  hwsv: the frame updates and send loop are sv_send_hw.rs's alone"
 # #1153/#1674: the Rust operations return a status to the C adapters.
 # No sv_effect.c object is built; SV_ClearEffects stays private.
 hweffect_symbols=(SvEffect_Send SvEffect_Parse SvEffect_ParseMulti SV_GetMultiEffectId SV_setseed
-	SV_seedrand SvEffect_Save SvEffect_Load)
+	SV_seedrand SvEffect_Save SvEffect_Load SvEffect_Diagnostic)
 for sym in "${hweffect_symbols[@]}"; do
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
