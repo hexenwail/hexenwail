@@ -26,7 +26,7 @@ set -euo pipefail
 mutants=(
 	'CONTROL|a comment changes|s/\/\/ ZOID visibility tracking/\/\/ visibility tracking, after ZOID/'
 	# the players: who is seen
-	'KILL|unspawned clients sent|s/!= h\.cs_spawned \{/== h.cs_spawned {/'
+	'KILL|unspawned clients sent|s/!= CS_SPAWNED \{/== CS_SPAWNED {/'
 	'KILL|spec_track ignored|s/ && !\(spec_track != 0 && spec_track\.wrapping_sub\(1\) == j\)//'
 	'KILL|spec_track off by one|s/spec_track\.wrapping_sub\(1\) == j/spec_track == j/'
 	'KILL|EF_NODRAW players treated as drawn|s~\Qif cvt_c(unsafe { vf(ent, h.v_effects) }) & h.ef_nodraw != 0 {\E~if false {~'

@@ -69,6 +69,8 @@ use crate::HOST_HUNKLEVEL;
 use crate::msg_io::MSG_WriteAngle;
 use crate::player_hw::host_client;
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
+use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
+use crate::hw_server_state::{SS_ACTIVE, SS_DEAD, SS_LOADING};
 use crate::shared_consts::{HW_MAX_CLIENTS, MAX_QPATH};
 use crate::sizebuf::SizeBufC;
 use crate::sv_localmodels::hw::{LOCALMODELS, MAX_MODELS};
@@ -192,11 +194,6 @@ struct TargetFacts {
     max_signon: c_int,
     spawn_parms: c_int,
     max_leafs: c_int,
-    connected: c_int,
-    spawned: c_int,
-    dead: c_int,
-    loading: c_int,
-    active: c_int,
     frame_time: c_double,
 }
 
@@ -399,7 +396,7 @@ crate::vm_export!(SV_SaveSpawnparms, SV_TrySaveSpawnparms, save_spawnparms());
 unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
     let f = facts();
     // SAFETY: state is readable even before the first map.
-    if unsafe { *f.state } == 0 {
+    if unsafe { *f.state } == SS_DEAD {
         return Ok(()); // no progs loaded yet
     }
     // SAFETY: progs are loaded and the persistent server fields are writable.
@@ -412,11 +409,11 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
         // callback left it valid for this iteration.
         let client = unsafe { host_client };
         // SAFETY: client_state is an initialized integer at the target offset.
-        if unsafe { *at::<c_int>(client, f.client_state) } == f.spawned {
+        if unsafe { *at::<c_int>(client, f.client_state) } == CS_SPAWNED {
             // SAFETY: spawned clients have a live edict. The VM uses a byte
             // offset from the edict base, not an entity number.
             unsafe {
-                *at::<c_int>(client, f.client_state) = f.connected;
+                *at::<c_int>(client, f.client_state) = CS_CONNECTED;
                 let edict = *at::<*mut u8>(client, f.client_edict);
                 **f.g_self = (edict as isize).wrapping_sub(*f.edicts as isize) as c_int;
                 crate::vm_callback::execute(**f.g_change_parms, c"SetChangeParms".as_ptr())?;
@@ -596,7 +593,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // SAFETY: the persistent spawn count and state are server-owned.
     unsafe {
         *f.spawncount = (*f.spawncount).wrapping_add(1);
-        *f.state = f.dead;
+        *f.state = SS_DEAD;
     }
 
     // SAFETY: the old map is dead. No references to models or hunk storage
@@ -698,7 +695,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
 
     // SAFETY: slot zero is reserved; allow precaching before looking it up.
     let ent = unsafe {
-        *f.state = f.loading;
+        *f.state = SS_LOADING;
         EDICT_NUM(0)
     };
     // SAFETY: the target offsets address writable fields of the world edict.
@@ -769,7 +766,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
             *at::<*const c_char>(*f.world, f.model_entities),
             || SV_FindModelNumbers(),
             f.state,
-            f.active,
+            SS_ACTIVE,
             f.frame_time,
             Some(&raw mut realtime),
             || physics_frame_hw(),

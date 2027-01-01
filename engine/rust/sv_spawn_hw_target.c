@@ -6,6 +6,7 @@
  */
 #include "quakedef.h"
 
+_Static_assert (ss_dead == 0 && ss_loading == 1 && ss_active == 2, "Rust HW server states");
 _Static_assert (sizeof (client_state_t) == sizeof (int) && sizeof (server_state_t) == sizeof (int),
 		"client and server states are ints");
 _Static_assert (sizeof (qboolean) == sizeof (int) && sizeof (string_t) == sizeof (int) &&
@@ -65,7 +66,6 @@ typedef struct {
 	void		*g_w2_respawn, *g_alt_respawn, *g_fixed_level, *g_auto_items, *g_dm_mode;
 	void		*g_easy_fourth, *g_pattern_runner, *g_max_players;
 	int		max_signon, spawn_parms, max_leafs;
-	int		connected, spawned, dead, loading, active;
 	double		frame_time;
 } sv_spawn_hw_facts_t;
 
@@ -96,6 +96,5 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	GLOBAL(autoItems), GLOBAL(dmMode), GLOBAL(easyFourth), GLOBAL(patternRunner),
 	GLOBAL(max_players),
 	MAX_SIGNON_BUFFERS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS,
-	cs_connected, cs_spawned, ss_dead, ss_loading, ss_active,
 	HX_FRAME_TIME
 };

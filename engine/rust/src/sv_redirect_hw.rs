@@ -12,6 +12,8 @@
 use core::ffi::{c_char, c_int, c_uint, CStr};
 use core::ptr;
 
+use crate::hw_client_state::CS_FREE;
+use crate::hw_server_state::SS_DEAD;
 use crate::hw_redirect::{A2C_PRINT, RD_CLIENT, RD_NONE, RD_PACKET};
 use crate::hw_print_levels::PRINT_HIGH;
 use crate::print_flags::{PRINT_DEVEL as DEVEL, PRINT_TERMONLY as TERM_ONLY};
@@ -132,7 +134,7 @@ mod routing {
                 Start => match self.source {
                     Source::Console if self.suppressed() && self.full_log == 0 => Done,
                     Source::Client if self.level < self.threshold => Done,
-                    Source::Command if self.state == 0 => Done,
+                    Source::Command if self.state == SS_DEAD => Done,
                     Source::End => self.flush(mode, out, &[]),
                     _ => Format,
                 },
@@ -152,7 +154,7 @@ mod routing {
                 },
                 BroadcastEcho => self.next_client(),
                 Echo => Log,
-                Lookup if self.level < self.threshold || self.state == 0 => self.next_client(),
+                Lookup if self.level < self.threshold || self.state == CS_FREE => self.next_client(),
                 Lookup => self.opcode(),
                 // Keep the three independent sizebuf reservations: a recoverable
                 // overflow may discard the opcode or both bytes before the text.

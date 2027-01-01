@@ -113,8 +113,6 @@ struct TargetFacts {
     dmg_inflictor: usize,
     max_models: c_int,
     stat_weapon: c_int,
-    connected: c_int,
-    spawned: c_int,
     nodraw: c_int,
     siege: c_int,
 }
@@ -155,6 +153,7 @@ use crate::libc_ffi::{strcmp, CON_Printf, GetEdictFieldValue, PR_GetString};
 use crate::hw_print_levels::PRINT_HIGH;
 use crate::print_flags::PRINT_NORMAL;
 
+use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED};
 use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_MAX_PLAYER_CLASS};
 
 // Server-thread storage shared directly with sv_ents_hw. Map setup resets
@@ -447,7 +446,7 @@ unsafe fn valid_to_show_name(ent: *mut u8) -> bool {
 unsafe fn player(cl: *mut u8) -> bool {
     let f = facts();
     // SAFETY: state is initialized for all slots, spectator for spawned ones.
-    unsafe { state(cl) == f.spawned as c_uint && *at::<c_int>(cl, f.spectator) == 0 }
+    unsafe { state(cl) == CS_SPAWNED as c_uint && *at::<c_int>(cl, f.spectator) == 0 }
 }
 
 /// # Safety
@@ -570,7 +569,7 @@ unsafe fn update_to_reliable_messages() {
             let cl = client(j);
             // SAFETY: j indexes the fixed client array; read state lazily
             // since a previous recipient's write can change it.
-            (unsafe { state(cl) } >= f.connected as c_uint).then(|| (cl, message(cl)))
+            (unsafe { state(cl) } >= CS_CONNECTED as c_uint).then(|| (cl, message(cl)))
         })
     };
 
@@ -589,7 +588,7 @@ unsafe fn update_to_reliable_messages() {
     unsafe { *hc = client(0) };
     for i in 0..MAX_CLIENTS {
         // SAFETY: each cursor value at loop entry denotes a live slot.
-        if unsafe { state(*hc) } == f.spawned as c_uint {
+        if unsafe { state(*hc) } == CS_SPAWNED as c_uint {
             // SAFETY: this spawned slot has an initialized sendinfo flag.
             let sendinfo = unsafe { at::<c_int>(*hc, f.sendinfo) };
             if unsafe { *sendinfo } != 0 {
@@ -664,7 +663,7 @@ unsafe fn update_to_reliable_messages() {
 
     let stage_datagram = |cl| {
         // SAFETY: recipients yields live slots; recheck after reliable delivery.
-        if unsafe { state(cl) } == f.spawned as c_uint {
+        if unsafe { state(cl) } == CS_SPAWNED as c_uint {
             // SAFETY: the spawned client's datagram and server stage are disjoint.
             unsafe { sv_clientdata::append(at(cl, f.client_datagram), f.datagram) };
         }
@@ -692,7 +691,7 @@ pub(crate) unsafe fn send_client_messages() -> VmResult<()> {
     for i in 0..MAX_CLIENTS {
         let c = client(i);
         // SAFETY: i is bounded by the target's fixed client capacity.
-        if unsafe { state(c) } == 0 {
+        if unsafe { state(c) } == CS_FREE as c_uint {
             continue;
         }
         // SAFETY: every non-free slot has an initialized reliable buffer.
@@ -736,7 +735,7 @@ pub(crate) unsafe fn send_client_messages() -> VmResult<()> {
         }
 
         // SAFETY: the channel query leaves this slot initialized.
-        if unsafe { state(c) } == f.spawned as c_uint {
+        if unsafe { state(c) } == CS_SPAWNED as c_uint {
             // SAFETY: the spawned client satisfies the frame contract.
             unsafe { send_client_datagram(c) }?;
         } else {
@@ -762,7 +761,7 @@ pub(crate) unsafe fn send_messages_to_all() -> VmResult<()> {
     for i in 0..MAX_CLIENTS {
         let c = client(i);
         // SAFETY: i indexes the server's fixed client array.
-        if unsafe { state(c) } != 0 {
+        if unsafe { state(c) } != CS_FREE as c_uint {
             // SAFETY: every non-free slot has a writable send flag.
             unsafe { *at::<c_int>(c, f.send_message) = 1 };
         }
