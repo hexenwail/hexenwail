@@ -14,7 +14,7 @@
 
 use crate::brush_types::{Leaf, Node, Plane};
 use crate::shared_consts::MAX_MAP_LEAFS;
-use crate::vector::{dot, length_f32, squared};
+use crate::vector::{dot, normalize, squared};
 use core::{array, ffi::c_void, ptr};
 
 use crate::Vec3;
@@ -335,11 +335,10 @@ pub unsafe extern "C" fn RenderVis_ScreenEdges(x: f32, y: f32, width: f32, heigh
     for (i, slope) in slopes.into_iter().enumerate() {
         let mut n = [0.0, 0.0, 1.0];
         n[i / 2] = slope as f32;
-        let length = length_f32(n);
-        let scale = (1.0 / length as f64) as f32;
+        normalize(&mut n);
         // SAFETY: each slope selects one output; preserve unrelated fields.
         unsafe {
-            (*out.add(i)).normal = n.map(|v| v * scale);
+            (*out.add(i)).normal = n;
             (*out.add(i)).kind = 5;
         }
     }

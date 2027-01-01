@@ -58,7 +58,7 @@ type Channels = [Channel; MAX_CHANNELS];
 use crate::Vec3 as Vector;
 use crate::libc_ffi::strtol;
 // Keep the same double-precision libm calls as the C mixer.
-use crate::libm_math::{atan2, cos, sin, sqrt};
+use crate::libm_math::{atan2, cos, sin};
 use crate::c_rand as rand;
 use crate::libc_ffi::atoi;
 extern "C" {
@@ -212,6 +212,7 @@ pub extern "C" fn SND_NegotiateChannels(request: i32, device: i32) -> i32 {
 #[forbid(unsafe_code)]
 mod policy {
     use super::*;
+    use crate::vector::{dot, length_f32, normalize_with_length};
 
     pub(super) fn options(options: &mut Options, legacy: Option<(i32, &[i32])>,
         mix: Option<i32>, bits: Option<i32>, requested: Option<i32>) -> i32 {
@@ -234,10 +235,6 @@ mod policy {
             } else { warnings |= 4; }
         }
         warnings
-    }
-
-    fn dot(a: &Vector, b: &Vector) -> f32 {
-        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     }
 
     // ITU-R BS.775 azimuths in increasing order, paired with SDL output slots.
@@ -277,7 +274,7 @@ mod policy {
         }
         let mut v: Vector = core::array::from_fn(|i| ch.origin[i] - listener.origin[i]);
         // Preserve VectorNormalize and the C double-expression rounding points.
-        let length = sqrt(dot(&v, &v) as f64) as f32;
+        let length = length_f32(v);
         let scale = 1.0 - (length * ch.dist_mult) as f64;
         let surround = listener.channels > 2;
         let volume = ch.master_vol as f32 * scale as f32;
@@ -287,13 +284,10 @@ mod policy {
             ch.extravol.fill(0);
             return;
         }
-        if length != 0.0 {
-            let inverse = (1.0 / length as f64) as f32;
-            for x in &mut v { *x *= inverse; }
-        }
-        let right = dot(listener.right, &v);
+        normalize_with_length(&mut v, length);
+        let right = dot(*listener.right, v);
         if surround {
-            let gains = pan(listener.channels, right, dot(listener.forward, &v), volume);
+            let gains = pan(listener.channels, right, dot(*listener.forward, v), volume);
             ch.leftvol = gains[0];
             ch.rightvol = gains[1];
             ch.extravol.copy_from_slice(&gains[2..]);
