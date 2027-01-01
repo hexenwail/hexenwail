@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::volley_wire::BOLTS;
 use crate::Vec3;
 
 #[repr(C)]
@@ -153,13 +154,13 @@ pub(crate) struct Star {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Xbow {
-    pub origin: [Vec3; 5],
+    pub origin: [Vec3; BOLTS],
     pub velocity: Vec3,
     pub angle: Vec3,
-    pub vel: [Vec3; 5],
-    pub ent: [i32; 5],
-    pub state: [i32; 5],
-    pub gone: [f32; 5],
+    pub vel: [Vec3; BOLTS],
+    pub ent: [i32; BOLTS],
+    pub state: [i32; BOLTS],
+    pub gone: [f32; BOLTS],
     pub time: f32,
     pub active: i32,
     pub turned: i32,

@@ -208,7 +208,7 @@ pub unsafe extern "C" fn VM_UpdateEffect(
             let cmd = cvt_c(word(0));
             // SAFETY: append the command before mutating any bolt fields.
             unsafe { MSG_WriteByte(msg, cmd) };
-            let bolt = rules::bolt(cmd);
+            let bolt = crate::volley_wire::bolt(cmd);
             if bolt.remove {
                 // SAFETY: `active` names the mask and the index is in 0..8.
                 unsafe { *int(f.active) &= !(1 << bolt.index) };
@@ -375,20 +375,6 @@ mod rules {
         let packed = word.to_bits() as i32;
         let owner = packed & 0x0fff;
         (owner, packed >> 12, if owner == 0 { 2 } else { 1 })
-    }
-
-    pub(super) struct Bolt {
-        pub index: usize,
-        pub remove: bool,
-        pub turn: bool,
-    }
-
-    pub(super) fn bolt(cmd: i32) -> Bolt {
-        Bolt {
-            index: ((cmd >> 4) & 7) as usize,
-            remove: cmd & 1 != 0,
-            turn: cmd & 128 != 0,
-        }
     }
 
     pub(super) fn objective(mask: &mut u32, index: u32, mode: u32) {
