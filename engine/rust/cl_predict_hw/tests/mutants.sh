@@ -32,7 +32,10 @@ else
     mkdir -p "$dest/tests"
     cp -R cl_predict_hw/{Cargo.toml,src} "$dest/"
     cp -R cl_predict_hw/tests/{fixtures,replay.rs} "$dest/tests/"
-    cp src/{cl_predict_hw,msg_io,sizebuf}.rs "$work/engine/rust/src/"
+    cp src/{lib,cl_predict_hw,msg_io,physent,sizebuf}.rs "$work/engine/rust/src/"
+    mkdir -p "$work/engine/rust"/{msg_io,tests}
+    cp msg_io/build.rs "$work/engine/rust/msg_io/"
+    cp tests/shared_abi.rs "$work/engine/rust/tests/"
     kill_cmd=(replay)
 fi
 cd "$work/engine/rust"
@@ -75,13 +78,13 @@ split boundary|while cmd.msec > 50|while cmd.msec >= 50
 split impulse|self.cmd.impulse = 0;|self.cmd.impulse = 1;
 partial impulse|            cmd.impulse = 0;|            cmd.impulse = 3;
 choke hold|if p.choked == 0|if p.choked != 0
-invisible invalidation|*valid = 0;|*valid = 1;
-overrun fallback|p.overflowed != 0|p.overflowed == 0
+invisible invalidation|result.valid = 0;|result.valid = 1;
+overrun fallback|self.overflowed != 0|self.overflowed == 0
 drawn offset|replay.state.origin[k] +=|replay.state.origin[k] -=
-reach margin|256.0 + msec|255.0 + msec
-stable ties|dist[j - 1] > d|dist[j - 1] >= d
+reach margin|return (age, 256.0 + msec|return (age, 255.0 + msec
+stable ties|ranks[pos - 1].0 > distance|ranks[pos - 1].0 >= distance
 selection ceiling|const MAX_SOLIDS: usize = 256|const MAX_SOLIDS: usize = 255
-rotated brush|out.bounds([-radius; 3], [radius; 3]);|out.bounds(*mins, *maxs);
+rotated brush|self.bounds([-radius; 3], [radius; 3]);|self.bounds(mins, maxs);
 corpse filter|flags & (1 << 9)|flags & (1 << 8)
 crouch bounds|flags & (1 << 10)|flags & (1 << 11)
 MUTANTS
