@@ -756,9 +756,9 @@
 // SV_Init keeps its host.h prototype and C name.  SV_InitLocal and
 // SV_Callback_Serverinfo were static in sv_main.c and are private here: the
 // engine reaches the callback only through the pointer SV_InitLocal hands
-// Cvar_SetCallback, and the harness calls it the same way. Game rules, tick bounds,
-// download switches and visibility settings bind directly. The target supplies
-// the remaining addresses through sv_main_hw_init_facts_t in sv_main_hw_target.c, with
+// Cvar_SetCallback, and the harness calls it the same way. Game rules, tick
+// bounds, movement, download and visibility settings bind directly. The target
+// supplies the remaining addresses through sv_main_hw_init_facts_t in sv_main_hw_target.c, with
 // sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
 // _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
 // host_parms' membase and memsize, &host_hunklevel and
@@ -825,7 +825,10 @@
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::cvar::{download, game, host, hw_game, tick, visibility, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
+use crate::cvar::{
+    download, game, host, hw_game, movement, tick, visibility, CvarC, Cvar_RegisterVariable,
+    Cvar_SetCallback, Cvar_SetValueQuick,
+};
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
     Info_ValueForKey,
@@ -986,18 +989,9 @@ pub struct SvMainHwInitFacts {
     pub rcon_password: *mut CvarC,
     pub password: *mut CvarC,
     pub spectator_password: *mut CvarC,
-    pub sv_maxspeed: *mut CvarC,
     pub timeout: *mut CvarC,
     pub zombietime: *mut CvarC,
     pub sv_maxvelocity: *mut CvarC,
-    pub sv_gravity: *mut CvarC,
-    pub sv_stopspeed: *mut CvarC,
-    pub sv_spectatormaxspeed: *mut CvarC,
-    pub sv_accelerate: *mut CvarC,
-    pub sv_airaccelerate: *mut CvarC,
-    pub sv_wateraccelerate: *mut CvarC,
-    pub sv_friction: *mut CvarC,
-    pub sv_waterfriction: *mut CvarC,
     pub sv_aim: *mut CvarC,
     pub sv_debugmovestep: *mut CvarC,
     pub filterban: *mut CvarC,
@@ -3399,7 +3393,7 @@ unsafe fn sv_init_local() {
         &raw mut hw_game::spawn,
         &raw mut host::hostname,
         &raw mut game::noexit,
-        g.sv_maxspeed,
+        &raw mut movement::sv_maxspeed,
     ] {
         // SAFETY: Each target variable and the serverinfo callback outlive registration.
         unsafe { Cvar_SetCallback(var, serverinfo) };
@@ -3436,19 +3430,19 @@ unsafe fn sv_init_local() {
         g.timeout,
         g.zombietime,
         g.sv_maxvelocity,
-        g.sv_gravity,
-        g.sv_stopspeed,
-        g.sv_maxspeed,
-        g.sv_spectatormaxspeed,
-        g.sv_accelerate,
-        g.sv_airaccelerate,
-        g.sv_wateraccelerate,
-        g.sv_friction,
-        g.sv_waterfriction,
+        &raw mut movement::sv_gravity,
+        &raw mut movement::sv_stopspeed,
+        &raw mut movement::sv_maxspeed,
+        &raw mut movement::sv_spectatormaxspeed,
+        &raw mut movement::sv_accelerate,
+        &raw mut movement::sv_airaccelerate,
+        &raw mut movement::sv_wateraccelerate,
+        &raw mut movement::sv_friction,
+        &raw mut movement::sv_waterfriction,
         g.sv_aim,
         g.sv_debugmovestep,
     ] {
-        // SAFETY: The target supplies a distinct static cvar for each entry.
+        // SAFETY: Each rule, movement setting and target cvar has distinct static storage.
         unsafe { Cvar_RegisterVariable(var) };
     }
     // SAFETY: The debug callback has the target cvar ABI and static lifetime.

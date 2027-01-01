@@ -439,9 +439,9 @@ pub(crate) mod tick {
     }
 }
 
-// H2 registers these objects and reads them during movement. HW snapshots
-// them at map spawn. Isolated replays supply the same symbols from C.
-#[cfg(any(feature = "sv_main_init", feature = "sv_user_h2", feature = "sv_user_hw"))]
+// Both servers register these objects. H2 reads them during movement and HW
+// snapshots them at map spawn. Isolated replays supply the same symbols from C.
+#[cfg(any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_h2", feature = "sv_user_hw"))]
 pub(crate) mod movement {
     #[cfg(all(feature = "engine_storage", feature = "sv_phys"))]
     pub(crate) use crate::sv_phys::settings::{sv_friction, sv_gravity, sv_stopspeed};
@@ -453,7 +453,7 @@ pub(crate) mod movement {
     }
 
     // H2 owns its speed and acceleration in sv_user_h2, HW in physics.
-    #[cfg(all(feature = "sv_user_h2", any(feature = "sv_main_init", feature = "sv_user_hw")))]
+    #[cfg(all(feature = "sv_user_h2", any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_hw")))]
     pub(crate) use crate::sv_user_h2::{sv_accelerate, sv_maxspeed};
     #[cfg(all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"))]
     pub(crate) use crate::sv_phys::settings::hw::{
@@ -469,12 +469,15 @@ pub(crate) mod movement {
         pub(crate) static mut sv_maxspeed: super::CvarC;
     }
 
-    #[cfg(all(feature = "sv_user_hw", not(all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"))))]
+    #[cfg(all(
+        any(feature = "sv_main_hw", feature = "sv_user_hw"),
+        not(all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw")),
+    ))]
     extern "C" {
-        pub(crate) static sv_airaccelerate: super::CvarC;
-        pub(crate) static sv_spectatormaxspeed: super::CvarC;
-        pub(crate) static sv_wateraccelerate: super::CvarC;
-        pub(crate) static sv_waterfriction: super::CvarC;
+        pub(crate) static mut sv_airaccelerate: super::CvarC;
+        pub(crate) static mut sv_spectatormaxspeed: super::CvarC;
+        pub(crate) static mut sv_wateraccelerate: super::CvarC;
+        pub(crate) static mut sv_waterfriction: super::CvarC;
     }
 }
 
