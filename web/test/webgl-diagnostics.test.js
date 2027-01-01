@@ -207,7 +207,7 @@ test('headless smoke gate compiles the actual engine WebGL shader sources', asyn
   assert.deepEqual(programs.map(({ name }) => name), [
     '2d', 'flat', 'world', 'world_opaque', 'alias', 'particle',
     'sky_layers', 'sky_boxside', 'sky_cubemap', 'corona',
-    'postprocess', 'bloom_bright', 'bloom_down', 'bloom_up', 'exposure', 'ssr', 'sunshaft', 'oit_resolve',
+    'postprocess', 'bloom_bright', 'bloom_down', 'bloom_up', 'exposure', 'ssr', 'sunshaft', 'projection', 'oit_resolve',
     // jsHexen2 TextEff shine and crack overlays (#815): world and alias
     // programs built with the texture-effect stage, so they reach WebGL too.
     'world_texeff', 'world_opaque_texeff', 'alias_texeff',
@@ -220,6 +220,7 @@ test('headless smoke gate compiles the actual engine WebGL shader sources', asyn
   assert.match(byName.bloom_bright.fragment, /uniform BloomParams/);
   assert.match(byName.ssr.fragment, /uniform SsrParams/);
   assert.match(byName.sunshaft.fragment, /uniform SunShaftParams/);
+  assert.match(byName.projection.fragment, /uniform ProjParams/);
   assert.match(byName.oit_resolve.fragment, /uniform OitParams/);
   assert.doesNotMatch(byName.oit_resolve.fragment, /sampler2DMS/);
   // Spot-check that include expansion actually happened rather than silently

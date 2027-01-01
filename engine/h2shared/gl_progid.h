@@ -94,6 +94,7 @@ typedef enum {
 	RPROG_EXPOSURE,			/* r_hdr_irisadaptation, every tier (#1304 P1) */
 	RPROG_SSR,			/* r_ssr, every tier (#200) */
 	RPROG_SUNSHAFT,			/* r_sunshafts, every tier (#1304 P2) */
+	RPROG_PROJECTION,		/* r_projection 1..6, every tier (#1304 P4) */
 	RPROG_OIT_RESOLVE,
 	RPROG_OIT_RESOLVE_MSAA,
 	RPROG_DOF,			/* r_dof, desktop GL only (GitHub #181) */

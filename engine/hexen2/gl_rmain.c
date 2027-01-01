@@ -6429,6 +6429,8 @@ static void R_SetupGL (void)
 			   r_viewleaf->contents == CONTENTS_LAVA);
 	if (R_EnvMap_Capturing ())
 		R_SetViewport (0, 0, R_EnvMap_DynamicSize (), R_EnvMap_DynamicSize ());
+	else if (GL_PostProcess_ProjectionCapturing ())
+		R_SetViewport (0, 0, GL_PostProcess_ProjectionSize (), GL_PostProcess_ProjectionSize ());
 	else if (r_waterpass)
 		R_WaterReflect_Viewport (glx + p.x, gly + p.y, p.width, p.height);
 	else
@@ -6450,6 +6452,8 @@ static void R_SetupGL (void)
 	flip = R_EnvMap_Capturing () ? RF_FLIP_Y :
 	       R_ProjectionFlip (mirror, mirror && mirror_plane->normal[2], r_waterpass,
 				 r_waterpass && R_WaterReflect_RefractPass ());
+	if (GL_PostProcess_ProjectionCapturing ())
+		flip = RF_FLIP_Y;
 	if (flip != RF_NORMAL)
 	{
 		if (flip == RF_FLIP_Y)
@@ -6534,7 +6538,8 @@ static void R_RenderScene (void)
 #define RPROF_CPU_END(slot) do { if (r_speeds.integer >= 2) (slot) = Sys_DoubleTime () - t0; } while (0)
 
 	while ((op = R_GLSceneNext (op, cl.maxclients, mirror,
-				    r_waterpass || R_EnvMap_Capturing ())) != RFSC_DONE)
+				    r_waterpass || R_EnvMap_Capturing () ||
+				    GL_PostProcess_ProjectionCapturing ())) != RFSC_DONE)
 	{
 		switch (op)
 		{
@@ -6559,7 +6564,7 @@ static void R_RenderScene (void)
 		case RFSC_SETUP_GL: R_SetupGL (); break;
 		case RFSC_GRID: R_BindLightGrid (); break;
 		case RFSC_OBLIQUE:
-			if (!R_EnvMap_Capturing ())
+			if (!R_EnvMap_Capturing () && !GL_PostProcess_ProjectionCapturing ())
 				R_WaterReflect_Oblique ();
 			break;
 		case RFSC_SHADOW_PREPARE:
@@ -8400,6 +8405,95 @@ static void R_EnvMap_UpdateDynamic (void)
 	R_SetDepthMask (true);
 }
 
+/* Wide-FOV cubemap capture (r_projection 1..6, GitHub #1304 P4): renders all
+ * 6 world-aligned faces from r_refdef.vieworg into the projection cubemap so
+ * GL_PostProcess_End3D can re-project the scene into stereographic, fisheye,
+ * panoramic, LAEA, equirectangular or panini views. */
+static qboolean R_Projection_Capture (void)
+{
+	static int		proj_framecount = -500000000;
+	reflected_view_t	saved;
+	int			face, size, saved_numvisedicts, saved_framecount;
+	float			saved_fovx, saved_fovy, saved_depthmin, saved_depthmax;
+
+	if (!GL_PostProcess_ProjectionActive () || r_envmap || mirror || r_waterpass || !cl.worldmodel)
+		return false;
+	if (!GL_PostProcess_ProjectionBegin (&size))
+		return false;
+
+	AngleVectors (r_refdef.viewangles, vpn, vright, vup);
+	VectorCopy (r_refdef.vieworg, r_origin);
+	R_SaveView (&saved);
+	R_GetViewport (saved.viewport);
+	GL_GetProjection (saved.proj);
+	saved_fovx = r_refdef.fov_x;
+	saved_fovy = r_refdef.fov_y;
+	saved_numvisedicts = cl_numvisedicts;
+	saved_framecount = r_framecount;
+	saved_depthmin = gldepthmin;
+	saved_depthmax = gldepthmax;
+
+	r_envmap = true;
+	gldepthmin = 0.0f;
+	gldepthmax = 1.0f;
+	R_SetDepthRange (gldepthmin, gldepthmax);
+	R_SetDepthFunc (gl_clipcontrol_able ? GL_GEQUAL : GL_LEQUAL);
+	r_refdef.fov_x = 90.0f;
+	r_refdef.fov_y = 90.0f;
+	r_oldviewleaf = NULL;
+	r_viewleaf = Mod_PointInLeaf (r_refdef.vieworg, cl.worldmodel);
+
+	for (face = 0; face < 6; face++)
+	{
+		cl_numvisedicts = saved_numvisedicts;
+		cl_numtransvisedicts = 0;
+		cl_numtranswateredicts = 0;
+		R_EnvMap_ClearWorldChains ();
+		GL_PostProcess_ProjectionBindFace (face);
+		EnvMap_DynFaceAngles (face, r_refdef.viewangles);
+		if (--proj_framecount < -2000000000)
+			proj_framecount = -500000000;
+		r_framecount = proj_framecount - 1;
+		R_RenderScene ();
+		if (face == 0)
+			r_oldviewleaf = r_viewleaf;
+		R_SetDepthMask (false);
+		R_DrawParticles ();
+		R_DrawTransEntitiesOnList (true);
+		R_DrawWaterSurfaces (WATER_PHASE_ALL);
+		R_DrawTransEntitiesOnList (false);
+		R_SetDepthMask (true);
+	}
+
+	R_EnvMap_ClearWorldChains ();
+	GL_PostProcess_ProjectionEnd (saved.forward, saved.right, saved.up);
+	r_envmap = false;
+
+	R_RestoreView (&saved);
+	R_RestoreTint (&saved);
+	r_refdef.fov_x = saved_fovx;
+	r_refdef.fov_y = saved_fovy;
+	cl_numvisedicts = saved_numvisedicts;
+	cl_numtransvisedicts = 0;
+	cl_numtranswateredicts = 0;
+	r_framecount = saved_framecount;
+	r_oldviewleaf = NULL;
+	r_viewleaf = Mod_PointInLeaf (r_refdef.vieworg, cl.worldmodel);
+	gldepthmin = saved_depthmin;
+	gldepthmax = saved_depthmax;
+	R_SetDepthRange (gldepthmin, gldepthmax);
+	R_SetDepthFunc (gl_clipcontrol_able ? GL_GEQUAL : GL_LEQUAL);
+	R_SetViewport (saved.viewport[0], saved.viewport[1], saved.viewport[2], saved.viewport[3]);
+	GL_MatrixMode (GL_MAT_PROJECTION);
+	GL_LoadMatrixf (saved.proj);
+	GL_MatrixMode (GL_MAT_MODELVIEW);
+	GL_LoadMatrixf (saved.world);
+	memcpy (r_world_matrix, saved.world, sizeof(saved.world));
+	R_SetCullFace (GL_FRONT);
+	R_SetDepthMask (true);
+	return true;
+}
+
 void R_RenderView (void)
 {
 	static sortedent_t trans[MAX_VISEDICTS], transwater[MAX_VISEDICTS];
@@ -8468,9 +8562,12 @@ void R_RenderView (void)
 			break;
 		case RF_SCENE:
 			R_EnvMap_UpdateDynamic ();
-			r_skyroom_active = R_DrawSkyRoom ();
-			R_RenderScene ();
-			r_skyroom_active = false;
+			if (!R_Projection_Capture ())
+			{
+				r_skyroom_active = R_DrawSkyRoom ();
+				R_RenderScene ();
+				r_skyroom_active = false;
+			}
 			break;
 		case RF_PROFILE_WORLD_END: rprof_cpu_world = Sys_DoubleTime () - cpu_start; break;
 		case RF_WATER_FRAME:
