@@ -74,7 +74,7 @@ area_order 3 18 f8a8cc733595e583
 area_limit 1 6 64e9b7daef8f9cc5
 contacts 2 43 e6a84fffba104937
 buttons 8 48 acad3945417a912a
-changed_by_qc 1 14 e6e65befa4e398a4
+changed_by_qc 1 14 c535f813a21d2715
 spectator 2 3 d14049e7265f6d72
 timers 4 24 8f64a879fa1178b6
 turning 2 12 b17775be76c8e1b3

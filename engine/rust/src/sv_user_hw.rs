@@ -67,6 +67,8 @@ struct TargetFacts {
     solid_bbox: c_int,
     solid_slidebox: c_int,
     frame_time: f64,
+    player_pre_think: *const *const c_int,
+    player_post_think: *const *const c_int,
 }
 
 crate::vm_import!(feature = "world_link", world_link::link_edict,
@@ -78,8 +80,6 @@ crate::vm_import!(feature = "sv_phys", sv_phys::run_think,
 
 extern "C" {
     static SvUserHw_TargetFacts: TargetFacts;
-    fn SvUserHw_PlayerPreThink() -> c_int;
-    fn SvUserHw_PlayerPostThink() -> c_int;
 
     static mut net_drop: c_int;
     static mut SpectatorThink: c_int;
@@ -432,9 +432,12 @@ unsafe fn step(cmd: *const UsercmdC, touched: &mut TouchSet) -> VmResult<()> {
     // SAFETY: the command borrow ends before any QuakeC invocation.
     unsafe { apply_input(&*cmd) };
     if unsafe { spectator() == 0 } {
-        // SAFETY: the live VM exposes the frame-time slot and entry point.
-        unsafe { *Phys_FrameTimeGlobal() = host_frametime as f32 };
-        unsafe { think(SvUserHw_PlayerPreThink(), c"PlayerPreThink".as_ptr())? };
+        // SAFETY: resolve the current VM's entry point on every substep;
+        // earlier callbacks may have changed the binding or its value.
+        unsafe {
+            *Phys_FrameTimeGlobal() = host_frametime as f32;
+            think(**target().player_pre_think, c"PlayerPreThink".as_ptr())?;
+        }
         // Replay ignores RunThink's survival result, not VM cancellation.
         // SAFETY: reload the player after pre-think.
         unsafe { run_think(sv_player)? };
@@ -505,10 +508,12 @@ pub(crate) unsafe fn replay_commands(client: *mut u8,
 
     // SAFETY: check the current client again after all replay callbacks.
     if unsafe { spectator() == 0 } {
-        // SAFETY: the VM and world are live; finish both calls before
-        // committing lastcmd. Either can cancel the packet.
-        unsafe { think(SvUserHw_PlayerPostThink(), c"PlayerPostThink".as_ptr())? };
-        unsafe { run_newmis()?; }
+        // SAFETY: resolve post-think after the last movement callback.
+        // Both calls may cancel before lastcmd is committed.
+        unsafe {
+            think(**target().player_post_think, c"PlayerPostThink".as_ptr())?;
+            run_newmis()?;
+        }
     } else {
         // SAFETY: read the installed spectator function on the server thread.
         let function = unsafe { SpectatorThink };
