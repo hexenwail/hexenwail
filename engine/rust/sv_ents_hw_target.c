@@ -17,6 +17,8 @@ _Static_assert (svc_playerinfo == 42 && svc_nails == 43 &&
 		svc_update_inv == 58 && svc_packmissile == 67 &&
 		svc_player_sound == 73, "HW entity and inventory opcodes");
 
+_Static_assert (FL_CLASS_DEPENDENT == (1 << 21) && MAX_PLAYER_CLASS == 6 && MAX_QPATH == 64,
+                "HW class-dependent model paths");
 _Static_assert (U_ORIGIN1 == (1 << 9) && U_ORIGIN2 == (1 << 10) && U_ORIGIN3 == (1 << 11) &&
 		U_ANGLE2 == (1 << 12) && U_FRAME == (1 << 13) && U_REMOVE == (1 << 14) &&
 		U_MOREBITS == (1 << 15) && U_ANGLE1 == (1 << 0) && U_ANGLE3 == (1 << 1) &&
@@ -67,7 +69,6 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	V(velocity), V(skin), V(effects), V(drawflags), V(abslight),
 	V(weaponframe), V(playerclass), V(colormap), V(wpn_sound),
 	CONTENTS_SOLID, UPDATE_MASK,
-	FL_CLASS_DEPENDENT, MAX_PLAYER_CLASS, MAX_QPATH,
 	PROTOCOL_VERSION_HEXENWAIL_1,
 	cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
 	MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT,
