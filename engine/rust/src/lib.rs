@@ -973,6 +973,48 @@ pub(crate) mod entity_update {
         pub const PF_ABSLIGHT: i32 = 1 << 14;
         pub const PF_SOUND: i32 = 1 << 15;
 
+        #[forbid(unsafe_code)]
+        pub mod playerinfo {
+            use super::{PF_EFFECTS, PF_EFFECTS2, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3};
+            use core::ffi::c_long;
+
+            const VELOCITY: [i32; 3] = [PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3];
+
+            pub fn velocity_flags(velocity: &crate::Vec3) -> i32 {
+                let mut flags = 0;
+                for (i, bit) in VELOCITY.into_iter().enumerate() {
+                    if velocity[i] != 0.0 { flags |= bit; }
+                }
+                flags
+            }
+
+            // Only the flags are frozen. The server loads each component
+            // at its wire position, after any earlier buffer callbacks.
+            pub fn velocity_axes(flags: i32) -> impl Iterator<Item = usize> {
+                (0..VELOCITY.len()).filter(move |&i| flags & VELOCITY[i] != 0)
+            }
+
+            // Independently optional bytes, low first even though the flags
+            // are not adjacent. Only mask on output: a failed read is -1.
+            const EFFECTS: [(i32, u32); 2] = [(PF_EFFECTS, 0), (PF_EFFECTS2, 8)];
+
+            pub fn effect_byte(effects: c_long, shift: u32) -> i32 {
+                ((effects >> shift) & 0xff) as i32
+            }
+
+            pub fn effect_flags(effects: c_long) -> i32 {
+                let mut flags = 0;
+                for (bit, shift) in EFFECTS {
+                    if effect_byte(effects, shift) != 0 { flags |= bit; }
+                }
+                flags
+            }
+
+            pub fn effect_shifts(flags: i32) -> impl Iterator<Item = u32> {
+                EFFECTS.into_iter().filter_map(move |(bit, shift)| (flags & bit != 0).then_some(shift))
+            }
+        }
+
         // sv_ents.c MAX_MISSILES is per server list (missile, raven, raven2).
         // The client has one missile pool and one pool for both raven groups.
         pub const MAX_PACKED_PROJECTILES: usize = 32;

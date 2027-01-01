@@ -54,10 +54,13 @@ mutants=(
     'player flags|let flags = msg.short() & 0xffff;|let flags = msg.short();'
     'player msec|if flags & PF_MSEC != 0|if flags & PF_COMMAND != 0'
     'usercmd light|cmd.as_mut_ptr(), 0|cmd.as_mut_ptr(), 1'
-    'velocity reset|msg.short() as f32 } else { 0.0 }|msg.short() as f32 } else { *value }'
+    'velocity reset|state.velocity = [0.0; 3];|'
+    'velocity axes|flags & VELOCITY[i] != 0|flags & VELOCITY[0] != 0'
     'model persistence|state.model = msg.short(); }|state.model = msg.short(); } else { state.model = 0; }'
     'skin persistence|state.skin = msg.byte(); }|state.skin = msg.byte(); } else { state.skin = 0; }'
-    'effects high|state.effects |= msg.byte() << 8;|state.effects = msg.byte() << 8;'
+    'effects high|state.effects |= msg.byte() << shift;|state.effects = msg.byte() << shift;'
+    'effects high alone|(flags & bit != 0).then_some(shift)|(flags & bit != 0 && flags & PF_EFFECTS != 0).then_some(shift)'
+    'effects truncated|msg.byte() << shift;|(msg.byte() & 0xff) << shift;'
     'weapon frame reset|state.weaponframe = if flags & PF_WEAPONFRAME != 0 { msg.byte() } else { 0 }|state.weaponframe = if flags & PF_WEAPONFRAME != 0 { msg.byte() } else { state.weaponframe }'
     'player sound|if flags & PF_SOUND != 0 { msg.short(); }|if false { msg.short(); }'
 )
@@ -70,7 +73,7 @@ for mutant in "${mutants[@]}"; do
     after=${edit##*|}
     case "$name" in
         'baseline model width'|'baseline static') source_file=cl_parse_h2.rs ;;
-        'delta axes') source_file=lib.rs ;;
+        'delta axes'|'velocity axes'|'effects high alone') source_file=lib.rs ;;
         *) source_file=cl_entities_hw.rs ;;
     esac
     NAME="$name" BEFORE=${before//\\n/$'\n'} AFTER=${after//\\n/$'\n'} perl -0pe \

@@ -1167,17 +1167,8 @@ mod player {
             *playermodel = true;
         }
 
-        for i in 0..3 {
-            if velocity[i] != 0.0 {
-                pflags |= PF_VELOCITY1 << i;
-            }
-        }
-        if effects & 0xff != 0 {
-            pflags |= PF_EFFECTS;
-        }
-        if effects & 0xff00 != 0 {
-            pflags |= PF_EFFECTS2;
-        }
+        let velocity_bits = playerinfo::velocity_flags(velocity);
+        pflags |= velocity_bits | playerinfo::effect_flags(effects);
         if skin != 0.0 {
             // in siege, don't send skin if 2nd skin and using playermodel,
             // it will know on other side
@@ -1194,7 +1185,7 @@ mod player {
 
         if spectator {
             // only sent origin and velocity to spectators
-            pflags &= PF_VELOCITY1 | PF_VELOCITY2 | PF_VELOCITY3;
+            pflags = velocity_bits;
         } else if personal {
             // don't send a lot of data on personal entity
             pflags &= !(PF_MSEC | PF_COMMAND);
@@ -1349,11 +1340,9 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
             unsafe { MSG_WriteUsercmd(msg, &cmd, 0) };
         }
 
-        for i in 0..3 {
-            if pflags & (PF_VELOCITY1 << i) != 0 {
-                // SAFETY: i is a velocity component and msg remains live.
-                unsafe { MSG_WriteShort(msg, cvt_c(vf3(ent, h.v_velocity, i))) };
-            }
+        for i in playerinfo::velocity_axes(pflags) {
+            // SAFETY: i is a velocity component and msg remains live.
+            unsafe { MSG_WriteShort(msg, cvt_c(vf3(ent, h.v_velocity, i))) };
         }
 
         // SAFETY: Write selected scalar fields into the live player record.
@@ -1364,11 +1353,8 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
             if pflags & PF_SKINNUM != 0 {
                 MSG_WriteByte(msg, cvt_c(skin));
             }
-            if pflags & PF_EFFECTS != 0 {
-                MSG_WriteByte(msg, (effects & 0xff) as c_int);
-            }
-            if pflags & PF_EFFECTS2 != 0 {
-                MSG_WriteByte(msg, ((effects & 0xff00) >> 8) as c_int);
+            for shift in playerinfo::effect_shifts(pflags) {
+                MSG_WriteByte(msg, playerinfo::effect_byte(effects, shift));
             }
         }
         // SAFETY: The edict stays live for weapon and draw fields and the packet tail.
