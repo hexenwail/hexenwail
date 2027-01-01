@@ -192,6 +192,8 @@ derived_map() {
 	engine/rust/src/cl_debris.rs            engine/hexen2/effects.h
 	engine/rust/src/cl_effect.rs            engine/hexen2/cl_effect.notice
 	engine/rust/src/cl_effect.rs            engine/hexen2/effects.h
+	engine/rust/src/effect_ids.rs           engine/hexen2/effects.h
+	engine/rust/src/effect_ids.rs           engine/hexenworld/shared/effects.h
 	engine/rust/src/effect_seed.rs          engine/hexen2/cl_effect.notice
 	engine/rust/src/effect_seed.rs          engine/rust/sv_effect_hw/tests/original.c
 	engine/rust/src/orientation.rs          engine/hexen2/cl_effect.notice

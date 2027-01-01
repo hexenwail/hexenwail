@@ -13,22 +13,12 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-// HW and H2 agree through CE_BONESHRAPNEL. The integrated client appends
-// HW-only renderers after the H2 expansion effects. The two aliases reuse
-// existing H2 renderers; the later expansion ranges skip H2's CE_CHUNK.
+#[path = "effect_ids.rs"]
+mod ids;
+
 #[no_mangle]
 pub extern "C" fn HWCL_TranslateEffectType(wire: i32) -> i32 {
-    match wire {
-        1..=41 => wire,
-        42..=49 => wire + 21,
-        50 => 15, // small explosion
-        51 => 13, // split flash uses the small blue flash
-        52..=56 => wire + 19,
-        57..=66 => wire - 12,
-        67..=73 => wire - 11,
-        74 => 42, // flame stream
-        _ => 0,
-    }
+    ids::client_id(wire)
 }
 
 // Preflight without advancing MSG. Zero means truncated, -1 means unknown.
