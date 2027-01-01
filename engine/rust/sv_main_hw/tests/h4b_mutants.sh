@@ -68,7 +68,7 @@ mutants=(
 	'KILL|the filter keeps 31|s/\Qif q > 31 && q <= 127 {\E/if q >= 31 && q <= 127 {/'
 	'KILL|the filter keeps high bytes|s/\Qif q > 31 && q <= 127 {\E/if q > 31 {/'
 	'KILL|the filter a byte longer|s/\Qtemp.add(h.client_userinfo), h.userinfo_size - 1)\E/temp.add(h.client_userinfo), h.userinfo_size)/'
-	'KILL|the filter with sv_highchars on|s/\Qif unsafe { SvMainHw_HighChars() } == 0 {\E/if unsafe { SvMainHw_HighChars() } != 0 {/'
+	'KILL|the filter with sv_highchars on|s/\Qif unsafe { hw_game::sv_highchars.integer } == 0 {\E/if unsafe { hw_game::sv_highchars.integer } != 0 {/'
 	'KILL|the copy a byte short|s/\Qui, h.userinfo_size)\E/ui, h.userinfo_size - 1)/'
 	# the reconnect
 	'KILL|free slots compared|s/\Qint_at(cl, h.client_state) != h.cs_free\E\n\Q                && NET_CompareAdr\E/true\n                && NET_CompareAdr/'
@@ -88,7 +88,7 @@ mutants=(
 	'KILL|maxspectators not clamped|s/\Q        unsafe { Cvar_SetValueQuick(maxspectators, h.max_clients as f32) };\E\n\Q\E//'
 	'KILL|the clamp bug fixed|s/\Qmax.wrapping_sub(spectators).wrapping_add(players) as f32\E/max.wrapping_sub(players) as f32/'
 	'KILL|the sum clamped at 32|s/\Qspectators.wrapping_add(players) > max\E/spectators.wrapping_add(players) >= max/'
-	'KILL|the full test on the limits as first read|s/\Q    \/\/ SAFETY: both registered cvars have stable addresses. Read fresh\E\n\Q    \/\/ integers after each setter; its callback may change either limit.\E\n\Q    let (maxclients, maxspectators) = unsafe { (SvMainHw_MaxClients(), SvMainHw_MaxSpectators()) };\E\n\Q\E/    \/\/ SAFETY: both registered cvars have stable addresses. Read fresh\n    \/\/ integers after each setter; its callback may change either limit.\n    let (maxclients, maxspectators) = unsafe { (SvMainHw_MaxClients(), SvMainHw_MaxSpectators()) };\n    let (mc0, ms0) = unsafe { ((*maxclients).integer, (*maxspectators).integer) };\n/; s/\Qrules::full(spectator, nclients, spectators, players, viewers)\E/rules::full(spectator, nclients, spectators, mc0.min(h.max_clients), ms0.min(h.max_clients))/'
+	'KILL|the full test on the limits as first read|s/\Q    \/\/ SAFETY: both registered cvars have stable addresses. Read fresh\E\n\Q    \/\/ integers after each setter; its callback may change either limit.\E\n\Q    let (maxclients, maxspectators) = (&raw mut hw_game::maxclients, &raw mut hw_game::maxspectators);\E\n\Q\E/    \/\/ SAFETY: both registered cvars have stable addresses. Read fresh\n    \/\/ integers after each setter; its callback may change either limit.\n    let (maxclients, maxspectators) = (&raw mut hw_game::maxclients, &raw mut hw_game::maxspectators);\n    let (mc0, ms0) = unsafe { ((*maxclients).integer, (*maxspectators).integer) };\n/; s/\Qrules::full(spectator, nclients, spectators, players, viewers)\E/rules::full(spectator, nclients, spectators, mc0.min(h.max_clients), ms0.min(h.max_clients))/'
 	'KILL|spectators full past the limit|s/\Qspectators >= viewers\E/spectators > viewers/'
 	'KILL|players full past the limit|s/\Qnclients >= players\E/nclients > players/'
 	'KILL|spectators against maxclients|s/\Qspectators >= viewers\E/spectators >= players/'

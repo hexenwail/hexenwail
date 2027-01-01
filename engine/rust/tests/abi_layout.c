@@ -231,9 +231,7 @@ const char *Sys_ConsoleInput (void) { abort (); }
  * (EDICT_NUM, ED_ClearEdict and PR_ExecuteProgram are stubbed below, and
  * Cvar_SetValueQuick is the crate's); none is ever used. */
 int SvMainHw_Protocol (void) { return 0; }
-int SvMainHw_HighChars (void) { return 0; }
-cvar_t *SvMainHw_MaxClients (void) { return NULL; }
-cvar_t *SvMainHw_MaxSpectators (void) { return NULL; }
+cvar_t sv_highchars, maxclients, maxspectators;
 int SvMainHw_SetNewParms (void) { return 0; }
 float *SvMainHw_Parms (void) { return NULL; }
 qboolean NET_CompareAdr (const netadr_t *a, const netadr_t *b) { (void) a; (void) b; abort (); }
@@ -490,7 +488,7 @@ RUST_ACCESSOR(SvMainHwInitFacts_sizeof)
 RUST_ACCESSOR(SvMainHwInitFacts_offsetof_engine_version)
 RUST_ACCESSOR(SvMainHwInitFacts_offsetof_print_termonly)
 RUST_ACCESSOR(SvMainHwInitFacts_offsetof_sys_nostdout)
-RUST_ACCESSOR(SvMainHwInitFacts_offsetof_sv_highchars)
+RUST_ACCESSOR(SvMainHwInitFacts_offsetof_filterban)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -890,7 +888,7 @@ int main (void)
 	OFF(sv_main_hw_init_facts_t, engine_version, SvMainHwInitFacts, engine_version);
 	OFF(sv_main_hw_init_facts_t, print_termonly, SvMainHwInitFacts, print_termonly);
 	OFF(sv_main_hw_init_facts_t, sys_nostdout, SvMainHwInitFacts, sys_nostdout);
-	OFF(sv_main_hw_init_facts_t, sv_highchars, SvMainHwInitFacts, sv_highchars);
+	OFF(sv_main_hw_init_facts_t, filterban, SvMainHwInitFacts, filterban);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

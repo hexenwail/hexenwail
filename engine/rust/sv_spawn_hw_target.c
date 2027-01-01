@@ -65,7 +65,6 @@ typedef struct {
 	void		*g_w2_respawn, *g_alt_respawn, *g_fixed_level, *g_auto_items, *g_dm_mode;
 	void		*g_easy_fourth, *g_pattern_runner, *g_max_players;
 	const int	*temp_edicts;
-	const float	*maxclients;
 	int		max_models, max_signon, max_clients, spawn_parms, max_leafs, max_edicts;
 	int		connected, spawned, dead, loading, active;
 	int		spawnbaseline, normal, developer;
@@ -101,7 +100,6 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	GLOBAL(autoItems), GLOBAL(dmMode), GLOBAL(easyFourth), GLOBAL(patternRunner),
 	GLOBAL(max_players),
 	&max_temp_edicts.integer,
-	&maxclients.value,
 	MAX_MODELS, MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS, MAX_EDICTS,
 	cs_connected, cs_spawned, ss_dead, ss_loading, ss_active,
 	svc_spawnbaseline, _PRINT_NORMAL, _PRINT_DEVEL,

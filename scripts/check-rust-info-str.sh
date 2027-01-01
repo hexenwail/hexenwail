@@ -130,18 +130,17 @@ for sym in CvarC_sizeof CvarC_offsetof_integer; do
 done
 echo "  libengine_rs.a: ${#symbols[@]}/${#symbols[@]} symbols and 2/2 accessors once"
 
-# This is the invariant that made the port read sv_highchars through
-# Cvar_FindVar instead of the global.  The consolidated archive is one object
-# member, so any target pulling it for any other port inherits every undefined
-# symbol in it -- and only hwsv defines sv_highchars.  A direct reference here
-# is a link error in hexenwail and h2ded, so it must never come back.
-stray_hwsv_only=$(nm -u "$archive" 2>/dev/null | grep -cE " U sv_highchars\$" || true)
-if [ "$stray_hwsv_only" -ne 0 ]; then
-	echo "FAIL: libengine_rs.a references the hwsv-only global sv_highchars;" >&2
-	echo "      hexenwail and h2ded do not define it and will not link." >&2
-	exit 1
-fi
-echo "  libengine_rs.a: no reference to the hwsv-only sv_highchars global"
+# The standalone registry fallback must not introduce a foreign dependency
+# in hwsv. The other two targets have no such setting.
+for variant in client h2ded hwsv; do
+    want=0
+    if [[ $variant == hwsv ]]; then want=1; fi
+    count=$(nm -g --defined-only "$engine_build/rust/$variant/libengine_rs.a" 2>/dev/null | grep -cE ' [BD] sv_highchars$' || true)
+    if [[ $count != "$want" ]]; then
+        echo "FAIL: $variant has $count definitions of sv_highchars, expected $want" >&2
+        exit 1
+    fi
+done
 
 echo
 echo "== 4. exactly one info_str definition where it is reachable =="

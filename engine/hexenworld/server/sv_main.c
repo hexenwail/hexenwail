@@ -49,22 +49,8 @@ client_t	*host_client;			// current client
  * H4b) reads the two passwords and SV_Frame (since slice H4c) calls the
  * three.  SV_DropClient keeps its server.h prototype. */
 
-cvar_t	sv_highchars = {"sv_highchars", "1", CVAR_NONE};
-
-// Shared game rules live in cvar::game; these limits are specific to HW.
-cvar_t	maxclients = {"maxclients","8", CVAR_SERVERINFO};
-cvar_t	maxspectators = {"maxspectators","8", CVAR_SERVERINFO};
-
 FILE	*sv_logfile;
 FILE	*sv_fraglogfile;
-
-/* The cvars above stay here, C objects as before: SV_InitLocal, which is
- * engine/rust/src/sv_main_hw.rs's since #469 slice I2, registers them by the
- * addresses engine/rust/sv_main_hw_target.c hands it.  The external cvars
- * declared here for it (sv_phys.c's, h2shared/pr_cmds.c's sv_aim and
- * sv_move.c's sv_debugmovestep) are declared there now, and sv_move.c's
- * SV_DebugMoveStep_Changed in sv_main_hw.rs. */
-
 
 //============================================================================
 

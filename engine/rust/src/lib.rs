@@ -887,7 +887,7 @@ pub mod mathlib;
 #[cfg(any(feature = "quakefs", feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "sv_user_h2", feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
 pub mod sizebuf;
 
-// cvar is the Phase 6 engine-state port, and info_str reads
+// Standalone info_str builds use the registry for
 // `sv_highchars.integer` through Cvar_FindVar, so it needs cvar_t even in a
 // build that links only that port (the info-str-rs test crate).  Same split as sizebuf/msg_io: the
 // layout is unconditional in cvar.rs and the functions are behind

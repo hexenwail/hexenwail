@@ -82,7 +82,7 @@ size_t SvMainHwInitFacts_sizeof (void);
 size_t SvMainHwInitFacts_offsetof_engine_version (void);
 size_t SvMainHwInitFacts_offsetof_print_termonly (void);
 size_t SvMainHwInitFacts_offsetof_sys_nostdout (void);
-size_t SvMainHwInitFacts_offsetof_sv_highchars (void);
+size_t SvMainHwInitFacts_offsetof_filterban (void);
 
 /* --- the engine's storage --------------------------------------------------- */
 
@@ -1150,7 +1150,6 @@ int main (int argc, char **argv)
 	 || g->max_models != MAX_MODELS || g->ss_dead != ss_dead || g->print_termonly != _PRINT_TERMONLY
 	 || g->sys_nostdout != &sys_nostdout || g->rcon_password != &rcon_password
 	 || g->password != &password || g->spectator_password != &spectator_password
-	 || g->maxclients != &maxclients || g->maxspectators != &maxspectators
 	 || g->sv_maxspeed != &sv_maxspeed
 	 || g->timeout != &timeout || g->zombietime != &zombietime
 	 || g->sv_maxvelocity != &sv_maxvelocity || g->sv_gravity != &sv_gravity
@@ -1159,13 +1158,12 @@ int main (int argc, char **argv)
 	 || g->sv_wateraccelerate != &sv_wateraccelerate || g->sv_friction != &sv_friction
 	 || g->sv_waterfriction != &sv_waterfriction || g->sv_aim != &sv_aim
 	 || g->sv_debugmovestep != &sv_debugmovestep || g->filterban != &filterban
-	 || g->sv_highchars != &sv_highchars
 #ifdef VM_CALLBACKS
 	 || SvMainHwInitFacts_sizeof () != sizeof (sv_main_hw_init_facts_t)
 	 || SvMainHwInitFacts_offsetof_engine_version () != offsetof (sv_main_hw_init_facts_t, engine_version)
 	 || SvMainHwInitFacts_offsetof_print_termonly () != offsetof (sv_main_hw_init_facts_t, print_termonly)
 	 || SvMainHwInitFacts_offsetof_sys_nostdout () != offsetof (sv_main_hw_init_facts_t, sys_nostdout)
-	 || SvMainHwInitFacts_offsetof_sv_highchars () != offsetof (sv_main_hw_init_facts_t, sv_highchars)
+	 || SvMainHwInitFacts_offsetof_filterban () != offsetof (sv_main_hw_init_facts_t, filterban)
 #endif
 	 || h->svs_info != offsetof (server_static_t, info) || h->svs_logsequence != offsetof (server_static_t, logsequence)
 	 || h->svs_logtime != offsetof (server_static_t, logtime) || h->svs_log != offsetof (server_static_t, log)
