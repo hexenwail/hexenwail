@@ -657,7 +657,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
             game::max_temp_edicts.integer,
             || f.max_clients,
             |i, ent| {
-                let cl = f.clients.add(i as usize * f.client_size);
+                let cl = crate::hw_client_at(f.clients, f.client_size, i as usize);
                 *at::<*mut u8>(cl, f.client_edict) = ent;
                 *at::<c_int>(cl, f.client_old_frags) = 0;
             },

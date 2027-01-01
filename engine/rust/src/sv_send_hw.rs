@@ -216,7 +216,7 @@ use crate::ptr_at as at;
 #[inline(always)]
 fn client(i: usize) -> *mut u8 {
     let f = facts();
-    f.clients.wrapping_add(i * f.client_size)
+    crate::hw_client_at(f.clients, f.client_size, i)
 }
 
 /// # Safety

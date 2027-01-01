@@ -72,12 +72,12 @@ mutants=(
 	'KILL|the copy a byte short|s/\Qui, h.userinfo_size)\E/ui, h.userinfo_size - 1)/'
 	# the reconnect
 	'KILL|free slots compared|s/\Qint_at(cl, h.client_state) != h.cs_free\E\n\Q                && NET_CompareAdr\E/true\n                && NET_CompareAdr/'
-	'KILL|every match dropped|s/\Q            break;\E\n\Q\E//'
+	'KILL|every match dropped|s/(if reconnect \{.*?drop_client\(cl\)\?;\n\s*\}\n)\s*break;\n/$1/s'
 	'KILL|net_from compared, not the copy|s/\QNET_CompareAdr(&adr,\E/NET_CompareAdr(net_from(),/'
 	'KILL|the reconnect named from net_from|s/(reconnect[^\n]*)NET_AdrToString\(&adr\)/$1NET_AdrToString(net_from())/'
 	'KILL|the reconnect not dropped|s/(reconnect[^\n]*\n)\s*drop_client\(cl\)\?;\n/$1/'
 	# the count
-	'KILL|counted before the drop|s/\Q    \/\/ if there is already a slot for this ip, drop it\E\n\Q\E/    let early = unsafe { let mut n = 0; for i in 0..h.max_clients { let cl = h.clients.add(i as usize * h.client_size); if int_at(cl, h.client_state) != h.cs_free && int_at(cl, h.client_spectator) == 0 { n += 1; } } n };\n    \/\/ if there is already a slot for this ip, drop it\n/; s/\Qrules::full(spectator, nclients,\E/rules::full(spectator, early,/'
+	'KILL|counted before the drop|s/\Q    \/\/ if there is already a slot for this ip, drop it\E\n\Q\E/    let early = unsafe { let mut n = 0; for cl in client_slots() { if int_at(cl, h.client_state) != h.cs_free && int_at(cl, h.client_spectator) == 0 { n += 1; } } n };\n    \/\/ if there is already a slot for this ip, drop it\n/; s/\Qrules::full(spectator, nclients,\E/rules::full(spectator, early,/'
 	'KILL|spectators counted as clients|s/\Q                spectators += 1;\E/                nclients += 1;/'
 	'KILL|free slots counted|s/\Qif int_at(cl, h.client_state) != h.cs_free {\E/if true {/'
 	'KILL|spectator 1 alone a spectator|s/\Qif int_at(cl, h.client_spectator) != 0 {\E/if int_at(cl, h.client_spectator) == 1 {/'
@@ -95,7 +95,7 @@ mutants=(
 	'KILL|the full refusal sent to net_from|s/\Qconnect_reply(&adr, h.a2c_print\E/connect_reply(net_from(), h.a2c_print/'
 	'KILL|the full refusal goes on|s/\Q            connect_reply(&adr, h.a2c_print, *b"\0\nserver is full\n\n");\E\n\Q        }\E\n\Q        return Ok(());\E\n\Q\E/            connect_reply(&adr, h.a2c_print, *b"\\0\\nserver is full\\n\\n");\n        }\n/'
 	# the slot
-	'KILL|the last free slot|s/(            newcl = cl;\n)\s*break;\n/$1/'
+	'KILL|the last free slot|s/\Qclient_slots().enumerate().find\E(\(.*?\}\)) else/client_slots().enumerate().filter$1.last() else/s'
 	'KILL|the miscount not printed|s/\Q        CON_Printf(print_normal(), c"WARNING: miscounted available clients\E[^\n]*\n//'
 	'KILL|the copy a word short|s/\Qcopy_nonoverlapping(temp.cast_const(), newcl, h.client_size);\E/copy_nonoverlapping(temp.cast_const(), newcl, h.client_size - 8);/'
 	# the protocol
@@ -105,7 +105,7 @@ mutants=(
 	'KILL|*cap from the stored userinfo|s/\QInfo_ValueForKey(ui, c"*cap".as_ptr())\E/Info_ValueForKey(newcl.add(h.client_userinfo).cast::<c_char>(), c"*cap".as_ptr())/'
 	# the new connection
 	'KILL|the connection sent to net_from|s/\Qconnect_reply(&adr, h.s2c_connection\E/connect_reply(net_from(), h.s2c_connection/'
-	'KILL|the edict one off|s/\Q\/ h.client_size) as c_int + 1;\E/\/ h.client_size) as c_int;/'
+	'KILL|the edict one off|s/\Qlet edictnum = slot as c_int + 1;\E/let edictnum = slot as c_int;/'
 	'KILL|the channel from net_from|s/\QNetchan_Setup(newcl.add(h.client_netchan).cast(), &adr);\E/Netchan_Setup(newcl.add(h.client_netchan).cast(), net_from());/'
 	'KILL|the client spawned|s/\Q*newcl.add(h.client_state).cast::<c_int>() = h.cs_connected;\E/*newcl.add(h.client_state).cast::<c_int>() = h.cs_spawned;/'
 	'KILL|the datagram cannot overflow|s/\Q(*datagram).allowoverflow = 1;\E/(*datagram).allowoverflow = 0;/'
