@@ -1385,19 +1385,6 @@ const char *PR_GamecodeIdent (void)
 #endif	/* !H2W */
 
 #if !defined(H2W)
-// these actually are not used in hexen2, but mods may use them.
-cvar_t	nomonsters = {"nomonsters", "0", CVAR_NONE};
-cvar_t	gamecfg = {"gamecfg", "0", CVAR_NONE};
-cvar_t	savedgamecfg = {"savedgamecfg", "0", CVAR_ARCHIVE};
-cvar_t	saved1 = {"saved1", "0", CVAR_ARCHIVE};
-cvar_t	saved2 = {"saved2", "0", CVAR_ARCHIVE};
-cvar_t	saved3 = {"saved3", "0", CVAR_ARCHIVE};
-cvar_t	saved4 = {"saved4", "0", CVAR_ARCHIVE};
-cvar_t	scratch1 = {"scratch1", "0", CVAR_NONE};
-cvar_t	scratch2 = {"scratch2", "0", CVAR_NONE};
-cvar_t	scratch3 = {"scratch3", "0", CVAR_NONE};
-cvar_t	scratch4 = {"scratch4", "0", CVAR_NONE};
-
 /* jsHexen2-progs' optional redesigns (GitHub #731).  The progs read each with
  * cvar(), and 0 is Raven's behaviour by upstream's own rule ("every other
  * engine reads 0").  Registered so they can be set from the console and kept
@@ -8103,6 +8090,8 @@ PR_Init
 void PR_Init (void)
 {
 #ifndef H2W
+	extern cvar_t	nomonsters;
+	extern void	PR_RegisterGameCvars (void);
 	int	i;
 #endif
 
@@ -8123,16 +8112,7 @@ void PR_Init (void)
 	Cvar_RegisterVariable (&sv_enttrace);
 	Cmd_AddCommand ("sv_entfire", SV_EntFire_f);
 	Cmd_AddCommand ("sv_entempty", SV_EntEmpty_f);
-	Cvar_RegisterVariable (&gamecfg);
-	Cvar_RegisterVariable (&savedgamecfg);
-	Cvar_RegisterVariable (&scratch1);
-	Cvar_RegisterVariable (&scratch2);
-	Cvar_RegisterVariable (&scratch3);
-	Cvar_RegisterVariable (&scratch4);
-	Cvar_RegisterVariable (&saved1);
-	Cvar_RegisterVariable (&saved2);
-	Cvar_RegisterVariable (&saved3);
-	Cvar_RegisterVariable (&saved4);
+	PR_RegisterGameCvars ();
 	for (i = 0; i < (int)(sizeof(pr_jsp_switches) / sizeof(pr_jsp_switches[0])); i++)
 		Cvar_RegisterVariable (&pr_jsp_switches[i]);
 	Cmd_AddCommand (PR_JSP_REGISTER_CMD, PR_RegisterJspSwitch_f);

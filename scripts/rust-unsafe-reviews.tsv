@@ -63,6 +63,7 @@ engine/rust/src/pr_exec/frames.rs	#2113: Saved locals and globals occupy disjoin
 engine/rust/src/pr_image.rs	#2113: Validate spans against the initialized program image before decoding records. The host retains the image allocation through each access.
 engine/rust/src/pr_movement.rs	#2113: The VM supplies the current entity and argument globals. Movement may reenter gamecode, so never hold a borrowed entity across a move.
 engine/rust/src/pr_network.rs	#2113: Use the current VM arguments and selected message destination for each write; buffer growth or callbacks must not invalidate outstanding references.
+engine/rust/src/pr_mod_cvars.rs	#2113: Hexen II registers the mod slots once on the host thread. Their writable nodes and names have static storage; no borrow spans a registry call.
 engine/rust/src/pr_persist.rs	#2113: Keep the save record and stream live while processing their bounded contents. Release VM state before invoking host serialization callbacks.
 engine/rust/src/pr_records.rs	#2113: The host serializes VM image changes. Read progs and pr_functions from the same loaded image and discard table pointers before switching images.
 engine/rust/src/pr_strings.rs	#2113: VM handles resolve against the loaded program or current host storage. Copy ephemeral text before a callback can recycle its backing buffer.
