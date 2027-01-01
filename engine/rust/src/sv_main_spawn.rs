@@ -82,6 +82,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cvar::CvarC;
+use crate::pr_records::progs;
 use crate::sv_settings_h2::{coop, deathmatch};
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
 use crate::edict_h2::Edict;
@@ -193,7 +194,6 @@ static mut PRECACHE_DUMMY: [c_char; 8] = [0; 8];
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
-    static mut progs: *const crate::pr_records::Program;
     static mut sv_physics_walk: c_int;
     static mut map_checks: CvarC;
     static mut max_temp_edicts: CvarC;

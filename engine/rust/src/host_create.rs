@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::edict_h2::Edict;
-use crate::pr_records::{Function, Program};
+use crate::pr_records::{progs, Function};
 use crate::libc_ffi::{CON_Printf, PR_GetString};
 #[cfg(not(feature = "engine_storage"))]
 use crate::libc_ffi::skill;
@@ -27,7 +27,6 @@ const MAXCMDLINE: usize = 256;
 const PREFIX: &[u8] = b">create ";
 
 extern "C" {
-    static mut progs: *const Program;
     static mut key_lines: [[c_char; MAXCMDLINE]; 32];
     static mut edit_line: i32;
     static mut key_linepos: i32;

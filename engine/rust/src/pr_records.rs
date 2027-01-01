@@ -37,3 +37,7 @@ pub struct Program {
     pub(crate) globals: i32,
     pub(crate) entity_fields: i32,
 }
+
+extern "C" {
+    pub static mut progs: *const Program;
+}

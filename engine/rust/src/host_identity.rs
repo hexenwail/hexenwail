@@ -12,6 +12,7 @@ use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Args, Cmd_Argv, SRC_COMMAND};
 use crate::cvar::{CvarC, Cvar_Set, Cvar_SetValue};
 use crate::host_class;
 use crate::msg_io::{MSG_WriteByte, MSG_WriteString};
+use crate::pr_records::progs;
 use crate::server_client_h2::{host_client, sv, sv_globals, svs, PRINT_NORMAL};
 use core::ffi::{c_char, CStr};
 
@@ -50,7 +51,6 @@ mod identity {
 use crate::libc_ffi::{CON_Printf, PR_SetEngineString};
 extern "C" {
     fn PR_ChangePlayerWeapon();
-    static mut progs: *const crate::pr_records::Program;
 }
 
 #[cfg(not(feature = "h2ded_target"))]

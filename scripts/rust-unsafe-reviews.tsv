@@ -64,6 +64,7 @@ engine/rust/src/pr_image.rs	#2113: Validate spans against the initialized progra
 engine/rust/src/pr_movement.rs	#2113: The VM supplies the current entity and argument globals. Movement may reenter gamecode, so never hold a borrowed entity across a move.
 engine/rust/src/pr_network.rs	#2113: Use the current VM arguments and selected message destination for each write; buffer growth or callbacks must not invalidate outstanding references.
 engine/rust/src/pr_persist.rs	#2113: Keep the save record and stream live while processing their bounded contents. Release VM state before invoking host serialization callbacks.
+engine/rust/src/pr_records.rs	#2113: The host serializes VM image changes. Read progs only while the active image is loaded and do not retain its fields across image switches.
 engine/rust/src/pr_strings.rs	#2113: VM handles resolve against the loaded program or current host storage. Copy ephemeral text before a callback can recycle its backing buffer.
 engine/rust/src/pr_validate.rs	#2113: Only inspect the loaded image within its declared extents and publish validation outputs into caller-provided live storage.
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
