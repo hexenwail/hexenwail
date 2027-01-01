@@ -262,8 +262,8 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Host_NextTick 0
         check_count "$file" Host_DriveTicks 0
         check_count "$file" Host_TryRenderFrame "$wad"
-        check_count "$archive" cl_rollspeed "$h2"
-        check_count "$archive" cl_rollangle "$h2"
+        check_count "$archive" cl_rollspeed 1
+        check_count "$archive" cl_rollangle 1
         for sym in Host_Frame serverprofile host_framerate host_timescale Host_FilterTime; do
             check_count "$file" "$sym" "$h2"
         done

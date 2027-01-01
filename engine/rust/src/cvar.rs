@@ -186,6 +186,23 @@ extern "C" {
     pub fn Cvar_SetCallback(var: *mut CvarC, func: CvarCallback);
 }
 
+// The client archives the Game Options roll slider. Both dedicated
+// servers register the same defaults without writing them to config.
+#[cfg(any(feature = "sv_user_hw", feature = "h2ded_target",
+          all(feature = "engine_storage", feature = "sv_main_init")))]
+pub(crate) mod roll {
+    use super::CvarC;
+    use crate::shared_consts::CVAR_ARCHIVE;
+
+    const CLIENT: bool = !cfg!(any(feature = "h2ded_target", feature = "sv_user_hw"));
+
+    #[no_mangle]
+    pub static mut cl_rollspeed: CvarC = CvarC::new(c"cl_rollspeed", c"200", 0);
+    #[no_mangle]
+    pub static mut cl_rollangle: CvarC =
+        CvarC::new(c"cl_rollangle", c"2.0", if CLIENT { CVAR_ARCHIVE } else { 0 });
+}
+
 // H2 registers these objects and reads them during movement. HW snapshots
 // them at map spawn. Isolated replays supply the same symbols from C.
 #[cfg(any(feature = "sv_main_init", feature = "sv_user_h2", feature = "sv_user_hw"))]
