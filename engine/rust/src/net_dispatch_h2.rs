@@ -12,25 +12,12 @@
 
 use crate::net_state_h2::*;
 use crate::server_client_h2::host_client;
-use crate::net_bsd_h2::NetDriver;
+use crate::net_bsd_h2::{driver, net_numdrivers, NetDriver};
 use crate::net_loop_h2::{QSocket, MAX_DATAGRAM, NET_FreeQSocket, NET_MAXMESSAGE};
 use crate::net_main_h2::SetNetTime;
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 use core::ptr;
-
-#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
-use crate::net_bsd_h2::net_drivers;
-#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
-extern "C" {
-    static mut net_drivers: NetDriver;
-}
-#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
-pub(crate) use crate::net_bsd_h2::net_numdrivers;
-#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
-extern "C" {
-    pub(crate) static net_numdrivers: c_int;
-}
 
 use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
 
@@ -38,16 +25,6 @@ use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
 pub(crate) fn is_loop(index: c_int) -> bool {
     // The dedicated table starts with Datagram, not Loopback.
     !cfg!(feature = "h2ded_target") && index == 0
-}
-
-/// # Safety
-/// `index` must be in the linked engine's live driver table. Use the returned
-/// pointer only on the engine thread and do not borrow it across callbacks.
-pub(crate) unsafe fn driver(index: c_int) -> *mut NetDriver {
-    let base = (&raw mut net_drivers).cast::<NetDriver>();
-    // SAFETY: the C declaration names the first element of the same array
-    // that Rust-owned tables expose directly; index is in bounds by contract.
-    unsafe { base.add(index as usize) }
 }
 
 /// # Safety
@@ -64,9 +41,8 @@ pub(crate) unsafe fn visit_drivers<T>(
         if index >= count {
             return None;
         }
-        // SAFETY: index is nonnegative by contract and below the linked count.
-        let entry = unsafe { driver(index) };
-        if let Some(result) = visit(index, entry) {
+        // The cursor is nonnegative by contract and below the linked count.
+        if let Some(result) = visit(index, driver(index)) {
             return Some(result);
         }
         // SAFETY: re-read the cursor the visitor left, not the old index.

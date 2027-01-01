@@ -120,7 +120,7 @@ impl Query {
     /// This query still owns its open socket on the engine thread.
     unsafe fn close(self) {
         // SAFETY: use the driver recorded when this socket was opened.
-        let close = unsafe { (*driver(self.driver)).close_socket.unwrap() };
+        let close = unsafe { (*lan_driver(self.driver)).close_socket.unwrap() };
         unsafe { close(self.socket); }
     }
 }
@@ -147,8 +147,7 @@ unsafe fn resolve_query(host: *const c_char, to: *mut QSockAddr) -> Option<(c_in
         }
     }
     // SAFETY: give only initialized table entries the live name and output storage.
-    for i in unsafe { drivers() } {
-        let d = unsafe { driver(i) };
+    for (i, d) in lan_drivers() {
         if unsafe { (*d).initialized != 0 && (*d).get_addr_from_name.unwrap()(host, to) != -1 } {
             return Some((i, MAX_CLIENTS));
         }
@@ -162,7 +161,7 @@ unsafe fn resolve_query(host: *const c_char, to: *mut QSockAddr) -> Option<(c_in
 unsafe fn open_query(to: *mut QSockAddr) -> Option<(Query, c_int)> {
     // SAFETY: the command string lasts through resolution; a match names a live driver.
     let (i, maxusers) = unsafe { resolve_query(Cmd_Argv(1), to) }?;
-    let socket = unsafe { (*driver(i)).open_socket.unwrap()(0) };
+    let socket = unsafe { (*lan_driver(i)).open_socket.unwrap()(0) };
     if socket == INVALID { return None; }
     Some((Query { driver: i, socket }, maxusers))
 }
@@ -186,7 +185,7 @@ unsafe extern "C" fn test_players() {
         unsafe { MSG_WriteByte(msg(), n); }
         unsafe { finish(); }
         unsafe {
-            (*driver(query.driver)).write.unwrap()(
+            (*lan_driver(query.driver)).write.unwrap()(
                 query.socket, net_message.data, net_message.cursize, &raw mut to.0,
             );
         }
@@ -327,7 +326,7 @@ unsafe fn unique_name(n: usize) {
 /// and the engine thread has an open cache slot and a server-info MSG cursor.
 unsafe fn cache_server(i: c_int, from: *mut QSockAddr) {
     // SAFETY: use the driver that received this reply.
-    let d = unsafe { driver(i) };
+    let d = lan_driver(i);
     // The advertised endpoint can differ from the broadcast reply's source.
     // SAFETY: use the scratch string immediately; read the cache length after resolution.
     unsafe { (*d).get_addr_from_name.unwrap()(MSG_ReadString(), from); }
@@ -366,7 +365,7 @@ unsafe fn cache_server(i: c_int, from: *mut QSockAddr) {
 /// thread owns net_message and the host cache throughout discovery.
 unsafe fn search(i: c_int, xmit: c_int) {
     // SAFETY: obtain the initialized entry and its control handle.
-    let d = unsafe { driver(i) };
+    let d = lan_driver(i);
     let socket = unsafe { (*d).control_sock };
     let mut local = Addr::new();
     // SAFETY: supply aligned local storage for this socket's address.
@@ -404,9 +403,9 @@ unsafe fn search(i: c_int, xmit: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn Datagram_SearchForHosts(xmit: c_int) {
     // SAFETY: the engine thread owns the cache count and the advertised driver range.
-    for i in unsafe { drivers() } {
+    for (i, d) in lan_drivers() {
         if unsafe { hostCacheCount as usize } >= HOST_CACHE_SIZE { break; }
-        if unsafe { (*driver(i)).initialized } != 0 { unsafe { search(i, xmit); } }
+        if unsafe { (*d).initialized } != 0 { unsafe { search(i, xmit); } }
     }
 }
 
@@ -426,7 +425,7 @@ unsafe fn connect_error(reason: *const c_char) -> bool {
 unsafe fn accept(sock: *mut QSocket, to: *mut QSockAddr) -> bool {
     // SAFETY: the live socket identifies its LAN driver. Preserve MSG's -1
     // port on a short read and let the driver perform the native conversion.
-    let d = unsafe { driver((*sock).landriver) };
+    let d = unsafe { lan_driver((*sock).landriver) };
     unsafe { (*sock).addr = *to; }
     unsafe { (*d).set_socket_port.unwrap()(&raw mut (*sock).addr, MSG_ReadLong()); }
     // SAFETY: the driver writes at most 63 bytes; terminate the fixed field.
@@ -451,7 +450,7 @@ unsafe fn handshake(sock: *mut QSocket, host: *const c_char, to: *mut QSockAddr)
     use exchange::{Outcome, Poll};
     // SAFETY: snapshot only scalar handles, never references into the pool.
     let (i, socket) = unsafe { ((*sock).landriver, (*sock).socket) };
-    let d = unsafe { driver(i) };
+    let d = lan_driver(i);
     if unsafe { (*d).connect.unwrap()(socket, to) } == -1 { return false; }
     // SAFETY: the engine UI is live. Sample the clock after the screen callback.
     unsafe { CON_Printf(0, c"trying...\n".as_ptr()); }
@@ -521,8 +520,7 @@ unsafe fn handshake(sock: *mut QSocket, host: *const c_char, to: *mut QSockAddr)
 #[no_mangle]
 pub unsafe extern "C" fn Datagram_Connect(host: *const c_char) -> *mut QSocket {
     // SAFETY: the installed table covers the advertised driver range.
-    for i in unsafe { drivers() } {
-        let d = unsafe { driver(i) };
+    for (i, d) in lan_drivers() {
         if unsafe { (*d).initialized } == 0 { continue; }
         let mut to = Addr::new();
         // SAFETY: resolve into aligned local storage before acquiring a handle.
