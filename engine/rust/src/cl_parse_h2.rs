@@ -97,7 +97,7 @@ type Path = [c_char; crate::shared_consts::MAX_QPATH];
 
 #[repr(C)]
 pub(crate) struct Score {
-    name: [c_char; 32],
+    name: [c_char; crate::shared_consts::MAX_SCOREBOARDNAME],
     enter_time: f32,
     frags: i32,
     colors: i32,

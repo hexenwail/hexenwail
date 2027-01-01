@@ -23,7 +23,7 @@ pub struct UserCommand {
     pub up: f32,
     pub lightlevel: u8,
 }
-use crate::shared_consts::NUM_SPAWN_PARMS;
+use crate::shared_consts::{MAX_SCOREBOARDNAME, NUM_SPAWN_PARMS};
 pub use crate::shared_consts::H2_MAX_CLIENTS as MAX_CLIENTS;
 pub const INVENTORY_SLOTS: usize = u32::BITS as usize;
 pub const INVENTORY_PAGES: i32 = 8;
@@ -60,7 +60,7 @@ pub struct ServerClient {
     pub datagram: SizeBufC,
     pub datagram_buf: [u8; NET_MAXMESSAGE],
     pub edict: *mut Edict,
-    pub name: [c_char; 32],
+    pub name: [c_char; MAX_SCOREBOARDNAME],
     pub colors: i32,
     pub playerclass: f32,
     pub ping_times: [f32; 16],

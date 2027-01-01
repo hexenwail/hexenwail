@@ -144,8 +144,7 @@ typedef struct client_s
 	float		entgravity;	// localized ent gravity
 
 	edict_t		*edict;		// EDICT_NUM(clientnum+1)
-	char		name[32];	// for printing to other people
-					// extracted from userinfo
+	char		name[MAX_SCOREBOARDNAME];	// display name extracted from userinfo
 	int		playerclass;
 	int		siege_team;
 	int		next_playerclass;

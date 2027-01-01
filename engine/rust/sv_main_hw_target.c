@@ -10,6 +10,7 @@
 #include "sv_main_hw_target.h"
 
 _Static_assert (MAX_CLIENTS == 32 && MAX_PLAYER_CLASS == 6, "Rust HW client and class limits");
+_Static_assert (sizeof (svs.clients[0].name) == 32, "Rust HW player name storage");
 _Static_assert (FS_USERDIR == 3 && CVAR_CHANGED == (1U << 4), "Rust HW path and cvar selectors");
 _Static_assert (STATFRAMES == 100, "HW frame statistics interval");
 _Static_assert (sizeof (svs.clients[0].whensaid) == 10 * sizeof (double), "HW flood history");
@@ -50,7 +51,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	C(next_playerclass), C(messagelevel),
 	C(connection_started), C(old_frags), C(frames),
 	C(netchan.rate), sizeof (client_t),
-	sizeof (((client_t *) 0)->name),
 	sizeof (client_frame_t), offsetof (client_frame_t, ping_time),
 	offsetof (edict_t, v), V(level), V(health), V(next_playerclass),
 	C(spectator),

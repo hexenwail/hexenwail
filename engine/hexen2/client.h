@@ -22,7 +22,6 @@
 #ifndef __HX2_CLIENT_H
 #define __HX2_CLIENT_H
 
-#define	MAX_SCOREBOARDNAME	32
 #define MAX_SCOREBOARD_SLOTS	32	/* integrated HexenWorld exceeds H2's MAX_CLIENTS */
 
 typedef struct

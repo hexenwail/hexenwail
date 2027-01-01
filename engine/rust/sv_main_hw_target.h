@@ -29,13 +29,12 @@ typedef struct sv_main_hw_facts_s
 	int **global_self, **client_disconnect, *spectator_disconnect, **set_new_parms;
 	float **parms;
 	const char *exe_stamp;
-	/* H1: client_t members, the width of name and userinfo, and sizeof
-	 * (client_t), the stride of svs.clients */
+	/* H1: client_t members and sizeof (client_t), the stride of svs.clients */
 	size_t	client_state, client_portals, client_userid, client_userinfo;
 	size_t	client_edict, client_name, client_playerclass, client_siege_team;
 	size_t	client_next_playerclass, client_messagelevel;
 	size_t	client_connection_started, client_old_frags, client_frames;
-	size_t	client_netchan_rate, client_size, name_size;
+	size_t	client_netchan_rate, client_size;
 	/* H1: sizeof (client_frame_t) and its ping_time */
 	size_t	frame_size, frame_ping_time;
 	/* H1: edict_t's v; the entvars_t members, relative to v */
