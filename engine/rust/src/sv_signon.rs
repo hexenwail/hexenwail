@@ -28,10 +28,7 @@ pub(crate) unsafe fn write_time(msg: *mut SizeBufC, clock: impl FnOnce() -> f64)
 /// The reliable buffer must remain writable for both individual writes.
 pub(crate) unsafe fn write_stage(msg: *mut SizeBufC, stage: i32) {
     // SAFETY: preserve the separate opcode and stage reservations.
-    unsafe {
-        MSG_WriteByte(msg, SVC_SIGNONNUM);
-        MSG_WriteByte(msg, stage);
-    }
+    unsafe { crate::sv_stats::write_prefix(|| msg, SVC_SIGNONNUM, || stage) };
 }
 
 /// Send every slot, including unused styles. H2 keeps its selected message;
@@ -49,8 +46,7 @@ pub(crate) unsafe fn lightstyles(
         // SAFETY: read the bounded slot only after the two byte writes;
         // MSG_WriteString consumes a null pointer as an empty string.
         unsafe {
-            MSG_WriteByte(out(), SVC_LIGHTSTYLE);
-            MSG_WriteByte(out(), i as i32);
+            crate::sv_stats::write_prefix(&out, SVC_LIGHTSTYLE, || i as i32);
             MSG_WriteString(out(), *styles.add(i));
         }
     }
