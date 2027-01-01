@@ -6,7 +6,8 @@
 
 _Static_assert (PRINT_HIGH == 2 && _PRINT_NORMAL == 0, "HW overflow reporting");
 _Static_assert (MAX_CLIENTS == 32 && sizeof (client_state_t) == sizeof (int), "client mask and state");
-_Static_assert (cs_free == 0 && cs_zombie < cs_connected && cs_connected < cs_spawned, "client state order");
+_Static_assert (cs_free == 0 && cs_zombie == 1 && cs_connected == 2 && cs_spawned == 3,
+                "Rust HW client states");
 _Static_assert (MAX_DATAGRAM == 1400, "send buffer size");
 _Static_assert (MAX_PLAYER_CLASS == 6, "player model table");
 _Static_assert (MAX_CL_STATS == 32, "stats array");
