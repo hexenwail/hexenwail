@@ -74,6 +74,7 @@ use crate::sv_settings_h2::{sv_netsort, sv_update_misc, sv_update_missiles, sv_u
 use crate::server_client_h2::{sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_int, c_long};
 
+use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sv_main_sound::js_protocol19;
 use crate::server_client_h2::write_angle;
@@ -127,23 +128,6 @@ const ENT_CLEARED: c_int = 2;
 const ENTALPHA_DEFAULT: c_int = 0;
 const SVC_REFERENCE: c_int = 47;
 const SVC_CLEAR_EDICTS: c_int = 48;
-const U_MOREBITS: c_int = 1 << 0;
-const U_ORIGIN1: c_int = 1 << 1;
-const U_ANGLE1: c_int = 1 << 8;
-const U_ANGLE2: c_int = 1 << 4;
-const U_ANGLE3: c_int = 1 << 9;
-const U_NOLERP: c_int = 1 << 5;
-const U_FRAME: c_int = 1 << 6;
-const U_SIGNAL: c_int = 1 << 7;
-const U_MODEL: c_int = 1 << 10;
-const U_CLEAR_ENT: c_int = 1 << 11;
-const U_LONGENTITY: c_int = 1 << 14;
-const U_MOREBITS2: c_int = 1 << 15;
-const U_SKIN: c_int = 1 << 16;
-const U_EFFECTS: c_int = 1 << 17;
-const U_SCALE: c_int = 1 << 18;
-const U_COLORMAP: c_int = 1 << 19;
-const U_ALPHA: c_int = 1 << 20;
 
 // Opcode, count byte and at most one short per cleared entity.
 const TRAILER_RESERVE: c_int = 2 + 2 * MAX_CLEAR_EDICTS_PER_MSG;
@@ -240,12 +224,12 @@ mod update {
             (U_EFFECTS, 1),
             (U_ORIGIN1, 2),
             (U_ANGLE1, angle_bytes),
-            (U_ORIGIN1 << 1, 2), // U_ORIGIN2
+            (U_ORIGIN2, 2),
             (U_ANGLE2, angle_bytes),
-            (U_ORIGIN1 << 2, 2), // U_ORIGIN3
+            (U_ORIGIN3, 2),
             (U_ANGLE3, angle_bytes),
             (U_SCALE, 2), // scale + abslight
-            (U_ALPHA, 1), // bit 20: either alpha or jsHexen2's deadline
+            (BIT20, 1), // either alpha or jsHexen2's deadline
         ];
         for (bit, n) in fields {
             if bits & bit != 0 {
@@ -367,27 +351,16 @@ mod update {
     // `state` starts as the reference (possibly reset for ENT_CLEARED).
     pub(super) fn delta(v: &EntVars, state: &mut EntityState2) -> c_int {
         let mut bits = 0;
-        let origin = &v.origin;
-        for i in 0..3 {
-            let miss = origin[i] - state.origin[i];
+        for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
+            let miss = v.origin[i] - state.origin[i];
             if (miss as f64) < -0.1 || miss as f64 > 0.1 {
-                bits |= U_ORIGIN1 << i;
-                state.origin[i] = origin[i];
+                bits |= origin;
+                state.origin[i] = v.origin[i];
             }
-        }
-
-        let angles = &v.angles;
-        if angles[0] != state.angles[0] {
-            bits |= U_ANGLE1;
-            state.angles[0] = angles[0];
-        }
-        if angles[1] != state.angles[1] {
-            bits |= U_ANGLE2;
-            state.angles[1] = angles[1];
-        }
-        if angles[2] != state.angles[2] {
-            bits |= U_ANGLE3;
-            state.angles[2] = angles[2];
+            if v.angles[i] != state.angles[i] {
+                bits |= angle;
+                state.angles[i] = v.angles[i];
+            }
         }
 
         if v.movetype == MOVETYPE_STEP as f32 {
@@ -775,7 +748,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             // per update, not part of the reference frame's alpha state.
             // SAFETY: Both the interval flag and protocol are server-owned.
             if js && unsafe { (*ent).sendinterval } != 0 {
-                bits |= U_ALPHA;
+                bits |= U_LERPFINISH;
             } else if unsafe { sv_protocol } >= crate::server_client_h2::PROTOCOL_HEXENWAIL_1 {
                 // SAFETY: The VM resolves this static field name on the active edict.
                 let val = unsafe { GetEdictFieldValue(ent.cast(), c"alpha".as_ptr()) };
@@ -894,28 +867,18 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             }
             // SAFETY: Read one component per write, without borrowing a vector across writes.
             unsafe {
-                if bits & U_ORIGIN1 != 0 {
-                    MSG_WriteCoord(msg, (*ent).v.origin[0]);
-                }
-                if bits & U_ANGLE1 != 0 {
-                    write_angle(msg, (*ent).v.angles[0], js);
-                }
-                if bits & (U_ORIGIN1 << 1) != 0 {
-                    MSG_WriteCoord(msg, (*ent).v.origin[1]);
-                }
-                if bits & U_ANGLE2 != 0 {
-                    write_angle(msg, (*ent).v.angles[1], js);
-                }
-                if bits & (U_ORIGIN1 << 2) != 0 {
-                    MSG_WriteCoord(msg, (*ent).v.origin[2]);
-                }
-                if bits & U_ANGLE3 != 0 {
-                    write_angle(msg, (*ent).v.angles[2], js);
+                for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
+                    if bits & origin != 0 {
+                        MSG_WriteCoord(msg, (*ent).v.origin[i]);
+                    }
+                    if bits & angle != 0 {
+                        write_angle(msg, (*ent).v.angles[i], js);
+                    }
                 }
             }
             // SAFETY: The checked tail uses the live edict or the initialized build slot.
             unsafe {
-                if js && bits & U_ALPHA != 0 {
+                if js && bits & U_LERPFINISH != 0 {
                     // Round the remaining server time, saturating rather than
                     // wrapping an expired or rescheduled think around a byte.
                     let remaining = (*ent).v.nextthink as f64 - now;

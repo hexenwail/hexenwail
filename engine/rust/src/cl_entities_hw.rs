@@ -285,7 +285,7 @@ fn delta_fields(msg: &mut Reader, to: &mut Entity, word: c_int) {
     if bits & (1 << 2) != 0 { to.scale = msg.byte(); }
     if bits & (1 << 19) != 0 { to.abslight = msg.byte(); }
     // SV_WriteDelta sends the protocol 100 alpha extension BEFORE sound.
-    if bits & (1 << 20) != 0 { to.alpha = msg.byte(); }
+    if bits & crate::entity_update::U_ALPHA != 0 { to.alpha = msg.byte(); }
     if bits & (1 << 17) != 0 { msg.short(); }
     to.active = 1;
 }

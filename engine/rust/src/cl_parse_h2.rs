@@ -11,6 +11,7 @@
 // and precaches can all change while an action runs.
 
 use crate::cl_colors::color_components;
+use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use core::ffi::{c_char, CStr};
 use core::ptr;
 use crate::msg_io::{read_precache_path, PrecacheEntry};
@@ -1148,7 +1149,7 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
         (PacketStart, 2) => emit!(c"------------------\n"),
         (Show | End, 2) => {
             let label = if matches!(p.resume, End) { c"END OF MESSAGE" }
-                else if p.cmd & 128 != 0 { c"fast update" }
+                else if p.cmd & U_SIGNAL != 0 { c"fast update" }
                 else if let Some(name) = SERVICES.get(p.cmd as usize) { *name }
                 else { return Ok(()); };
             // SAFETY: the packet thread owns the current read cursor.
@@ -1795,10 +1796,6 @@ unsafe fn client_data() {
 
 // Entity updates. Model changes can enter the renderer before the frame
 // byte; preserve the half-applied state there and on short reads.
-const U_MODEL: i32 = 1 << 10;
-const U_CLEAR_ENT: i32 = 1 << 11;
-const U_SCALE: i32 = 1 << 18;
-const BIT20: i32 = 1 << 20;
 const MOVESTEP: i32 = 1;
 const RESETMOVE: i32 = 2;
 const RESETANIM: i32 = 4;
@@ -2221,9 +2218,9 @@ impl Packet {
     /// # Safety
     /// Own the H2 message, client pools and protocol state for this command.
     unsafe fn fast(&mut self) -> Action {
-        self.bits = self.cmd & 127;
+        self.bits = self.cmd & !U_SIGNAL;
         self.cmd = -2;
-        for (flag, shift) in [(1, 8), (1 << 15, 16)] {
+        for (flag, shift) in [(U_MOREBITS, 8), (U_MOREBITS2, 16)] {
             if self.bits & flag != 0 {
                 // SAFETY: Each extension consumes at most one more byte of this reader.
                 let b = unsafe { byte() };
@@ -2250,7 +2247,7 @@ impl Packet {
     unsafe fn update(&mut self) -> Action {
         // SAFETY: The caller owns the selected MSG reader on this thread.
         let wire = unsafe { reader::Wire::current() };
-        let n = if self.bits & (1 << 14) != 0 { wire.short() } else { wire.byte() };
+        let n = if self.bits & U_LONGENTITY != 0 { wire.short() } else { wire.byte() };
         self.num = n;
         if !(0..EDICTS).contains(&n) { return BadEntity; }
         // SAFETY: n is in the live client pool. Save fields by value; the
@@ -2337,10 +2334,10 @@ impl Packet {
                 } else { v.$member as i32 }
             };
         }
-        let frame = read!(64, frame);
+        let frame = read!(U_FRAME, frame);
         // SAFETY: The renderer frame is the int field of this checked record.
         unsafe { field!(e, frame, i32) = frame; }
-        let mut shade = read!(1 << 19, colormap);
+        let mut shade = read!(U_COLORMAP, colormap);
         // SAFETY: Non-null model slots use the renderer's path_id offset.
         let world = !model.is_null() && unsafe { *model.add(H2_ParseRenderer.path).cast::<u32>() == 0 };
         if world { shade = 0; }
@@ -2359,9 +2356,9 @@ impl Packet {
         unsafe {
             field!(e, colorshade, u8) = shade as u8;
             bind_palette(e, colors, if shade == 0 { colors } else { H2_ParseRenderer.global });
-            field!(e, skinnum, i32) = read!(1 << 16, skin);
-            field!(e, drawflags, i32) = read!(1 << 16, drawflags);
-            field!(e, effects, i32) = read!(1 << 17, effects);
+            field!(e, skinnum, i32) = read!(U_SKIN, skin);
+            field!(e, drawflags, i32) = read!(U_SKIN, drawflags);
+            field!(e, effects, i32) = read!(U_EFFECTS, effects);
         }
         // SAFETY: The two pose histories are distinct pairs in this entity.
         let (origins, angles) = unsafe {
@@ -2369,15 +2366,15 @@ impl Packet {
         };
         // SAFETY: No host call can change the dialect within this pose.
         let (protocol, js19) = unsafe { (cl_protocol, js()) };
-        for (i, mask) in [256, 16, 512].into_iter().enumerate() {
-            if bits & (2 << i) != 0 { v.origin[i] = wire.coord(); }
-            if bits & mask != 0 { v.angles[i] = wire.angle(js19); }
+        for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
+            if bits & origin != 0 { v.origin[i] = wire.coord(); }
+            if bits & angle != 0 { v.angles[i] = wire.angle(js19); }
         }
         crate::cl_clock::push_pose(origins, angles, v.origin, v.angles, true, self.force != 0);
         // SAFETY: Lerp flags and message time do not overlap the histories.
         let (flags, time) = unsafe { (&mut field!(e, lerpflags, i32), field!(e, msgtime, f64)) };
         // jsHexen2's deadline precedes scale. 100's alpha follows it.
-        if bits & BIT20 != 0 && js19 {
+        if bits & U_LERPFINISH != 0 && js19 {
             // SAFETY: Only the separate deadline field is updated here.
             unsafe { field!(e, lerpfinish, f64) = time + wire.byte() as f64 / 255.0; }
             *flags |= FINISH;
@@ -2387,7 +2384,7 @@ impl Packet {
             field!(e, scale, i32) = read!(U_SCALE, scale);
             field!(e, abslight, i32) = read!(U_SCALE, abslight);
         }
-        if bits & BIT20 != 0 && protocol == HEXENWAIL { v.alpha = wire.byte() as u8; }
+        if bits & U_ALPHA != 0 && protocol == HEXENWAIL { v.alpha = wire.byte() as u8; }
         // SAFETY: The renderer stores alpha as a byte.
         unsafe { field!(e, alpha, u8) = v.alpha; }
         if let Some(slot) = self.state {
@@ -2400,7 +2397,7 @@ impl Packet {
                 state.values = *v;
             }
         }
-        if bits & 32 != 0 {
+        if bits & U_NOLERP != 0 {
             // SAFETY: The step clock is separate from flags and pose history.
             let last = unsafe { &mut field!(e, movethinktime, f64) };
             if *flags & MOVESTEP == 0 { *flags |= RESETMOVE; *last = 0.0; }
@@ -3099,7 +3096,7 @@ impl Packet {
         let wire = unsafe { reader::Wire::current() };
         match self.cmd {
             // SAFETY: The command byte contained a fast-update header.
-            128..=255 => return unsafe { self.fast() },
+            U_SIGNAL..=255 => return unsafe { self.fast() },
             NOP | TOGGLE_STATBAR => (),
             TIME => {
                 // SAFETY: The two-sample history is independent of MSG.

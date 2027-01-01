@@ -174,6 +174,42 @@ pub(crate) mod svc_ops {
     pub const SVC_UPDATECLASS: i32 = 37;
 }
 
+// engine/h2shared/entity_alpha.h and engine/hexen2/protocol.h.
+#[allow(dead_code)]
+pub(crate) mod entity_update {
+    // Only the negotiated Hexenwail protocols share the alpha flag.
+    pub const BIT20: i32 = 1 << 20;
+    pub const U_ALPHA: i32 = BIT20;
+
+    // H2 fast updates. HW packetentities use a different header and masks.
+    pub mod h2 {
+        pub const U_MOREBITS: i32 = 1 << 0;
+        pub const U_ORIGIN1: i32 = 1 << 1;
+        pub const U_ORIGIN2: i32 = 1 << 2;
+        pub const U_ORIGIN3: i32 = 1 << 3;
+        pub const U_ANGLE2: i32 = 1 << 4;
+        pub const U_NOLERP: i32 = 1 << 5;
+        pub const U_FRAME: i32 = 1 << 6;
+        pub const U_SIGNAL: i32 = 1 << 7;
+        pub const U_ANGLE1: i32 = 1 << 8;
+        pub const U_ANGLE3: i32 = 1 << 9;
+        pub const U_MODEL: i32 = 1 << 10;
+        pub const U_CLEAR_ENT: i32 = 1 << 11;
+        pub const U_LONGENTITY: i32 = 1 << 14;
+        pub const U_MOREBITS2: i32 = 1 << 15;
+        pub const U_SKIN: i32 = 1 << 16;
+        pub const U_EFFECTS: i32 = 1 << 17;
+        pub const U_SCALE: i32 = 1 << 18;
+        pub const U_COLORMAP: i32 = 1 << 19;
+        // jsHexen2 sends a deadline before scale, not alpha after it.
+        pub const U_LERPFINISH: i32 = super::BIT20;
+
+        pub const POSE_BITS: [(i32, i32); 3] = [
+            (U_ORIGIN1, U_ANGLE1), (U_ORIGIN2, U_ANGLE2), (U_ORIGIN3, U_ANGLE3),
+        ];
+    }
+}
+
 // engine/h2shared/bspfile.h & server.h: world/entity constants shared across H2 and HW.
 #[allow(dead_code)]
 pub(crate) mod world_consts {
