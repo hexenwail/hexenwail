@@ -9,7 +9,7 @@
 // The C original in engine/rust/sv_send_hw/tests/original.c generates the
 // client and edict state records for both callback modes.
 //
-// Every client, edict, cvar and buffer is the server's, reached through
+// Clients, edicts and buffers are the server's, reached through
 // SvSendHw_TargetFacts (engine/rust/sv_send_hw_target.c). Nothing is cached
 // across an engine call. host_client is the C global and is walked exactly as
 // the C loops walk it, re-read after every call, because the callbacks run
@@ -46,6 +46,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use core::mem::MaybeUninit;
 
 use crate::c_cast::cvt_c;
+use crate::cvar::visibility::sv_namedistance;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::sv_clientdata;
@@ -73,7 +74,6 @@ struct TargetFacts {
     datagram: *mut SizeBufC,
     reliable: *mut SizeBufC,
     dm_mode: *const c_int,
-    name_distance: *const f32,
     client_size: usize,
     state: usize,
     spectator: usize,
@@ -522,8 +522,9 @@ unsafe fn update_piv() {
                     (*at::<Vec3>(edict_of(other), f.origin), *at::<Vec3>(edict_of(*hc), f.origin))
                 };
                 let squared = frame::distance_squared(to, from);
-                // SAFETY: libm accepts every double, and the name cvar is live.
-                let (dist, limit) = (crate::libm_math::sqrt(squared) as f32, unsafe { *f.name_distance });
+                let dist = crate::libm_math::sqrt(squared) as f32;
+                // SAFETY: the server thread owns this live cvar across traces.
+                let limit = unsafe { sv_namedistance.value };
                 if dist > limit {
                     continue;
                 }

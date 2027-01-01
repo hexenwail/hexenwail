@@ -303,6 +303,33 @@ pub(crate) mod download {
     }
 }
 
+// HW registers both nodes at startup; sound and player visibility read them live.
+#[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
+pub(crate) mod visibility {
+    use super::CvarC;
+
+    #[no_mangle]
+    pub static mut sv_phs: CvarC = CvarC::new(c"sv_phs", c"1", 0);
+    #[no_mangle]
+    pub static mut sv_namedistance: CvarC = CvarC::new(c"sv_namedistance", c"600", 0);
+}
+
+// Detached replays supply the nodes exercised by their server slice.
+#[cfg(all(
+    any(feature = "sv_main_hw", feature = "sv_multicast_hw", feature = "sv_send_hw"),
+    not(all(feature = "engine_storage", feature = "sv_main_hw")),
+))]
+pub(crate) mod visibility {
+    use super::CvarC;
+
+    extern "C" {
+        #[cfg(any(feature = "sv_main_hw", feature = "sv_multicast_hw"))]
+        pub static mut sv_phs: CvarC;
+        #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw"))]
+        pub static mut sv_namedistance: CvarC;
+    }
+}
+
 // The client archives the Game Options roll slider. Both dedicated
 // servers register the same defaults without writing them to config.
 #[cfg(any(feature = "sv_user_hw", feature = "sv_ucmd_hw", feature = "h2ded_target",

@@ -557,9 +557,9 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" "$hwents"
     done
     check_count "$binary" Master_Shutdown 0
-    # Only hwsv registers and enforces the download policy.
+    # Only hwsv registers the download and visibility settings.
     for sym in allow_download allow_download_skins allow_download_models \
-        allow_download_sounds allow_download_maps; do
+        allow_download_sounds allow_download_maps sv_phs sv_namedistance; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
