@@ -13,7 +13,7 @@ pub mod sizebuf;
 #[no_mangle]
 pub static mut net_message: sizebuf::SizeBufC = unsafe { std::mem::zeroed() };
 
-// All buffers use caller storage. Only the rollover test permits overflow.
+// All buffers use caller storage. Only the rollover tests permit overflow.
 // Only the fixed prefix of the engine's variadic callbacks is needed.
 #[no_mangle]
 pub extern "C" fn Sys_Error(_: *const c_char) -> ! {
@@ -23,12 +23,22 @@ pub extern "C" fn Sys_Error(_: *const c_char) -> ! {
 #[cfg(test)]
 thread_local! {
     static POSITION: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([1., 2., 3.]) };
+    static COMMAND: std::cell::Cell<msg_io::UsercmdC> = const { std::cell::Cell::new(msg_io::UsercmdC {
+        angles: [0.; 3], forwardmove: -1, sidemove: 8, upmove: 0,
+        buttons: 1, impulse: 0, msec: 5, light_level: 10,
+    }) };
 }
 
 #[no_mangle]
 pub extern "C" fn CON_Printf(_: c_uint, _: *const c_char) {
     #[cfg(test)]
-    POSITION.set([4., 5., 6.]);
+    {
+        POSITION.set([4., 5., 6.]);
+        COMMAND.set(msg_io::UsercmdC {
+            angles: [90.; 3], forwardmove: 8, sidemove: -12, upmove: 4,
+            buttons: 2, impulse: 3, msec: 7, light_level: 20,
+        });
+    }
     #[cfg(not(test))]
     std::process::abort()
 }
@@ -54,6 +64,24 @@ fn coords_across_overflow() {
     POSITION.with(|v| unsafe { msg_io::write_coords(&mut msg, v.as_ptr().cast()) });
     assert_eq!((msg.overflowed, msg.cursize), (1, 4));
     assert_eq!(data, [16, 0, 48, 0]);
+}
+
+#[test]
+fn command_across_overflow() {
+    let mut data = [0; 8];
+    let mut msg = sizebuf::SizeBufC {
+        allowoverflow: 1,
+        overflowed: 0,
+        data: data.as_mut_ptr(),
+        maxsize: 8,
+        cursize: 8,
+        name: std::ptr::null(),
+    };
+    // The mask triggers overflow. Keep the original forward (-1), side,
+    // buttons and msec bits, but fetch even light and yaw after the callback.
+    COMMAND.with(|cmd| unsafe { msg_io::MSG_WriteUsercmd(&mut msg, cmd.as_ptr(), 1) });
+    assert_eq!((msg.overflowed, msg.cursize), (1, 8));
+    assert_eq!(data, [0xac, 20, 0, 0x40, 2, 253, 2, 7]);
 }
 
 #[test]

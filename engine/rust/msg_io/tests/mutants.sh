@@ -61,6 +61,10 @@ mutants=(
 	'angle: truncate positive|s/\(256.0 \/ 360.0\) \+ 0.5/(256.0 \/ 360.0)/'
 	'angle16: wrong scale|s/\(65536.0 \/ 360.0\)/(65535.0 \/ 360.0)/'
 	'command: lose angle3 flag|s/bits \|= CM_ANGLE3;/bits |= CM_ANGLE1;/'
+	'command: swap forward and side flags|s/\[CM_FORWARD, CM_SIDE, CM_UP\]/[CM_SIDE, CM_FORWARD, CM_UP]/'
+	'command: select scaled moves|s/presence\(MOVE_BITS, \&movement\)/presence(MOVE_BITS, |i| move_byte(movement(i)))/'
+	'command: snapshot moves before overflow|s/        emit\(\&\[byte\(bits\)\]\);/        let moves = [movement(0), movement(1), movement(2)]; let movement = |i: usize| moves[i];\n$&/'
+	'command: reverse movement bytes|s/move_byte\(movement\(i\)\)/move_byte(movement(2 - i))/'
 	'command: wrong movement scale|s/value \/ MOVE_UNIT/value \/ 2/'
 	'command: always send light|s/\(long_msg != 0\)\.then/true.then/'
 	'begin: ignore selected buffer|s/MSG_READBUF = message/MSG_READBUF = \&raw mut net_message/'
@@ -82,7 +86,8 @@ mutants=(
 	'angle: unsigned read|s/scalar::angle\(unsafe \{ MSG_ReadChar/scalar::angle(unsafe { MSG_ReadByte/'
 	'angle16: wrong read scale|s/360.0 \/ 65536.0/360.0 \/ 65535.0/'
 	'command: incomplete clear|s/(memset\(move_.cast\(\), 0, )core::mem::size_of::<UsercmdC>\(\)/${1}16/'
-	'command: unsigned side movement|s/sidemove = move_distance\(signed_byte/sidemove = move_distance(byte/'
+	'command: unsigned movement|s/move_distance\(signed_byte\(self.next\(\)\)\)/move_distance(byte(self.next()))/'
+	'command: stop movement after failed angle|s/let movement = \[\&mut cmd.forwardmove/if self.badread != 0 { return; } let movement = [\&mut cmd.forwardmove/'
 	'command: always read light|s/if long_msg != 0 \{/if true {/'
 )
 survived=0

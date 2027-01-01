@@ -148,6 +148,14 @@ const CM_BUTTONS: c_int = 1 << 5;
 const CM_IMPULSE: c_int = 1 << 6;
 const CM_MSEC: c_int = 1 << 7;
 
+// Within each group the bit order is also the byte order on the wire.
+const MOVE_BITS: [c_int; 3] = [CM_FORWARD, CM_SIDE, CM_UP];
+const CONTROL_BITS: [c_int; 3] = [CM_BUTTONS, CM_IMPULSE, CM_MSEC];
+
+fn selected(bits: c_int, flags: [c_int; 3]) -> impl Iterator<Item = usize> {
+    flags.into_iter().enumerate().filter_map(move |(i, flag)| (bits & flag != 0).then_some(i))
+}
+
 // Both prediction and SV_RunCmd replay equal leaves. Truncate at every
 // split (101 ms becomes two 50 ms steps), not just at the end of a frame.
 // Only the first step carries the impulse; callers own their replay cursors.
@@ -251,70 +259,63 @@ pub(crate) mod wire {
         scalar::angle16(angle16(angle) as i16 as c_int)
     }
 
-    // Presence precedes rounding, scaling and narrowing. Even a move of -1
-    // or a client impulse of 256 needs its zero byte on the wire. Emit each
-    // field separately: combining reservations changes overflow behaviour.
+    // Prediction supplies full-width values from a stable client command.
     pub(crate) fn command(
         angles: [c_float; 3],
-        [forward, side, up]: [c_int; 3],
-        [buttons, impulse, msec]: [c_int; 3],
+        movement: [c_int; 3],
+        controls: [c_int; 3],
         light: Option<c_int>,
+        emit: impl FnMut(&[u8]),
+    ) {
+        write_command(
+            |i| angles[i], |i| movement[i], |i| controls[i], light.map(|v| move || v), emit,
+        );
+    }
+
+    fn presence(flags: [c_int; 3], value: impl Fn(usize) -> c_int) -> c_int {
+        let mut bits = 0;
+        for (i, flag) in flags.into_iter().enumerate() {
+            if value(i) != 0 {
+                bits |= flag;
+            }
+        }
+        bits
+    }
+
+    // Select fields before scaling or narrowing (even -1 movement and 256
+    // impulse are present). Only the mask is fixed: each reservation can
+    // trigger a diagnostic that changes the values of subsequent fields.
+    pub(super) fn write_command(
+        angle: impl Fn(usize) -> c_float,
+        movement: impl Fn(usize) -> c_int,
+        control: impl Fn(usize) -> c_int,
+        light: Option<impl FnOnce() -> c_int>,
         mut emit: impl FnMut(&[u8]),
     ) {
-        let mut bits: c_int = 0;
-        if angles[0] != 0.0 {
+        let mut bits = presence(MOVE_BITS, &movement) | presence(CONTROL_BITS, &control);
+        if angle(0) != 0.0 {
             bits |= CM_ANGLE1;
         }
-        if angles[2] != 0.0 {
+        if angle(2) != 0.0 {
             bits |= CM_ANGLE3;
-        }
-        if forward != 0 {
-            bits |= CM_FORWARD;
-        }
-        if side != 0 {
-            bits |= CM_SIDE;
-        }
-        if up != 0 {
-            bits |= CM_UP;
-        }
-        if buttons != 0 {
-            bits |= CM_BUTTONS;
-        }
-        if impulse != 0 {
-            bits |= CM_IMPULSE;
-        }
-        if msec != 0 {
-            bits |= CM_MSEC;
         }
 
         emit(&[byte(bits)]);
         if let Some(light) = light {
-            emit(&[byte(light)]);
+            emit(&[byte(light())]);
         }
         if bits & CM_ANGLE1 != 0 {
-            emit(&short(angle16(angles[0])));
+            emit(&short(angle16(angle(0))));
         }
-        emit(&short(angle16(angles[1])));
+        emit(&short(angle16(angle(1))));
         if bits & CM_ANGLE3 != 0 {
-            emit(&short(angle16(angles[2])));
+            emit(&short(angle16(angle(2))));
         }
-        if bits & CM_FORWARD != 0 {
-            emit(&[char_byte(move_byte(forward))]);
+        for i in selected(bits, MOVE_BITS) {
+            emit(&[char_byte(move_byte(movement(i)))]);
         }
-        if bits & CM_SIDE != 0 {
-            emit(&[char_byte(move_byte(side))]);
-        }
-        if bits & CM_UP != 0 {
-            emit(&[char_byte(move_byte(up))]);
-        }
-        if bits & CM_BUTTONS != 0 {
-            emit(&[byte(buttons)]);
-        }
-        if bits & CM_IMPULSE != 0 {
-            emit(&[byte(impulse)]);
-        }
-        if bits & CM_MSEC != 0 {
-            emit(&[byte(msec)]);
+        for i in selected(bits, CONTROL_BITS) {
+            emit(&[byte(control(i))]);
         }
     }
 }
@@ -486,27 +487,25 @@ pub unsafe extern "C" fn MSG_WriteAngle16(sb: *mut SizeBufC, f: c_float) {
 
 /// # Safety
 /// Uphold `MSG_WriteChar`'s contract for successive byte and short fields.
-/// `cmd` must point to a readable, aligned HexenWorld command. Only the
-/// long format requires an initialized light level.
+/// Keep `cmd` aligned, readable and disjoint from the buffer across any
+/// diagnostics. Only the long format requires an initialized light level.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteUsercmd(
     buf: *mut SizeBufC,
     cmd: *const UsercmdC,
     long_msg: c_int,
 ) {
-    // SAFETY: snapshot only the required fields before any sizebuf callback.
-    let (angles, movement, controls, light) = unsafe {
-        (
-            (*cmd).angles,
-            [(*cmd).forwardmove.into(), (*cmd).sidemove.into(), (*cmd).upmove.into()],
-            [(*cmd).buttons.into(), (*cmd).impulse.into(), (*cmd).msec.into()],
-            (long_msg != 0).then(|| (*cmd).light_level.into()),
-        )
-    };
-    wire::command(angles, movement, controls, light, |field| {
-        // SAFETY: the encoder emits disjoint local fields of one or two bytes.
-        unsafe { put(buf, field) };
-    });
+    // SAFETY: no command borrow spans a reservation. The getters read live
+    // fields and the encoder emits disjoint locals of one or two bytes.
+    unsafe {
+        wire::write_command(
+            |i| (*cmd).angles[i],
+            |i| [(*cmd).forwardmove, (*cmd).sidemove, (*cmd).upmove][i].into(),
+            |i| [(*cmd).buttons, (*cmd).impulse, (*cmd).msec][i].into(),
+            (long_msg != 0).then_some(|| (*cmd).light_level.into()),
+            |field| put(buf, field),
+        );
+    }
 }
 
 //============================================================================
@@ -657,23 +656,13 @@ mod scalar {
             if bits & CM_ANGLE3 != 0 {
                 cmd.angles[2] = self.angle16();
             }
-            if bits & CM_FORWARD != 0 {
-                cmd.forwardmove = move_distance(signed_byte(self.next())) as i16;
+            let movement = [&mut cmd.forwardmove, &mut cmd.sidemove, &mut cmd.upmove];
+            for i in selected(bits, MOVE_BITS) {
+                *movement[i] = move_distance(signed_byte(self.next())) as i16;
             }
-            if bits & CM_SIDE != 0 {
-                cmd.sidemove = move_distance(signed_byte(self.next())) as i16;
-            }
-            if bits & CM_UP != 0 {
-                cmd.upmove = move_distance(signed_byte(self.next())) as i16;
-            }
-            if bits & CM_BUTTONS != 0 {
-                cmd.buttons = byte(self.next()) as u8;
-            }
-            if bits & CM_IMPULSE != 0 {
-                cmd.impulse = byte(self.next()) as u8;
-            }
-            if bits & CM_MSEC != 0 {
-                cmd.msec = byte(self.next()) as u8;
+            let controls = [&mut cmd.buttons, &mut cmd.impulse, &mut cmd.msec];
+            for i in selected(bits, CONTROL_BITS) {
+                *controls[i] = byte(self.next()) as u8;
             }
         }
     }
