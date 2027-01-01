@@ -192,9 +192,6 @@ struct TargetFacts {
     dm_siege: c_int,
     print_high: c_int,
     print_chat: c_int,
-    fl_godmode: c_int,
-    movetype_noclip: c_int,
-    movetype_walk: c_int,
     it_shotgun: c_int,
     class_paladin: c_int,
     class_cleric: c_int,
@@ -631,7 +628,7 @@ unsafe extern "C" fn god_f() {
 
     // SAFETY: the selected edict owns this float; the borrow ends before printing.
     let flags = unsafe { &mut *at::<c_float>(player(), f.v_flags) };
-    let on = cheats::toggle_flag(flags, f.fl_godmode, cvt_c);
+    let on = cheats::toggle_flag(flags, crate::world_consts::FL_GODMODE, cvt_c);
     let msg = if on { c"godmode ON\n" } else { c"godmode OFF\n" };
     // SAFETY: the selected client is live, and neither message takes arguments.
     unsafe { SV_ClientPrintf(host(), f.print_high, msg.as_ptr()) };
@@ -650,7 +647,7 @@ unsafe extern "C" fn noclip_f() {
 
     // SAFETY: only this non-reentrant calculation borrows the selected field.
     let movetype = unsafe { &mut *at::<c_float>(player(), f.v_movetype) };
-    let on = cheats::noclip(movetype, f.movetype_noclip as f32, f.movetype_walk as f32);
+    let on = cheats::noclip(movetype);
     let msg = if on { c"noclip ON\n" } else { c"noclip OFF\n" };
     // SAFETY: the selected client is live, with a plain format string.
     unsafe { SV_ClientPrintf(host(), f.print_high, msg.as_ptr()) };

@@ -28,7 +28,7 @@ pub(crate) mod print_flags {
     pub const PRINT_NONOTIFY: u32 = 8;
 }
 
-// engine/h2shared/server.h: edict movetype values shared across H2 and HW.
+// engine/h2shared/server_defs.h: edict movetype values shared across H2 and HW.
 #[allow(dead_code)]
 pub(crate) mod movetypes {
     pub const MOVETYPE_NONE: i32 = 0;
@@ -40,6 +40,14 @@ pub(crate) mod movetypes {
     pub const MOVETYPE_FLYMISSILE: i32 = 9;
     pub const MOVETYPE_BOUNCE: i32 = 10;
     pub const MOVETYPE_BOUNCEMISSILE: i32 = 11;
+
+    // QC stores movetypes as floats. Compare directly: converting the field
+    // to an integer would also match fractional values.
+    pub mod qc {
+        pub const WALK: f32 = super::MOVETYPE_WALK as f32;
+        pub const FLY: f32 = super::MOVETYPE_FLY as f32;
+        pub const NOCLIP: f32 = super::MOVETYPE_NOCLIP as f32;
+    }
 }
 
 // Safe libm scalar math wrappers shared across H2 and HW modules.
@@ -217,6 +225,8 @@ pub(crate) mod world_consts {
     pub const CONTENTS_EMPTY: i32 = -1;
     pub const CONTENTS_WATER: i32 = -3;
     pub const CONTENTS_SLIME: i32 = -4;
+    pub const FL_GODMODE: i32 = 64;
+    pub const FL_NOTARGET: i32 = 128;
     pub const FL_ONGROUND: i32 = 512;
 }
 

@@ -12,10 +12,8 @@ ln -s "$rust/../../common" .
 ln -s "$rust"/../{h2shared,hexen2,hexenworld} engine/
 ln -s "$rust/sv_main" engine/rust/
 cp -r "$rust/$port/tests" "engine/rust/$port/"
-mkdir engine/rust/src
-ln -s "$rust"/src/{c_cast,cvar,info_pair,info_str,msg_io,orientation,sizebuf,pr_builtins,strlcpy}.rs engine/rust/src/
+cp -R "$rust"/{src,build.rs,Cargo.toml} engine/rust/
 source_rs=engine/rust/src/$port.rs
-cp "$rust/src/$port.rs" "$source_rs"
 if [[ ${1:-} == -- ]]; then
     shift
     cp "$rust/../../scripts/check-rust-pr-network.sh" scripts/

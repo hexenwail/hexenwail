@@ -144,8 +144,7 @@ struct Drift {
 
 #[forbid(unsafe_code)]
 fn drift_view(state: &mut ClientState, controls: Drift, dt: f64) {
-    const FLY: f32 = 5.0;
-    const NOCLIP: f32 = 8.0;
+    use crate::movetypes::qc::{FLY, NOCLIP};
     if state.vars.cameramode != 0 {
         return;
     }
@@ -441,7 +440,7 @@ fn view_roll(
 #[forbid(unsafe_code)]
 fn calc_bob(state: &ClientState, amount: f32, period: f32, up: f32) -> f32 {
     use core::f64::consts::PI;
-    if state.vars.movetype == 5.0 {
+    if state.vars.movetype == crate::movetypes::qc::FLY {
         return 1.0;
     }
     // Round the completed cycles and remainder to float as in view.c.

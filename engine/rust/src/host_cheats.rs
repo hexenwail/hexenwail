@@ -14,15 +14,11 @@ use crate::server_client_h2::sv_globals;
 use crate::player_commands::cheats::{self, Give};
 use core::ffi::CStr;
 
-const WALK: f32 = 3.0;
-const FLY: f32 = 5.0;
-const NOCLIP: f32 = 8.0;
-const GODMODE: i32 = 64;
-const NOTARGET: i32 = 128;
+use crate::world_consts::{FL_GODMODE as GODMODE, FL_NOTARGET as NOTARGET};
 
 #[forbid(unsafe_code)]
 mod rules {
-    use super::{FLY, WALK};
+    use crate::movetypes::qc::{FLY, WALK};
 
     pub(super) fn allowed(allow_coop: bool, coop: impl FnOnce() -> f32, skill: i32) -> bool {
         (allow_coop || coop() == 0.0) && skill <= 2
@@ -117,7 +113,7 @@ pub unsafe extern "C" fn Host_Noclip_f() {
     // SAFETY: dispatch owns the player only on the accepted path.
     if unsafe { allowed(false) } {
         // SAFETY: the borrow ends before the client print callback.
-        let on = cheats::noclip(unsafe { &mut (*sv_player).v.movetype }, NOCLIP, WALK);
+        let on = cheats::noclip(unsafe { &mut (*sv_player).v.movetype });
         unsafe { report(c"noclip %s\n", on) };
     }
 }

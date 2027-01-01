@@ -61,7 +61,7 @@ typedef struct {
 	int		max_clients, max_masters, master_port, a2a_ping, max_qpath, max_ospath;
 	int		max_serverinfo, max_localinfo, fs_userdir;
 	int		cs_zombie, cs_connected, cs_spawned, ss_active, rd_none, dm_siege;
-	int		print_high, print_chat, fl_godmode, movetype_noclip, movetype_walk, it_shotgun;
+	int		print_high, print_chat, it_shotgun;
 	int		class_paladin, class_cleric, class_necromancer, class_theif, class_demon, class_dwarf;
 	int		st_defender, st_attacker;
 } sv_ccmds_hw_facts_t;
@@ -83,7 +83,7 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	MAX_CLIENTS, MAX_MASTERS, PORT_MASTER, A2A_PING, MAX_QPATH, MAX_OSPATH,
 	MAX_SERVERINFO_STRING, MAX_LOCALINFO_STRING, FS_USERDIR,
 	cs_zombie, cs_connected, cs_spawned, ss_active, RD_NONE, DM_SIEGE,
-	PRINT_HIGH, PRINT_CHAT, FL_GODMODE, MOVETYPE_NOCLIP, MOVETYPE_WALK, IT_SHOTGUN,
+	PRINT_HIGH, PRINT_CHAT, IT_SHOTGUN,
 	CLASS_PALADIN, CLASS_CLERIC, CLASS_NECROMANCER, CLASS_THEIF, CLASS_DEMON, CLASS_DWARF,
 	ST_DEFENDER, ST_ATTACKER
 };

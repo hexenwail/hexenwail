@@ -54,8 +54,7 @@ extern "C" {
 use crate::libc_ffi::{host_frametime, V_StopPitchDrift};
 
 use crate::shared_consts::{PITCH, YAW};
-const FLY: f32 = 5.;
-const NOCLIP: f32 = 8.;
+use crate::movetypes::qc::{FLY, NOCLIP};
 
 use crate::libm_math::{atan2 as bearing, floor as round_down, powf as power, sqrtf as root, truncf as truncate};
 
