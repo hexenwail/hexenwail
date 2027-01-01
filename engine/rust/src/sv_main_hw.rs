@@ -1224,8 +1224,6 @@ extern "C" {
     fn SvMainHw_ExeStamp() -> *const c_char;
     #[cfg(feature = "vm_callbacks")]
     fn VM_RecordSysError(fmt: *const c_char, ...);
-    #[cfg(feature = "vm_callbacks")]
-    fn VM_RecordHostError(fmt: *const c_char, ...);
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
@@ -3748,15 +3746,7 @@ unsafe fn init() -> VmResult<()> {
     }
     // SAFETY: Map startup can change the state; read it again after dispatch.
     if unsafe { SvMainHw_SvState() } == g.ss_dead {
-        #[cfg(not(feature = "vm_callbacks"))]
-        // SAFETY: The legacy host error path diverges and takes a literal.
-        unsafe { SV_Error(c"Couldn't spawn a server".as_ptr()) };
-        #[cfg(feature = "vm_callbacks")]
-        {
-            // SAFETY: The VM error recorder is installed for this startup arm.
-            unsafe { VM_RecordHostError(c"Couldn't spawn a server".as_ptr()) };
-            return Err(crate::vm_callback::Cancelled);
-        }
+        crate::vm_callback::spawn_error!(c"Couldn't spawn a server".as_ptr());
     }
     Ok(())
 }

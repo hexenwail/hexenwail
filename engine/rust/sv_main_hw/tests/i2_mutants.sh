@@ -115,10 +115,10 @@ mutants=(
 	'KILL|server.cfg not run before the command line|s/\Q        Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n\Q        execute_buffer()?;\E\n\Q\E/        Cbuf_InsertText(c"exec server.cfg\\n".as_ptr());\n/'
 	'KILL|the command line before server.cfg|s/\Q        Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n\Q\E/        Cmd_StuffCmds_f();\n        Cbuf_InsertText(c"exec server.cfg\\n".as_ptr());\n/; s/\Q        Cmd_StuffCmds_f(); \/\/ process command line arguments\E\n\Q\E//'
 	'KILL|the fallback on a live map|s/\Q    if unsafe { SvMainHw_SvState() } == g.ss_dead {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n\Q\E/    if unsafe { SvMainHw_SvState() } != g.ss_dead {\n        \/\/ no map specified on the command line: spawn demo1.map\n/'
-	'KILL|the map state read once|s/\Q    if unsafe { SvMainHw_SvState() } == g.ss_dead {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n\Q\E/    let st0 = unsafe { SvMainHw_SvState() };\n    if unsafe { SvMainHw_SvState() } == g.ss_dead {\n        \/\/ no map specified on the command line: spawn demo1.map\n/; s/\Q    if unsafe { SvMainHw_SvState() } == g.ss_dead {\E\n\Q        #[cfg(not(feature = "vm_callbacks"))]\E\n\Q\E/    if st0 == g.ss_dead {\n        #[cfg(not(feature = "vm_callbacks"))]\n/'
+	'KILL|the map state read once|s/\Q    if unsafe { SvMainHw_SvState() } == g.ss_dead {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n/    let st0 = unsafe { SvMainHw_SvState() };\n    if st0 == g.ss_dead {\n        \/\/ no map specified on the command line: spawn demo1.map\n/; s/\Q    if unsafe { SvMainHw_SvState() } == g.ss_dead {\E\n(?=        crate::vm_callback::spawn_error!)/    if st0 == g.ss_dead {\n/'
 	'KILL|the fallback from a client|s/\Qexecute_string(c"map demo1".as_ptr(), h.src_command)\E/execute_string(c"map demo1".as_ptr(), 0)/'
 	'KILL|the fallback map demo2|s/\Qc"map demo1".as_ptr()\E/c"map demo2".as_ptr()/'
-	'KILL|no SV_Error without a map|s/\Q    if unsafe { SvMainHw_SvState() } == g.ss_dead {\E\n\Q        #[cfg(not(feature = "vm_callbacks"))]\E\n.*?\n\Q    }\E\n//s'
+	'KILL|no SV_Error without a map|s/\Q    if unsafe { SvMainHw_SvState() } == g.ss_dead {\E\n        crate::vm_callback::spawn_error!.*\n    }\n//'
 )
 
 # shellcheck source=engine/rust/sv_main_hw/master/tests/mutants.sh
