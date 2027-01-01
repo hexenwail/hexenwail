@@ -58,7 +58,7 @@ use core::ffi::c_uint;
 
 use crate::mathlib::Vec3;
 #[cfg(feature = "world_trace_hw")]
-use crate::movement::length_f32;
+use crate::vector::length_f32;
 use crate::movement::rotation;
 use crate::sv_phys::{copy3, free, pf, push_entity, vi, PhysTargetFacts};
 #[cfg(not(feature = "world_trace_hw"))]

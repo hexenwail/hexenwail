@@ -225,9 +225,10 @@ mod prediction {
     use super::MoveVars;
     use crate::c_cast::cvt_c;
     use crate::movement::{
-        self, advance, basis, dot, length_f32, normalize, wish_velocity, Slide, GROUND_NORMAL_Z, STEP_SIZE,
+        self, advance, basis, normalize, wish_velocity, Slide, GROUND_NORMAL_Z, STEP_SIZE,
     };
     use crate::movement::water::{self, Probe};
+    use crate::vector::{dot, length_f32};
     use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER};
 
     use crate::movetypes::{MOVETYPE_FLY, MOVETYPE_NONE};

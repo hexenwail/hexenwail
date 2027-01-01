@@ -38,14 +38,6 @@ pub(super) mod hw {
     }
 }
 
-#[cfg(any(
-    feature = "sv_user_h2",
-    feature = "pmove",
-    feature = "sv_phys",
-    all(feature = "sv_move", not(feature = "world_trace_hw"))
-))]
-use crate::libm_math::sqrt as root;
-
 #[cfg(feature = "world_trace")]
 #[inline]
 fn axes(angles: Vec3, up: Option<&mut Vec3>) -> (Vec3, Vec3) {
@@ -63,6 +55,8 @@ pub(super) use algorithm::*;
 #[forbid(unsafe_code)]
 mod algorithm {
     use super::{axes, Vec3};
+    #[cfg(any(feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
+    use crate::vector::dot;
 
     #[cfg(any(feature = "sv_move", feature = "pmove", all(feature = "sv_phys_walk", not(feature = "world_trace_hw"))))]
     pub(crate) const STEP_SIZE: f32 = 18.0;
@@ -99,37 +93,9 @@ mod algorithm {
         }
     }
 
-    #[inline]
-    pub(crate) fn dot(a: Vec3, b: Vec3) -> f32 {
-        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-    }
-
-    #[cfg(any(
-        feature = "sv_user_h2",
-        feature = "pmove",
-        feature = "sv_phys",
-        all(feature = "sv_move", not(feature = "world_trace_hw"))
-    ))]
-    #[inline]
-    pub(crate) fn length(v: Vec3) -> f64 {
-        // VectorLength rounds the dot to float but returns the double sqrt.
-        super::root(dot(v, v) as f64)
-    }
-
-    #[cfg(any(
-        feature = "sv_user_h2",
-        feature = "pmove",
-        feature = "sv_phys",
-        all(feature = "sv_move", not(feature = "world_trace_hw"))
-    ))]
-    #[inline]
-    pub(crate) fn length_f32(v: Vec3) -> f32 {
-        length(v) as f32
-    }
-
     #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
     pub(crate) fn normalize(v: &mut Vec3) -> f32 {
-        let speed = length_f32(*v);
+        let speed = crate::vector::length_f32(*v);
         if speed != 0.0 {
             let inverse = (1.0 / speed as f64) as f32;
             *v = v.map(|x| x * inverse);

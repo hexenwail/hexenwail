@@ -186,7 +186,8 @@ mod motion {
     #![forbid(unsafe_code)]
 
     use super::{c_int, qc, Trace, Vec3, VmResult};
-    use crate::movement::{dot, length_f32, Slide, GROUND_NORMAL_Z};
+    use crate::movement::{Slide, GROUND_NORMAL_Z};
+    use crate::vector::{dot, length_f32};
     use crate::world_consts::{MOVE_MISSILE, MOVE_NOMONSTERS, MOVE_NORMAL, MOVE_WATER, SOLID_NOT, SOLID_PHASE, SOLID_TRIGGER};
 
     // mathlib.h's IS_NAN includes infinities.

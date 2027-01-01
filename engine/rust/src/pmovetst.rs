@@ -15,7 +15,7 @@ use core::ffi::{c_char, c_int, CStr};
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::mathlib::{MPlane, Vec3};
-use crate::movement::dot;
+use crate::vector::dot;
 use crate::world_hull::facts;
 use crate::world_trace::{contents, hull_check, BoxHull, Hull, HullQuery, Trace, TracePlane};
 

@@ -193,10 +193,8 @@ mod frame {
         time - next >= 1.0
     }
 
-    // VectorNormalize's return uses a float dot product promoted for sqrt.
-    pub(super) fn distance_squared(to: Vec3, from: Vec3) -> f64 {
-        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f64
+    pub(super) fn distance(to: Vec3, from: Vec3) -> f32 {
+        crate::vector::length_f32(core::array::from_fn(|i| to[i] - from[i]))
     }
 }
 
@@ -488,8 +486,7 @@ unsafe fn update_piv() {
                 let (to, from) = unsafe {
                     (*at::<Vec3>(f.edict.read(other), f.origin), *at::<Vec3>(f.edict.read(*hc), f.origin))
                 };
-                let squared = frame::distance_squared(to, from);
-                let dist = crate::libm_math::sqrt(squared) as f32;
+                let dist = frame::distance(to, from);
                 // SAFETY: the server thread owns this live cvar across traces.
                 let limit = unsafe { sv_namedistance.value };
                 if dist > limit {
