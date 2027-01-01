@@ -17,6 +17,7 @@ use crate::h2_protocol::{
 };
 use crate::inventory_bits::*;
 use crate::entity_update::{h2::*, BIT20, U_ALPHA};
+use crate::lerp_flags::{FINISH, MOVESTEP, RESETANIM, RESETMOVE};
 use core::ffi::{c_char, CStr};
 use core::ptr;
 use crate::msg_io::{read_precache_path, PrecacheEntry};
@@ -1802,10 +1803,6 @@ unsafe fn client_data() {
 
 // Entity updates. Model changes can enter the renderer before the frame
 // byte; preserve the half-applied state there and on short reads.
-const MOVESTEP: i32 = 1;
-const RESETMOVE: i32 = 2;
-const RESETANIM: i32 = 4;
-const FINISH: i32 = 16;
 
 // Alias poses belong to one model. Repeated samples must not restart the blend.
 pub(crate) fn set_pose_model(current: &mut Model, flags: &mut i32, next: Model) {

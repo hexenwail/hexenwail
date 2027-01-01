@@ -67,7 +67,7 @@ mutants=(
     'extrapolation@frac.clamp(0.0, 2.0)@frac.clamp(0.0, 1.0)'
     'wrap-angle@d -= 360.0;@d -= 180.0;'
     'step-finish@(now - start) / (finish - start)@1.0'
-    'step-reset@*self.flags() &= !RESET_MOVE;@*self.flags() |= RESET_MOVE;'
+    'step-reset@*self.flags() &= !RESETMOVE;@*self.flags() |= RESETMOVE;'
     'teleport@.abs() > 100.0@.abs() > 101.0'
     'viewer-clamp@viewer && frame.fraction > 1.0@viewer && frame.fraction > 2.0'
     'baseline@*ent.baseline() & 1 == 0@*ent.baseline() & 1 != 0'

@@ -675,6 +675,19 @@ pub(crate) mod entity_update {
     }
 }
 
+// entity_t.lerpflags (LERP_* in engine/hexen2/render.h), not wire bits.
+// The C renderer owns RESETANIM2 and MUZZLE across client updates.
+#[allow(dead_code)]
+pub(crate) mod lerp_flags {
+    pub const MOVESTEP: i32 = 1 << 0;
+    pub const RESETMOVE: i32 = 1 << 1;
+    pub const RESETANIM: i32 = 1 << 2;
+    pub const RESETANIM2: i32 = 1 << 3;
+    pub const FINISH: i32 = 1 << 4;
+    pub const MUZZLE: i32 = 1 << 5;
+    pub const FLASH_HELD: i32 = 1 << 6;
+}
+
 // Shared H2 and HW values from common/bspfile.h and h2shared/{model,server_defs,world}.h.
 #[allow(dead_code)]
 pub(crate) mod world_consts {

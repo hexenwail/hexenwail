@@ -118,7 +118,7 @@ fn relink_frames() {
         e.angles = [[0., 340., 0.], [0., -10., 0.]];
         e.origin[0] = 18.;
         e.angle[1] = 56.;
-        e.flags = STEP;
+        e.flags = MOVESTEP;
         e.start = 1.94;
         e.current[1] = 4.;
         e.current_angle[0] = -321.;
@@ -308,7 +308,7 @@ fn movement_windows() {
     // first render after setting FINISH is already past the destination.
     for tick in -1..=9 {
         let mut body: Body = unsafe { zeroed() };
-        body.flags = STEP | FINISH;
+        body.flags = MOVESTEP | FINISH;
         body.start = 2.;
         body.finish = 3.;
         body.previous_angle[1] = 170.;
@@ -324,6 +324,18 @@ fn movement_windows() {
         assert_eq!(body.previous_angle, body.angle);
         assert_eq!(body.start, now);
     }
+
+    // A teleport cancels movement history, not a pending muzzle-flash
+    // pose change or the latest update's explicit deadline.
+    let retained = MOVESTEP | FINISH | RESETANIM | lerp_flags::RESETANIM2 | lerp_flags::MUZZLE | FLASH_HELD;
+    let mut body: Body = unsafe { zeroed() };
+    body.flags = retained | RESETMOVE;
+    body.finish = 3.;
+    let mut entity = unsafe { Body::LAYOUT.slot(ptr::from_mut(&mut body).cast(), 0) };
+    entity.step_move(2., [128., 0., 0.], [0., 90., 0.]);
+    assert_eq!(body.origin, [128., 0., 0.]);
+    assert_eq!(body.angle, [0., 90., 0.]);
+    assert_eq!(body.flags, retained);
 }
 
 #[test]
