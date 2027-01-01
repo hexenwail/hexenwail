@@ -171,9 +171,8 @@ pub unsafe extern "C" fn Host_Class_f() {
     // SAFETY: the current command and registered class cvar are live.
     if unsafe { Cmd_Argc() == 1 } {
         let id = unsafe { cl_playerclass.integer };
-        let name = crate::game_rules::game_classes
-            .get((id as usize).wrapping_sub(1))
-            .map_or(c"unknown".as_ptr(), |class| class.name);
+        let name = crate::player_class::ClientClass::from_id(id)
+            .map_or(c"unknown".as_ptr(), |class| crate::game_rules::game_classes[class.index()].name);
         // SAFETY: the class table supplies static names; id is a C int.
         unsafe {
             CON_Printf(
