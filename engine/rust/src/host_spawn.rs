@@ -19,7 +19,7 @@ use crate::server_client_h2::{
     host_client, is_js19, sv, sv_globals, sv_protocol, svs, write_angle, PRINT_NORMAL,
     PRINT_TERMONLY,
 };
-use crate::shared_consts::SRC_COMMAND;
+use crate::shared_consts::{H2_MAX_LIGHTSTYLES, JS_MAX_LIGHTSTYLES, SRC_COMMAND};
 use crate::sizebuf::{SZ_Clear, SizeBufC};
 use crate::vm_callback::{execute, invoke, VmResult};
 use crate::cvar::game::deathmatch;
@@ -182,13 +182,12 @@ pub unsafe extern "C" fn Host_Spawn_f() {
     }
     // SAFETY: protocol selection is stable for the running map.
     let js = unsafe { is_js19(sv_protocol) };
-    // jsHexen2 rejects even an empty style at index 64.
-    // SAFETY: the map owns 256 style slots. Keep this message selected and
+    // jsHexen2 rejects even empty styles past its wire limit.
+    let styles = if js { JS_MAX_LIGHTSTYLES } else { H2_MAX_LIGHTSTYLES };
+    // SAFETY: both counts fit the map's style table. Keep this message selected and
     // snapshot the VM bindings after styles, but defer each float read.
     unsafe {
-        crate::sv_signon::lightstyles(
-            || msg, (&raw const sv.map.lightstyles).cast(), if js { 64 } else { 256 },
-        );
+        crate::sv_signon::lightstyles(|| msg, (&raw const sv.map.lightstyles).cast(), styles);
         let stats = [
             sv_globals.total_secrets,
             sv_globals.total_monsters,

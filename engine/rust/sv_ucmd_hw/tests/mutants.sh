@@ -64,6 +64,7 @@ mutants=(
 	'KILL|literal 255 mistaken for end of packet|s/if cmd == -1 \{/if cmd == -1 || cmd == 255 {/'
 	'KILL|protocol 26 gets classic precache lists|s/protocol < PROTOCOL_VERSION_EXT/protocol <= PROTOCOL_VERSION_EXT/'
 	'KILL|kill mistakes a dying player for a live one|player_commands.rs:s/DEAD_NO: f32 = 0\.0/DEAD_NO: f32 = 1.0/'
+	'KILL|spawn omits the last lightstyle|s/f\.lightstyles, HW_MAX_LIGHTSTYLES\)/f.lightstyles, HW_MAX_LIGHTSTYLES - 1)/'
 )
 
 pick=()

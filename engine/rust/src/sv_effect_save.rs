@@ -87,12 +87,13 @@ pub(crate) unsafe extern "C" fn effect_file_error(
         }
         #[cfg(feature = "sv_effect_h2")]
         EarlyHeader => {
-            let suffix = if i == 64 { c" (jsHexen2 layout)" } else { c"" };
+            use crate::shared_consts::JS_MAX_LIGHTSTYLES;
+            let suffix = if i == JS_MAX_LIGHTSTYLES as c_int { c" (jsHexen2 layout)" } else { c"" };
             // SAFETY: two C ints and a static NUL-terminated suffix match
             // %d%d%s; q_snprintf is bounded by the caller's storage.
             unsafe {
                 q_snprintf(buf, 128, c"Incompatible version-5 save: %d light styles, expected %d%s".as_ptr(),
-                           i, facts().max_lightstyles, suffix.as_ptr())
+                           i, H2_MAX_LIGHTSTYLES as c_int, suffix.as_ptr())
             }
         }
         #[cfg(feature = "sv_effect_h2")]
