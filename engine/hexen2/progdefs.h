@@ -47,44 +47,7 @@ typedef struct
 	float	coop;
 	float	teamplay;
 		/* no cl_playerclass in v1.03-1.11 */
-	float	serverflags;
-	float	total_secrets;
-	float	total_monsters;
-	float	found_secrets;
-	float	killed_monsters;
-	float	chunk_cnt;
-	float	done_precache;
-	float	parm1;
-	float	parm2;
-	float	parm4;
-	float	parm5;
-	float	parm6;
-	float	parm7;
-	float	parm8;
-	float	parm9;
-	float	parm10;
-	float	parm11;
-	float	parm12;
-	float	parm13;
-	float	parm14;
-	float	parm15;
-	float	parm16;
-	string_t	parm3;
-	vec3_t	v_forward;
-	vec3_t	v_up;
-	vec3_t	v_right;
-	float	trace_allsolid;
-	float	trace_startsolid;
-	float	trace_fraction;
-	vec3_t	trace_endpos;
-	vec3_t	trace_plane_normal;
-	float	trace_plane_dist;
-	int	trace_ent;
-	float	trace_inopen;
-	float	trace_inwater;
-	int	msg_entity;
-	float	cycle_wrapped;
-	float	crouch_cnt;
+#include "progs_global_fields.inc"
 	/* modelindex_assassin ... _necromancer
 	 * only in Hexen II v1.03 to 1.11 progs */
 	float	modelindex_assassin;
@@ -94,16 +57,7 @@ typedef struct
 	float	modelindex_sheep;
 	float	num_players;
 	float	exp_mult;
-	func_t	main;
-	func_t	StartFrame;
-	func_t	PlayerPreThink;
-	func_t	PlayerPostThink;
-	func_t	ClientKill;
-	func_t	ClientConnect;
-	func_t	PutClientInServer;
-	func_t	ClientReEnter;
-	func_t	ClientDisconnect;
-	func_t	ClassChangeWeapon;
+#include "progs_global_callbacks.inc"
 } globalvars_v103_t;
 
 /* glabals structure for Hexen II v1.11 progs: */
@@ -122,44 +76,7 @@ typedef struct
 	float	coop;
 	float	teamplay;
 		/* no cl_playerclass in v1.03-1.11 */
-	float	serverflags;
-	float	total_secrets;
-	float	total_monsters;
-	float	found_secrets;
-	float	killed_monsters;
-	float	chunk_cnt;
-	float	done_precache;
-	float	parm1;
-	float	parm2;
-	float	parm4;
-	float	parm5;
-	float	parm6;
-	float	parm7;
-	float	parm8;
-	float	parm9;
-	float	parm10;
-	float	parm11;
-	float	parm12;
-	float	parm13;
-	float	parm14;
-	float	parm15;
-	float	parm16;
-	string_t	parm3;
-	vec3_t	v_forward;
-	vec3_t	v_up;
-	vec3_t	v_right;
-	float	trace_allsolid;
-	float	trace_startsolid;
-	float	trace_fraction;
-	vec3_t	trace_endpos;
-	vec3_t	trace_plane_normal;
-	float	trace_plane_dist;
-	int	trace_ent;
-	float	trace_inopen;
-	float	trace_inwater;
-	int	msg_entity;
-	float	cycle_wrapped;
-	float	crouch_cnt;
+#include "progs_global_fields.inc"
 	/* modelindex_assassin ... _necromancer
 	 * only in Hexen II v1.03 to 1.11 progs */
 	float	modelindex_assassin;
@@ -169,16 +86,7 @@ typedef struct
 	float	modelindex_sheep;
 	float	num_players;
 	float	exp_mult;
-	func_t	main;
-	func_t	StartFrame;
-	func_t	PlayerPreThink;
-	func_t	PlayerPostThink;
-	func_t	ClientKill;
-	func_t	ClientConnect;
-	func_t	PutClientInServer;
-	func_t	ClientReEnter;
-	func_t	ClientDisconnect;
-	func_t	ClassChangeWeapon;
+#include "progs_global_callbacks.inc"
 } globalvars_v111_t;
 
 /* glabals structure for Mission Pack v1.12 progs: */
@@ -197,59 +105,13 @@ typedef struct
 	float	coop;
 	float	teamplay;
 	float	cl_playerclass;	/* only in mission pack (v1.12) */
-	float	serverflags;
-	float	total_secrets;
-	float	total_monsters;
-	float	found_secrets;
-	float	killed_monsters;
-	float	chunk_cnt;
-	float	done_precache;
-	float	parm1;
-	float	parm2;
-	float	parm4;
-	float	parm5;
-	float	parm6;
-	float	parm7;
-	float	parm8;
-	float	parm9;
-	float	parm10;
-	float	parm11;
-	float	parm12;
-	float	parm13;
-	float	parm14;
-	float	parm15;
-	float	parm16;
-	string_t	parm3;
-	vec3_t	v_forward;
-	vec3_t	v_up;
-	vec3_t	v_right;
-	float	trace_allsolid;
-	float	trace_startsolid;
-	float	trace_fraction;
-	vec3_t	trace_endpos;
-	vec3_t	trace_plane_normal;
-	float	trace_plane_dist;
-	int	trace_ent;
-	float	trace_inopen;
-	float	trace_inwater;
-	int	msg_entity;
-	float	cycle_wrapped;
-	float	crouch_cnt;
+#include "progs_global_fields.inc"
 		/* modelindex_assassin ... _necromancer
 		 * not in Portal of Praevus v1.12 progs */
 	float	modelindex_sheep;
 	float	num_players;
 	float	exp_mult;
-	func_t	main;
-	func_t	StartFrame;
-	func_t	PlayerPreThink;
-	func_t	PlayerPostThink;
-	func_t	ClientKill;
-	func_t	ClientConnect;
-	func_t	PutClientInServer;
-	func_t	ClientReEnter;
-	func_t	ClientDisconnect;
-	func_t	ClassChangeWeapon;
+#include "progs_global_callbacks.inc"
 } globalvars_v112_t;
 
 #include "sv_globals.h"
