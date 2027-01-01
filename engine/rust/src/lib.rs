@@ -260,6 +260,7 @@ pub(crate) mod shared_consts {
     pub const H2_MAX_CLIENTS: usize = 16;
     pub const HW_MAX_EDICTS: usize = 768;
     pub const HW_MAX_CLIENTS: usize = 32;
+    pub const HW_MAX_PLAYER_CLASS: usize = 6;
     pub const PTR_SIZE: usize = core::mem::size_of::<*mut core::ffi::c_void>();
     pub const PTR_ALIGN: usize = core::mem::align_of::<*mut core::ffi::c_void>();
     pub const MAX_QPATH: usize = 64;

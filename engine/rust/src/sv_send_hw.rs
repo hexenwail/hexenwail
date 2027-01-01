@@ -62,10 +62,6 @@ struct TargetFacts {
     edicts: *const *mut u8,
     num_edicts: *const c_int,
     models: *const *const c_char,
-    players: *mut c_int,
-    missile: *mut c_int,
-    raven: *mut c_int,
-    raven2: *mut c_int,
     time: *const f64,
     next_piv: *mut f64,
     def_losses: *const *mut f32,
@@ -168,7 +164,19 @@ extern "C" {
 }
 use crate::libc_ffi::{pr_edict_size, strcmp, CON_Printf, GetEdictFieldValue, PR_GetString};
 
-use crate::shared_consts::HW_MAX_CLIENTS as MAX_CLIENTS;
+use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_MAX_PLAYER_CLASS};
+
+// Server-thread storage shared directly with sv_ents_hw. Map setup resets
+// only the five named classes; the sixth (dwarf) stays at its initial zero.
+#[no_mangle]
+pub(crate) static mut sv_playermodel: [c_int; HW_MAX_PLAYER_CLASS] = [0; HW_MAX_PLAYER_CLASS];
+#[no_mangle]
+pub(crate) static mut sv_magicmissmodel: c_int = 0;
+#[no_mangle]
+pub(crate) static mut sv_ravenmodel: c_int = 0;
+#[no_mangle]
+pub(crate) static mut sv_raven2model: c_int = 0;
+
 const MAX_CL_STATS: usize = 32;
 const MAX_DATAGRAM: c_int = 1400;
 const MODEL_NAMES: [&core::ffi::CStr; 8] = [
@@ -248,15 +256,16 @@ fn message(cl: *mut u8) -> *mut SizeBufC {
 #[no_mangle]
 pub unsafe extern "C" fn SV_FindModelNumbers() {
     let f = facts();
+    let players = (&raw mut sv_playermodel).cast::<c_int>();
     let slots = [
-        f.players,
-        f.players.wrapping_add(1),
-        f.players.wrapping_add(2),
-        f.players.wrapping_add(3),
-        f.players.wrapping_add(4),
-        f.missile,
-        f.raven,
-        f.raven2,
+        players,
+        players.wrapping_add(1),
+        players.wrapping_add(2),
+        players.wrapping_add(3),
+        players.wrapping_add(4),
+        &raw mut sv_magicmissmodel,
+        &raw mut sv_ravenmodel,
+        &raw mut sv_raven2model,
     ];
     for slot in slots {
         // SAFETY: these are the first five of six player slots and three
