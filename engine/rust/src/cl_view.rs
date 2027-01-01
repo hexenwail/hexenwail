@@ -19,6 +19,7 @@ use crate::{
 
 use crate::Vec3;
 use crate::libc_ffi::atoi;
+use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
 #[cfg(feature = "cl_entities_hw")]
 use crate::libc_ffi::HWCL_Active;
 
@@ -29,10 +30,6 @@ pub static mut cl_bob: CvarC = CvarC::new(c"cl_bob", c"0.02", CVAR_ARCHIVE);
 pub static mut cl_bobcycle: CvarC = CvarC::new(c"cl_bobcycle", c"0.6", 0);
 #[no_mangle]
 pub static mut cl_bobup: CvarC = CvarC::new(c"cl_bobup", c"0.5", 0);
-#[no_mangle]
-pub static mut cl_rollspeed: CvarC = CvarC::new(c"cl_rollspeed", c"200", 0);
-#[no_mangle]
-pub static mut cl_rollangle: CvarC = CvarC::new(c"cl_rollangle", c"2.0", CVAR_ARCHIVE);
 #[no_mangle]
 pub static mut v_gunkick: CvarC = CvarC::new(c"v_gunkick", c"2", CVAR_ARCHIVE);
 #[no_mangle]

@@ -6,7 +6,7 @@
  */
 #include "quakedef.h"
 
-/* sv_user.c's, non-static for this table since #1151 */
+/* Shared Rust roll settings and sv_user.c's spectator and taunt settings. */
 extern cvar_t cl_rollspeed, cl_rollangle, sv_spectalk, sv_allowtaunts;
 /* sv_main.c's and sv_ccmds.c's */
 extern cvar_t allow_download, allow_download_skins, allow_download_models;

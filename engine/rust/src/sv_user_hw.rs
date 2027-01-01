@@ -15,6 +15,7 @@
 use core::ffi::{c_char, c_int};
 
 use crate::c_cast::cvt_c;
+use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
 use crate::mathlib::Vec3;
 use crate::movement::{model_roll, set_model_facing};
 use crate::msg_io::UsercmdC;
@@ -75,8 +76,6 @@ crate::vm_import!(feature = "sv_phys", sv_phys::run_think,
 
 extern "C" {
     static SvUserHw_TargetFacts: TargetFacts;
-    static SvUserHw_RollSpeed: *const f32;
-    static SvUserHw_RollAngle: *const f32;
     fn SvUserHw_PlayerPreThink() -> c_int;
     fn SvUserHw_PlayerPostThink() -> c_int;
 
@@ -207,13 +206,13 @@ unsafe fn apply_input(cmd: &UsercmdC) {
         // SAFETY: preserve the existing player impulse on a zero input.
         unsafe { *scalar(f.impulse) = cmd.impulse as f32 };
     }
-    // SAFETY: the player owns separate angle and velocity vectors; the
-    // target's cvar pointers remain readable during this calculation.
+    // SAFETY: the player owns separate angle and velocity vectors. The
+    // server thread samples both roll cvars after the think callbacks.
     if unsafe { *scalar(f.health) > 0.0 } {
         unsafe {
             replay::facing(
                 &mut *vector(f.angles), cmd, fixed, *vector(f.velocity),
-                *SvUserHw_RollAngle, *SvUserHw_RollSpeed,
+                cl_rollangle.value, cl_rollspeed.value,
             );
         }
     }

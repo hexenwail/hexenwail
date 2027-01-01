@@ -11,7 +11,7 @@
 extern void SV_ReplayCommands (client_t *, const usercmd_t *, const usercmd_t *, const usercmd_t *);
 #ifdef REPLAY
 #define IMPLEMENTATION "Rust"
-extern float *const SvUserHw_RollSpeed, *const SvUserHw_RollAngle;
+extern cvar_t cl_rollspeed, cl_rollangle;
 #else
 #define IMPLEMENTATION "C"
 extern void c_SetRoll (float, float);
@@ -591,8 +591,8 @@ int main (int argc, char **argv)
 	phase = "init";
 	Pmove_Init ();
 #ifdef REPLAY
-	*SvUserHw_RollSpeed = 170;
-	*SvUserHw_RollAngle = 2.5f;
+	cl_rollspeed.value = 170;
+	cl_rollangle.value = 2.5f;
 #else
 	c_SetRoll (170, 2.5f);
 #endif

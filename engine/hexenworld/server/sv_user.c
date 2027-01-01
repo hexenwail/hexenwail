@@ -28,15 +28,8 @@ edict_t	*sv_player;
  * and SV_UserInit are engine/rust/src/sv_ucmd_hw.rs (#1151); the C originals
  * are frozen in engine/rust/sv_ucmd_hw/tests/original.c. Command replay,
  * including the area walk, is engine/rust/src/sv_user_hw.rs; its C reference
- * is engine/rust/sv_user_hw/tests/sv_user_replay.c. The four cvars are
- * extern for engine/rust/sv_ucmd_hw_target.c. */
+ * is engine/rust/sv_user_hw/tests/sv_user_replay.c. The roll cvars now
+ * live in Rust alongside the other shared movement settings. */
 
-cvar_t	cl_rollspeed = {"cl_rollspeed", "200", CVAR_NONE};
-cvar_t	cl_rollangle = {"cl_rollangle", "2.0", CVAR_NONE};
 cvar_t	sv_spectalk = {"sv_spectalk", "1", CVAR_NONE};
 cvar_t	sv_allowtaunts = {"sv_allowtaunts", "1", CVAR_NONE};
-
-//============================================================================
-
-float *const SvUserHw_RollSpeed = &cl_rollspeed.value;
-float *const SvUserHw_RollAngle = &cl_rollangle.value;
