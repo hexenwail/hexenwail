@@ -42,7 +42,7 @@ mutant() {
     cp "$rust/src/$file" "engine/rust/src/$file"
 }
 run_case baseline
-mutant siege-threshold 's/class > 5.0/class >= 5.0/'
+mutant siege-threshold 's/class > CLASS_DEMON/class >= CLASS_DEMON/'
 mutant class-pack 's/class.wrapping_shl(5)/class.wrapping_shl(4)/' lib.rs
 mutant team-opcode 's/write_pair(msg, crate::svc_ops::HW_SVC_UPDATESIEGETEAM,/write_pair(msg, 78,/'
 mutant connected 's/< connected/<= connected/'

@@ -363,9 +363,15 @@ mod rules {
     #![forbid(unsafe_code)]
 
     use super::{c_char, c_ulong, cvt_c};
+    use crate::player_class::{CLASS_DEMON, CLASS_PALADIN};
 
     pub(super) fn class(class: f32, siege_mode: i32, siege_fields: i32) -> f32 {
-        if class > 5.0 && (siege_mode == 0 || siege_fields == 0) { 1.0 } else { class }
+        // QC compares the original float, not a truncated client class ID.
+        if class > CLASS_DEMON as f32 && (siege_mode == 0 || siege_fields == 0) {
+            CLASS_PALADIN as f32
+        } else {
+            class
+        }
     }
 
     pub(super) fn slot(raw: f32, count: i32) -> Option<i32> {

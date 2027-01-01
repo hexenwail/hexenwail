@@ -8,11 +8,10 @@
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
 use crate::fs_api::{fs_gamedir_nopath, gameflags};
+use crate::player_class::{ClientClass, CLASS_DEMON, CLASS_PALADIN, CLASS_THIEF};
 use crate::shared_consts::GAME_PORTALS;
 
 const OLD_DEMO: c_uint = 1 << 11;
-const PALADIN: c_int = 1;
-const ASSASSIN: c_int = 4;
 
 #[repr(C)]
 pub struct Class {
@@ -29,9 +28,10 @@ pub struct Class {
 unsafe impl Sync for Class {}
 
 #[no_mangle]
-pub static color_offsets: [c_int; 5] = [2 * 14 * 256, 0, 14 * 256, 2 * 14 * 256, 2 * 14 * 256];
+pub static color_offsets: [c_int; ClientClass::COUNT] =
+    [2 * 14 * 256, 0, 14 * 256, 2 * 14 * 256, 2 * 14 * 256];
 #[no_mangle]
-pub static game_classes: [Class; 5] = [
+pub static game_classes: [Class; ClientClass::COUNT] = [
     Class {
         name: c"Paladin".as_ptr(),
         title: c"PALADIN".as_ptr(),
@@ -98,10 +98,7 @@ pub static game_classes: [Class; 5] = [
 pub extern "C" fn Game_ArmorClass(
     id: c_int, amulet: f32, bracer: f32, breastplate: f32, helmet: f32,
 ) -> c_int {
-    let class = &game_classes[match id {
-        1..=5 => (id - 1) as usize,
-        _ => (PALADIN - 1) as usize,
-    }];
+    let class = &game_classes[ClientClass::or_paladin(id).index()];
     let mut total: c_int = 0;
     for (base, amount) in class.armor.into_iter().zip([amulet, bracer, breastplate, helmet]) {
         if amount > 0.0 {
@@ -464,14 +461,14 @@ mod rules {
     }
 
     pub(super) fn limit(flags: c_uint, allow: bool) -> c_int {
-        game_classes.len() as c_int - (!allow || !has_portals(flags)) as c_int
+        if allow && has_portals(flags) { CLASS_DEMON } else { CLASS_THIEF }
     }
 
     pub(super) fn available(flags: c_uint, id: c_int) -> bool {
         if flags & OLD_DEMO != 0 {
-            matches!(id, PALADIN | ASSASSIN)
+            matches!(id, CLASS_PALADIN | CLASS_THIEF)
         } else {
-            (1..=limit(flags, true)).contains(&id)
+            (CLASS_PALADIN..=limit(flags, true)).contains(&id)
         }
     }
 
@@ -479,7 +476,7 @@ mod rules {
         if available(flags, id) {
             id
         } else if flags & OLD_DEMO != 0 {
-            PALADIN
+            CLASS_PALADIN
         } else {
             limit(flags, true)
         }
@@ -487,16 +484,16 @@ mod rules {
 
     pub(super) fn next(flags: c_uint, id: c_int, direction: c_int, limit: c_int) -> c_int {
         if flags & OLD_DEMO != 0 {
-            return if id == PALADIN { ASSASSIN } else { PALADIN };
+            return if id == CLASS_PALADIN { CLASS_THIEF } else { CLASS_PALADIN };
         }
         if direction < 0 {
-            if id <= 1 || id > limit {
+            if id <= CLASS_PALADIN || id > limit {
                 limit
             } else {
                 id - 1
             }
-        } else if id < 1 || id >= limit {
-            1
+        } else if id < CLASS_PALADIN || id >= limit {
+            CLASS_PALADIN
         } else {
             id + 1
         }

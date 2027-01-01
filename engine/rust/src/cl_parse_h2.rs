@@ -25,6 +25,7 @@ use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, read_h2_angle,
     MSG_ReadByte as byte, MSG_ReadChar as signed, MSG_ReadShort as short,
     MSG_ReadLong as long, MSG_ReadFloat as float, MSG_ReadCoord as coord,
     MSG_ReadString as string};
+use crate::player_class::ClientClass;
 use crate::shared_consts::HW_MAX_CLIENTS;
 use crate::sizebuf::SizeBufC;
 
@@ -206,7 +207,7 @@ struct Renderer {
     name: usize, path: usize, numframes: usize, sync: usize, flags: usize, glow: usize,
     rand_max: i32,
     translation: *const *mut u8,
-    offsets: *const [i32; 5],
+    offsets: *const [i32; ClientClass::COUNT],
 }
 
 /// # Safety
@@ -258,10 +259,6 @@ unsafe fn try_new_translation(slot: i32) -> i32 {
 // could turn an invalid value into one of player.lmp's ten ramps.
 fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
-}
-
-fn player_class(class: i32) -> i32 {
-    if (1..=5).contains(&class) { class } else { 1 }
 }
 
 #[repr(C)]
@@ -390,7 +387,7 @@ impl Presentation {
     }
 
     fn set_class(&mut self, class: i32) {
-        let class = player_class(class);
+        let class = ClientClass::or_paladin(class).id();
         if self.class != class {
             self.class = class;
             self.dirty = 1;
@@ -425,7 +422,7 @@ impl Presentation {
         }
         if !name { score.name[0] = 0; }
         if !skin { self.set_skin(b""); }
-        self.set_class(class.unwrap_or(1));
+        self.set_class(class.unwrap_or(crate::player_class::CLASS_PALADIN));
         let top = color_ramp(top.unwrap_or(0));
         let bottom = color_ramp(bottom.unwrap_or(0));
         if (self.top, self.bottom) != (top, bottom) {
@@ -568,7 +565,7 @@ pub unsafe extern "C" fn CL_ScoreboardColors(rows: *const u8, colors: i32, top: 
 /// renderer supplies its 12 rows at the fixed nonnegative class offset.
 /// No renderer callback may run while these maps are borrowed.
 unsafe fn translate_palette(
-    dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; 5],
+    dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; ClientClass::COUNT],
     class: i32, (top, bottom): (i32, i32),
 ) {
     let top = color_ramp(top) as usize;
@@ -576,11 +573,11 @@ unsafe fn translate_palette(
     // SAFETY: Both pointers span complete byte-aligned maps with exclusive output.
     let source = unsafe { &*source.cast::<palette::Map>() };
     let dest = unsafe { &mut *dest.cast::<palette::Map>() };
-    if !(1..=5).contains(&class) || (top == 0 && bottom == 0) {
+    let Some(class) = ClientClass::from_id(class).filter(|_| top != 0 || bottom != 0) else {
         dest.copy_from_slice(source);
         return;
-    }
-    let offset = 256 + offsets[class as usize - 1] as usize;
+    };
+    let offset = 256 + offsets[class.index()] as usize;
     // SAFETY: The validated class selects a complete set of 12 renderer rows.
     let rows = unsafe { &*data.add(offset).cast::<palette::Class>() };
     palette::apply(dest, source, rows, top, bottom);
@@ -803,7 +800,7 @@ pub(crate) static mut cl_protocol: i32 = 0;
 #[no_mangle]
 static mut LastServerMessageSize: i32 = 0;
 #[no_mangle]
-static mut player_models: [Model; 5] = [ptr::null_mut(); 5];
+static mut player_models: [Model; ClientClass::COUNT] = [ptr::null_mut(); ClientClass::COUNT];
 
 // An explicit precache index wins even if that model failed to load.
 // Only players with absent or out-of-range indices use the class model.
@@ -814,8 +811,8 @@ unsafe fn render_model(index: i32, player: Option<&Presentation>) -> Model {
         return unsafe { *F.models.add(index as usize) };
     }
     match player {
-        // SAFETY: the clamped class is one-based and the model table is live.
-        Some(p) => unsafe { player_models[(player_class(p.class) - 1) as usize] },
+        // SAFETY: the client class selects a live slot even for a missing class ID.
+        Some(p) => unsafe { player_models[ClientClass::or_paladin(p.class).index()] },
         None => ptr::null_mut(),
     }
 }
@@ -1807,7 +1804,7 @@ unsafe fn bind_palette(e: *mut u8, source: *mut u8, visible: *mut u8) {
 unsafe fn publish_palette(ent: *mut u8, player: *mut Presentation, score: *mut Score, slot: i32) -> i32 {
     // SAFETY: Player, score and entity are live and disjoint until translation.
     unsafe {
-        project_player(&mut *player, &mut *score, 1);
+        project_player(&mut *player, &mut *score, crate::player_class::CLASS_PALADIN);
         let colors = (&raw mut (*score).translations).cast();
         bind_palette(ent, colors, colors);
         if (*player).dirty == 0 || field!(ent, model, Model).is_null() { return 0; }
@@ -4010,8 +4007,9 @@ unsafe extern "C" fn hw_load_models(names: *const Path, count: i32) -> i32 {
 /// # Safety
 /// Run on the client thread with the class table and model cache installed.
 unsafe fn refresh_player_models(hw: bool) -> i32 {
-    for i in 0..5 {
-        // SAFETY: Five fixed slots match the zero-based class paths. No
+    for class in ClientClass::all() {
+        let i = class.index();
+        // SAFETY: The slots match the zero-based class paths. No
         // reference to the bank survives a checked host callback.
         let slot = unsafe { &raw mut player_models[i] };
         if hw {
@@ -4019,7 +4017,7 @@ unsafe fn refresh_player_models(hw: bool) -> i32 {
             // Reload every class, allowing a missing mission-pack model to clear it.
             // SAFETY: The class path is static; the host writes only this slot.
             checked!(unsafe { Host_TryLoadModel(CL_ClassModel(i as i32), slot) });
-        } else if unsafe { Game_ClassAvailable(i as i32 + 1) } != 0 {
+        } else if unsafe { Game_ClassAvailable(class.id()) } != 0 {
             // SAFETY: H2 reserves only locally available classes (one-based IDs).
             checked!(unsafe { Host_TryFindModel(CL_ClassModel(i as i32), slot) });
         } else {

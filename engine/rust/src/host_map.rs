@@ -37,7 +37,7 @@ mod policy {
     #[cfg(not(feature = "h2ded_target"))]
     pub(super) fn needs_paladin(clients: i32, coop: i32, deathmatch: i32, class: i32, value: f32) -> bool {
         clients == 1 && coop == 0 && deathmatch == 0
-            && (!(1..=5).contains(&class) || value != class as f32)
+            && (crate::player_class::ClientClass::from_id(class).is_none() || value != class as f32)
     }
 
     #[cfg(not(feature = "h2ded_target"))]
@@ -174,7 +174,7 @@ unsafe fn start() -> VmResult<()> {
         // SAFETY: static diagnostic and registered cvar name on the host thread.
         unsafe {
             CON_Printf(PRINT_NORMAL, c"Invalid single-player class; using Paladin.\n".as_ptr());
-            crate::cvar::Cvar_SetValue(c"_cl_playerclass".as_ptr(), 1.0);
+            crate::cvar::Cvar_SetValue(c"_cl_playerclass".as_ptr(), crate::player_class::CLASS_PALADIN as f32);
         }
     }
     // SAFETY: local name survives the checked spawn; null means no startspot.
