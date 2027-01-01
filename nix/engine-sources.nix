@@ -29,8 +29,8 @@ let
     # Every h2shared header: dedicated targets compile the same shared
     # headers as the client, and a hand-picked subset rots as headers move
     # into h2shared. Extra headers are inert unless included.
-    (files shared ".*\\.h|progs_.*\\.inc")
-    (files rust "(net_udp_socket|phys|sv_effect|sys|world)_target\\.[ch]")
+    (files shared ".*\\.h|(progs_.*|sv_effect_pool)\\.inc")
+    (files rust "(net_udp_socket|phys|sv_effect|sys|world)_target\\.[ch]|sv_effect_adapter\\.inc")
   ];
   server = files shared "sv_model\\.[ch]";
   unix = files rust "sys_unix_.*\\.c";
