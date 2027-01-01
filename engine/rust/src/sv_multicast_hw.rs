@@ -18,6 +18,10 @@ use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_event_wire as wire;
+use crate::svc_ops::{
+    HW_SVC_PARTICLE2, HW_SVC_PARTICLE3, HW_SVC_PARTICLE4, HW_SVC_RAINEFFECT,
+    HW_SVC_SOUND_UPDATE_POS, SVC_PARTICLE, SVC_SOUND, SVC_STOPSOUND,
+};
 use wire::{Particle, SoundControl, SoundResult};
 
 use crate::HW_RECIPIENTS;
@@ -51,14 +55,6 @@ struct TargetFacts {
     attenuation: c_int,
     default_volume: c_int,
     default_attenuation: f32,
-    stop: c_int,
-    update: c_int,
-    sound: c_int,
-    particle: c_int,
-    particle2: c_int,
-    particle3: c_int,
-    particle4: c_int,
-    rain: c_int,
     normal: c_uint,
     developer: c_uint,
     terminal: c_uint,
@@ -247,8 +243,8 @@ pub(crate) unsafe fn dispatch_sound_control(entity: *mut u8, channel: c_int, kin
     // SAFETY: the caller's edict remains in the VM array across the lookup.
     let ent = unsafe { NUM_FOR_EDICT(entity) };
     let (opcode, to) = match kind {
-        SoundControl::Stop => (f.stop, ALL_R),
-        SoundControl::Update => (f.update, PHS),
+        SoundControl::Stop => (SVC_STOPSOUND, ALL_R),
+        SoundControl::Update => (HW_SVC_SOUND_UPDATE_POS, PHS),
     };
     // Updates transmit the centre even for non-brush entities, but still
     // determine hearability from the ordinary sound origin.
@@ -294,7 +290,7 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     // SAFETY: the stage and map remain live across each individual write;
     // origin is a stack copy valid until multicast returns.
     unsafe {
-        MSG_WriteByte(f.multicast, f.sound);
+        MSG_WriteByte(f.multicast, SVC_SOUND);
         MSG_WriteShort(f.multicast, field);
         wire::sound_options(f.multicast, field, f.volume, f.attenuation, volume, attenuation, 32.0);
         MSG_WriteByte(f.multicast, sound);
@@ -312,10 +308,10 @@ pub(crate) unsafe fn dispatch_particle(
 ) {
     let f = facts();
     let opcode = match kind {
-        Particle::Direction => f.particle,
-        Particle::Bounds => f.particle2,
-        Particle::Box => f.particle3,
-        Particle::Radius => f.particle4,
+        Particle::Direction => SVC_PARTICLE,
+        Particle::Bounds => HW_SVC_PARTICLE2,
+        Particle::Box => HW_SVC_PARTICLE3,
+        Particle::Radius => HW_SVC_PARTICLE4,
     };
     // SAFETY: the live stage and origin survive each ordered header write.
     unsafe { wire::effect_begin(f.multicast, opcode, org) };
@@ -330,11 +326,10 @@ pub(crate) unsafe fn dispatch_particle(
 pub unsafe extern "C" fn SV_StartRainEffect(
     org: *const f32, size: *const f32, x_dir: c_int, y_dir: c_int, color: c_int, count: c_int,
 ) {
-    let f = facts();
-    let msg = f.multicast;
+    let msg = facts().multicast;
     // SAFETY: both input vectors remain readable across the staged writes.
     unsafe {
-        wire::effect_begin(msg, f.rain, org);
+        wire::effect_begin(msg, HW_SVC_RAINEFFECT, org);
         wire::coords(msg, size);
     }
     // SAFETY: the caller keeps the stage and map live through delivery.

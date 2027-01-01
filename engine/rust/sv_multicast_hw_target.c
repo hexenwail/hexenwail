@@ -20,7 +20,6 @@ const struct {
 	size_t leaf_size, leafs, numleafs, origin, mins, maxs, solid;
 	int spawned, bsp, max_sounds, volume, attenuation, default_volume;
 	float default_attenuation;
-	int stop, update, sound, particle, particle2, particle3, particle4, rain;
 	unsigned int normal, developer, terminal;
 } SvMulticastHw_TargetFacts = {
 	&sv.multicast, svs.clients, &sv.worldmodel, &sv.pvs, &sv.phs,
@@ -31,6 +30,5 @@ const struct {
 	offsetof (edict_t, v.origin), offsetof (edict_t, v.mins), offsetof (edict_t, v.maxs), offsetof (edict_t, v.solid),
 	cs_spawned, SOLID_BSP, MAX_SOUNDS, SND_VOLUME, SND_ATTENUATION, DEFAULT_SOUND_PACKET_VOLUME,
 	DEFAULT_SOUND_PACKET_ATTENUATION,
-	svc_stopsound, svc_sound_update_pos, svc_sound, svc_particle, svc_particle2, svc_particle3, svc_particle4, svc_raineffect,
 	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_TERMONLY
 };
