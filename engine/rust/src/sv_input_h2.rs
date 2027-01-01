@@ -52,7 +52,7 @@ const CLC_STRINGCMD: u8 = 4;
 const CLC_INV_SELECT: u8 = 5;
 const CLC_FRAME: u8 = 6;
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
-const SRC_CLIENT: c_int = 0;
+use crate::shared_consts::SRC_CLIENT;
 
 // These are ASCII case-insensitive prefixes, not whole command tokens.
 const CLIENT_COMMANDS: &[&[u8]] = &[

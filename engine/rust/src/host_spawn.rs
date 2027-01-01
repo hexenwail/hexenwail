@@ -8,6 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::cvt_c;
+use crate::cmd_api::cmd_source;
 use crate::edict_h2::Edict;
 use crate::libc_ffi::{CON_Printf, EDICT_NUM, Sys_DoubleTime};
 use crate::msg_io::{
@@ -18,6 +19,7 @@ use crate::server_client_h2::{
     host_client, is_js19, sv, sv_globals, sv_protocol, svs, write_angle, PRINT_NORMAL,
     PRINT_TERMONLY,
 };
+use crate::shared_consts::SRC_COMMAND;
 use crate::sizebuf::{SZ_Clear, SizeBufC};
 use crate::vm_callback::{execute, invoke, VmResult};
 use crate::cvar::game::deathmatch;
@@ -25,7 +27,7 @@ use core::ffi::c_char;
 
 #[cfg(feature = "engine_storage")]
 use crate::{
-    cmd::cmd_source, net_main_h2::NET_QSocketGetTime, player_h2::sv_player,
+    net_main_h2::NET_QSocketGetTime, player_h2::sv_player,
     sv_main_datagram::SV_WriteClientdataToMessage, sv_quakestats::SV_SpawnQuakeStats,
 };
 
@@ -41,8 +43,6 @@ extern "C" {
         msg: *mut SizeBufC,
     );
 }
-#[cfg(not(feature = "engine_storage"))]
-use crate::libc_ffi::cmd_source;
 
 // The fixture generator and command replay both build this H2 host module
 // without the live command registry. Share its player and VM bindings.
@@ -143,7 +143,7 @@ unsafe fn enter() -> VmResult<()> {
 #[no_mangle]
 pub unsafe extern "C" fn Host_Spawn_f() {
     // SAFETY: the dispatcher sets the source before selecting a client.
-    if unsafe { cmd_source == 1 } {
+    if unsafe { cmd_source == SRC_COMMAND } {
         // SAFETY: static format with no arguments; no client is needed.
         unsafe { CON_Printf(PRINT_NORMAL, c"spawn is not valid from the console\n".as_ptr()) };
         return;

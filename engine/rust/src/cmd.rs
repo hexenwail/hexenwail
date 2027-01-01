@@ -84,9 +84,8 @@ use crate::shared_consts::MAX_MATCHES;
 /// `sizeof(line)` in Cbuf_Execute, and `sizeof(cmd)` in Cmd_Alias_f.
 const LINE_LEN: usize = 1024;
 
-/// `cmd_source_t` from cmd.h: a two-value enum, so an int across the ABI.
-const SRC_CLIENT: c_int = 0;
-pub(crate) const SRC_COMMAND: c_int = 1;
+use crate::shared_consts::SRC_CLIENT;
+pub(crate) use crate::shared_consts::SRC_COMMAND;
 
 /// `_PRINT_NORMAL` / `_PRINT_TERMONLY` from printsys.h -- the first argument
 /// the C's Con_Printf and Sys_Printf macros pass to CON_Printf.

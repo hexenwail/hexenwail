@@ -81,11 +81,7 @@ pub mod hashindex;
 mod cmd {
     use super::vm_callback::VmResult;
     use std::ffi::{c_char, c_int};
-    pub const SRC_COMMAND: c_int = 1;
     extern "C" {
-        pub static mut cmd_source: c_int;
-        pub fn Cmd_Argc() -> c_int;
-        pub fn Cmd_Argv(n: c_int) -> *const c_char;
         pub fn Cbuf_InsertText(text: *const c_char);
         fn Cmd_ExecuteString(text: *const c_char, source: c_int);
     }

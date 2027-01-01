@@ -39,7 +39,7 @@ const REP_REJECT: c_int = 0x82;
 const REP_SERVER_INFO: c_int = 0x83;
 const REP_PLAYER_INFO: c_int = 0x84;
 const REP_RULE_INFO: c_int = 0x85;
-use crate::shared_consts::CVAR_SERVERINFO;
+use crate::shared_consts::{CVAR_SERVERINFO, SRC_COMMAND};
 
 mod protocol {
     #![forbid(unsafe_code)]
@@ -90,10 +90,7 @@ mod protocol {
     }
 }
 
-#[cfg(feature = "cmd")]
-use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, cmd_source};
-#[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{cmd_source, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+use crate::cmd_api::{cmd_source, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 use crate::msg_io::{
     MSG_BeginReading, MSG_ReadByte, MSG_ReadLong, MSG_ReadString, MSG_WriteByte, MSG_WriteLong,
     MSG_WriteString,
@@ -248,7 +245,7 @@ static mut BAN_MASK: u32 = u32::MAX;
 /// remote commands, a current client and initialized game globals.
 unsafe extern "C" fn ban() {
     // SAFETY: command source and server state belong to this dispatch.
-    let print: unsafe extern "C" fn(u32, *const c_char, ...) = if unsafe { cmd_source } == 1 {
+    let print: unsafe extern "C" fn(u32, *const c_char, ...) = if unsafe { cmd_source } == SRC_COMMAND {
         if unsafe { sv.active } == 0 {
             // SAFETY: only a local command can be forwarded or logged here.
             #[cfg(not(feature = "h2ded_target"))]

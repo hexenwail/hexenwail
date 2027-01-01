@@ -12,10 +12,7 @@ use crate::server_client_h2::{sv, PRINT_NORMAL};
 use crate::vm_callback::{host_error, VmResult};
 use core::ffi::c_char;
 
-#[cfg(feature = "cmd")]
-use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv};
-#[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{cmd_source, Cmd_Argc, Cmd_Argv};
+use crate::cmd_api::{cmd_source, Cmd_Argc, Cmd_Argv};
 use crate::libc_ffi::{CON_Printf, q_strcasecmp, va};
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
@@ -30,6 +27,8 @@ pub(crate) static mut old_svtime: f64 = 0.0;
 
 #[forbid(unsafe_code)]
 mod policy {
+    use crate::shared_consts::SRC_COMMAND;
+
     pub(super) enum Restart {
         Ignore,
         Inactive,
@@ -37,7 +36,7 @@ mod policy {
     }
 
     pub(super) fn restart(source: i32, active: i32, listen: i32) -> Restart {
-        if source != 1 {
+        if source != SRC_COMMAND {
             Restart::Ignore
         } else if active != 0 {
             Restart::Run

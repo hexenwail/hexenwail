@@ -9,13 +9,14 @@
 // re-enter the demo API or abort the host. Run them under checked calls;
 // never borrow a client field, command token or key across those calls.
 
-use crate::cmd::{cmd_source, execute_string, Cbuf_InsertText, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
+use crate::cmd::{execute_string, Cbuf_InsertText};
+use crate::cmd_api::{cmd_source, Cmd_Argc, Cmd_Argv};
 #[cfg(all(feature = "engine_storage", feature = "host_tick", not(feature = "h2ded_target")))]
 use crate::host_render::host_framecount;
 use crate::packet_error::{trace_text, Fixed};
 use crate::fs_bases::MAKEPATH_USERDIR;
 use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakePath_BUF, FS_OpenFileHandle};
-use crate::shared_consts::GAME_PORTALS;
+use crate::shared_consts::{GAME_PORTALS, SRC_COMMAND};
 use crate::quakestore::{Path, PATH_MAX};
 use crate::vm_callback::invoke;
 use crate::sizebuf::SizeBufC;

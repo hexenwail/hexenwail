@@ -838,8 +838,8 @@ mod stream {
         use crate::client_static::{cls, dedicated};
         use crate::server_client_h2::{current_skill, sv, sv_globals, svs, PRINT_NORMAL};
         use crate::sv_settings_h2::{info_mask, info_mask2};
-        #[cfg(feature = "cmd")]
-        use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
+        use crate::cmd_api::{cmd_source, Cmd_Argc, Cmd_Argv};
+        use crate::shared_consts::SRC_COMMAND;
         #[cfg(feature = "cvar")]
         use crate::cvar::{Cvar_Set, Cvar_SetValue};
         use crate::fs_bases::MAKEPATH_USERDIR;
@@ -869,18 +869,12 @@ mod stream {
         #[cfg(not(feature = "h2ded_target"))]
         use crate::libc_ffi::Key_SetDest;
         use crate::libc_ffi::{CON_Printf, EDICT_NUM, q_snprintf};
-        #[cfg(not(feature = "cmd"))]
-        use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
         #[cfg(not(feature = "cvar"))]
         use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
         #[cfg(not(any(feature = "strlcpy", feature = "h2ded_target")))]
         use crate::libc_ffi::q_strlcpy;
         #[cfg(not(feature = "quakefs"))]
         use crate::libc_ffi::FS_MakePath_BUF;
-        #[cfg(not(feature = "cmd"))]
-        use crate::libc_ffi::cmd_source;
-        #[cfg(not(feature = "cmd"))]
-        const SRC_COMMAND: i32 = 1;
         // SAFETY: zero selects Begin/Save and initializes all scalar fields.
         let mut s: Slot = unsafe { core::mem::zeroed() };
         s.kind = kind;
