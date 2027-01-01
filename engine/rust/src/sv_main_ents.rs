@@ -115,7 +115,6 @@ const ZERO_STATE2: EntityState2 = EntityState2 {
 
 // Hexen II protocol.h, server.h and model.h.
 const EF_NODRAW: c_int = 0x80;
-const EF_MUZZLEFLASH: c_int = 2;
 const FL_CLIENT: c_int = 8;
 const FL_CLASS_DEPENDENT: c_int = 1 << 21;
 use crate::movetypes::{MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLYMISSILE, MOVETYPE_STEP};
@@ -997,14 +996,13 @@ unsafe fn clear_count_now(ent: *mut Edict, client_num: usize) -> c_int {
 /// slots, at the active VM byte stride.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CleanupEnts() {
-    // SAFETY: The active VM supplies the stride for every slot, including free ones.
-    let (edicts, count, stride) = unsafe {
-        (sv.map.edicts, sv.map.num_edicts, pr_edict_size as usize)
-    };
-    // SAFETY: Every H2 slot has this writable effects field and no weapon sound.
+    // SAFETY: Every live or free slot has the H2 prefix and no weapon sound.
     unsafe {
-        crate::sv_cleanup::clear_transients(edicts, count, stride, EF_MUZZLEFLASH, |ent| {
-            (&raw mut (*ent).v.effects, None)
-        })
+        crate::sv_cleanup::clear_transients(
+            sv.map.edicts.cast(),
+            sv.map.num_edicts,
+            core::mem::offset_of!(Edict, v.effects),
+            None,
+        )
     }
 }

@@ -111,7 +111,6 @@ struct TargetFacts {
     connected: c_int,
     spawned: c_int,
     nodraw: c_int,
-    muzzleflash: c_int,
     siege: c_int,
     choke: c_int,
     damage: c_int,
@@ -160,7 +159,7 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::model_index,
 
 use crate::libc_ffi::hw_print::SV_BroadcastPrintf;
 server_facts!(SvSendHw_TargetFacts);
-use crate::libc_ffi::{pr_edict_size, strcmp, CON_Printf, GetEdictFieldValue, PR_GetString};
+use crate::libc_ffi::{strcmp, CON_Printf, GetEdictFieldValue, PR_GetString};
 
 use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_MAX_PLAYER_CLASS};
 
@@ -690,20 +689,6 @@ unsafe fn update_to_reliable_messages() {
     }
 }
 
-/// # Safety
-/// The VM edict array must be writable for num_edicts slots at pr_edict_size
-/// stride, including each slot's effects and weapon sound fields.
-unsafe fn cleanup_ents() {
-    let f = facts();
-    // SAFETY: all three globals describe the same live VM allocation.
-    let (edicts, count, stride) = unsafe { (*f.edicts, *f.num_edicts, pr_edict_size as usize) };
-    // SAFETY: the target exposes aligned float fields inside each slot.
-    unsafe {
-        crate::sv_cleanup::clear_transients(edicts, count, stride, f.muzzleflash,
-            |ent| (at(ent, f.effects), Some(at(ent, f.wpn_sound))));
-    }
-}
-
 crate::vm_export!(SV_SendClientMessages, SV_TrySendClientMessages, send_client_messages());
 
 /// # Safety
@@ -772,8 +757,11 @@ pub(crate) unsafe fn send_client_messages() -> VmResult<()> {
         }
     }
 
-    // SAFETY: the VM edict allocation survives a completed send pass.
-    unsafe { cleanup_ents() };
+    // SAFETY: After the last callback, read the live VM arena and count.
+    // The target supplies writable float offsets in every slot, even free ones.
+    unsafe {
+        crate::sv_cleanup::clear_transients(*f.edicts, *f.num_edicts, f.effects, Some(f.wpn_sound));
+    }
     Ok(())
 }
 
