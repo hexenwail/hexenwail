@@ -69,6 +69,7 @@ packed sound channel@(word >> 3, word & 7)@(word >> 3, word & 3)
 js angle wrapping@value % 360.0@value % 180.0
 static alpha@field!(e, alpha, u8) = b.alpha;@field!(e, alpha, u8) = b.alpha ^ 1;
 entity extension bit@self.bits & BIT20 != 0 && protocol@self.bits & BIT20 == 0 && protocol
+clientdata water flag@bits & SU_INWATER@bits & SU_ONGROUND
 puzzle name bound@puzzle, 10);@puzzle, 9);
 seek suppression@if unsafe { *F.seeking } == 0 { return Stuff; }@if unsafe { *F.seeking } != 0 { return Stuff; }
 peak packet size@LastServerMessageSize.max(size)@size
