@@ -51,6 +51,7 @@ use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong
 use crate::player_hw::host_client;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::sv_clientdata;
+use crate::svc_ops::{HW_SVC_UPDATESTATLONG, SVC_UPDATESTAT};
 use crate::vm_callback::VmResult;
 use crate::world_trace::trace_point;
 
@@ -114,8 +115,6 @@ struct TargetFacts {
     siege: c_int,
     choke: c_int,
     target: c_int,
-    stat: c_int,
-    stat_long: c_int,
     dminfo: c_int,
     siege_losses: c_int,
     update_piv: c_int,
@@ -366,13 +365,13 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
             if (0..=255).contains(&stat) {
                 // SAFETY: the reliable sizebuf stays live through these writes.
                 unsafe {
-                    MSG_WriteByte(msg, f.stat);
+                    MSG_WriteByte(msg, SVC_UPDATESTAT);
                     MSG_WriteByte(msg, i as c_int);
                     MSG_WriteByte(msg, stat);
                 }
             } else {
                 // SAFETY: the same buffer remains writable for a long stat.
-                unsafe { crate::sv_stats::write_long(|| msg, f.stat_long, i as c_int, || stat) };
+                unsafe { crate::sv_stats::write_long(|| msg, HW_SVC_UPDATESTATLONG, i as c_int, || stat) };
             }
         }
     }

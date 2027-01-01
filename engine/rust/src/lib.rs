@@ -167,10 +167,12 @@ pub(crate) mod libm_math {
 }
 
 // Server-to-client opcodes used by both writers and readers. The common
-// wire values live in engine/h2shared/message_opcodes.h; some are H2 only.
+// wire values live in engine/h2shared/message_opcodes.h; others are protocol-specific.
 #[allow(dead_code)]
 pub(crate) mod svc_ops {
     pub const SVC_NOP: i32 = 1;
+    pub const SVC_DISCONNECT: i32 = 2;
+    pub const HW_SVC_UPDATESTATLONG: i32 = 38;
     pub const SVC_UPDATESTAT: i32 = 3;
     pub const SVC_TIME: i32 = 7;
     pub const SVC_PRINT: i32 = 8;
