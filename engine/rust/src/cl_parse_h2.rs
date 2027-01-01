@@ -2161,6 +2161,19 @@ unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {
     unsafe { Host_TryAddEfrags(e) }
 }
 
+/// # Safety
+/// The client thread owns the current renderer's static pool and count.
+/// H2 claims before reading the baseline; HW drains the record first.
+unsafe fn reserve_static() -> Option<(i32, *mut u8)> {
+    // SAFETY: no callback can replace the pool between the check and claim.
+    unsafe {
+        let slot = *F.num_statics;
+        if !(0..MAX_STATICS).contains(&slot) { return None; }
+        *F.num_statics = slot + 1;
+        Some((slot, F.statics.add(slot as usize * F.stride)))
+    }
+}
+
 impl Packet {
     /// # Safety
     /// Own the client pools and selected H2 reader, with a live renderer layout.
@@ -2172,9 +2185,8 @@ impl Packet {
             // SAFETY: The entity number passed the pool bound.
             unsafe { ensure(self.num) }
         } else {
-            // SAFETY: The static pool count belongs to the client thread.
-            self.x = unsafe { *F.num_statics };
-            if !(0..MAX_STATICS).contains(&self.x) {
+            // SAFETY: the packet thread owns the live static pool.
+            let Some((slot, entity)) = (unsafe { reserve_static() }) else {
                 // Drain a complete record on overflow, including the model
                 // check, without taking an out-of-range entity pointer.
                 if self.resume != FullStatics { return FullStatics; }
@@ -2185,12 +2197,9 @@ impl Packet {
                 }
                 // SAFETY: Playback state is still live after the drain.
                 return unsafe { self.barrier() };
-            }
-            // SAFETY: The signed slot is within the fixed static pool and this thread owns it.
-            unsafe {
-                *F.num_statics += 1;
-                F.statics.add(self.x as usize * F.stride)
-            }
+            };
+            self.x = slot;
+            entity
         };
         // SAFETY: Both paths selected an exclusive record with the current renderer layout.
         if let Err(index) = unsafe { baseline(&mut field!(e, baseline, Base).values) } {
@@ -3635,52 +3644,36 @@ pub unsafe extern "C" fn CL_TryMultiHWEffect(unknown: *mut i32) -> i32 {
     0
 }
 
-#[cfg(feature = "cl_entities_hw")]
-fn first_effect_report(seen: &mut [u32; 8], wire: u8) -> bool {
-    let word = &mut seen[(wire >> 5) as usize];
-    let mask = 1u32 << (wire & 31);
-    let first = *word & mask == 0;
-    *word |= mask;
-    first
-}
-
-/// # Safety
-/// The packet thread exclusively owns the per-session diagnostic bits.
 #[cfg(all(feature = "cl_entities_hw", feature = "cl_hw_serverdata"))]
-pub(crate) unsafe fn report_start_effect(wire: u8, known: bool) -> i32 {
-    static mut REPORTED: [u32; 8] = [0; 8];
-    // SAFETY: mark this type before entering either checked print callback.
-    if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
-    if known {
-        numbers!(Host_TryPacketDebug, (b"HexenWorld: start_effect type ", wire as i32); b" consumed but not drawn\n");
-    } else {
-        numbers!(Host_TryPacketPrint, (b"HexenWorld: no payload layout for start_effect type ", wire as i32);
-            b", dropping the rest of the packet\n");
-    }
-    0
-}
+pub(crate) enum EffectReport { Start { known: bool }, Volley, Update }
 
 /// # Safety
-/// The packet thread exclusively owns the per-session diagnostic bits.
-#[cfg(feature = "cl_entities_hw")]
-pub(crate) unsafe fn report_unknown_volley(wire: u8) -> i32 {
-    static mut REPORTED: [u32; 8] = [0; 8];
-    // SAFETY: finish marking this type before calling the checked printer.
-    if unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } {
-        numbers!(Host_TryPacketPrint, (b"HexenWorld: multieffect type ", wire as i32);
-            b" is not a HexenWorld type, dropping the rest of the packet\n");
+/// The packet thread exclusively owns the diagnostic bits. Both start
+/// outcomes share a history, independent of volley and update reports.
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_hw_serverdata"))]
+pub(crate) unsafe fn report_effect(report: EffectReport, wire: u8) -> i32 {
+    use EffectReport::*;
+    static mut REPORTED: [[u32; 8]; 3] = [[0; 8]; 3];
+    let channel = match report { Start { .. } => 0, Volley => 1, Update => 2 };
+    // SAFETY: mark before printing; no borrow survives a reentrant callback.
+    unsafe {
+        let word = &mut REPORTED[channel][(wire >> 5) as usize];
+        let mask = 1u32 << (wire & 31);
+        if *word & mask != 0 { return 0; }
+        *word |= mask;
     }
-    0
-}
-
-/// # Safety
-/// The packet thread exclusively owns the per-session diagnostic bits.
-#[cfg(feature = "cl_entities_hw")]
-pub(crate) unsafe fn report_ignored_update(wire: u8) -> i32 {
-    static mut REPORTED: [u32; 8] = [0; 8];
-    // SAFETY: update and volley reports have independent histories.
-    if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
-    numbers!(Host_TryPacketDebug, (b"HexenWorld: update_effect type ", wire as i32); b" carries no payload, ignored\n");
+    let wire = i32::from(wire);
+    match report {
+        Start { known: true } => numbers!(Host_TryPacketDebug,
+            (b"HexenWorld: start_effect type ", wire); b" consumed but not drawn\n"),
+        Start { known: false } => numbers!(Host_TryPacketPrint,
+            (b"HexenWorld: no payload layout for start_effect type ", wire);
+            b", dropping the rest of the packet\n"),
+        Volley => numbers!(Host_TryPacketPrint, (b"HexenWorld: multieffect type ", wire);
+            b" is not a HexenWorld type, dropping the rest of the packet\n"),
+        Update => numbers!(Host_TryPacketDebug,
+            (b"HexenWorld: update_effect type ", wire); b" carries no payload, ignored\n"),
+    }
     0
 }
 
@@ -3865,17 +3858,11 @@ unsafe fn hw_static() -> i32 {
     // the reliable stream can carry "cmd spawn" immediately after it.
     // SAFETY: the packet thread owns the selected HW cursor.
     let state = unsafe { crate::cl_entities_hw::read_baseline() };
-    // SAFETY: Read the live count before claiming any static storage.
-    let slot = unsafe { *F.num_statics };
-    if !(0..MAX_STATICS).contains(&slot) {
+    // SAFETY: the packet thread owns the live static pool.
+    let Some((slot, e)) = (unsafe { reserve_static() }) else {
         // SAFETY: The host consumes a terminated literal.
         return unsafe { Host_TryPacketPrint(c"Too many HexenWorld static entities\n".as_ptr()) };
-    }
-
-    // SAFETY: The checked static slot can be published in the client count.
-    unsafe { *F.num_statics = slot + 1; }
-    // SAFETY: The slot lies within the current renderer pool.
-    let e = unsafe { F.statics.add(slot as usize * F.stride) };
+    };
     // SAFETY: Zero is the renderer reset representation for a complete record.
     unsafe { ptr::write_bytes(e, 0, F.stride); }
     // SAFETY: The baseline offset selects a writable field of this reset record.

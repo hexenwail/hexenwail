@@ -937,7 +937,7 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
 pub unsafe extern "C" fn HWCL_TryNextCommand(
     packet_size: c_int, fields: &CommandFields, next: *mut c_int,
 ) -> c_int {
-    use crate::cl_parse_h2 as parse;
+    use crate::cl_parse_h2::{self as parse, EffectReport};
     use crate::cl_packed_hw::{HWCL_ReadPackedMissiles, HWCL_ReadPackedRavens};
     let settings = fields.settings;
     // SAFETY: the packet thread owns the cursor and disjoint live fields.
@@ -1049,7 +1049,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     let wire = parse::CL_UpdateHWEffect();
                     if msg_badread != 0 { return 0; }
                     if wire >= 0 {
-                        let status = parse::report_ignored_update(wire as u8);
+                        let status = parse::report_effect(EffectReport::Update, wire as u8);
                         if status != 0 { return status; }
                     }
                 }
@@ -1057,7 +1057,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     let mut unknown = -1;
                     let status = parse::CL_TryMultiHWEffect(&mut unknown);
                     if status != 0 || msg_badread != 0 { return status; }
-                    if unknown >= 0 { return parse::report_unknown_volley(unknown as u8); }
+                    if unknown >= 0 { return parse::report_effect(EffectReport::Volley, unknown as u8); }
                 }
                 54 => {
                     let packet = crate::msg_io::packet_data();
@@ -1065,7 +1065,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     if msg_badread != 0 { return 0; }
                     if result.wire >= 0 {
                         let known = result.known_layout != 0;
-                        let status = parse::report_start_effect(result.wire as u8, known);
+                        let status = parse::report_effect(EffectReport::Start { known }, result.wire as u8);
                         if status != 0 || !known { return status; }
                     }
                 }
