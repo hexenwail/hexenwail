@@ -62,8 +62,8 @@ mutants=(
 	'KILL|ping answered with A2A_NACK|s/\Qlet mut data = f().a2a_ack as c_char;\E/let mut data = f().a2a_nack as c_char;/'
 	# SVC_Status
 	'KILL|status not retokenized|s/\Q    Cmd_TokenizeString(c"status".as_ptr());\E\n//'
-	'KILL|status redirected to a client|s/\Q        SV_BeginRedirect(h.rd_packet);\E\n\Q        CON_Printf(print_normal(), c"%s\n".as_ptr(), h.svs.add(h.svs_info));\E\n\Q\E/        SV_BeginRedirect(h.rd_packet - 1);\n        CON_Printf(print_normal(), c"%s\\n".as_ptr(), h.svs.add(h.svs_info));\n/'
-	'KILL|serverinfo without its newline|s/\QCON_Printf(print_normal(), c"%s\E\\n\Q".as_ptr(), h.svs\E/CON_Printf(print_normal(), c"%s".as_ptr(), h.svs/'
+	'KILL|status redirected to a client|s/\Q        SV_BeginRedirect(h.rd_packet);\E\n\Q        CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), h.svs.add(h.svs_info));\E\n\Q\E/        SV_BeginRedirect(h.rd_packet - 1);\n        CON_Printf(PRINT_NORMAL, c"%s\\n".as_ptr(), h.svs.add(h.svs_info));\n/'
+	'KILL|serverinfo without its newline|s/\QCON_Printf(PRINT_NORMAL, c"%s\E\\n\Q".as_ptr(), h.svs\E/CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), h.svs/'
 	'KILL|spectators listed|s/\Q && int_at(cl, h.client_spectator) == 0\E//'
 	'KILL|spectator test as 1|s/\Qint_at(cl, h.client_spectator) == 0\E/int_at(cl, h.client_spectator) != 1/'
 	'KILL|connecting clients skipped|s/\Q(state == h.cs_connected || state == h.cs_spawned)\E/state == h.cs_spawned/'
@@ -88,7 +88,7 @@ mutants=(
 	'KILL|NACK for the current sequence|s/\Qseq == (*logsequence()).wrapping_sub(1)\E/seq == *logsequence()/'
 	'KILL|no fraglog file not NACKed|s/\Q || sv_fraglogfile.is_null()\E//'
 	'KILL|NACK sent as ACK|s/\Qdata[0] = h.a2a_nack as c_char;\E/data[0] = h.a2a_ack as c_char;/'
-	'KILL|sending printed as normal|s/\Qh.print_devel as c_uint,\E/print_normal(),/'
+	'KILL|sending printed as normal|s/\Q            PRINT_DEVEL,\E/            PRINT_NORMAL,/'
 	'KILL|the current buffer sent|s/\Qlog_buf((*logsequence()).wrapping_sub(1))\E/log_buf(*logsequence())/'
 	'KILL|room without the 64|s/\Q(h.max_datagram as usize + 64).min(LOG_DATA)\E/(h.max_datagram as usize).min(LOG_DATA)/'
 	'KILL|the NUL not sent|s/\Q(strlen(data.as_ptr()) + 1) as c_int\E/strlen(data.as_ptr()) as c_int/'
@@ -98,7 +98,7 @@ mutants=(
 	'KILL|the first character compared|s/\Qstrcmp(Cmd_Argv(1), password) != 0\E/*Cmd_Argv(1) != *password/'
 	'KILL|the password from argv 2|s/\Qstrcmp(Cmd_Argv(1), password)\E/strcmp(Cmd_Argv(2), password)/'
 	# SVC_RemoteCommand
-	'KILL|a bad password answered outside the redirect|s/\Q            SV_BeginRedirect(h.rd_packet);\E\n\Q            CON_Printf(print_normal(), c"Bad rcon_password.\n".as_ptr());\E\n\Q\E/            CON_Printf(print_normal(), c"Bad rcon_password.\\n".as_ptr());\n            SV_BeginRedirect(h.rd_packet);\n/'
+	'KILL|a bad password answered outside the redirect|s/\Q            SV_BeginRedirect(h.rd_packet);\E\n\Q            CON_Printf(PRINT_NORMAL, c"Bad rcon_password.\n".as_ptr());\E\n\Q\E/            CON_Printf(PRINT_NORMAL, c"Bad rcon_password.\\n".as_ptr());\n            SV_BeginRedirect(h.rd_packet);\n/'
 	'KILL|the packet printed from its fifth byte|s/\Q(*message).data.add(4)\E/(*message).data.add(5)/'
 	'KILL|Rcon line without its newline|s/\Qc"Rcon from %s:\n%.*s\n"\E/c"Rcon from %s:\\n%.*s"/'
 	'KILL|the command not redirected|s/\Q            SV_BeginRedirect(h.rd_packet);\E\n\Q\E//'

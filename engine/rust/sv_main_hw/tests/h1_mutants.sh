@@ -119,7 +119,7 @@ mutants=(
 	'KILL|class 5 is paladin|s/\Qi > h.class_demon && !siege\E/i >= h.class_demon && !siege/; s/\Qrequested > h.class_demon\E/requested >= h.class_demon/'
 	'KILL|high classes in any mode|s/\Qi > h.class_demon && !siege\E/false/'
 	'KILL|high classes become 0|s/            i = h.class_paladin;/            i = 0;/'
-	'KILL|class 6 out of range|s/i > h.max_player_class \|\|/i >= h.max_player_class ||/'
+	'KILL|class 6 out of range|s/i > HW_MAX_PLAYER_CLASS as c_int \|\|/i >= HW_MAX_PLAYER_CLASS as c_int ||/'
 	'KILL|demon without portals|s/\Q || (portals == 0 && i == h.class_demon)\E//'
 	'KILL|next class not on the edict|s/        \*v_float\(ent, h.v_next_playerclass\) = next;\n//'
 	'KILL|next class not on the client|s/        \*cl.add\(h.client_next_playerclass\).cast::<c_int>\(\) = cvt_c\(next\);\n//'

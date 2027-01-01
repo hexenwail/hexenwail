@@ -42,7 +42,7 @@ mutants=(
 	'KILL|an empty spectator password checked|s/\Q*(*spw).string != 0\E\n\Q\E/true\n/'
 	'KILL|the spectator password in any case|s/\Q&& strcmp((*spw).string, s) != 0\E/\&\& q_strcasecmp((*spw).string, s) != 0/'
 	'KILL|the spectator refusal sent from a copy|s/\Qconnect_reply(net_from(), h.a2c_print\E/connect_reply(\&core::ptr::read(net_from()), h.a2c_print/'
-	'KILL|the spectator refusal not printed|s/\Q            CON_Printf(print_normal(), c"%s:spectator password failed\E[^\n]*\n//'
+	'KILL|the spectator refusal not printed|s/\Q                CON_Printf(PRINT_NORMAL, c"%s:spectator password failed\E[^\n]*\n//'
 	'KILL|the spectator refusal goes on|s/\Q                connect_reply(net_from(), h.a2c_print, *b"\0\nrequires a spectator password\n\n");\E\n\Q            }\E\n\Q            return Ok(());\E\n\Q\E/                connect_reply(net_from(), h.a2c_print, *b"\\0\\nrequires a spectator password\\n\\n");\n            }\n/'
 	'KILL|*spectator not set|s/\Q        Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), h.max_info_string as usize);\E\n//'
 	'KILL|*spectator set at 1024|s/\Qc"1".as_ptr(), h.max_info_string as usize);\E/c"1".as_ptr(), CONNECT_USERINFO);/'
@@ -82,13 +82,13 @@ mutants=(
 	'KILL|free slots counted|s/\Qif int_at(cl, h.client_state) != h.cs_free {\E/if true {/'
 	'KILL|spectator 1 alone a spectator|s/\Qif int_at(cl, h.client_spectator) != 0 {\E/if int_at(cl, h.client_spectator) == 1 {/'
 	# the limits
-	'KILL|maxclients clamped at 32|s/\Q    if unsafe { (*maxclients).integer } > h.max_clients {\E\n\Q\E/    if unsafe { (*maxclients).integer } >= h.max_clients {\n/'
-	'KILL|maxclients not clamped|s/\Q        unsafe { Cvar_SetValueQuick(maxclients, h.max_clients as f32) };\E\n\Q\E//'
-	'KILL|maxspectators clamped at 32|s/\Q    if unsafe { (*maxspectators).integer } > h.max_clients {\E\n\Q\E/    if unsafe { (*maxspectators).integer } >= h.max_clients {\n/'
-	'KILL|maxspectators not clamped|s/\Q        unsafe { Cvar_SetValueQuick(maxspectators, h.max_clients as f32) };\E\n\Q\E//'
+	'KILL|maxclients clamped at 32|s/\Q    if unsafe { (*maxclients).integer } > MAX_CLIENTS as c_int {\E\n\Q\E/    if unsafe { (*maxclients).integer } >= MAX_CLIENTS as c_int {\n/'
+	'KILL|maxclients not clamped|s/\Q        unsafe { Cvar_SetValueQuick(maxclients, MAX_CLIENTS as f32) };\E\n\Q\E//'
+	'KILL|maxspectators clamped at 32|s/\Q    if unsafe { (*maxspectators).integer } > MAX_CLIENTS as c_int {\E\n\Q\E/    if unsafe { (*maxspectators).integer } >= MAX_CLIENTS as c_int {\n/'
+	'KILL|maxspectators not clamped|s/\Q        unsafe { Cvar_SetValueQuick(maxspectators, MAX_CLIENTS as f32) };\E\n\Q\E//'
 	'KILL|the clamp bug fixed|s/\Qmax.wrapping_sub(spectators).wrapping_add(players) as f32\E/max.wrapping_sub(players) as f32/'
 	'KILL|the sum clamped at 32|s/\Qspectators.wrapping_add(players) > max\E/spectators.wrapping_add(players) >= max/'
-	'KILL|the full test on the limits as first read|s/\Q    \/\/ SAFETY: both registered cvars have stable addresses. Read fresh\E\n\Q    \/\/ integers after each setter; its callback may change either limit.\E\n\Q    let (maxclients, maxspectators) = (&raw mut hw_game::maxclients, &raw mut hw_game::maxspectators);\E\n\Q\E/    \/\/ SAFETY: both registered cvars have stable addresses. Read fresh\n    \/\/ integers after each setter; its callback may change either limit.\n    let (maxclients, maxspectators) = (&raw mut hw_game::maxclients, &raw mut hw_game::maxspectators);\n    let (mc0, ms0) = unsafe { ((*maxclients).integer, (*maxspectators).integer) };\n/; s/\Qrules::full(spectator, nclients, spectators, players, viewers)\E/rules::full(spectator, nclients, spectators, mc0.min(h.max_clients), ms0.min(h.max_clients))/'
+	'KILL|the full test on the limits as first read|s/\Q    \/\/ SAFETY: both registered cvars have stable addresses. Read fresh\E\n\Q    \/\/ integers after each setter; its callback may change either limit.\E\n\Q    let (maxclients, maxspectators) = (&raw mut hw_game::maxclients, &raw mut hw_game::maxspectators);\E\n\Q\E/    \/\/ SAFETY: both registered cvars have stable addresses. Read fresh\n    \/\/ integers after each setter; its callback may change either limit.\n    let (maxclients, maxspectators) = (&raw mut hw_game::maxclients, &raw mut hw_game::maxspectators);\n    let (mc0, ms0) = unsafe { ((*maxclients).integer, (*maxspectators).integer) };\n/; s/\Qrules::full(spectator, nclients, spectators, players, viewers)\E/rules::full(spectator, nclients, spectators, mc0.min(MAX_CLIENTS as c_int), ms0.min(MAX_CLIENTS as c_int))/'
 	'KILL|spectators full past the limit|s/\Qspectators >= viewers\E/spectators > viewers/'
 	'KILL|players full past the limit|s/\Qnclients >= players\E/nclients > players/'
 	'KILL|spectators against maxclients|s/\Qspectators >= viewers\E/spectators >= players/'
@@ -96,7 +96,7 @@ mutants=(
 	'KILL|the full refusal goes on|s/\Q            connect_reply(&adr, h.a2c_print, *b"\0\nserver is full\n\n");\E\n\Q        }\E\n\Q        return Ok(());\E\n\Q\E/            connect_reply(&adr, h.a2c_print, *b"\\0\\nserver is full\\n\\n");\n        }\n/'
 	# the slot
 	'KILL|the last free slot|s/\Qclient_slots().enumerate().find\E(\(.*?\}\)) else/client_slots().enumerate().filter$1.last() else/s'
-	'KILL|the miscount not printed|s/\Q        CON_Printf(print_normal(), c"WARNING: miscounted available clients\E[^\n]*\n//'
+	'KILL|the miscount not printed|s/\Q        unsafe { CON_Printf(PRINT_NORMAL, c"WARNING: miscounted available clients\E[^\n]*\n//'
 	'KILL|the copy a word short|s/\Qcopy_nonoverlapping(temp.cast_const(), newcl, h.client_size);\E/copy_nonoverlapping(temp.cast_const(), newcl, h.client_size - 8);/'
 	# the protocol
 	'KILL|"c" tested before "A"|s/\Qs.contains(&b'"'"'A'"'"') {\E\n\Q            h.protocol_version_hexenwail_1\E\n\Q        } else if s.contains(&b'"'"'c'"'"') {\E\n\Q            h.protocol_version_ext\E/s.contains(&b'"'"'c'"'"') {\n            h.protocol_version_ext\n        } else if s.contains(&b'"'"'A'"'"') {\n            h.protocol_version_hexenwail_1/'
@@ -122,7 +122,7 @@ mutants=(
 	'KILL|the parms shifted|s/\Q*spawn_parms.add(i as usize) = *parm.add(i as usize);\E/*spawn_parms.add(i as usize) = *parm.add(i as usize + 1);/'
 	# the announcement
 	'KILL|the announcement from the local flag|s/\Qif int_at(newcl, h.client_spectator) != 0 {\E/if spectator != 0 {/'
-	'KILL|a player announced to all|s/\QCON_Printf(h.print_devel as c_uint, c"Client %s connected\E/CON_Printf(print_normal(), c"Client %s connected/'
+	'KILL|a player announced to all|s/\QCON_Printf(PRINT_DEVEL, c"Client %s connected\E/CON_Printf(PRINT_NORMAL, c"Client %s connected/'
 )
 
 exec bash "$here/../clients/tests/mutants.sh" h4b "$@" -- "${mutants[@]}"

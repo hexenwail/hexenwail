@@ -9,6 +9,8 @@
 #include "quakedef.h"
 #include "sv_main_hw_target.h"
 
+_Static_assert (MAX_CLIENTS == 32 && MAX_PLAYER_CLASS == 6, "Rust HW client and class limits");
+_Static_assert (_PRINT_NORMAL == 0 && _PRINT_TERMONLY == 1 && _PRINT_DEVEL == 2, "Rust console print flags");
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
@@ -53,10 +55,10 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (svstats_t, latched_packets),
 	offsetof (server_static_t, last_heartbeat),
 	offsetof (server_static_t, heartbeat_sequence),
-	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
-	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
-	_PRINT_NORMAL, FS_USERDIR, A2C_PRINT,
-	cs_connected, _PRINT_DEVEL, RD_PACKET, src_command,
+	cs_spawned, UPDATE_BACKUP, MAX_INFO_STRING,
+	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON,
+	FS_USERDIR, A2C_PRINT,
+	cs_connected, RD_PACKET, src_command,
 	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM,
 	cs_free, cs_zombie, PRINT_HIGH,
 	CVAR_CHANGED, MAX_SERVERINFO_STRING,
@@ -66,6 +68,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	STATFRAMES,
 	S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
 	&sv_globals.defLosses, &sv_globals.attLosses,
-	ENGINE_VERSION, ss_dead, _PRINT_TERMONLY
+	ENGINE_VERSION, ss_dead
 };
 

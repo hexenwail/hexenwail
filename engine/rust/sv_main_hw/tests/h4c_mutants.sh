@@ -55,7 +55,7 @@ mutants=(
 	'KILL|the addresses swapped|s/\QNET_CompareAdr(net_from(), cl.add(h.client_netchan_remote_address).cast::<NetAdrC>())\E/NET_CompareAdr(cl.add(h.client_netchan_remote_address).cast::<NetAdrC>(), net_from())/'
 	'KILL|the search goes on past a match|s/\Q            }\E\n\Q            break;\E\n\Q        }\E\n\n\Q        \/\/ a packet not\E/            }\n        }\n\n        \/\/ a packet not/'
 	'KILL|the search stops only at an accepted packet|s/\Q                    unsafe { execute_client_message(cl) }?;\E\n\Q                }\E\n\Q            }\E\n\Q            break;\E\n\Q\E/                    unsafe { execute_client_message(cl) }?;\n                }\n                break;\n            }\n/'
-	'KILL|the search a slot short|s/(unsafe fn sv_read_packets\(\).*?for cl in client_slots\(\))/$1.take(h.max_clients as usize - 1)/s'
+	'KILL|the search a slot short|s/(unsafe fn sv_read_packets\(\).*?for cl in client_slots\(\))/$1.take(MAX_CLIENTS - 1)/s'
 	# SV_ReadPackets: an accepted packet
 	'KILL|packets not counted|s/\Q                *packets = (*packets).wrapping_add(1);\E\n//'
 	'KILL|packets saturate|s/\Q*packets = (*packets).wrapping_add(1);\E/*packets = (*packets).saturating_add(1);/'

@@ -754,7 +754,7 @@
 // engine reaches the callback only through the pointer SV_InitLocal hands
 // Cvar_SetCallback, and the harness calls it the same way. All cvars bind
 // directly. The shared target facts in sv_main_hw_target.c include
-// ENGINE_VERSION, ss_dead and _PRINT_TERMONLY. The target exposes
+// ENGINE_VERSION and ss_dead. The target exposes
 // sv.state, read at call time.  The "Exe: " __TIME__ " " __DATE__ "\n"
 // line comes from the same file, so it is that file's
 // build stamp where the C printed sv_main.c's; in a nix build every stamp
@@ -830,6 +830,8 @@ use crate::msg_io::{
     MSG_BeginReading, MSG_ReadLong, MSG_ReadStringLine, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong,
     MSG_WriteShort, MSG_WriteString,
 };
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
+use crate::shared_consts::HW_MAX_CLIENTS as MAX_CLIENTS;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::svc_ops::{
     HW_SVC_UPDATEDMINFO, HW_SVC_UPDATEENTERTIME, HW_SVC_UPDATEPING, HW_SVC_UPDATESIEGEINFO,
@@ -911,18 +913,14 @@ pub struct SvMainHwFacts {
     pub svs_last_heartbeat: usize,
     pub svs_heartbeat_sequence: usize,
     pub cs_spawned: c_int,
-    pub max_clients: c_int,
     pub update_backup: c_int,
     pub max_info_string: c_int,
     pub dm_siege: c_int,
     pub class_paladin: c_int,
     pub class_demon: c_int,
-    pub max_player_class: c_int,
-    pub print_normal: c_int,
     pub fs_userdir: c_int,
     pub a2c_print: c_int,
     pub cs_connected: c_int,
-    pub print_devel: c_int,
     pub rd_packet: c_int,
     pub src_command: c_int,
     pub a2a_ping: c_int,
@@ -949,7 +947,6 @@ pub struct SvMainHwFacts {
     pub att_losses: *const *mut f32,
     pub engine_version: f64,
     pub ss_dead: c_int,
-    pub print_termonly: c_int,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -964,7 +961,7 @@ macro_rules! accessor {
 accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
 accessor!(SvMainHwFacts_offsetof_cs_spawned, core::mem::offset_of!(SvMainHwFacts, cs_spawned));
-accessor!(SvMainHwFacts_offsetof_max_player_class, core::mem::offset_of!(SvMainHwFacts, max_player_class));
+accessor!(SvMainHwFacts_offsetof_class_demon, core::mem::offset_of!(SvMainHwFacts, class_demon));
 accessor!(SvMainHwFacts_offsetof_a2c_print, core::mem::offset_of!(SvMainHwFacts, a2c_print));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
 accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
@@ -978,7 +975,7 @@ accessor!(SvMainHwFacts_offsetof_svs_heartbeat_sequence, core::mem::offset_of!(S
 accessor!(SvMainHwFacts_offsetof_port_server, core::mem::offset_of!(SvMainHwFacts, port_server));
 
 accessor!(SvMainHwFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwFacts, engine_version));
-accessor!(SvMainHwFacts_offsetof_print_termonly, core::mem::offset_of!(SvMainHwFacts, print_termonly));
+accessor!(SvMainHwFacts_offsetof_ss_dead, core::mem::offset_of!(SvMainHwFacts, ss_dead));
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{
@@ -1120,8 +1117,9 @@ mod rules {
 
     use super::{
         c_char, c_int, c_uint, CStr, IpFilter, SvMainHwFacts, FREE, HEARTBEAT_SECONDS,
-        LOG_FLUSH, LOG_HIGHWATER, NEWNAME,
+        LOG_FLUSH, LOG_HIGHWATER, MAX_CLIENTS, NEWNAME,
     };
+    use crate::shared_consts::HW_MAX_PLAYER_CLASS;
 
     // Truncate before filtering. A name of spaces retains its first space;
     // filtered quotes do not count, even at the ends (#679, #687).
@@ -1193,7 +1191,7 @@ mod rules {
         if i > h.class_demon && !siege {
             i = h.class_paladin;
         }
-        if i < 0 || i > h.max_player_class || (portals == 0 && i == h.class_demon) {
+        if i < 0 || i > HW_MAX_PLAYER_CLASS as c_int || (portals == 0 && i == h.class_demon) {
             i = 0;
         }
         i
@@ -1297,7 +1295,8 @@ mod rules {
 
     // The C expression subtracts spectators, not players. Keep its wrapping
     // arithmetic and read the final limits only after applying this update.
-    pub(super) fn spectator_limit(max: c_int, players: c_int, spectators: c_int) -> Option<f32> {
+    pub(super) fn spectator_limit(players: c_int, spectators: c_int) -> Option<f32> {
+        let max = MAX_CLIENTS as c_int;
         if spectators.wrapping_add(players) > max {
             Some(max.wrapping_sub(spectators).wrapping_add(players) as f32)
         } else {
@@ -1339,7 +1338,7 @@ fn f() -> &'static SvMainHwFacts {
 // after the preceding slot's callbacks.
 fn client_slots() -> impl Iterator<Item = *mut u8> {
     let h = f();
-    (0..h.max_clients).map(move |i| crate::hw_client_at(h.clients, h.client_size, i as usize))
+    (0..MAX_CLIENTS).map(move |i| crate::hw_client_at(h.clients, h.client_size, i))
 }
 
 #[cfg(feature = "quakefs")]
@@ -1641,11 +1640,6 @@ fn ipfilters() -> *mut IpFilter {
     (&raw mut IPFILTERS).cast::<IpFilter>()
 }
 
-#[inline(always)]
-fn print_normal() -> c_uint {
-    f().print_normal as c_uint
-}
-
 /// StringToFilter. Report the suffix starting at the first invalid group.
 ///
 /// # Safety
@@ -1661,7 +1655,7 @@ unsafe fn string_to_filter() -> Option<IpFilter> {
             let bad = rest.as_ptr();
             // SAFETY: bad still points into the current token; the printer
             // consumes it before any command can replace that storage.
-            unsafe { CON_Printf(print_normal(), c"Bad filter address: %s\n".as_ptr(), bad) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"Bad filter address: %s\n".as_ptr(), bad) };
             None
         }
     }
@@ -1685,7 +1679,7 @@ pub unsafe extern "C" fn SV_AddIP_f() {
     if i == count {
         if count == MAX_IPFILTERS {
             // SAFETY: the console is live and this literal has no arguments.
-            unsafe { CON_Printf(print_normal(), c"IP filter list is full\n".as_ptr()) };
+            unsafe { CON_Printf(PRINT_NORMAL, c"IP filter list is full\n".as_ptr()) };
             return;
         }
         // SAFETY: a new slot fits; reserve it even on parse failure.
@@ -1721,11 +1715,11 @@ pub unsafe extern "C" fn SV_RemoveIP_f() {
         // SAFETY: one occupied slot was removed, and the console is live.
         unsafe {
             *n -= 1;
-            CON_Printf(print_normal(), c"Removed.\n".as_ptr());
+            CON_Printf(PRINT_NORMAL, c"Removed.\n".as_ptr());
         }
     } else {
         // SAFETY: the printer consumes the terminated argument immediately.
-        unsafe { CON_Printf(print_normal(), c"Didn't find %s.\n".as_ptr(), Cmd_Argv(1)) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Didn't find %s.\n".as_ptr(), Cmd_Argv(1)) };
     }
 }
 
@@ -1738,7 +1732,7 @@ pub unsafe extern "C" fn SV_ListIP_f() {
     let list = ipfilters();
 
     // SAFETY: The console is live and this literal has no arguments.
-    unsafe { CON_Printf(print_normal(), c"Filter list:\n".as_ptr()) };
+    unsafe { CON_Printf(PRINT_NORMAL, c"Filter list:\n".as_ptr()) };
     let mut i: c_int = 0;
     // SAFETY: Only this thread reads or modifies the count.
     while i < unsafe { NUMIPFILTERS } {
@@ -1747,7 +1741,7 @@ pub unsafe extern "C" fn SV_ListIP_f() {
         unsafe {
             let b = (*list.add(i as usize)).compare.to_ne_bytes();
             CON_Printf(
-                print_normal(),
+                PRINT_NORMAL,
                 c"%3i.%3i.%3i.%3i\n".as_ptr(),
                 b[0] as c_int,
                 b[1] as c_int,
@@ -1772,14 +1766,14 @@ pub unsafe extern "C" fn SV_WriteIP_f() {
     // print and open; both take the same spelling. Sys_fopen may fail.
     let (name, fp) = unsafe {
         let name = FS_MakePath(f().fs_userdir, core::ptr::null_mut(), c"listip.cfg".as_ptr());
-        CON_Printf(print_normal(), c"Writing %s.\n".as_ptr(), name);
+        CON_Printf(PRINT_NORMAL, c"Writing %s.\n".as_ptr(), name);
 
         let fp = Sys_fopen(name, c"wb".as_ptr());
         (name, fp)
     };
     if fp.is_null() {
         // SAFETY: The filesystem path is still valid; no new path was requested.
-        unsafe { CON_Printf(print_normal(), c"Couldn't open %s\n".as_ptr(), name) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Couldn't open %s\n".as_ptr(), name) };
         return;
     }
 
@@ -1905,7 +1899,7 @@ unsafe fn svc_status() {
     unsafe {
         Cmd_TokenizeString(c"status".as_ptr());
         SV_BeginRedirect(h.rd_packet);
-        CON_Printf(print_normal(), c"%s\n".as_ptr(), h.svs.add(h.svs_info));
+        CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), h.svs.add(h.svs_info));
     }
     for cl in client_slots() {
         // SAFETY: Each slot has a state; only inspect spectator for an active slot.
@@ -1930,7 +1924,7 @@ unsafe fn svc_status() {
             // ints. The skin lookup is last, with no intervening slot reuse.
             unsafe {
                 CON_Printf(
-                    print_normal(),
+                    PRINT_NORMAL,
                     c"%i %i %i %i \"%s\" \"%s\" %i %i\n".as_ptr(),
                     int_at(cl, h.client_userid),
                     int_at(cl, h.client_old_frags),
@@ -1971,7 +1965,7 @@ pub unsafe extern "C" fn SV_CheckLog() {
             *seq = (*seq).wrapping_add(1);
             sz = log_sizebuf(*seq);
             (*sz).cursize = 0;
-            CON_Printf(print_normal(), c"beginning fraglog sequence %i\n".as_ptr(), *seq);
+            CON_Printf(PRINT_NORMAL, c"beginning fraglog sequence %i\n".as_ptr(), *seq);
         }
     }
 }
@@ -2004,7 +1998,7 @@ unsafe fn svc_log() {
     // any further address formatting.
     unsafe {
         CON_Printf(
-            h.print_devel as c_uint,
+            PRINT_DEVEL,
             c"sending log %i to %s\n".as_ptr(),
             (*logsequence()).wrapping_sub(1),
             NET_AdrToString(net_from()),
@@ -2070,14 +2064,14 @@ unsafe fn svc_remote_command() -> VmResult<()> {
         // only after logging to the server console.
         unsafe {
             CON_Printf(
-                print_normal(),
+                PRINT_NORMAL,
                 c"Bad rcon from %s:\n%.*s\n".as_ptr(),
                 NET_AdrToString(net_from()),
                 (*message).maxsize - 4,
                 (*message).data.add(4),
             );
             SV_BeginRedirect(h.rd_packet);
-            CON_Printf(print_normal(), c"Bad rcon_password.\n".as_ptr());
+            CON_Printf(PRINT_NORMAL, c"Bad rcon_password.\n".as_ptr());
         }
     } else {
         // SAFETY: The address text is consumed immediately. Precision bounds
@@ -2085,7 +2079,7 @@ unsafe fn svc_remote_command() -> VmResult<()> {
         // only after logging to the server console.
         unsafe {
             CON_Printf(
-                print_normal(),
+                PRINT_NORMAL,
                 c"Rcon from %s:\n%.*s\n".as_ptr(),
                 NET_AdrToString(net_from()),
                 (*message).maxsize - 4,
@@ -2149,7 +2143,7 @@ unsafe fn connectionless_packet() -> VmResult<()> {
         Packet::Ping => unsafe { svc_ping() },
         // SAFETY: use the address string before it can be overwritten.
         Packet::Ack => unsafe {
-            CON_Printf(print_normal(), c"A2A_ACK from %s\n".as_ptr(), NET_AdrToString(net_from()));
+            CON_Printf(PRINT_NORMAL, c"A2A_ACK from %s\n".as_ptr(), NET_AdrToString(net_from()));
         },
         // SAFETY: the original packet contains cursize initialized bytes.
         Packet::Echo => unsafe {
@@ -2168,7 +2162,7 @@ unsafe fn connectionless_packet() -> VmResult<()> {
         // the terminated strings consumed by this diagnostic.
         Packet::Bad => unsafe {
             CON_Printf(
-                print_normal(),
+                PRINT_NORMAL,
                 c"bad connectionless packet from %s:\n%s\n".as_ptr(),
                 NET_AdrToString(net_from()),
                 s,
@@ -2262,7 +2256,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
             // SAFETY: The current progs have a player disconnect hook. Read
             // the edict after the print and keep no borrow across the VM.
             unsafe {
-                CON_Printf(print_normal(), c"Client in unspawned state had puzzle piece, forcing drop\n".as_ptr());
+                CON_Printf(PRINT_NORMAL, c"Client in unspawned state had puzzle piece, forcing drop\n".as_ptr());
                 **h.global_self = edict_to_prog(edict_of(drop));
                 execute(**h.client_disconnect, c"ClientDisconnect".as_ptr())?;
             }
@@ -2274,9 +2268,9 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
     // Both format strings consume just that name.
     unsafe {
         if int_at(drop, h.client_spectator) != 0 {
-            CON_Printf(print_normal(), c"Spectator %s removed\n".as_ptr(), name);
+            CON_Printf(PRINT_NORMAL, c"Spectator %s removed\n".as_ptr(), name);
         } else {
-            CON_Printf(print_normal(), c"Client %s removed\n".as_ptr(), name);
+            CON_Printf(PRINT_NORMAL, c"Client %s removed\n".as_ptr(), name);
         }
     }
 
@@ -2403,7 +2397,7 @@ pub unsafe extern "C" fn SV_CheckVars() {
     };
 
     // SAFETY: The console is initialized and the format is literal.
-    unsafe { CON_Printf(print_normal(), c"Updated needpass.\n".as_ptr()) };
+    unsafe { CON_Printf(PRINT_NORMAL, c"Updated needpass.\n".as_ptr()) };
     // SAFETY: The target supplies the offset of writable svs.info.
     let info = unsafe { h.svs.add(h.svs_info) }.cast::<c_char>();
     let size = h.max_serverinfo_string as usize;
@@ -2512,7 +2506,7 @@ unsafe fn direct_connect() -> VmResult<()> {
             // SAFETY: The current sender is live; format and send synchronously
             // before accepting any more packets.
             unsafe {
-                CON_Printf(print_normal(), c"%s:spectator password failed\n".as_ptr(), NET_AdrToString(net_from()));
+                CON_Printf(PRINT_NORMAL, c"%s:spectator password failed\n".as_ptr(), NET_AdrToString(net_from()));
                 connect_reply(net_from(), h.a2c_print, *b"\0\nrequires a spectator password\n\n");
             }
             return Ok(());
@@ -2536,7 +2530,7 @@ unsafe fn direct_connect() -> VmResult<()> {
             // SAFETY: The current sender and its formatted address are live
             // through the synchronous diagnostic and refusal.
             unsafe {
-                CON_Printf(print_normal(), c"%s:password failed\n".as_ptr(), NET_AdrToString(net_from()));
+                CON_Printf(PRINT_NORMAL, c"%s:password failed\n".as_ptr(), NET_AdrToString(net_from()));
                 connect_reply(net_from(), h.a2c_print, *b"\0\nserver requires a password\n\n");
             }
             return Ok(());
@@ -2589,7 +2583,7 @@ unsafe fn direct_connect() -> VmResult<()> {
             // SAFETY: The saved address and matching slot are live. No slot
             // borrow crosses the disconnect callback.
             unsafe {
-                CON_Printf(print_normal(), c"%s:reconnect\n".as_ptr(), NET_AdrToString(&adr));
+                CON_Printf(PRINT_NORMAL, c"%s:reconnect\n".as_ptr(), NET_AdrToString(&adr));
                 drop_client(cl)?;
             }
             break;
@@ -2620,18 +2614,18 @@ unsafe fn direct_connect() -> VmResult<()> {
     // integers after each setter; its callback may change either limit.
     let (maxclients, maxspectators) = (&raw mut hw_game::maxclients, &raw mut hw_game::maxspectators);
     // SAFETY: Read the current registered limit without borrowing the cvar.
-    if unsafe { (*maxclients).integer } > h.max_clients {
+    if unsafe { (*maxclients).integer } > MAX_CLIENTS as c_int {
         // SAFETY: The target is a live writable cvar and no borrow crosses its callback.
-        unsafe { Cvar_SetValueQuick(maxclients, h.max_clients as f32) };
+        unsafe { Cvar_SetValueQuick(maxclients, MAX_CLIENTS as f32) };
     }
     // SAFETY: Read the current registered limit without borrowing the cvar.
-    if unsafe { (*maxspectators).integer } > h.max_clients {
+    if unsafe { (*maxspectators).integer } > MAX_CLIENTS as c_int {
         // SAFETY: The target is a live writable cvar and no borrow crosses its callback.
-        unsafe { Cvar_SetValueQuick(maxspectators, h.max_clients as f32) };
+        unsafe { Cvar_SetValueQuick(maxspectators, MAX_CLIENTS as f32) };
     }
     // SAFETY: sample both cvars after the individual clamps. The values
     // passed to the pure calculation hold no borrows across the setter.
-    let limit = unsafe { rules::spectator_limit(h.max_clients, (*maxclients).integer, (*maxspectators).integer) };
+    let limit = unsafe { rules::spectator_limit((*maxclients).integer, (*maxspectators).integer) };
     if let Some(limit) = limit {
         // SAFETY: this is the same live spectator cvar, not a cached value.
         unsafe { Cvar_SetValueQuick(maxspectators, limit) };
@@ -2643,7 +2637,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         // SAFETY: The saved source address is still live; no pointer to the
         // local packet is retained.
         unsafe {
-            CON_Printf(print_normal(), c"%s:full connect\n".as_ptr(), NET_AdrToString(&adr));
+            CON_Printf(PRINT_NORMAL, c"%s:full connect\n".as_ptr(), NET_AdrToString(&adr));
             connect_reply(&adr, h.a2c_print, *b"\0\nserver is full\n\n");
         }
         return Ok(());
@@ -2655,7 +2649,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         unsafe { int_at(cl, h.client_state) == h.cs_free }
     }) else {
         // SAFETY: The server console is live; this literal takes no arguments.
-        unsafe { CON_Printf(print_normal(), c"WARNING: miscounted available clients\n".as_ptr()) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"WARNING: miscounted available clients\n".as_ptr()) };
         return Ok(());
     };
 
@@ -2754,9 +2748,9 @@ unsafe fn direct_connect() -> VmResult<()> {
     // the callback. Neither format retains the name pointer.
     unsafe {
         if int_at(newcl, h.client_spectator) != 0 {
-            CON_Printf(print_normal(), c"Spectator %s connected\n".as_ptr(), name);
+            CON_Printf(PRINT_NORMAL, c"Spectator %s connected\n".as_ptr(), name);
         } else {
-            CON_Printf(h.print_devel as c_uint, c"Client %s connected\n".as_ptr(), name);
+            CON_Printf(PRINT_DEVEL, c"Client %s connected\n".as_ptr(), name);
         }
     }
     Ok(())
@@ -3019,7 +3013,7 @@ unsafe fn send_masters(text: &mut [c_char]) {
         // SAFETY: consume the formatted address immediately. The transport
         // reads the packet synchronously. Shutdown uses the same diagnostic.
         unsafe {
-            CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));
+            CON_Printf(PRINT_NORMAL, c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));
             NET_SendPacket(text.len() as c_int, text.as_mut_ptr().cast(), adr);
         }
     }
@@ -3106,7 +3100,7 @@ pub unsafe extern "C" fn SV_InitNet() {
     if let Some(value) = unsafe { option_value(p) } {
         port = value;
         // SAFETY: The diagnostic consumes one int.
-        unsafe { CON_Printf(print_normal(), c"Port: %i\n".as_ptr(), port) };
+        unsafe { CON_Printf(PRINT_NORMAL, c"Port: %i\n".as_ptr(), port) };
     }
     // SAFETY: Initialize the socket before its channels on this thread.
     unsafe {
@@ -3349,10 +3343,9 @@ pub unsafe extern "C" fn SV_TryInit() -> c_int {
 /// writable and disjoint from the engine globals throughout server life.
 unsafe fn init() -> VmResult<()> {
     let h = f();
-    let termonly = h.print_termonly as c_uint;
 
     // SAFETY: The terminal is available before normal console startup.
-    unsafe { CON_Printf(termonly, c"Host_Init\n".as_ptr()) };
+    unsafe { CON_Printf(PRINT_TERMONLY, c"Host_Init\n".as_ptr()) };
 
     // SAFETY: Command-line processing is available before heap init.
     let i = unsafe { COM_CheckParm(c"-protocol".as_ptr()) };
@@ -3362,7 +3355,7 @@ unsafe fn init() -> VmResult<()> {
         unsafe { PROTOCOL_OVERRIDE = p };
         if rules::supported(h, p) {
             // SAFETY: The terminal format takes one promoted protocol int.
-            unsafe { CON_Printf(termonly, c"Server using protocol %i\n".as_ptr(), p) };
+            unsafe { CON_Printf(PRINT_TERMONLY, c"Server using protocol %i\n".as_ptr(), p) };
         } else {
             #[cfg(not(feature = "vm_callbacks"))]
             use self::Sys_Error as protocol_error;
@@ -3424,13 +3417,13 @@ unsafe fn init() -> VmResult<()> {
     // SAFETY: The stamp is a static format literal with no conversions; the
     // heap diagnostic takes a double and the banner needs no arguments.
     unsafe {
-        CON_Printf(print_normal(), h.exe_stamp);
+        CON_Printf(PRINT_NORMAL, h.exe_stamp);
         CON_Printf(
-            print_normal(),
+            PRINT_NORMAL,
             c"%4.1f megabyte heap\n".as_ptr(),
             (*host_parms).memsize as f64 / (1024.0 * 1024.0),
         );
-        CON_Printf(print_normal(), c"======== HexenWorld Initialized ========\n".as_ptr());
+        CON_Printf(PRINT_NORMAL, c"======== HexenWorld Initialized ========\n".as_ptr());
     }
 
     // SAFETY: All early cvars have been registered and startup is complete.

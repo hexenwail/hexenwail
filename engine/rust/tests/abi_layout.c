@@ -418,7 +418,7 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_entalpha_default)
 RUST_ACCESSOR(SvMainHwFacts_sizeof)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_cs_spawned)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_max_player_class)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_class_demon)
 /* slice H2 */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_a2c_print)
 /* slice H3: the last size_t and the last int it added */
@@ -437,7 +437,7 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_statframes)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_heartbeat_sequence)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_port_server)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_engine_version)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_print_termonly)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_ss_dead)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -808,7 +808,7 @@ int main (void)
 	SIZE(sv_main_hw_facts_t, SvMainHwFacts);
 	OFF(sv_main_hw_facts_t, v_next_playerclass, SvMainHwFacts, v_next_playerclass);
 	OFF(sv_main_hw_facts_t, cs_spawned, SvMainHwFacts, cs_spawned);
-	OFF(sv_main_hw_facts_t, max_player_class, SvMainHwFacts, max_player_class);
+	OFF(sv_main_hw_facts_t, class_demon, SvMainHwFacts, class_demon);
 	/* slice H2 */
 	OFF(sv_main_hw_facts_t, a2c_print, SvMainHwFacts, a2c_print);
 	/* slice H3 */
@@ -827,7 +827,7 @@ int main (void)
 	OFF(sv_main_hw_facts_t, svs_heartbeat_sequence, SvMainHwFacts, svs_heartbeat_sequence);
 	OFF(sv_main_hw_facts_t, port_server, SvMainHwFacts, port_server);
 	OFF(sv_main_hw_facts_t, engine_version, SvMainHwFacts, engine_version);
-	OFF(sv_main_hw_facts_t, print_termonly, SvMainHwFacts, print_termonly);
+	OFF(sv_main_hw_facts_t, ss_dead, SvMainHwFacts, ss_dead);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);
