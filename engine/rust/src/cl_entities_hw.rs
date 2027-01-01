@@ -8,6 +8,7 @@ use core::ffi::c_int;
 use core::mem::MaybeUninit;
 
 use crate::entity_update::{hw::*, U_ALPHA};
+use crate::entity_update::PoseField::{Angle, Origin};
 pub use crate::cl_clock::Clock;
 use crate::cl_parse_h2::{hw_baseline, Baseline};
 use crate::msg_io::{
@@ -276,10 +277,10 @@ fn delta_fields(msg: &mut Reader, to: &mut Entity, word: c_int) {
     if bits & U_SKIN != 0 { to.skin = msg.byte(); }
     if bits & U_DRAWFLAGS != 0 { to.drawflags = msg.byte(); }
     if bits & U_EFFECTS != 0 { to.effects = msg.long(); }
-    for (axis, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
-        if bits & origin != 0 { to.origin[axis] = msg.coord(); }
-        if bits & angle != 0 { to.angles[axis] = msg.angle(); }
-    }
+    POSE_BITS.visit(bits, |field| match field {
+        Origin(i) => to.origin[i] = msg.coord(),
+        Angle(i) => to.angles[i] = msg.angle(),
+    });
     if bits & U_SCALE != 0 { to.scale = msg.byte(); }
     if bits & U_ABSLIGHT != 0 { to.abslight = msg.byte(); }
     // SV_WriteDelta sends the protocol 100 alpha extension BEFORE sound.

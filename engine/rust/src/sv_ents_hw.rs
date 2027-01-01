@@ -239,6 +239,7 @@ use crate::player_class::CLASS_DWARF;
 use crate::world_consts::{EF_NODRAW, FL_CLASS_DEPENDENT};
 use crate::sizebuf::SizeBufC;
 use crate::entity_update::{hw::*, U_ALPHA};
+use crate::entity_update::PoseField::{Angle, Origin};
 use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{class_model_name, entalpha_encode, light_byte, percent_byte};
 use crate::sv_artifacts as inventory;
@@ -773,16 +774,7 @@ mod delta {
     #[inline]
     pub(super) fn changes(from: &EntityStateHw, to: &EntityStateHw) -> c_int {
         // send an update
-        let mut bits: c_int = 0;
-
-        for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
-            if crate::entity_update::origin_changed(to.origin[i] - from.origin[i]) {
-                bits |= origin;
-            }
-            if to.angles[i] != from.angles[i] {
-                bits |= angle;
-            }
-        }
+        let mut bits = POSE_BITS.changes(&from.origin, &from.angles, &to.origin, &to.angles);
         if to.colormap != from.colormap {
             bits |= U_COLORMAP;
         }
@@ -921,10 +913,10 @@ unsafe fn write_delta(
     }
     // SAFETY: Each vector has three components; read them between writes.
     unsafe {
-        crate::entity_update::write_pose(bits, POSE_BITS,
-            |i| MSG_WriteCoord(msg, (*to).origin[i]),
-            |i| MSG_WriteAngle(msg, (*to).angles[i]),
-        );
+        POSE_BITS.visit(bits, |field| match field {
+            Origin(i) => MSG_WriteCoord(msg, (*to).origin[i]),
+            Angle(i) => MSG_WriteAngle(msg, (*to).angles[i]),
+        });
     }
     // SAFETY: The state and disjoint output both remain live for the record tail.
     unsafe {

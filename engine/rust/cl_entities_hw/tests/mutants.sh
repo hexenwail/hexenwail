@@ -10,7 +10,7 @@ export CARGO_TARGET_DIR="$work/target"
 mkdir -p "$work/rust/src"
 cd "$work/rust"
 cp "$rust"/src/{lib,brush_types,cl_clock,cl_colors,cl_entities_hw,cl_parse_h2,msg_io,packet_error,sizebuf}.rs src/
-cp src/{cl_entities_hw,cl_parse_h2}.rs "$work/"
+cp src/{cl_entities_hw,cl_parse_h2,lib}.rs "$work/"
 
 replay() {
     local args=(--release --offline --manifest-path cl_entities_hw/Cargo.toml --test replay)
@@ -43,7 +43,7 @@ mutants=(
     'long model|{ msg.short() } else { msg.byte() }|{ msg.byte() } else { msg.byte() }'
     'effects width|to.effects = msg.long();|to.effects = msg.short();'
     'alpha before sound|to.alpha = msg.byte();|msg.short(); to.alpha = msg.byte();'
-    'delta axes|bits & angle != 0|bits & origin != 0'
+    'delta axes|bits & rot != 0|bits & pos != 0'
     'skip sound|if bits & U_SOUND != 0 { msg.short(); }|if false { msg.short(); }'
     'remove|to.active = 0;|to.active = 1;'
     'stale source|source == (*sequence & 255)|true'
@@ -70,6 +70,7 @@ for mutant in "${mutants[@]}"; do
     after=${edit##*|}
     case "$name" in
         'baseline model width'|'baseline static') source_file=cl_parse_h2.rs ;;
+        'delta axes') source_file=lib.rs ;;
         *) source_file=cl_entities_hw.rs ;;
     esac
     NAME="$name" BEFORE=${before//\\n/$'\n'} AFTER=${after//\\n/$'\n'} perl -0pe \

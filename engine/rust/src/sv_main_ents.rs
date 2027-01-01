@@ -75,6 +75,7 @@ use crate::server_client_h2::{sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_int, c_long};
 
 use crate::entity_update::{h2::*, BIT20, U_ALPHA};
+use crate::entity_update::PoseField::{Angle, Origin};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sv_main_sound::js_protocol19;
 use crate::server_client_h2::write_angle;
@@ -202,18 +203,16 @@ mod update {
         let mut len = 1 + EXTENSIONS.values(bits).count() as c_int; // bits | U_SIGNAL and extensions
         len += if bits & U_LONGENTITY != 0 { 2 } else { 1 }; // entity number
 
-        let fields: [(c_int, c_int); 13] = [
+        POSE_BITS.visit(bits, |field| len += match field {
+            Origin(_) => 2,
+            Angle(_) => angle_bytes,
+        });
+        let fields = [
             (U_MODEL, 2),
             (U_FRAME, 1),
             (U_COLORMAP, 1),
             (U_SKIN, 2), // skin + drawflags
             (U_EFFECTS, 1),
-            (U_ORIGIN1, 2),
-            (U_ANGLE1, angle_bytes),
-            (U_ORIGIN2, 2),
-            (U_ANGLE2, angle_bytes),
-            (U_ORIGIN3, 2),
-            (U_ANGLE3, angle_bytes),
             (U_SCALE, 2), // scale + abslight
             (BIT20, 1), // either alpha or jsHexen2's deadline
         ];
@@ -336,18 +335,11 @@ mod update {
 
     // `state` starts as the reference (possibly reset for ENT_CLEARED).
     pub(super) fn delta(v: &EntVars, state: &mut EntityState2) -> c_int {
-        let mut bits = 0;
-        for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
-            let miss = v.origin[i] - state.origin[i];
-            if crate::entity_update::origin_changed(miss) {
-                bits |= origin;
-                state.origin[i] = v.origin[i];
-            }
-            if v.angles[i] != state.angles[i] {
-                bits |= angle;
-                state.angles[i] = v.angles[i];
-            }
-        }
+        let mut bits = POSE_BITS.changes(&state.origin, &state.angles, &v.origin, &v.angles);
+        POSE_BITS.visit(bits, |field| match field {
+            Origin(i) => state.origin[i] = v.origin[i],
+            Angle(i) => state.angles[i] = v.angles[i],
+        });
 
         if v.movetype == MOVETYPE_STEP as f32 {
             bits |= U_NOLERP; // don't mess up the step animation
@@ -839,10 +831,10 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             }
             // SAFETY: Read one component per write, without borrowing a vector across writes.
             unsafe {
-                crate::entity_update::write_pose(bits, POSE_BITS,
-                    |i| MSG_WriteCoord(msg, (*ent).v.origin[i]),
-                    |i| write_angle(msg, (*ent).v.angles[i], js),
-                );
+                POSE_BITS.visit(bits, |field| match field {
+                    Origin(i) => MSG_WriteCoord(msg, (*ent).v.origin[i]),
+                    Angle(i) => write_angle(msg, (*ent).v.angles[i], js),
+                });
             }
             // SAFETY: The checked tail uses the live edict or the initialized build slot.
             unsafe {

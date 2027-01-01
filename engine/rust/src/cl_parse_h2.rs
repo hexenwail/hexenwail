@@ -17,6 +17,7 @@ use crate::h2_protocol::{
 };
 use crate::inventory_bits::*;
 use crate::entity_update::{h2::*, BIT20, U_ALPHA};
+use crate::entity_update::PoseField::{Angle, Origin};
 use crate::lerp_flags::{FINISH, MOVESTEP, RESETANIM, RESETMOVE};
 use core::ffi::{c_char, CStr};
 use core::ptr;
@@ -2375,10 +2376,10 @@ impl Packet {
         };
         // SAFETY: No host call can change the dialect within this pose.
         let (protocol, js19) = unsafe { wire_protocol() };
-        for (i, (origin, angle)) in POSE_BITS.into_iter().enumerate() {
-            if bits & origin != 0 { v.origin[i] = wire.coord(); }
-            if bits & angle != 0 { v.angles[i] = wire.angle(js19); }
-        }
+        POSE_BITS.visit(bits, |field| match field {
+            Origin(i) => v.origin[i] = wire.coord(),
+            Angle(i) => v.angles[i] = wire.angle(js19),
+        });
         crate::cl_clock::push_pose(origins, angles, v.origin, v.angles, true, self.force != 0);
         // SAFETY: Lerp flags and message time do not overlap the histories.
         let (flags, time) = unsafe { (&mut field!(e, lerpflags, i32), field!(e, msgtime, f64)) };
