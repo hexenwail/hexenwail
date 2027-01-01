@@ -73,8 +73,7 @@ typedef struct sv_main_hw_facts_s
 	int	cs_spawned, max_clients, update_backup, max_info_string;
 	int	dm_siege, class_paladin, class_demon, max_player_class;
 	int	msg_updatedminfo, msg_updatesiegeinfo, msg_updatesiegeteam;
-	int	msg_updatesiegelosses, msg_updateping;
-	int	msg_updateentertime, msg_updateuserinfo;
+	int	msg_updatesiegelosses, msg_updateuserinfo;
 	/* H2: Con_Printf's flags (_PRINT_NORMAL), FS_USERDIR for writeip's
 	 * FS_MakePath, and A2C_PRINT, the fifth byte of SV_SendBan's packet */
 	int	print_normal, fs_userdir, a2c_print;

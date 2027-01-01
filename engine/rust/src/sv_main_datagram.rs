@@ -82,9 +82,7 @@ use crate::server_client_h2::write_angle;
 use crate::c_cast::cvt_c;
 use crate::sv_artifacts as inventory;
 
-use crate::svc_ops::{SVC_NOP, SVC_TIME, SVC_UPDATEFRAGS};
-const SVC_CLIENTDATA: c_int = 15;
-const SVC_UPDATE_INV: c_int = 49;
+use crate::svc_ops::{SVC_CLIENTDATA, SVC_NOP, SVC_TIME, SVC_UPDATEFRAGS, SVC_UPDATE_INV};
 
 const SU_VIEWHEIGHT: c_int = 1 << 0;
 const SU_IDEALPITCH: c_int = 1 << 1;

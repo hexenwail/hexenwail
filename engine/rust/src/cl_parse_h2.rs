@@ -40,24 +40,26 @@ mod svc {
         SVC_STUFFTEXT as STUFF_TEXT, SVC_SETANGLE as SET_ANGLE, SVC_LIGHTSTYLE as LIGHT_STYLE,
         SVC_UPDATENAME as UPDATE_NAME, SVC_UPDATEFRAGS as UPDATE_FRAGS, SVC_UPDATECOLORS as UPDATE_COLORS,
         SVC_DAMAGE as DAMAGE, SVC_SIGNONNUM as SIGNON_NUM, SVC_UPDATECLASS as UPDATE_CLASS,
+        SVC_SETVIEW as SET_VIEW, SVC_SERVERINFO as SERVER_INFO, SVC_CLIENTDATA as CLIENT_DATA,
+        SVC_SPAWNBASELINE as SPAWN_BASELINE, SVC_SETPAUSE as SET_PAUSE, SVC_CDTRACK as CD_TRACK,
+        SVC_MIDI_NAME as MIDI_NAME, SVC_REFERENCE as REFERENCE, SVC_CLEAR_EDICTS as CLEAR_EDICTS,
+        SVC_UPDATE_INV as UPDATE_INV, SVC_MOD_NAME as MOD_NAME, SVC_SKYBOX as SKY_BOX,
+        SVC_DISCONNECT as DISCONNECT, SVC_SOUND as SOUND, SVC_STOPSOUND as STOP_SOUND,
+        SVC_PARTICLE as PARTICLE, SVC_PARTICLE2 as PARTICLE2, SVC_PARTICLE3 as PARTICLE3,
+        SVC_PARTICLE4 as PARTICLE4, SVC_SOUND_UPDATE_POS as UPDATE_SOUND,
+        SVC_STOPSOUND_LARGE as STOP_LARGE, SVC_SOUND_UPDATE_POS_LARGE as UPDATE_LARGE,
     };
-    pub const DISCONNECT: i32 = 2; pub const VERSION: i32 = 4; pub const SET_VIEW: i32 = 5;
-    pub const SOUND: i32 = 6; pub const SERVER_INFO: i32 = 11;
-    pub const CLIENT_DATA: i32 = 15; pub const STOP_SOUND: i32 = 16;
-    pub const PARTICLE: i32 = 18; pub const SPAWN_STATIC: i32 = 20;
-    pub const RAIN_EFFECT: i32 = 21; pub const SPAWN_BASELINE: i32 = 22; pub const TEMP_ENTITY: i32 = 23;
-    pub const SET_PAUSE: i32 = 24; pub const CENTER_PRINT: i32 = 26;
+    pub const VERSION: i32 = 4; pub const SPAWN_STATIC: i32 = 20;
+    pub const RAIN_EFFECT: i32 = 21; pub const TEMP_ENTITY: i32 = 23;
+    pub const CENTER_PRINT: i32 = 26;
     pub const KILLED_MONSTER: i32 = 27; pub const FOUND_SECRET: i32 = 28; pub const SPAWN_STATIC_SOUND: i32 = 29;
-    pub const INTERMISSION: i32 = 30; pub const FINALE: i32 = 31; pub const CD_TRACK: i32 = 32;
-    pub const SELL_SCREEN: i32 = 33; pub const PARTICLE2: i32 = 34;
-    pub const MIDI_NAME: i32 = 36; pub const PARTICLE3: i32 = 38;
-    pub const PARTICLE4: i32 = 39; pub const SET_VIEW_FLAGS: i32 = 40; pub const CLEAR_VIEW_FLAGS: i32 = 41;
+    pub const INTERMISSION: i32 = 30; pub const FINALE: i32 = 31;
+    pub const SELL_SCREEN: i32 = 33;
+    pub const SET_VIEW_FLAGS: i32 = 40; pub const CLEAR_VIEW_FLAGS: i32 = 41;
     pub const START_EFFECT: i32 = 42; pub const END_EFFECT: i32 = 43; pub const PLAQUE: i32 = 44;
-    pub const EXPLOSION: i32 = 45; pub const SET_VIEW_TINT: i32 = 46; pub const REFERENCE: i32 = 47;
-    pub const CLEAR_EDICTS: i32 = 48; pub const UPDATE_INV: i32 = 49; pub const INTERPOLATE: i32 = 50;
-    pub const KING_OF_HILL: i32 = 51; pub const TOGGLE_STATBAR: i32 = 52; pub const UPDATE_SOUND: i32 = 53;
-    pub const MOD_NAME: i32 = 54; pub const SKY_BOX: i32 = 55; pub const FOG: i32 = 56;
-    pub const STOP_LARGE: i32 = 57; pub const UPDATE_LARGE: i32 = 58;
+    pub const EXPLOSION: i32 = 45; pub const SET_VIEW_TINT: i32 = 46;
+    pub const INTERPOLATE: i32 = 50; pub const KING_OF_HILL: i32 = 51;
+    pub const TOGGLE_STATBAR: i32 = 52; pub const FOG: i32 = 56;
 }
 
 #[repr(u8)]
@@ -1335,13 +1337,13 @@ pub(crate) unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap)
             svc::CENTER_PRINT | svc::FINALE => return display(svc::CENTER_PRINT, true),
             51 => return display(svc::PLAQUE, true),
             svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND | 73 => return hw_sound(command),
-            71 => return hw_sound(svc::UPDATE_SOUND),
+            crate::svc_ops::HW_SVC_SOUND_UPDATE_POS => return hw_sound(svc::UPDATE_SOUND),
             svc::PARTICLE => svc::PARTICLE,
             52 => svc::EXPLOSION,
-            59 => svc::PARTICLE2,
-            60 => svc::PARTICLE3,
-            61 => svc::PARTICLE4,
-            66 => svc::RAIN_EFFECT,
+            crate::svc_ops::HW_SVC_PARTICLE2 => svc::PARTICLE2,
+            crate::svc_ops::HW_SVC_PARTICLE3 => svc::PARTICLE3,
+            crate::svc_ops::HW_SVC_PARTICLE4 => svc::PARTICLE4,
+            crate::svc_ops::HW_SVC_RAINEFFECT => svc::RAIN_EFFECT,
             _ => return unknown_hw_service(command),
         };
         particles(particle, Some(map))
@@ -3048,7 +3050,7 @@ unsafe fn read_frags(score: Option<*mut Score>) {
 /// Only scoreboard records depend on the allocated player slots.
 #[cfg(feature = "cl_hw_serverdata")]
 pub(super) unsafe fn hw_hud(service: i32, stats: &mut [i32; 32]) {
-    const UPDATE_STAT_LONG: i32 = 38;
+    use crate::svc_ops::HW_SVC_UPDATESTATLONG as UPDATE_STAT_LONG;
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let slot = wire.byte();
@@ -3058,7 +3060,7 @@ pub(super) unsafe fn hw_hud(service: i32, stats: &mut [i32; 32]) {
         }
         // SAFETY: Resolve the checked slot immediately before the non-reentrant read.
         svc::UPDATE_FRAGS => unsafe { read_frags(score_slot(slot)) },
-        37 => { // HW_SVC_UPDATEENTERTIME, not H2's updateclass
+        crate::svc_ops::HW_SVC_UPDATEENTERTIME => {
             let time = wire.float();
             // SAFETY: Only a checked live score is updated; no callback intervenes.
             unsafe { if let Some(score) = score_slot(slot) { (*score).enter_time = time; } }
@@ -3084,7 +3086,7 @@ pub(super) unsafe fn hw_skip_presentation(service: i32) -> bool {
             wire.coords();
             for _ in 0..3 { wire.angle_byte(); }
         }
-        36 => { wire.byte(); wire.short(); }          // updateping: slot, ping
+        crate::svc_ops::HW_SVC_UPDATEPING => { wire.byte(); wire.short(); }          // updateping: slot, ping
         69 => { wire.byte(); wire.byte(); wire.byte(); }   // targetupdate: angle, pitch, distance
         75 => { wire.byte(); wire.short(); wire.byte(); }  // updatedminfo
         76..=82 => { wire.byte(); wire.byte(); }      // siege info/team/losses, key and doc flags

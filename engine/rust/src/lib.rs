@@ -172,38 +172,56 @@ pub(crate) mod libm_math {
 pub(crate) mod svc_ops {
     pub const SVC_NOP: i32 = 1;
     pub const SVC_DISCONNECT: i32 = 2;
-    pub const HW_SVC_UPDATESTATLONG: i32 = 38;
     pub const SVC_UPDATESTAT: i32 = 3;
+    pub const SVC_SETVIEW: i32 = 5;
+    pub const SVC_SOUND: i32 = 6;
     pub const SVC_TIME: i32 = 7;
     pub const SVC_PRINT: i32 = 8;
     pub const SVC_STUFFTEXT: i32 = 9;
     pub const SVC_SETANGLE: i32 = 10;
     pub const SVC_LIGHTSTYLE: i32 = 12;
-    pub const SVC_UPDATENAME: i32 = 13;
     pub const SVC_UPDATEFRAGS: i32 = 14;
-    pub const SVC_UPDATECOLORS: i32 = 17;
-    pub const SVC_DAMAGE: i32 = 19;
-    pub const SVC_SOUND: i32 = 6;
     pub const SVC_STOPSOUND: i32 = 16;
     pub const SVC_PARTICLE: i32 = 18;
+    pub const SVC_DAMAGE: i32 = 19;
+    pub const SVC_SPAWNBASELINE: i32 = 22;
+    pub const SVC_CDTRACK: i32 = 32;
 
     // Hexen II protocol.h. Protocol 100 adds separate entity and channel fields.
+    pub const SVC_SERVERINFO: i32 = 11;
+    pub const SVC_UPDATENAME: i32 = 13;
+    pub const SVC_CLIENTDATA: i32 = 15;
+    pub const SVC_UPDATECOLORS: i32 = 17;
+    pub const SVC_SETPAUSE: i32 = 24;
+    pub const SVC_SIGNONNUM: i32 = 25;
     pub const SVC_PARTICLE2: i32 = 34;
+    pub const SVC_MIDI_NAME: i32 = 36;
+    pub const SVC_UPDATECLASS: i32 = 37;
     pub const SVC_PARTICLE3: i32 = 38;
     pub const SVC_PARTICLE4: i32 = 39;
+    pub const SVC_REFERENCE: i32 = 47;
+    pub const SVC_CLEAR_EDICTS: i32 = 48;
+    pub const SVC_UPDATE_INV: i32 = 49;
     pub const SVC_SOUND_UPDATE_POS: i32 = 53;
+    pub const SVC_MOD_NAME: i32 = 54;
+    pub const SVC_SKYBOX: i32 = 55;
     pub const SVC_STOPSOUND_LARGE: i32 = 57;
     pub const SVC_SOUND_UPDATE_POS_LARGE: i32 = 58;
 
-    // HexenWorld shared/protocol.h assigns different event bytes.
+    // HexenWorld shared/protocol.h reuses some H2 bytes for different services.
+    pub const HW_SVC_SERVERDATA: i32 = 11;
+    pub const HW_SVC_UPDATEPING: i32 = 36;
+    pub const HW_SVC_UPDATEENTERTIME: i32 = 37;
+    pub const HW_SVC_UPDATESTATLONG: i32 = 38;
+    pub const HW_SVC_DOWNLOAD: i32 = 41;
+    pub const HW_SVC_MODELLIST: i32 = 45;
+    pub const HW_SVC_SOUNDLIST: i32 = 46;
     pub const HW_SVC_PARTICLE2: i32 = 59;
     pub const HW_SVC_PARTICLE3: i32 = 60;
     pub const HW_SVC_PARTICLE4: i32 = 61;
+    pub const HW_SVC_MIDI_NAME: i32 = 65;
     pub const HW_SVC_RAINEFFECT: i32 = 66;
     pub const HW_SVC_SOUND_UPDATE_POS: i32 = 71;
-
-    pub const SVC_SIGNONNUM: i32 = 25;
-    pub const SVC_UPDATECLASS: i32 = 37;
 }
 
 // engine/h2shared/entity_alpha.h and engine/hexen2/protocol.h.

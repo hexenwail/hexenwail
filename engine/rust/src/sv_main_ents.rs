@@ -125,8 +125,7 @@ const CLEAR_LIMIT: c_int = 2;
 const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;
 const ENT_CLEARED: c_int = 2;
 const ENTALPHA_DEFAULT: c_int = 0;
-const SVC_REFERENCE: c_int = 47;
-const SVC_CLEAR_EDICTS: c_int = 48;
+use crate::svc_ops::{SVC_CLEAR_EDICTS, SVC_REFERENCE};
 
 // Opcode, count byte and at most one short per cleared entity.
 const TRAILER_RESERVE: c_int = 2 + 2 * MAX_CLEAR_EDICTS_PER_MSG;

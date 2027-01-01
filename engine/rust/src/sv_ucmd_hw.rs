@@ -11,8 +11,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // hwsv only. A clc_move runs sv_user_hw.rs's replay directly when it is
-// linked. Target-specific layouts, globals and
-// constants come from engine/rust/sv_ucmd_hw_target.c.  The C is frozen in
+// linked. Server opcodes come from svc_ops; the C adapter supplies layouts,
+// globals and client command numbers. The C is frozen in
 // engine/rust/sv_ucmd_hw/tests/original.c, which supplies the command
 // and message records for the replay.
 //
@@ -77,6 +77,10 @@ use core::ptr;
 use crate::cvar::movement::sv_maxspeed;
 use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
 use crate::cvar::{download, CvarC, Cvar_RegisterVariable};
+use crate::svc_ops::{
+    HW_SVC_DOWNLOAD, HW_SVC_MIDI_NAME, HW_SVC_MODELLIST, HW_SVC_SERVERDATA,
+    HW_SVC_SOUNDLIST, HW_SVC_UPDATEPING, SVC_CDTRACK, SVC_STUFFTEXT,
+};
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::movement::hw::movevars;
 use crate::msg_io::{
@@ -199,15 +203,6 @@ struct TargetFacts {
     print_chat: c_int,
     print_sound: c_int,
     rd_client: c_int,
-    svc_serverdata: c_int,
-    svc_cdtrack: c_int,
-    svc_midi_name: c_int,
-    svc_stufftext: c_int,
-    svc_soundlist: c_int,
-    svc_modellist: c_int,
-    svc_updatestatlong: c_int,
-    svc_download: c_int,
-    svc_updateping: c_int,
     clc_nop: c_int,
     clc_move: c_int,
     clc_stringcmd: c_int,
@@ -514,7 +509,7 @@ unsafe fn new_f() {
 
     // SAFETY: write the header in wire order through the live host channel.
     unsafe {
-        MSG_WriteByte(out(), f.svc_serverdata);
+        MSG_WriteByte(out(), HW_SVC_SERVERDATA);
         MSG_WriteLong(out(), int_of(host(), f.protocol));
         MSG_WriteLong(out(), *f.spawncount);
         MSG_WriteString(out(), gamedir);
@@ -541,11 +536,11 @@ unsafe fn new_f() {
         MSG_WriteFloat(out(), movevars.friction);
         MSG_WriteFloat(out(), movevars.waterfriction);
         MSG_WriteFloat(out(), movevars.entgravity);
-        MSG_WriteByte(out(), f.svc_cdtrack);
+        MSG_WriteByte(out(), SVC_CDTRACK);
         MSG_WriteByte(out(), *f.cd_track as c_int);
-        MSG_WriteByte(out(), f.svc_midi_name);
+        MSG_WriteByte(out(), HW_SVC_MIDI_NAME);
         MSG_WriteString(out(), f.midi_name);
-        MSG_WriteByte(out(), f.svc_stufftext);
+        MSG_WriteByte(out(), SVC_STUFFTEXT);
         let text = va(c"fullserverinfo \"%s\"\n".as_ptr(), f.info);
         MSG_WriteString(out(), text);
     }
@@ -574,9 +569,9 @@ unsafe fn classic_list(list: *const *const c_char, first: c_int, max: c_int) -> 
 unsafe fn list_f(models: bool) {
     let f = facts();
     let (list, max, svc, kind, func) = if models {
-        (f.model_precache, f.max_models, f.svc_modellist, c"modellist", c"SV_Modellist_f")
+        (f.model_precache, f.max_models, HW_SVC_MODELLIST, c"modellist", c"SV_Modellist_f")
     } else {
-        (f.sound_precache, f.max_sounds, f.svc_soundlist, c"soundlist", c"SV_Soundlist_f")
+        (f.sound_precache, f.max_sounds, HW_SVC_SOUNDLIST, c"soundlist", c"SV_Soundlist_f")
     };
     // SAFETY: read protocol before the signon checks, as in the C handlers.
     let protocol = unsafe { int_of(host(), f.protocol) };
@@ -651,7 +646,7 @@ unsafe fn prespawn_f() {
     unsafe {
         let size = *f.signon_sizes.wrapping_offset(buf as isize);
         SZ_Write(out(), data.cast(), size);
-        MSG_WriteByte(out(), f.svc_stufftext);
+        MSG_WriteByte(out(), SVC_STUFFTEXT);
         let text = if buf + 1 == *f.num_signon {
             va(c"cmd spawn %i\n".as_ptr(), *f.spawncount)
         } else {
@@ -725,12 +720,12 @@ unsafe fn spawn_f() {
             f.g_found_secrets,
             f.g_killed_monsters,
         ];
-        crate::sv_signon::level_stats(|| out(), f.svc_updatestatlong, stats, |slot| **slot);
+        crate::sv_signon::level_stats(|| out(), crate::svc_ops::HW_SVC_UPDATESTATLONG, stats, |slot| **slot);
     }
 
     // SAFETY: the active client's channel consumes va's string immediately.
     unsafe {
-        MSG_WriteByte(out(), f.svc_stufftext);
+        MSG_WriteByte(out(), SVC_STUFFTEXT);
         let text = va(c"skins\n".as_ptr());
         MSG_WriteString(out(), text);
     }
@@ -858,7 +853,7 @@ unsafe fn next_download_f() {
     let r = unsafe { fread(buffer.as_mut_ptr().cast(), 1, r as usize, download) as c_int };
     // SAFETY: emit the actual read size and reload host after the header.
     let (count, size) = unsafe {
-        MSG_WriteByte(out(), f.svc_download);
+        MSG_WriteByte(out(), HW_SVC_DOWNLOAD);
         MSG_WriteShort(out(), r);
         let hc = host();
         let count = int_of(hc, f.downloadcount).wrapping_add(r);
@@ -900,10 +895,9 @@ unsafe fn close_download() {
 /// # Safety
 /// A live client owns the current outgoing channel.
 unsafe fn refuse_download() {
-    let f = facts();
     // SAFETY: write the refusal's byte, signed short and percent in order.
     unsafe {
-        MSG_WriteByte(out(), f.svc_download);
+        MSG_WriteByte(out(), HW_SVC_DOWNLOAD);
         MSG_WriteShort(out(), -1);
         MSG_WriteByte(out(), 0);
     }
@@ -1123,11 +1117,10 @@ unsafe fn say(team: bool) {
 /// # Safety
 /// The server client array and current outgoing channel must be live.
 unsafe fn pings_f() {
-    let f = facts();
     // SAFETY: calculate ping only for a spawned client, then reload out.
     unsafe {
         for_each_spawned(|j, cl| {
-            MSG_WriteByte(out(), f.svc_updateping);
+            MSG_WriteByte(out(), HW_SVC_UPDATEPING);
             MSG_WriteByte(out(), j);
             let ping = SV_CalcPing(cl);
             MSG_WriteShort(out(), ping);
