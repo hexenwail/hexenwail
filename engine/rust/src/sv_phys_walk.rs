@@ -17,8 +17,8 @@
 // ground.  HexenWorld moves players on the client (pmove), so all of that is
 // `#if 0' in its server; what it keeps is a short SV_Physics_Client that
 // sweeps the server's view of a player from oldorigin to origin and runs
-// the touch.  The two share no code, and each protocol's arm is its own
-// (world_trace_hw).  The C originals moved verbatim into
+// the touch. Each protocol's movement is its own arm (world_trace_hw),
+// sharing only slot access. The C originals moved verbatim into
 // engine/rust/sv_phys/tests/.
 //
 // The isolated walk harness supplies toss. With the movetype slice linked,
@@ -32,8 +32,9 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(not(feature = "world_trace_hw"))]
 use crate::mathlib::Vec3;
-use crate::sv_phys::pf;
+use crate::sv_phys::{pf, slot::Slot};
 use crate::world_hull::{facts, v};
 #[cfg(feature = "world_trace_hw")]
 use crate::sv_phys::impact;
@@ -71,7 +72,7 @@ use core::ffi::{c_char, c_uint};
 use crate::print_flags::PRINT_DEVEL;
 
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::libc_ffi::{host_frametime, sv_player};
+use crate::libc_ffi::sv_player;
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
     fn Phys_NoStep() -> c_int;
@@ -112,14 +113,9 @@ mod engine {
             unsafe { pf() }
         }
 
-        pub(super) fn origin(self) -> Vec3 {
-            // SAFETY: the slot contains the target's aligned origin vector.
-            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() }
-        }
-
-        pub(super) fn set_origin(self, origin: Vec3) {
-            // SAFETY: only the server thread writes this slot.
-            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() = origin }
+        pub(super) fn slot(self) -> Slot {
+            // SAFETY: Player::new requires a persistent, server-owned slot.
+            unsafe { Slot::new(self.0) }
         }
 
         pub(super) fn old_origin(self) -> Vec3 {
@@ -132,11 +128,6 @@ mod engine {
             unsafe { *v(self.0, pf().v_oldorigin).cast::<Vec3>() = origin }
         }
 
-        pub(super) fn velocity(self) -> Vec3 {
-            // SAFETY: velocity is an initialized player vector.
-            unsafe { *v(self.0, pf().v_velocity).cast::<Vec3>() }
-        }
-
         pub(super) fn set_velocity(self, velocity: Vec3) {
             // SAFETY: write just the player's three velocity components.
             unsafe { *v(self.0, pf().v_velocity).cast::<Vec3>() = velocity }
@@ -147,42 +138,19 @@ mod engine {
             unsafe { *v(self.0, pf().v_v_angle).cast::<Vec3>() }
         }
 
-        pub(super) fn movetype(self) -> f32 {
-            // SAFETY: the slot's movetype is a target float.
-            unsafe { *v(self.0, facts().v_movetype) }
-        }
-
-        pub(super) fn clear_ground(self) -> bool {
-            // SAFETY: the flags field belongs to the player; no callback
-            // intervenes between the load and store.
-            let (bits, onground, field) = unsafe {
-                (flags(self.0), facts().fl_onground, v(self.0, facts().v_flags))
-            };
-            // SAFETY: field still identifies the writable flags above.
-            unsafe { *field = (bits & !onground) as f32 };
-            bits & onground != 0
-        }
-
         pub(super) fn waterlevel(self) -> f32 {
             // SAFETY: waterlevel is a float in the player's slot.
             unsafe { *v(self.0, pf().v_waterlevel) }
         }
 
         pub(super) fn waterjump(self) -> bool {
-            // SAFETY: read the current flags, including changes by think.
-            let bits = unsafe { flags(self.0) };
-            bits & self.layout().fl_waterjump != 0
+            self.slot().flags() & self.layout().fl_waterjump != 0
         }
 
         pub(super) fn no_step(self) -> bool {
             // SAFETY: the server exposes the current cvar and sv_player.
             // The latter is deliberately not necessarily this player.
             unsafe { Phys_NoStep() != 0 || flags(sv_player) & pf().fl_waterjump != 0 }
-        }
-
-        pub(super) fn frame_time(self) -> f64 {
-            // SAFETY: the server thread owns the current frame.
-            unsafe { host_frametime }
         }
 
         pub(super) fn stuck(self) -> bool {
@@ -208,7 +176,7 @@ mod engine {
                 let f = facts();
                 (*v(self.0, f.v_mins).add(2), *v(self.0, f.v_maxs).add(2), *v(self.0, f.v_view_ofs).add(2))
             };
-            let (level, kind) = super::walk::depth(self.origin(), mins, maxs, eyes, |mut point| {
+            let (level, kind) = super::walk::depth(self.slot().origin(), mins, maxs, eyes, |mut point| {
                 // SAFETY: point is a complete local vector for this query.
                 unsafe { SV_PointContents(point.as_mut_ptr()) }
             });
@@ -233,15 +201,14 @@ mod engine {
         }
 
         pub(super) fn ground_on(self, hit: Contact) {
-            // SAFETY: query the live solid after push (including any touches).
-            let (f, solid) = unsafe { (facts(), *v(self.0, facts().v_solid)) };
-            if solid == f.solid_bsp as f32 {
-                // SAFETY: the trace supplies the world hit slot; flags and
-                // groundentity are separate writable fields in the player.
-                unsafe {
-                    *v(self.0, f.v_flags) = (flags(self.0) | f.fl_onground) as f32;
-                    *vi(self.0, f.v_groundentity) = edict_to_prog(hit.ent);
-                }
+            let slot = self.slot();
+            // SAFETY: the target table is immutable for this world.
+            let f = unsafe { facts() };
+            // Check the player's live solid after push, including any touches.
+            if slot.solid() == f.solid_bsp as f32 {
+                slot.set_flags(slot.flags() | f.fl_onground);
+                // SAFETY: the trace supplies the hit slot for groundentity.
+                unsafe { *vi(self.0, f.v_groundentity) = edict_to_prog(hit.ent) };
             }
         }
 
@@ -291,9 +258,9 @@ mod engine {
         pub(super) fn fly(self) -> VmResult<()> {
             // SAFETY: null declines optional wall output; the slot survives
             // callbacks. Resample frame time for hover and friction.
-            unsafe { fly_move(self.0, host_frametime as f32, core::ptr::null_mut())? };
+            unsafe { fly_move(self.0, self.slot().frame_time() as f32, core::ptr::null_mut())? };
             // SAFETY: same slot, no borrowed state from fly_move.
-            unsafe { SV_FlyExtras(self.0, host_frametime as f32, core::ptr::null_mut()) };
+            unsafe { SV_FlyExtras(self.0, self.slot().frame_time() as f32, core::ptr::null_mut()) };
             Ok(())
         }
 
@@ -344,12 +311,13 @@ mod walk {
 
     impl Player {
         pub(super) fn check_stuck(self) -> VmResult<()> {
+            let slot = self.slot();
             if !self.stuck() {
-                self.save_origin(self.origin());
+                self.save_origin(slot.origin());
                 return Ok(());
             }
-            let org = self.origin();
-            self.set_origin(self.old_origin());
+            let org = slot.origin();
+            slot.set_origin(self.old_origin());
             if !self.stuck() {
                 self.report(c"moved back Unstuck.\n");
                 return self.link();
@@ -357,7 +325,7 @@ mod walk {
             for z in 0..18 {
                 for i in -1..=1 {
                     for j in -1..=1 {
-                        self.set_origin([org[0] + i as f32, org[1] + j as f32, org[2] + z as f32]);
+                        slot.set_origin([org[0] + i as f32, org[1] + j as f32, org[2] + z as f32]);
                         if !self.stuck() {
                             self.report(c"scooted Unstuck.\n");
                             return self.link();
@@ -365,7 +333,7 @@ mod walk {
                     }
                 }
             }
-            self.set_origin(org);
+            slot.set_origin(org);
             // C compares the addresses of two distinct arrays, so always prints.
             self.report(c"player is stuck.\n");
             Ok(())
@@ -377,7 +345,7 @@ mod walk {
             if d >= 0.0 {
                 return;
             }
-            let mut velocity = self.velocity();
+            let mut velocity = self.slot().velocity();
             let into = dot(normal, velocity);
             for k in 0..2 {
                 velocity[k] = (velocity[k] - normal[k] * into) * (1.0 + d);
@@ -386,7 +354,8 @@ mod walk {
         }
 
         pub(super) fn try_unstick(self, old_velocity: impl Fn() -> [f32; 2]) -> VmResult<c_int> {
-            let oldorg = self.origin();
+            let slot = self.slot();
+            let oldorg = slot.origin();
             let mut steptrace = wall_trace();
             for [x, y] in [
                 [2.0, 0.0], [0.0, 2.0], [-2.0, 0.0], [0.0, -2.0],
@@ -396,13 +365,13 @@ mod walk {
                 let [vx, vy] = old_velocity();
                 self.set_velocity([vx, vy, 0.0]);
                 let clip = self.slide(0.1f64 as f32, &mut steptrace)?;
-                let origin = self.origin();
+                let origin = slot.origin();
                 if ((oldorg[1] - origin[1]) as f64).abs() > 4.0
                     || ((oldorg[0] - origin[0]) as f64).abs() > 4.0
                 {
                     return Ok(clip);
                 }
-                self.set_origin(oldorg);
+                slot.set_origin(oldorg);
             }
             self.set_velocity([0.0; 3]);
             Ok(7)
@@ -410,25 +379,26 @@ mod walk {
 
         pub(super) fn walk(self) -> VmResult<()> {
             let mut steptrace = wall_trace();
-            let grounded = self.clear_ground();
-            let oldorg = self.origin();
-            let oldvel = self.velocity();
-            let mut clip = self.slide(self.frame_time() as f32, &mut steptrace)?;
+            let slot = self.slot();
+            let grounded = slot.clear_ground();
+            let oldorg = slot.origin();
+            let oldvel = slot.velocity();
+            let mut clip = self.slide(slot.frame_time() as f32, &mut steptrace)?;
             if clip & 2 == 0 || (!grounded && self.waterlevel() == 0.0)
-                || self.movetype() != self.layout().movetype_walk as f32 || self.no_step()
+                || slot.movetype() != self.layout().movetype_walk as f32 || self.no_step()
             {
                 return Ok(());
             }
 
-            let nosteporg = self.origin();
-            let nostepvel = self.velocity();
-            self.set_origin(oldorg);
-            let down = (-STEP_SIZE as f64 + oldvel[2] as f64 * self.frame_time()) as f32;
+            let nosteporg = slot.origin();
+            let nostepvel = slot.velocity();
+            slot.set_origin(oldorg);
+            let down = (-STEP_SIZE as f64 + oldvel[2] as f64 * slot.frame_time()) as f32;
             self.push([0.0, 0.0, STEP_SIZE])?;
             self.set_velocity([oldvel[0], oldvel[1], 0.0]);
-            clip = self.slide(self.frame_time() as f32, &mut steptrace)?;
+            clip = self.slide(slot.frame_time() as f32, &mut steptrace)?;
             if clip != 0 {
-                let origin = self.origin();
+                let origin = slot.origin();
                 if ((oldorg[1] - origin[1]) as f64).abs() < 0.03125
                     && ((oldorg[0] - origin[0]) as f64).abs() < 0.03125
                 {
@@ -443,7 +413,7 @@ mod walk {
                 self.ground_on(hit);
             } else {
                 // A wall/slope combination can otherwise hop up a steep slope.
-                self.set_origin(nosteporg);
+                slot.set_origin(nosteporg);
                 self.set_velocity(nostepvel);
             }
             Ok(())
@@ -453,7 +423,7 @@ mod walk {
             self.player_think(true)?;
             self.check_velocity();
             let p = self.layout();
-            let mt = cvt_c(self.movetype());
+            let mt = cvt_c(self.slot().movetype());
             if mt == p.movetype_toss || mt == p.movetype_bounce {
                 self.toss()?;
             } else {
@@ -587,8 +557,8 @@ crate::vm_export!(SV_Physics_Client, Phys_TryPhysics_ClientHw, physics_client_hw
 /// owns the edict arena and VM throughout the sweep and impact callbacks.
 #[cfg(feature = "world_trace_hw")]
 pub(crate) unsafe fn physics_client_hw(ent: *mut u8) -> VmResult<()> {
-    // SAFETY: immutable target offsets describe this server's player slot.
-    let (f, p) = unsafe { (facts(), pf()) };
+    // SAFETY: the server owns this player and its layout across both sweeps.
+    let (slot, f, p) = unsafe { (Slot::new(ent), facts(), pf()) };
     let sweep = |ignore_monsters| {
         let mode = if ignore_monsters { f.move_nomonsters } else { 0 };
         // SAFETY: all four vectors belong to the live player. SV_Move
@@ -600,13 +570,9 @@ pub(crate) unsafe fn physics_client_hw(ent: *mut u8) -> VmResult<()> {
             )
         }
     };
-    let bouncing = || {
-        // SAFETY: reload the player's float movetype after both sweeps.
-        unsafe { *v(ent, f.v_movetype) == p.movetype_bounce as f32 }
-    };
+    let bouncing = || slot.movetype() == p.movetype_bounce as f32;
     if let Some(trace) = sweep::client(sweep, bouncing) {
-        // SAFETY: the player's origin is writable and the result is local.
-        unsafe { *v(ent, f.v_origin).cast::<Vec3>() = trace.endpos };
+        slot.set_origin(trace.endpos);
         if !trace.ent.is_null() {
             // SAFETY: non-null SV_Move hits identify live world slots.
             unsafe { impact(ent, trace.ent.cast::<u8>())? };
