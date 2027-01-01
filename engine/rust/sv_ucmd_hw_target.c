@@ -69,8 +69,6 @@ typedef struct {
 	int		max_clients, max_lightstyles, spawn_parms_count, update_mask;
 	int		max_ospath, max_info_string, dm_siege, dead_no;
 	int		print_high, print_chat, print_sound, rd_client;
-	/* clc_* names are protocol header macros. */
-	int		c_nop, c_move, c_stringcmd, c_delta, c_tmove, c_inv_select, c_get_effect;
 } sv_ucmd_hw_facts_t;
 
 const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
@@ -103,6 +101,5 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	cs_connected, cs_spawned, PROTOCOL_VERSION_EXT, MAX_SOUNDS, MAX_MODELS, MAX_DATAGRAM,
 	MAX_CLIENTS, MAX_LIGHTSTYLES, NUM_SPAWN_PARMS, UPDATE_MASK,
 	MAX_OSPATH, MAX_INFO_STRING, DM_SIEGE, DEAD_NO,
-	PRINT_HIGH, PRINT_CHAT, PRINT_SOUND, RD_CLIENT,
-	clc_nop, clc_move, clc_stringcmd, clc_delta, clc_tmove, clc_inv_select, clc_get_effect
+	PRINT_HIGH, PRINT_CHAT, PRINT_SOUND, RD_CLIENT
 };

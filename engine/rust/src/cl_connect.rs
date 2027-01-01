@@ -151,6 +151,6 @@ pub(super) unsafe fn establish(host: *const c_char) -> VmResult<()> {
         status(unsafe { Host_TryWaitingForServer() })?;
     }
     // SAFETY: the initialized outgoing message belongs to this client.
-    unsafe { crate::msg_io::MSG_WriteByte(&raw mut cls.message, 1) }; // clc_nop
+    unsafe { crate::msg_io::MSG_WriteByte(&raw mut cls.message, crate::clc_ops::CLC_NOP.into()) };
     Ok(())
 }

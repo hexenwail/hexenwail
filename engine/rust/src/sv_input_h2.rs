@@ -45,12 +45,7 @@ use crate::libc_ffi::h2_print::SV_ClientPrintf;
 #[cfg(not(feature = "h2ded_target"))]
 use crate::libc_ffi::Key_GetDest;
 
-const CLC_NOP: u8 = 1;
-const CLC_DISCONNECT: u8 = 2;
-const CLC_MOVE: u8 = 3;
-const CLC_STRINGCMD: u8 = 4;
-const CLC_INV_SELECT: u8 = 5;
-const CLC_FRAME: u8 = 6;
+use crate::clc_ops::{CLC_DISCONNECT, CLC_FRAME, CLC_INV_SELECT, CLC_MOVE, CLC_NOP, CLC_STRINGCMD};
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
 use crate::shared_consts::SRC_CLIENT;
 

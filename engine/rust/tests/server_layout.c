@@ -21,7 +21,7 @@ LAYOUT (sv_effect_h2_facts_t, SvEffectH2_RustLayout, fields, rain_flags, reliabl
 LAYOUT (sv_spawn_hw_facts_t, SvSpawnHw_RustLayout, datagram, g_self, max_signon, frame_time);
 #elif defined(SV_UCMD_HW_LAYOUT)
 #include "../sv_ucmd_hw_target.c"
-LAYOUT (sv_ucmd_hw_facts_t, SvUcmdHw_RustLayout, g_time, client_size, cs_connected, c_get_effect);
+LAYOUT (sv_ucmd_hw_facts_t, SvUcmdHw_RustLayout, g_time, client_size, cs_connected, rd_client);
 #elif defined(SV_CCMDS_HW_LAYOUT)
 #include "../sv_ccmds_hw_target.c"
 LAYOUT (sv_ccmds_hw_facts_t, SvCcmdsHw_RustLayout, g_time, client_size, max_clients, st_attacker);

@@ -204,7 +204,7 @@ pub(crate) unsafe fn disconnect() -> VmResult<()> {
             CON_Printf(PRINT_DEVEL, c"Sending clc_disconnect\n".as_ptr());
             let msg = &raw mut cls.message;
             crate::sizebuf::SZ_Clear(msg);
-            crate::msg_io::MSG_WriteByte(msg, 2); // clc_disconnect
+            crate::msg_io::MSG_WriteByte(msg, crate::clc_ops::CLC_DISCONNECT.into());
             crate::net_dispatch_h2::NET_SendUnreliableMessage(cls.netcon.cast(), msg);
             crate::sizebuf::SZ_Clear(msg);
             crate::net_loop_h2::NET_Close(cls.netcon.cast());

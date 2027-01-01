@@ -586,7 +586,7 @@ pub(crate) mod imp {
     #[cfg(all(feature = "msg_io", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_SendDrop(chan: *mut NetChanC) {
-        let mut drop = [crate::msg_io::CLC_STRINGCMD, b'd', b'r', b'o', b'p', 0];
+        let mut drop = [crate::clc_ops::CLC_STRINGCMD, b'd', b'r', b'o', b'p', 0];
         for _ in 0..3 {
             // SAFETY: the caller keeps the channel live. Transmit copies the
             // local payload synchronously and retains no pointer to it.

@@ -53,6 +53,7 @@ for VARIANT in client h2ded; do
     mutant ping 's/time - timestamp/time + timestamp/'
     mutant impulse 's/if impulse != 0/if impulse >= 0/'
     mutant inventory 's/\.v\.inventory =/.v.impulse =/'
+    mutant inventory-opcode 's/CLC_INV_SELECT =>/crate::clc_ops::HW_CLC_INV_SELECT =>/g'
     mutant cursor 's/if cmd == -1/if cmd == -1 || cmd == 0/'
     mutant pause 's/sv.paused == 0/sv.paused != 0/'
     mutant protocol 's/sv_protocol_userset = 1/sv_protocol_userset = 0/'
