@@ -19,7 +19,6 @@ _Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
 static char SvSpawnHw_Dummy[8];
 
 #define BUFFER(field)	{ &sv.field, sv.field##_buf, sizeof (sv.field##_buf) }
-#define BASE(field)	offsetof (edict_t, baseline.field)
 #define ENT(field)	offsetof (edict_t, v.field)
 #define GLOBAL(field)	(void *) &sv_globals.field
 
@@ -52,8 +51,7 @@ typedef struct {
 	byte		*clients;
 	size_t		client_size, client_state, client_edict, client_old_frags, client_spawn_parms;
 	size_t		model_name, model_submodels, model_entities, model_numleafs, model_leafs, leaf_size;
-	size_t		e_free, es_origin, es_angles, es_modelindex, es_frame, es_colormap, es_skin;
-	size_t		es_scale, es_drawflags, es_abslight;
+	size_t		e_free, baseline;
 	size_t		v_origin, v_angles, v_frame, v_skin, v_model, v_modelindex, v_scale;
 	size_t		v_drawflags, v_abslight, v_solid, v_movetype, v_message, v_netname;
 	/* each &sv_globals.x: PR_LoadProgs repoints them per map */
@@ -84,8 +82,7 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	offsetof (client_t, old_frags), offsetof (client_t, spawn_parms),
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels), offsetof (qmodel_t, entities),
 	offsetof (qmodel_t, numleafs), offsetof (qmodel_t, leafs), sizeof (mleaf_t),
-	offsetof (edict_t, free), BASE(origin), BASE(angles), BASE(modelindex), BASE(frame),
-	BASE(colormap), BASE(skinnum), BASE(scale), BASE(drawflags), BASE(abslight),
+	offsetof (edict_t, free), offsetof (edict_t, baseline),
 	ENT(origin), ENT(angles), ENT(frame), ENT(skin), ENT(model), ENT(modelindex), ENT(scale),
 	ENT(drawflags), ENT(abslight), ENT(solid), ENT(movetype), ENT(message), ENT(netname),
 	GLOBAL(self), GLOBAL(SetChangeParms), GLOBAL(parm), GLOBAL(serverflags), GLOBAL(startspot),
