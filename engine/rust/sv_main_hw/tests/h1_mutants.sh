@@ -87,8 +87,8 @@ mutants=(
 	'KILL|console case-sensitive|s/q_strcasecmp\(val, c"console".as_ptr\(\)\) == 0/strcmp(val, c"console".as_ptr()) == 0/'
 	'KILL|empty name kept|s/if \*val == 0 \|\| q_strcasecmp/if q_strcasecmp/'
 	# the duplicate check
-	'KILL|free and zombie slots count|s/\Q(state == h.cs_spawned || state == h.cs_connected)\E\n\Q                    && client != cl\E/client != cl/'
-	'KILL|connecting clients ignored (#688)|s/ \|\| state == h.cs_connected\)/)/'
+	'KILL|free and zombie slots count|s/\Q(state == CS_SPAWNED || state == CS_CONNECTED)\E\n\Q                    && client != cl\E/client != cl/'
+	'KILL|connecting clients ignored (#688)|s/ \|\| state == CS_CONNECTED\)/)/'
 	'KILL|its own name is a duplicate|s/\Q                    && client != cl\E\n\Q\E//'
 	'KILL|duplicates by case|s/&& q_strcasecmp\(client.add\(h.client_name\).cast::<c_char>\(\), nm\) == 0/\&\& strcmp(client.add(h.client_name).cast::<c_char>(), nm) == 0/'
 	'KILL|first client never checked|s/\Qclient_slots().any(\E/client_slots().skip(1).any(/'
