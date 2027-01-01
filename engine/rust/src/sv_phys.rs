@@ -61,7 +61,7 @@ use crate::world_trace::Trace;
 // The engine and registered cvar list share these objects for the process
 // lifetime. Isolated physics hosts provide independent, per-case storage.
 #[cfg(feature = "engine_storage")]
-mod settings {
+pub(crate) mod settings {
     use crate::cvar::CvarC;
 
     const ADVERTISED: u32 = (1 << 1) | (1 << 2); // CVAR_NOTIFY | CVAR_SERVERINFO
@@ -70,7 +70,7 @@ mod settings {
     macro_rules! setting {
         ($name:ident, $value:literal, $flags:expr) => {
             #[no_mangle]
-            static mut $name: CvarC = CvarC::new(
+            pub(crate) static mut $name: CvarC = CvarC::new(
                 // Both pieces are literals, with exactly one trailing NUL.
                 match core::ffi::CStr::from_bytes_with_nul(concat!(stringify!($name), "\0").as_bytes()) {
                     Ok(name) => name,
@@ -90,7 +90,7 @@ mod settings {
     setting!(sv_friction, c"4", H2_FLAGS);
 
     #[cfg(feature = "world_trace_hw")]
-    mod hw {
+    pub(crate) mod hw {
         use super::*;
         setting!(sv_maxspeed, c"360", ADVERTISED);
         setting!(sv_spectatormaxspeed, c"500", 0);
@@ -101,7 +101,7 @@ mod settings {
     }
 
     #[cfg(not(feature = "world_trace_hw"))]
-    mod h2 {
+    pub(crate) mod h2 {
         use super::*;
         setting!(sv_nostep, c"0", 0);
         setting!(sv_gameplayfix_elevators, c"1", 1); // CVAR_ARCHIVE

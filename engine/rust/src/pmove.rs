@@ -124,18 +124,10 @@ pub unsafe extern "C" fn HWCL_ReadMoveVar(service: c_int) {
 #[cfg(feature = "sv_user_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn SV_SetMoveVars() {
-    use crate::cvar::CvarC;
-    extern "C" {
-        static sv_gravity: CvarC;
-        static sv_stopspeed: CvarC;
-        static sv_maxspeed: CvarC;
-        static sv_spectatormaxspeed: CvarC;
-        static sv_accelerate: CvarC;
-        static sv_airaccelerate: CvarC;
-        static sv_wateraccelerate: CvarC;
-        static sv_friction: CvarC;
-        static sv_waterfriction: CvarC;
-    }
+    use crate::cvar::movement::{
+        sv_accelerate, sv_airaccelerate, sv_friction, sv_gravity, sv_maxspeed,
+        sv_spectatormaxspeed, sv_stopspeed, sv_wateraccelerate, sv_waterfriction,
+    };
     // SAFETY: the engine thread has initialized these cvars and keeps them
     // stable while the map's movement settings are collected.
     let vars = unsafe {

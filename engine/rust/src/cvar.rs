@@ -185,6 +185,45 @@ extern "C" {
     pub fn Cvar_SetCallback(var: *mut CvarC, func: CvarCallback);
 }
 
+// H2 registers these objects and reads them during movement. HW snapshots
+// them at map spawn. Isolated replays supply the same symbols from C.
+#[cfg(any(feature = "sv_main_init", feature = "sv_user_h2", feature = "sv_user_hw"))]
+pub(crate) mod movement {
+    #[cfg(all(feature = "engine_storage", feature = "sv_phys"))]
+    pub(crate) use crate::sv_phys::settings::{sv_friction, sv_gravity, sv_stopspeed};
+    #[cfg(not(all(feature = "engine_storage", feature = "sv_phys")))]
+    extern "C" {
+        pub(crate) static mut sv_friction: super::CvarC;
+        pub(crate) static mut sv_gravity: super::CvarC;
+        pub(crate) static mut sv_stopspeed: super::CvarC;
+    }
+
+    // H2 owns its speed and acceleration in sv_user_h2, HW in physics.
+    #[cfg(all(feature = "sv_user_h2", any(feature = "sv_main_init", feature = "sv_user_hw")))]
+    pub(crate) use crate::sv_user_h2::{sv_accelerate, sv_maxspeed};
+    #[cfg(all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"))]
+    pub(crate) use crate::sv_phys::settings::hw::{
+        sv_accelerate, sv_airaccelerate, sv_maxspeed, sv_spectatormaxspeed,
+        sv_wateraccelerate, sv_waterfriction,
+    };
+    #[cfg(not(any(
+        feature = "sv_user_h2",
+        all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"),
+    )))]
+    extern "C" {
+        pub(crate) static mut sv_accelerate: super::CvarC;
+        pub(crate) static mut sv_maxspeed: super::CvarC;
+    }
+
+    #[cfg(all(feature = "sv_user_hw", not(all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"))))]
+    extern "C" {
+        pub(crate) static sv_airaccelerate: super::CvarC;
+        pub(crate) static sv_spectatormaxspeed: super::CvarC;
+        pub(crate) static sv_wateraccelerate: super::CvarC;
+        pub(crate) static sv_waterfriction: super::CvarC;
+    }
+}
+
 //============================================================================
 // the port proper
 //============================================================================
