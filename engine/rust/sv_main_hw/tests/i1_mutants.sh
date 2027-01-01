@@ -47,7 +47,7 @@ mutants=(
 	# Master_Heartbeat: the count and the text
 	'KILL|only the spawned counted|s/\Qif state == CS_CONNECTED || state == CS_SPAWNED {\E/if state == CS_SPAWNED {/'
 	'KILL|odd states counted active|s/\Qif state == CS_CONNECTED || state == CS_SPAWNED {\E/if state as c_uint >= CS_CONNECTED as c_uint {/'
-	'KILL|the count a slot short|s/(\Qlet mut active: c_int = 0;\E\n\Q    for cl in client_slots()\E)/$1.take(MAX_CLIENTS - 1)/'
+	'KILL|the count a slot short|s/(\Qlet mut active: c_int = 0;\E\n\Q    for cl in hw_client_slots(h.clients, h.client_size)\E)/$1.take(MAX_CLIENTS - 1)/'
 	'KILL|the sequence not counted|s/\Q    *sequence = (*sequence).wrapping_add(1);\E\n//'
 	'KILL|the sequence saturates|s/\Q*sequence = (*sequence).wrapping_add(1);\E/*sequence = (*sequence).saturating_add(1);/'
 	'KILL|the sequence counted after the text|s/\Q        *sequence = (*sequence).wrapping_add(1);\E\n\Q\E//; s/\Q            active,\E\n\Q        );\E\n\Q\E/            active,\n        );\n        *sequence = (*sequence).wrapping_add(1);\n/'

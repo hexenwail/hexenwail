@@ -833,6 +833,7 @@ use crate::msg_io::{
     MSG_WriteShort, MSG_WriteString,
 };
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
+use crate::hw_client_slots;
 use crate::hw_protocol::{
     self, A2A_ACK, A2A_NACK, A2C_PRINT, PORT_SERVER, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
     PROTOCOL_VERSION_HEXENWAIL_1, S2C_CONNECTION, S2M_HEARTBEAT, S2M_SHUTDOWN,
@@ -1307,13 +1308,6 @@ fn f() -> &'static SvMainHwFacts {
     unsafe { &SvMainHw_TargetFacts }
 }
 
-// Only the array layout is fixed. Read each slot's state on its turn,
-// after the preceding slot's callbacks.
-fn client_slots() -> impl Iterator<Item = *mut u8> {
-    let h = f();
-    (0..MAX_CLIENTS).map(move |i| crate::hw_client_at(h.clients, h.client_size, i))
-}
-
 #[cfg(feature = "quakefs")]
 ///
 /// # Safety
@@ -1512,7 +1506,7 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     unsafe { rules::stored_name(CStr::from_ptr(val).to_bytes(), &mut name, name_size, sv_highchars_integer()) };
     loop {
         let nm = name.as_ptr();
-        let duplicate = client_slots().any(|client| {
+        let duplicate = hw_client_slots(h.clients, h.client_size).any(|client| {
             // spawned or still connecting (#688): two clients joining under
             // one name before either spawned both kept it
             // SAFETY: Each slot has a state. Active names and our filtered
@@ -1873,7 +1867,7 @@ unsafe fn svc_status() {
         SV_BeginRedirect(RD_PACKET);
         CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), h.svs.add(h.svs_info));
     }
-    for cl in client_slots() {
+    for cl in hw_client_slots(h.clients, h.client_size) {
         // SAFETY: Each slot has a state; only inspect spectator for an active slot.
         let listed = unsafe {
             let state = int_at(cl, h.client_state);
@@ -2287,7 +2281,7 @@ unsafe fn check_timeouts() -> VmResult<()> {
     // SAFETY: Snapshot the initialized clock and timeout once before callbacks.
     let droptime = unsafe { (realtime - (*(&raw const timeout)).value as f64) as f32 };
 
-    for cl in client_slots() {
+    for cl in hw_client_slots(h.clients, h.client_size) {
         // SAFETY: Every slot has an initialized state.
         let state = unsafe { int_at(cl, h.client_state) };
         // SAFETY: active slots have an initialized channel timestamp.
@@ -2536,7 +2530,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     }
 
     // if there is already a slot for this ip, drop it
-    for cl in client_slots() {
+    for cl in hw_client_slots(h.clients, h.client_size) {
         // SAFETY: Only a nonfree slot has an initialized remote address.
         // Both it and the saved request address outlive the comparison.
         let reconnect = unsafe {
@@ -2557,7 +2551,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     // count up the clients and spectators
     let mut nclients: c_int = 0;
     let mut spectators: c_int = 0;
-    for cl in client_slots() {
+    for cl in hw_client_slots(h.clients, h.client_size) {
         // SAFETY: Read only initialized flags from each slot after any drop.
         // Zombies count here, unlike the heartbeat count.
         unsafe {
@@ -2608,7 +2602,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     }
 
     // find a client slot
-    let Some((slot, newcl)) = client_slots().enumerate().find(|&(_, cl)| {
+    let Some((slot, newcl)) = hw_client_slots(h.clients, h.client_size).enumerate().find(|&(_, cl)| {
         // SAFETY: Each slot has an initialized state, even when free.
         unsafe { int_at(cl, h.client_state) == CS_FREE }
     }) else {
@@ -2759,7 +2753,7 @@ unsafe fn sv_read_packets() -> VmResult<()> {
         }
 
         // check for packets from connected clients
-        for cl in client_slots() {
+        for cl in hw_client_slots(h.clients, h.client_size) {
             // SAFETY: Every slot has an initialized state.
             if unsafe { int_at(cl, h.client_state) } == CS_FREE {
                 continue;
@@ -2917,7 +2911,7 @@ pub unsafe extern "C" fn Master_Heartbeat() {
 
     // count active users
     let mut active: c_int = 0;
-    for cl in client_slots() {
+    for cl in hw_client_slots(h.clients, h.client_size) {
         // SAFETY: Every slot has an initialized state.
         let state = unsafe { int_at(cl, h.client_state) };
         if state == CS_CONNECTED || state == CS_SPAWNED {
@@ -2994,7 +2988,7 @@ pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
         MSG_WriteByte(msg, SVC_DISCONNECT);
     }
 
-    for cl in client_slots() {
+    for cl in hw_client_slots(h.clients, h.client_size) {
         // client_state_t has no negative enumerator, so GCC compares it unsigned
         // SAFETY: Every slot has an initialized state.
         if unsafe { int_at(cl, h.client_state) } as c_uint >= CS_SPAWNED as c_uint {

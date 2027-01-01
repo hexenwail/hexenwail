@@ -114,17 +114,16 @@ unsafe fn leaf_number(origin: *const Vec3, world: ModelPtr) -> Option<usize> {
 }
 
 /// # Safety
-/// Server-thread access to 32 live client slots and the initialized multicast
+/// Server-thread access to the full HW client array and the initialized multicast
 /// buffer. Spawned destinations must stay writable and disjoint from the
 /// staging bytes across `include` and overflow callbacks.
 unsafe fn distribute(reliable: bool, mut include: impl FnMut(*mut u8, c_uint) -> bool) {
     let f = facts();
     let msg = f.multicast;
     let dest = if reliable { f.reliable } else { f.datagram };
-    for i in 0..32 {
-        let client = crate::hw_client_at(f.clients, f.client_size, i);
+    for (i, client) in crate::hw_client_slots(f.clients, f.client_size).enumerate() {
         let bit = 1 << i;
-        // SAFETY: the target supplies the state offset in each of the 32 slots.
+        // SAFETY: the target supplies the state offset in each client_t.
         let state = unsafe { *client.add(f.state).cast::<c_int>() };
         if state == CS_SPAWNED && include(client, bit) {
             // SAFETY: only the server thread updates the mask. Publish the

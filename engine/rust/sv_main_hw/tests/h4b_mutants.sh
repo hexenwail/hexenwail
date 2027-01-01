@@ -77,7 +77,7 @@ mutants=(
 	'KILL|the reconnect named from net_from|s/(reconnect[^\n]*)NET_AdrToString\(&adr\)/$1NET_AdrToString(net_from())/'
 	'KILL|the reconnect not dropped|s/(reconnect[^\n]*\n)\s*drop_client\(cl\)\?;\n/$1/'
 	# the count
-	'KILL|counted before the drop|s/\Q    \/\/ if there is already a slot for this ip, drop it\E\n\Q\E/    let early = unsafe { let mut n = 0; for cl in client_slots() { if int_at(cl, h.client_state) != CS_FREE && int_at(cl, h.client_spectator) == 0 { n += 1; } } n };\n    \/\/ if there is already a slot for this ip, drop it\n/; s/\Qrules::full(spectator, nclients,\E/rules::full(spectator, early,/'
+	'KILL|counted before the drop|s/\Q    \/\/ if there is already a slot for this ip, drop it\E\n\Q\E/    let early = unsafe { let mut n = 0; for cl in hw_client_slots(h.clients, h.client_size) { if int_at(cl, h.client_state) != CS_FREE && int_at(cl, h.client_spectator) == 0 { n += 1; } } n };\n    \/\/ if there is already a slot for this ip, drop it\n/; s/\Qrules::full(spectator, nclients,\E/rules::full(spectator, early,/'
 	'KILL|spectators counted as clients|s/\Q                spectators += 1;\E/                nclients += 1;/'
 	'KILL|free slots counted|s/\Qif int_at(cl, h.client_state) != CS_FREE {\E/if true {/'
 	'KILL|spectator 1 alone a spectator|s/\Qif int_at(cl, h.client_spectator) != 0 {\E/if int_at(cl, h.client_spectator) == 1 {/'
@@ -95,7 +95,7 @@ mutants=(
 	'KILL|the full refusal sent to net_from|s/\Qconnect_reply(&adr, A2C_PRINT\E/connect_reply(net_from(), A2C_PRINT/'
 	'KILL|the full refusal goes on|s/\Q            connect_reply(&adr, A2C_PRINT, *b"\0\nserver is full\n\n");\E\n\Q        }\E\n\Q        return Ok(());\E\n\Q\E/            connect_reply(&adr, A2C_PRINT, *b"\\0\\nserver is full\\n\\n");\n        }\n/'
 	# the slot
-	'KILL|the last free slot|s/\Qclient_slots().enumerate().find\E(\(.*?\}\)) else/client_slots().enumerate().filter$1.last() else/s'
+	'KILL|the last free slot|s/(\Qhw_client_slots(h.clients, h.client_size).enumerate()\E)\.find(\(.*?\}\)) else/$1.filter$2.last() else/s'
 	'KILL|the miscount not printed|s/\Q        unsafe { CON_Printf(PRINT_NORMAL, c"WARNING: miscounted available clients\E[^\n]*\n//'
 	'KILL|the copy a word short|s/\Qcopy_nonoverlapping(temp.cast_const(), newcl, h.client_size);\E/copy_nonoverlapping(temp.cast_const(), newcl, h.client_size - 8);/'
 	# the protocol

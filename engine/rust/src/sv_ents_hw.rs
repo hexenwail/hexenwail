@@ -1291,8 +1291,8 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
     // client matches a player model every later one counts as matching.
     let mut playermodel = false;
 
-    for j in 0..HW_MAX_CLIENTS as c_int {
-        let cl = crate::hw_client_at(h.clients, h.client_size, j as usize);
+    for (j, cl) in crate::hw_client_slots(h.clients, h.client_size).enumerate() {
+        let j = j as c_int;
         // SAFETY: j selects a complete slot. Read fields beyond state only if spawned.
         if unsafe { *cl.add(h.client_state).cast::<c_int>() } != CS_SPAWNED {
             continue;

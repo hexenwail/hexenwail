@@ -75,7 +75,7 @@ mutants=(
 	'KILL|droptime subtracted in float|s/\Q(realtime - (*(&raw const timeout)).value as f64) as f32\E/realtime as f32 - (*(&raw const timeout)).value/'
 	'KILL|the timeout inclusive|s/\Qcast::<f32>() } < droptime\E/cast::<f32>() } <= droptime/'
 	'KILL|connected clients never time out|s/\Qif (state == CS_CONNECTED || state == CS_SPAWNED)\E\n\Q            &&\E/if state == CS_SPAWNED\n            \&\&/'
-	'KILL|the loop stops a client short|s/(unsafe fn check_timeouts\(\).*?for cl in client_slots\(\))/$1.take(MAX_CLIENTS - 1)/s'
+	'KILL|the loop stops a client short|s/(unsafe fn check_timeouts\(\).*?\Qfor cl in hw_client_slots(h.clients, h.client_size)\E)/$1.take(MAX_CLIENTS - 1)/s'
 	'KILL|a timed-out client left a zombie|s/\Q            *cl.add(h.client_state).cast::<c_int>() = CS_FREE; \/\/ don\E\x27\Qt bother with zombie state\E\n//'
 	'KILL|the timeout broadcast low|s/\QSV_BroadcastPrintf(PRINT_HIGH,\E/SV_BroadcastPrintf(PRINT_HIGH - 1,/'
 	'KILL|the broadcast after the drop|s/\Q                SV_BroadcastPrintf(PRINT_HIGH, c"%s timed out\n".as_ptr(), cl.add(h.client_name).cast::<c_char>());\E\n\Q                drop_client(cl)?;\E\n\Q\E/                drop_client(cl)?;\n                SV_BroadcastPrintf(PRINT_HIGH, c"%s timed out\\n".as_ptr(), cl.add(h.client_name).cast::<c_char>());\n/'
