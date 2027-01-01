@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::{
+    cfgfile::CFG_ReadCvarOverrides,
     cvar::{CvarC, Cvar_FindVar, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetQuick},
     hashindex::HashIndexC,
     snd_mix::Cache,
@@ -35,8 +36,6 @@ extern "C" {
     fn Con_ShowReport(category: i32);
     fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
     fn Cvar_UnlockVar(name: Text);
-    fn CFG_ReadCvars(vars: *const Text, count: i32);
-    fn CFG_ReadCvarOverrides(vars: *const Text, count: i32);
     fn Cache_Check(cache: *mut CacheUserC) -> *mut c_void;
     fn Cache_Free(cache: *mut CacheUserC);
     fn Hash_Allocate(index: *mut HashIndexC, size: i32);
@@ -636,7 +635,7 @@ pub unsafe extern "C-unwind" fn S_Init() {
     ];
     // SAFETY: both readers synchronously consume the same array of static names.
     unsafe {
-        CFG_ReadCvars(vars.as_ptr(), vars.len() as i32);
+        crate::read_config_cvars(&vars);
         CFG_ReadCvarOverrides(vars.as_ptr(), vars.len() as i32);
     }
     // CFG_ReadCvarOverrides skips values beginning with a switch prefix.

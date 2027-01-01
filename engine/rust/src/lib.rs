@@ -515,6 +515,32 @@ pub(crate) mod libc_ffi {
         pub fn exit(status: c_int) -> !;
     }
 }
+
+// Isolated client replays supply the config reader instead of linking quakefs.
+#[cfg(not(feature = "cfgfile"))]
+#[allow(dead_code)]
+pub(crate) mod cfgfile {
+    use crate::Text;
+
+    extern "C" {
+        pub fn CFG_OpenConfig(name: Text) -> i32;
+        pub fn CFG_CloseConfig();
+        pub fn CFG_ReadCvars(vars: *const Text, count: i32);
+        #[cfg(feature = "playback_client")]
+        pub fn CFG_ReadCvarOverrides(vars: *const Text, count: i32);
+    }
+}
+
+/// Read only the open config; command-line overrides are a separate step.
+///
+/// # Safety
+/// On the engine thread, pass at most i32::MAX stable C strings. Setters
+/// must not close or replace the config stream during this read.
+#[allow(dead_code)]
+pub(crate) unsafe fn read_config_cvars(vars: &[Text]) {
+    // SAFETY: both readers consume the caller's names synchronously.
+    unsafe { cfgfile::CFG_ReadCvars(vars.as_ptr(), vars.len() as i32) }
+}
 // END shared replay ABI
 
 // When both ports are present, pass VmResult directly. An isolated

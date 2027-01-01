@@ -35,14 +35,7 @@ use crate::strlcpy::q_strlcpy;
 use crate::libc_ffi::q_strlcpy;
 use crate::libc_ffi::{SDL_free, SDL_GetError, SDL_InitSubSystem, SDL_QuitSubSystem, SDL_WasInit};
 
-#[cfg(feature = "cfgfile")]
-use crate::cfgfile::{CFG_CloseConfig, CFG_OpenConfig, CFG_ReadCvars};
-#[cfg(not(feature = "cfgfile"))]
-extern "C" {
-    fn CFG_OpenConfig(name: Text) -> i32;
-    fn CFG_CloseConfig();
-    fn CFG_ReadCvars(vars: *const Text, count: i32);
-}
+use crate::cfgfile::{CFG_CloseConfig, CFG_OpenConfig};
 
 extern "C" {
     fn SDL_GetGamepads(count: *mut i32) -> *mut u32;
@@ -687,8 +680,8 @@ pub unsafe extern "C" fn IN_GyroPeekConfig() {
     unsafe { Cvar_SetQuick(&raw mut in_gyro_cfgver, c"0".as_ptr()); }
     unsafe { Cvar_SetQuick(&raw mut gyro_mode, gyro_mode.default_string); }
     let vars = [c"in_gyro_cfgver".as_ptr(), c"gyro_mode".as_ptr()];
-    // SAFETY: exactly two static names; read back values after callbacks.
-    unsafe { CFG_ReadCvars(vars.as_ptr(), 2); }
+    // SAFETY: static names; read back the file values after callbacks.
+    unsafe { crate::read_config_cvars(&vars); }
     let (cfgver, current) = unsafe { (in_gyro_cfgver.integer, gyro_mode.integer) };
     let pending = policy::legacy_mode(cfgver, current);
     // SAFETY: saved strings are terminated and copied before returning.
