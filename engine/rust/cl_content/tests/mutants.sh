@@ -12,6 +12,8 @@ export CARGO_TARGET_DIR="$work/target"
 port=engine/rust/cl_content
 mkdir -p "$work/$port"
 cp -R engine/rust/{Cargo.toml,build.rs,src} "$work/engine/rust/"
+mkdir "$work/engine/rust/tests"
+cp engine/rust/tests/shared_abi.rs "$work/engine/rust/tests/"
 cp -R "$port/tests" "$work/$port/"
 ln -s "$root/common" "$work/common"
 for dir in h2shared hexen2 hexenworld; do ln -s "$root/engine/$dir" "$work/engine/$dir"; done

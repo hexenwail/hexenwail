@@ -3,6 +3,8 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 // Preserve the production module tree, including cl_content's private children.
 #[path = "../../src/brush_types.rs"]
 pub mod brush_types;

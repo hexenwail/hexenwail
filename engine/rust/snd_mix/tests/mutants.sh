@@ -4,9 +4,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/src" "$work/snd_mix"
+mkdir "$work/src" "$work/snd_mix" "$work/tests"
+cp "$here/../../tests/"{shared_abi,replay_build}.rs "$work/tests/"
 cp -r "$here/.."/{Cargo.toml,tests} "$work/snd_mix/"
-cp "$here/../../src/snd_types.rs" "$work/src/"
+cp "$here/../../src/"{lib,snd_types}.rs "$work/src/"
 cd "$work"
 run=(cargo test --release --offline --manifest-path snd_mix/Cargo.toml)
 source=$here/../../src/snd_mix.rs

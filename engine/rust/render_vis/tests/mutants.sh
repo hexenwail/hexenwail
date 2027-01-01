@@ -7,8 +7,9 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
-mkdir -p "$work/src" "$work/render_vis/tests"
-cp src/{brush_types,cl_visible,render_vis}.rs "$work/src/"
+mkdir -p "$work/src" "$work/render_vis/tests" "$work/tests"
+cp tests/{shared_abi,replay_build}.rs "$work/tests/"
+cp src/{lib,brush_types,cl_visible,render_vis}.rs "$work/src/"
 if [[ ${1:-} == -- ]]; then
     shift
     cmd=("$@")
