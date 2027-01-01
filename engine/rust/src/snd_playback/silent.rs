@@ -18,7 +18,8 @@ use core::{
 };
 
 use crate::Text;
-use crate::libc_ffi::{developer, CON_Printf};
+use crate::cvar::host::developer;
+use crate::libc_ffi::CON_Printf;
 
 #[no_mangle]
 pub static mut bgmloop: i32 = 1;

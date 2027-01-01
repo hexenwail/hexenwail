@@ -44,8 +44,6 @@ client_t	*host_client;			// current client
 cvar_t	sv_mintic = {"sv_mintic", "0.03", CVAR_NONE};	// bound the size of the
 cvar_t	sv_maxtic = {"sv_maxtic", "0.1", CVAR_NONE};	// physics time tic
 
-cvar_t	developer = {"developer", "0", CVAR_NONE};	// show extra messages
-
 /* The timeout, zombietime, password and spectator_password cvars are
  * engine/rust/src/sv_main_hw.rs (#469 slice H4a), as are SV_DropClient,
  * SV_CheckTimeouts, SV_GetConsoleCommands and SV_CheckVars, which read them.
@@ -83,8 +81,6 @@ cvar_t	dmMode = {"dmmode", "0", CVAR_SERVERINFO};
 cvar_t	easyFourth = {"easyfourth", "0", CVAR_SERVERINFO};
 cvar_t	patternRunner= {"patternrunner", "0", CVAR_SERVERINFO};
 cvar_t	spawn = {"spawn", "0", CVAR_SERVERINFO};
-
-cvar_t	hostname = {"hostname", "unnamed", CVAR_SERVERINFO};
 
 cvar_t	sv_ce_scale = {"sv_ce_scale", "1", CVAR_ARCHIVE};
 cvar_t	sv_ce_max_size = {"sv_ce_max_size", "0", CVAR_ARCHIVE};

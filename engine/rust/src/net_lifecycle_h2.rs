@@ -7,7 +7,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::Cvar_RegisterVariable;
+use crate::cvar::{host::hostname, Cvar_RegisterVariable};
 use crate::net_loop_h2::{NET_Close, NET_MAXMESSAGE};
 use crate::net_bsd_h2::{driver, NetDriver};
 use crate::net_dispatch_h2::visit_drivers;

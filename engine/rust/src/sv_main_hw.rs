@@ -825,7 +825,7 @@
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::cvar::{game, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
+use crate::cvar::{game, host, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
     Info_ValueForKey,
@@ -982,7 +982,6 @@ pub struct SvMainHwInitFacts {
     pub max_models: c_int,
     pub ss_dead: c_int,
     pub print_termonly: c_int,
-    pub developer: *mut CvarC,
     pub sys_nostdout: *mut CvarC,
     pub rcon_password: *mut CvarC,
     pub password: *mut CvarC,
@@ -1006,7 +1005,6 @@ pub struct SvMainHwInitFacts {
     pub easyfourth: *mut CvarC,
     pub patternrunner: *mut CvarC,
     pub spawn: *mut CvarC,
-    pub hostname: *mut CvarC,
     pub sv_maxspeed: *mut CvarC,
     pub timeout: *mut CvarC,
     pub zombietime: *mut CvarC,
@@ -1037,7 +1035,7 @@ pub struct SvMainHwInitFacts {
 accessor!(SvMainHwInitFacts_sizeof, core::mem::size_of::<SvMainHwInitFacts>());
 accessor!(SvMainHwInitFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwInitFacts, engine_version));
 accessor!(SvMainHwInitFacts_offsetof_print_termonly, core::mem::offset_of!(SvMainHwInitFacts, print_termonly));
-accessor!(SvMainHwInitFacts_offsetof_developer, core::mem::offset_of!(SvMainHwInitFacts, developer));
+accessor!(SvMainHwInitFacts_offsetof_sys_nostdout, core::mem::offset_of!(SvMainHwInitFacts, sys_nostdout));
 accessor!(SvMainHwInitFacts_offsetof_sv_ce_max_size, core::mem::offset_of!(SvMainHwInitFacts, sv_ce_max_size));
 
 #[cfg(feature = "cmd")]
@@ -3385,7 +3383,7 @@ unsafe fn sv_init_local() {
     // SAFETY: The developer cvar is static. Register it before applying
     // the early command-line override and locking its value.
     unsafe {
-        Cvar_RegisterVariable(g.developer);
+        Cvar_RegisterVariable(&raw mut host::developer);
         if COM_CheckParm(c"-developer".as_ptr()) != 0 {
             Cvar_Set(c"developer".as_ptr(), c"1".as_ptr());
             Cvar_LockVar(c"developer".as_ptr());
@@ -3431,7 +3429,7 @@ unsafe fn sv_init_local() {
         g.easyfourth,
         g.patternrunner,
         g.spawn,
-        g.hostname,
+        &raw mut host::hostname,
         &raw mut game::noexit,
         g.sv_maxspeed,
     ] {
@@ -3446,7 +3444,7 @@ unsafe fn sv_init_local() {
         &raw mut game::samelevel,
         g.maxclients,
         g.maxspectators,
-        g.hostname,
+        &raw mut host::hostname,
         &raw mut game::skill,
         &raw mut game::coop,
         &raw mut game::deathmatch,

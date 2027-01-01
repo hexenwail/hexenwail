@@ -42,7 +42,8 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 use crate::shared_consts::MAX_QPATH;
-use crate::libc_ffi::{atoi, developer, fclose, fread, free, fs_fopen, fseek, ftell, fwrite, host_initialized, host_parms, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
+use crate::cvar::host::developer;
+use crate::libc_ffi::{atoi, fclose, fread, free, fs_fopen, fseek, ftell, fwrite, host_initialized, host_parms, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
