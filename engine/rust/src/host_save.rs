@@ -452,6 +452,7 @@ mod stream {
     use core::{ptr, slice};
 
     use crate::libc_ffi::{feof, fgetc, fprintf, fscanf};
+    use crate::shared_consts::H2_MAX_LIGHTSTYLES;
 
     // A non-owning view for one cursor transition only. No callbacks into
     // game code run during this step, and the view never escapes the adapter.
@@ -513,9 +514,10 @@ mod stream {
 
         pub(super) fn write_header(&self, skill: f32, time: f64) {
             // SAFETY: the Header transition supplies a terminated comment,
-            // map name and exactly 256 nullable lightstyle strings.
+            // map name and the full H2 array of nullable style strings.
             let (comment, name, styles) = unsafe {
-                (CStr::from_ptr(self.block), CStr::from_ptr(self.name), slice::from_raw_parts(self.styles, 256))
+                (CStr::from_ptr(self.block), CStr::from_ptr(self.name),
+                 slice::from_raw_parts(self.styles, H2_MAX_LIGHTSTYLES))
             };
             self.string(comment);
             self.real(skill.into());
@@ -1160,8 +1162,8 @@ mod stream {
     /// # Safety
     /// Supply the stream selected by the current phase (null outside I/O).
     /// For Header, `block` and `name` are C strings and `styles` points to
-    /// 256 nullable strings. For block reads, `block` is exclusive BLOCK-byte
-    /// scratch. All loans end before the next host callback.
+    /// H2_MAX_LIGHTSTYLES nullable strings. For block reads, `block` is
+    /// exclusive BLOCK-byte scratch. All loans end before the next host callback.
     pub(super) unsafe fn step_gip(g: &mut Gip, f: *mut c_void, block: *mut c_char,
                                   name: *const c_char, styles: *const *const c_char) -> Phase {
         g.phase = g.next(&mut File { f, block, name, styles });

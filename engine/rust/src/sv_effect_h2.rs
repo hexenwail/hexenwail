@@ -151,13 +151,13 @@ use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
 use crate::svc_ops::SVC_START_EFFECT as START_EFFECT;
 use crate::cvar::game::{sv_ce_max_size, sv_ce_scale};
+use crate::shared_consts::H2_MAX_LIGHTSTYLES;
 use crate::sizebuf::SizeBufC;
 
 /// sv_effect_h2_target.c's `sv_effect_h2_facts_t`, field for field.
 #[repr(C)]
 struct TargetFacts {
     runtime: wire::Runtime,
-    max_lightstyles: c_int,
     fields: wire::Fields,
     rain_flags: Field<c_int>,
     rd_color: Field<c_int>,
@@ -422,19 +422,19 @@ unsafe fn is_effects_header(s: *const c_char) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_LoadLightstyles(f_: *mut c_void, str_: *mut c_char) -> FileResult {
     let f = facts();
-    for i in 0..f.max_lightstyles {
+    for i in 0..H2_MAX_LIGHTSTYLES {
         // SAFETY: the field width leaves room for the terminating NUL.
         if unsafe { save::fscanf(f_, c"%32767s\n".as_ptr(), str_) } != 1 {
-            return FileStatus::MissingStyle.at(i);
+            return FileStatus::MissingStyle.at(i as c_int);
         }
         // SAFETY: the scan succeeded, including termination.
         if unsafe { is_effects_header(str_) } {
-            return FileStatus::EarlyHeader.at(i);
+            return FileStatus::EarlyHeader.at(i as c_int);
         }
         // SAFETY: both strings are terminated; no borrow crosses the hunk call.
         let style = unsafe { Hunk_Strdup(str_, c"lightstyles".as_ptr()) };
         // SAFETY: the loop bounds are the target's lightstyle array extent.
-        unsafe { *f.lightstyles.add(i as usize) = style };
+        unsafe { *f.lightstyles.add(i) = style };
     }
     FileStatus::Ok.at(-1)
 }

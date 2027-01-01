@@ -96,7 +96,10 @@ use crate::msg_io::{
 };
 use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
-use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_MODELS, HW_MAX_SOUNDS, NUM_SPAWN_PARMS};
+use crate::shared_consts::{
+    HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_LIGHTSTYLES, HW_MAX_MODELS,
+    HW_MAX_SOUNDS, NUM_SPAWN_PARMS,
+};
 use crate::hw_redirect::RD_CLIENT;
 use crate::vm_callback::{execute, VmResult};
 
@@ -194,7 +197,6 @@ struct TargetFacts {
     v_deadflag: usize,
     v_skin: usize,
     v_inventory: usize,
-    max_lightstyles: c_int,
     max_ospath: c_int,
 }
 
@@ -255,7 +257,7 @@ extern "C" {
 use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
 server_facts!(SvUcmdHw_TargetFacts, SvUcmdHw_RustLayout,
-    g_time, client_size, max_lightstyles, max_ospath);
+    lightstyles, g_time, client_size, max_ospath);
 
 mod rules {
     #![forbid(unsafe_code)]
@@ -676,11 +678,11 @@ unsafe fn spawn_f() {
         // SAFETY: i indexes svs.clients; reload the channel after every update.
         unsafe { SV_FullClientUpdate(client(i), out()) };
     }
-    // SAFETY: the target bounds its style table and the client's stats cache.
+    // SAFETY: the adapter checks the HW style extent and supplies the stats size.
     // Clear that cache between the two blocks. Resolve the channel for every
     // field and follow each current QC binding only when writing its value.
     unsafe {
-        crate::sv_signon::lightstyles(|| out(), f.lightstyles, f.max_lightstyles);
+        crate::sv_signon::lightstyles(|| out(), f.lightstyles, HW_MAX_LIGHTSTYLES);
         memset(at(host(), f.stats), 0, f.stats_size);
         let stats = [
             f.g_total_secrets,
