@@ -2058,6 +2058,9 @@ extern "C" {
 }
 
 #[cfg(any(
+    feature = "pr_exec_live",
+    feature = "sv_move",
+    all(feature = "sv_phys_walk", not(feature = "world_trace_hw")),
     feature = "sv_main_sound",
     feature = "sv_multicast_hw",
     feature = "sv_main_datagram",
