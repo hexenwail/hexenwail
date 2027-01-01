@@ -3562,44 +3562,11 @@ const EBADF: c_int = 9;
 const EFAULT: c_int = 14;
 const EINVAL: c_int = 22;
 
-// errno's address is the C library's: glibc, musl and Emscripten spell it
-// __errno_location, Darwin and FreeBSD __error (the first macOS link failed on
-// the glibc name, #340), OpenBSD and NetBSD __errno, the CRT _errno.  EBADF,
-// EFAULT and EINVAL above are 9, 14 and 22 on all of them.
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "freebsd",
-                        target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd"))))]
-extern "C" {
-    #[link_name = "__errno_location"]
-    fn errno_location() -> *mut c_int;
-}
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
-extern "C" {
-    #[link_name = "__error"]
-    fn errno_location() -> *mut c_int;
-}
-#[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-extern "C" {
-    #[link_name = "__errno"]
-    fn errno_location() -> *mut c_int;
-}
-#[cfg(windows)]
-extern "C" {
-    #[link_name = "_errno"]
-    fn errno_location() -> *mut c_int;
-}
-
-/// Set `errno`, the way the C's `errno = EBADF` does.
-#[inline]
-fn set_errno(value: c_int) {
-    // SAFETY: each target's libc returns this thread's writable errno slot.
-    unsafe { *errno_location() = value };
-}
-
 extern "C" {
     fn clearerr(f: *mut LibcFile);
     fn fgets(s: *mut c_char, size: c_int, f: *mut LibcFile) -> *mut c_char;
 }
-use crate::libc_ffi::{ferror, fgetc};
+use crate::libc_ffi::{ferror, fgetc, set_errno};
 
 mod handle_io {
     #![forbid(unsafe_code)]

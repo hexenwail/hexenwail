@@ -1326,6 +1326,32 @@ pub(crate) mod libc_ffi {
     pub const HOST_ERROR_LINE: &core::ffi::CStr = c"Host_Error: %s\n";
     pub const HOST_ERROR_MESSAGE: &core::ffi::CStr = c"Host_Error: %s";
 
+    // glibc, musl and Emscripten use __errno_location. Darwin and the
+    // BSDs expose two other spellings, and Windows uses the CRT's _errno.
+    #[cfg(any(unix, windows))]
+    extern "C" {
+        #[cfg_attr(any(target_os = "macos", target_os = "ios", target_os = "freebsd",
+                       target_os = "dragonfly"), link_name = "__error")]
+        #[cfg_attr(any(target_os = "openbsd", target_os = "netbsd"), link_name = "__errno")]
+        #[cfg_attr(windows, link_name = "_errno")]
+        fn __errno_location() -> *mut c_int;
+    }
+
+    /// Capture immediately after a failed call, before libc can overwrite it.
+    #[cfg(any(unix, windows))]
+    #[inline]
+    pub(crate) fn errno() -> c_int {
+        // SAFETY: libc returns this thread's initialized errno slot.
+        unsafe { *__errno_location() }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[inline]
+    pub(crate) fn set_errno(value: c_int) {
+        // SAFETY: libc returns this thread's writable errno slot.
+        unsafe { *__errno_location() = value };
+    }
+
     // Engine paths are UTF-8. On Windows only Sys_fopen may fall back to
     // the narrow CRT; elsewhere standalone replays link libc directly.
     #[allow(unused_imports)]
