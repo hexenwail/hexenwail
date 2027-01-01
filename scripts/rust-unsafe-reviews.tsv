@@ -181,7 +181,7 @@ engine/rust/src/sv_ccmds_hw.rs	#2110: Server console arguments are terminated fo
 engine/rust/src/sv_clientdata.rs	#2110: The current player owns the initialized client fields. Stage values by copy before message writes and update only the selected client.
 engine/rust/src/sv_command_fields_hw.rs	#2110: Use the HW host's field offsets only on the corresponding live, correctly aligned client and player records.
 engine/rust/src/sv_effect_h2.rs	#2110: Read only the active variant of an initialized effect in the H2 effect array; serialize its fields to a live message and stop on cancellation.
-engine/rust/src/sv_effect_hw.rs	#2110: Effect storage is indexed within the active server table. Snapshot payloads before multicast and propagate failure before subsequent message writes.
+engine/rust/src/sv_effect_hw.rs	#2110: Keep the table and message live while publishing each multieffect index, then initialize the cleared slot before recording its ID. Snapshot payloads before multicast and propagate failure before subsequent message writes.
 engine/rust/src/sv_effect_init.rs	#2110: Use the selected server's effect layout and active VM slots. Initialize the chosen union variant before any host publication.
 engine/rust/src/sv_effect_save.rs	#2110: Serialize only initialized effect variants to a live save stream and retain no pointers into replaced input or engine state.
 engine/rust/src/sv_effect_wire.rs	#2110: Use a live effect record of the selected type and write its fields in order to caller-owned message storage without retaining buffer pointers.
