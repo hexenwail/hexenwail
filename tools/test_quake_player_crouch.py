@@ -40,6 +40,7 @@ FILES = [
     "engine/h2shared/qplayer_route.h",
     "engine/h2shared/pr_qplayer.h",
     "engine/h2shared/sv_model.c",
+    "engine/rust/src/lib.rs",
     "engine/rust/src/world_hull.rs",
     "engine/rust/src/sv_input_h2.rs",
     "engine/rust/src/sv_buttons.rs",
@@ -87,7 +88,16 @@ def static_checks(tree):
 
     sin = rd("engine/rust/src/sv_input_h2.rs")
     buttons = rd("engine/rust/src/sv_buttons.rs")
-    if (f"const FL2_CROUCHED: c_int = {consts.get('QP_FL2_CROUCHED')};" not in sin
+    world_consts = body(rd("engine/rust/src/lib.rs"), "pub(crate) mod world_consts {", "world_consts") or ""
+    fl2_val = consts.get("QP_FL2_CROUCHED")
+    has_fl2 = (
+        f"const FL2_CROUCHED: c_int = {fl2_val};" in sin
+        or (
+            bool(re.search(r"use crate::world_consts::(?:\{[^}]*\bFL2_CROUCHED\b[^}]*\}|FL2_CROUCHED);", sin))
+            and bool(fl2_val and re.search(rf"\bpub const FL2_CROUCHED:\s*(?:c_int|i32)\s*=\s*{re.escape(fl2_val)};", world_consts))
+        )
+    )
+    if (not has_fl2
             or "Buttons(MSG_ReadByte())" not in sin or "buttons.flags2((*player).v.flags2 as c_int, FL2_CROUCHED, false)" not in sin
             or "self.0 & 4 != 0 || force_crouch" not in buttons
             or "if crouch { old | mask } else { old & !mask }" not in buttons):
@@ -183,6 +193,8 @@ MUTANTS = [
      "hull 3 grows past Hexen II's crouch box"),
     ("engine/h2shared/server_defs.h", "#define\tFL2_CROUCHED\t\t4096", "#define\tFL2_CROUCHED\t\t2048",
      "the engine's bit moves away from the route's"),
+    ("engine/rust/src/lib.rs", "pub const FL2_CROUCHED: i32 = 4096;", "pub const FL2_CROUCHED: i32 = 2048;",
+     "the Rust world_consts FL2_CROUCHED bit moves away from the route's"),
 ]
 
 
