@@ -162,6 +162,11 @@ pub(crate) fn command_steps(mut msec: c_int) -> (c_int, c_int) {
 
 const MOVE_UNIT: c_int = 4;
 
+// HW transmits each movement axis as a signed byte in four-unit steps.
+fn move_distance(steps: c_int) -> c_int {
+    steps * MOVE_UNIT
+}
+
 //============================================================================
 // writing
 //============================================================================
@@ -230,12 +235,16 @@ pub(crate) mod wire {
 
     // Raw server commands narrow without clamping. Client commands arrive
     // clamped but not scaled: a nonzero move of -1 still sets its flag.
+    pub(crate) fn client_move(value: c_int) -> c_int {
+        value.clamp(move_distance(i8::MIN.into()), move_distance(i8::MAX.into()))
+    }
+
     fn move_byte(value: c_int) -> c_int {
         value / MOVE_UNIT
     }
 
     pub(crate) fn predicted_move(value: c_int) -> c_int {
-        move_byte(value) * MOVE_UNIT
+        move_distance(move_byte(value))
     }
 
     pub(crate) fn predicted_angle(angle: c_float) -> c_float {
@@ -611,13 +620,13 @@ mod scalar {
                 cmd.angles[2] = self.angle16();
             }
             if bits & CM_FORWARD != 0 {
-                cmd.forwardmove = (signed_byte(self.next()) * MOVE_UNIT) as i16;
+                cmd.forwardmove = move_distance(signed_byte(self.next())) as i16;
             }
             if bits & CM_SIDE != 0 {
-                cmd.sidemove = (signed_byte(self.next()) * MOVE_UNIT) as i16;
+                cmd.sidemove = move_distance(signed_byte(self.next())) as i16;
             }
             if bits & CM_UP != 0 {
-                cmd.upmove = (signed_byte(self.next()) * MOVE_UNIT) as i16;
+                cmd.upmove = move_distance(signed_byte(self.next())) as i16;
             }
             if bits & CM_BUTTONS != 0 {
                 cmd.buttons = byte(self.next()) as u8;
