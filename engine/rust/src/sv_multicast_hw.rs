@@ -79,7 +79,7 @@ mod routing {
             PVS | PVS_R => (false, leaf),
             _ => return None,
         };
-        Some((hearable, source * ((count + 31) >> 5) * 4))
+        Some((hearable, source * crate::pvs::hw_row_stride(count)))
     }
 
     pub(super) fn sound_to(channel: c_int, use_phs: impl FnOnce() -> bool) -> c_int {

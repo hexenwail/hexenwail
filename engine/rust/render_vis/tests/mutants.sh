@@ -35,7 +35,7 @@ mutants=(
     'novis cache reuse|(all || old == eye)~(old == eye)'
     'negative novis|let all = novis != 0;~let all = novis > 0;'
     'PVS leaf bias|bits.trailing_zeros() as usize + 1~bits.trailing_zeros() as usize'
-    'PVS partial byte|(available + 7) / 8~available / 8'
+    'PVS partial byte|crate::pvs::row_bytes(available)~available / 8'
     'ancestor marks|node = (*node).parent;~node = ptr::null_mut();'
     'shader bit bias|1 << (i & 31)~1 << ((i - 1) & 31)'
     'mask cache eye|cache.origin = *eye;~cache.origin = [0.0; 3];'
