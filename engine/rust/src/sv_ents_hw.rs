@@ -479,8 +479,8 @@ pub unsafe extern "C" fn SV_ClearPackedEntities() {
 mod packed {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, cvt_c, PackedList};
-    use crate::entity_update::hw::{PackedRaven, PackedXyz, MISSILE_ICE_MACE, MISSILE_MAGIC};
+    use super::{c_int, PackedList};
+    use crate::entity_update::hw::{projectile, PackedXyz, MISSILE_ICE_MACE, MISSILE_MAGIC};
 
     /// Append `ent` to `list` unless it is full.
     #[inline(always)]
@@ -512,43 +512,13 @@ mod packed {
         None
     }
 
-    /// Each origin is three 12-bit axes at two-unit resolution. The high
-    /// nibble of the fifth byte is a missile kind or a raven pitch.
-    #[inline(always)]
-    fn pack_xyz(o: &[f32; 3], top: c_int) -> PackedXyz {
-        let x = cvt_c(o[0] + 4096.0) >> 1;
-        let y = cvt_c(o[1] + 4096.0) >> 1;
-        let z = cvt_c(o[2] + 4096.0) >> 1;
-        [
-            x as u8,
-            ((x >> 8) | (y << 4)) as u8,
-            (y >> 4) as u8,
-            z as u8,
-            ((z >> 8) | (top << 4)) as u8,
-        ]
-    }
-
     pub(super) fn missile(origin: &[f32; 3], scale: f32) -> PackedXyz {
         let kind = if ((scale as f64) - 0.1).abs() < 0.05 {
             MISSILE_ICE_MACE
         } else {
             MISSILE_MAGIC
         };
-        pack_xyz(origin, kind)
-    }
-
-    pub(super) fn raven(origin: &[f32; 3], angles: &[f32; 3], frame: Option<f32>) -> PackedRaven {
-        let p = cvt_c(16.0 * angles[0] / 360.0) & 15;
-        let last = if let Some(frame) = frame {
-            let frame = cvt_c(frame) & 7;
-            let yaw = cvt_c(32.0 * angles[1] / 360.0) & 31;
-            (yaw | (frame << 5)) as u8
-        } else {
-            let yaw = cvt_c(256.0 * angles[1] / 360.0) & 255;
-            yaw as u8
-        };
-        let b = pack_xyz(origin, p);
-        [b[0], b[1], b[2], b[3], b[4], last]
+        projectile::pack_xyz(origin, kind)
     }
 }
 
@@ -664,7 +634,7 @@ unsafe fn emit_raven_update(msg: *mut SizeBufC) {
                 let origin = &*vp(ent, w.v_origin).cast();
                 let angles = &*vp(ent, w.v_angles).cast();
                 let frame = if first { Some(vf(ent, hf().v_frame)) } else { None };
-                packed::raven(origin, angles, frame)
+                projectile::pack_raven(origin, angles, frame)
             };
             // SAFETY: The local record is disjoint from the output buffer.
             unsafe { write_bytes(msg, &bytes) };
