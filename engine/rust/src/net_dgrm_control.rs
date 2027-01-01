@@ -96,6 +96,9 @@ use crate::msg_io::{
     MSG_WriteString,
 };
 
+#[cfg(feature = "net_dispatch_h2")]
+use crate::net_state_h2::{messagesReceived, messagesSent, unreliableMessagesReceived, unreliableMessagesSent};
+#[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
     static messagesSent: c_int;
     static messagesReceived: c_int;
