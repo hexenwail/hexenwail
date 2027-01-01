@@ -74,7 +74,6 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use core::ptr;
 
-use crate::c_cast::cvt_c;
 use crate::cvar::movement::sv_maxspeed;
 use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
 use crate::cvar::{download, CvarC, Cvar_RegisterVariable};
@@ -206,14 +205,9 @@ struct TargetFacts {
     svc_stufftext: c_int,
     svc_soundlist: c_int,
     svc_modellist: c_int,
-    svc_lightstyle: c_int,
     svc_updatestatlong: c_int,
     svc_download: c_int,
     svc_updateping: c_int,
-    stat_totalsecrets: c_int,
-    stat_totalmonsters: c_int,
-    stat_secrets: c_int,
-    stat_monsters: c_int,
     clc_nop: c_int,
     clc_move: c_int,
     clc_stringcmd: c_int,
@@ -722,28 +716,19 @@ unsafe fn spawn_f() {
         // SAFETY: i indexes svs.clients; reload the channel after every update.
         unsafe { SV_FullClientUpdate(client(i), out()) };
     }
-    for i in 0..f.max_lightstyles {
-        // SAFETY: i indexes the level's lightstyles; MSG_WriteString accepts null.
-        unsafe {
-            MSG_WriteByte(out(), f.svc_lightstyle);
-            MSG_WriteByte(out(), i as i8 as c_int);
-            MSG_WriteString(out(), *f.lightstyles.add(i as usize));
-        }
-    }
-
-    // SAFETY: stats_size is the target's exact size of the client's stats array.
-    unsafe { memset(at(host(), f.stats), 0, f.stats_size) };
-    for (stat, global) in [
-        (f.stat_totalsecrets, f.g_total_secrets),
-        (f.stat_totalmonsters, f.g_total_monsters),
-        (f.stat_secrets, f.g_found_secrets),
-        (f.stat_monsters, f.g_killed_monsters),
-    ] {
-        // SAFETY: fetch the host and the bound QC float at each write, never
-        // holding either by reference across the previous message operation.
-        unsafe {
-            crate::sv_stats::write_long(|| out(), f.svc_updatestatlong, stat, || cvt_c(**global));
-        }
+    // SAFETY: the target bounds its style table and the client's stats cache.
+    // Clear that cache between the two blocks. Resolve the channel for every
+    // field and follow each current QC binding only when writing its value.
+    unsafe {
+        crate::sv_signon::lightstyles(|| out(), f.lightstyles, f.max_lightstyles);
+        memset(at(host(), f.stats), 0, f.stats_size);
+        let stats = [
+            f.g_total_secrets,
+            f.g_total_monsters,
+            f.g_found_secrets,
+            f.g_killed_monsters,
+        ];
+        crate::sv_signon::level_stats(|| out(), f.svc_updatestatlong, stats, |slot| **slot);
     }
 
     // SAFETY: the active client's channel consumes va's string immediately.

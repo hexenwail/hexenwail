@@ -22,6 +22,8 @@ _Static_assert (sizeof (((dprograms_t *) 0)->entityfields) == sizeof (int), "ent
 _Static_assert (sizeof (((server_t *) 0)->cd_track) == 1, "cd track byte");
 _Static_assert (sizeof (((client_t *) 0)->name) == 32, "sv_ucmd_hw.rs: client name size");
 _Static_assert (MAX_OSPATH <= 4096, "sv_ucmd_hw.rs: download name buffer");
+_Static_assert (svc_lightstyle == 12 && STAT_TOTALSECRETS == 11 && STAT_TOTALMONSTERS == 12 &&
+		STAT_SECRETS == 13 && STAT_MONSTERS == 14, "sv_signon.rs: shared wire constants");
 
 #define CL(field)	offsetof (client_t, field)
 #define V(field)	offsetof (edict_t, v.field)
@@ -64,10 +66,9 @@ typedef struct {
 	int		max_clients, max_lightstyles, spawn_parms_count, update_mask;
 	int		max_ospath, max_info_string, dm_siege, dead_no;
 	int		print_high, print_chat, print_sound, rd_client;
-	/* svc_*, STAT_* and clc_*: the names are the header's macros */
+	/* svc_* and clc_*: the names are the header's macros */
 	int		s_serverdata, s_cdtrack, s_midi_name, s_stufftext, s_soundlist;
-	int		s_modellist, s_lightstyle, s_updatestatlong, s_download, s_updateping;
-	int		stat_totalsecrets, stat_totalmonsters, stat_secrets, stat_monsters;
+	int		s_modellist, s_updatestatlong, s_download, s_updateping;
 	int		c_nop, c_move, c_stringcmd, c_delta, c_tmove, c_inv_select, c_get_effect;
 } sv_ucmd_hw_facts_t;
 
@@ -103,7 +104,6 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	MAX_OSPATH, MAX_INFO_STRING, DM_SIEGE, DEAD_NO,
 	PRINT_HIGH, PRINT_CHAT, PRINT_SOUND, RD_CLIENT,
 	svc_serverdata, svc_cdtrack, svc_midi_name, svc_stufftext, svc_soundlist,
-	svc_modellist, svc_lightstyle, svc_updatestatlong, svc_download, svc_updateping,
-	STAT_TOTALSECRETS, STAT_TOTALMONSTERS, STAT_SECRETS, STAT_MONSTERS,
+	svc_modellist, svc_updatestatlong, svc_download, svc_updateping,
 	clc_nop, clc_move, clc_stringcmd, clc_delta, clc_tmove, clc_inv_select, clc_get_effect
 };

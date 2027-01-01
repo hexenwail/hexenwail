@@ -19,8 +19,6 @@ mkdir "$private"
 cp -R "$crate"/{Cargo.toml,build.rs,src} "$private/"
 mkdir -p "$work/hexenworld/shared"
 cp "$crate/../hexenworld/shared/hufffreq.h" "$work/hexenworld/shared/"
-orig=$crate/src/sv_ucmd_hw.rs
-src=$private/src/sv_ucmd_hw.rs
 export VARIANT=hwsv VM_CALLBACKS=0 HARNESS_SKIP_COVERAGE=1 HARNESS_SKIP_BENCH=1
 export HARNESS_MISMATCH_EXIT=1 HARNESS_FASTMATH=0 CARGO_BUILD_JOBS=1
 export OUT=$work/out RUST_LIB=$private/target/release/libengine_rs.a
@@ -34,7 +32,7 @@ mutants=(
 	'KILL|classic model list bounded by the array|s/if full \&\& models \{/if false {/'
 	'KILL|prespawn accepts a negative index (#1161)|s/if buf < 0 \|\| buf >= count \{/if buf >= count {/'
 	'KILL|spectator player number bit 64|s/playernum \|= 128;/playernum |= 64;/'
-	'KILL|level stats by a saturating cast|s/\Qcvt_c(**global)\E/**global as c_int/'
+	'KILL|level stats by a saturating cast|sv_signon.rs:s/\Qcvt_c(read(global))\E/read(global) as i32/'
 	'KILL|flood window wraps by nine|s/tmp \+= 10;/tmp += 9;/'
 	'KILL|taunt 251 refused|s/speaknum > 255 - print_sound/speaknum >= 255 - print_sound/'
 	'KILL|kill allowed at zero health|s/if crate::player_commands::already_dead/if health != 0.0 \&\& crate::player_commands::already_dead/'
@@ -80,13 +78,20 @@ killed=0 survived=0
 for i in "${!mutants[@]}"; do
 	if ((i && ${#pick[@]})) && ! printf '%s\n' "${pick[@]}" | grep -qx "$i"; then continue; fi
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
-	cp "$orig" "$src"
+	file=sv_ucmd_hw.rs
+	if [[ $subst == *.rs:* ]]; then
+		file=${subst%%:*}
+		subst=${subst#*:}
+	fi
+	orig="$crate/src/$file"
+	src="$private/src/$file"
 	perl -0pi -e "$subst" "$src"
 	if cmp -s "$orig" "$src"; then
 		echo "FAIL: mutant $i ($name) did not apply" >&2; exit 1
 	fi
 	cargo build -q --release --offline --manifest-path "$private/Cargo.toml" \
 		--features sv_ucmd_hw,server_layout 2>"$work/build-$i.log" || { echo "FAIL: mutant $i ($name) does not build" >&2; cat "$work/build-$i.log" >&2; exit 1; }
+	cp "$orig" "$src"
 	status=0
 	"${run[@]}" >"$work/run-$i.log" 2>&1 || status=$?
 	if [ "$kind" = CONTROL ]; then
