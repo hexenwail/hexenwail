@@ -34,8 +34,8 @@
 
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::mathlib::Vec3;
-use crate::sv_phys::{pf, slot::Slot};
-use crate::world_hull::{facts, v};
+use crate::sv_phys::pf;
+use crate::world_hull::{facts, slot::Slot, v};
 #[cfg(feature = "world_trace_hw")]
 use crate::sv_phys::impact;
 #[cfg(feature = "world_trace_hw")]

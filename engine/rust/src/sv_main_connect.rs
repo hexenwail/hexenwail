@@ -254,44 +254,17 @@ fn fmt_4_2f(buf: &mut [u8], v: f64) -> usize {
     };
     let ip = n / 100;
     let fp = (n % 100) as u8;
-    // Digits in forward order: [sign] int "." frac.
-    let mut tmp = [0u8; 32];
-    let mut len = 0;
+    // Even a saturated n leaves ip below i64::MAX. Keep the sign separate
+    // so negative zero still prints as -0.00. A finite result fills width 4.
+    let mut digits = [0; 20];
+    let mut start = crate::prepend_decimal(&mut digits, ip as i64);
     if neg {
-        tmp[len] = b'-';
-        len += 1;
+        start -= 1;
+        digits[start] = b'-';
     }
-    let mut digits = [0u8; 20];
-    let mut nd = 0;
-    let mut x = ip;
-    if x == 0 {
-        digits[nd] = b'0';
-        nd += 1;
-    }
-    while x > 0 {
-        digits[nd] = b'0' + (x % 10) as u8;
-        nd += 1;
-        x /= 10;
-    }
-    while nd > 0 {
-        nd -= 1;
-        tmp[len] = digits[nd];
-        len += 1;
-    }
-    tmp[len] = b'.';
-    len += 1;
-    tmp[len] = b'0' + fp / 10;
-    len += 1;
-    tmp[len] = b'0' + fp % 10;
-    len += 1;
-    let width = len.max(4);
-    let mut out = 0;
-    for _ in 0..(width - len) {
-        buf[out] = b' ';
-        out += 1;
-    }
-    buf[out..out + len].copy_from_slice(&tmp[..len]);
-    out + len
+    let len = write_str(buf, &digits[start..]);
+    buf[len..len + 3].copy_from_slice(&[b'.', b'0' + fp / 10, b'0' + fp % 10]);
+    len + 3
 }
 
 /// Left-pad `s` with spaces to `width`; returns bytes written.
@@ -310,31 +283,9 @@ fn write_padded(buf: &mut [u8], s: &[u8], width: usize) -> usize {
 /// bytes.  Returns bytes written.
 #[forbid(unsafe_code)]
 fn fmt_int(buf: &mut [u8], v: c_int) -> usize {
-    let neg = v < 0;
-    // i64 so abs(INT_MIN) does not overflow.
-    let mut x = if neg { -(v as i64) } else { v as i64 } as u64;
-    let mut digits = [0u8; 20];
-    let mut nd = 0;
-    if x == 0 {
-        digits[nd] = b'0';
-        nd += 1;
-    }
-    while x > 0 {
-        digits[nd] = b'0' + (x % 10) as u8;
-        nd += 1;
-        x /= 10;
-    }
-    let mut out = 0;
-    if neg {
-        buf[out] = b'-';
-        out += 1;
-    }
-    while nd > 0 {
-        nd -= 1;
-        buf[out] = digits[nd];
-        out += 1;
-    }
-    out
+    let mut digits = [0; 11];
+    let start = crate::prepend_decimal(&mut digits, v);
+    write_str(buf, &digits[start..])
 }
 
 /// `%02d`: decimal int, minimum width 2, zero-padded; the sign counts
@@ -342,35 +293,9 @@ fn fmt_int(buf: &mut [u8], v: c_int) -> usize {
 /// `buf` must hold at least 12 bytes.  Returns bytes written.
 #[forbid(unsafe_code)]
 fn fmt_02d(buf: &mut [u8], v: c_int) -> usize {
-    let neg = v < 0;
-    let mut x = if neg { -(v as i64) } else { v as i64 } as u64;
-    let mut digits = [0u8; 20];
-    let mut nd = 0;
-    if x == 0 {
-        digits[nd] = b'0';
-        nd += 1;
-    }
-    while x > 0 {
-        digits[nd] = b'0' + (x % 10) as u8;
-        nd += 1;
-        x /= 10;
-    }
-    let width = (nd + if neg { 1 } else { 0 }).max(2);
-    let mut out = 0;
-    if neg {
-        buf[out] = b'-';
-        out += 1;
-    }
-    for _ in (nd + if neg { 1 } else { 0 })..width {
-        buf[out] = b'0';
-        out += 1;
-    }
-    while nd > 0 {
-        nd -= 1;
-        buf[out] = digits[nd];
-        out += 1;
-    }
-    out
+    let mut digits = [b'0'; 11];
+    let start = crate::prepend_decimal(&mut digits, v).min(digits.len() - 2);
+    write_str(buf, &digits[start..])
 }
 
 // Test hooks for the differential harness: the formatters above, callable

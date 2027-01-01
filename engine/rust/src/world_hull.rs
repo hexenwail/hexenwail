@@ -213,6 +213,68 @@ pub(crate) unsafe fn flags(ent: *mut u8) -> c_int {
     cvt_c(value)
 }
 
+// Monster movement, pushers and players have different callback contracts.
+// Share only access to the persistent slot, never a borrow of its occupant.
+#[cfg(any(feature = "sv_move", feature = "sv_phys_push", feature = "sv_phys_walk"))]
+pub(crate) mod slot {
+    use super::{facts, v, Vec3};
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct Slot(*mut u8);
+
+    impl Slot {
+        /// # Safety
+        /// The server thread must own this initialized, writable edict and
+        /// keep its slot and target layouts valid for every use, including
+        /// after callbacks that can replace the contents.
+        pub(crate) unsafe fn new(ent: *mut u8) -> Self {
+            Self(ent)
+        }
+
+        #[cfg(any(feature = "sv_phys_push", feature = "sv_phys_walk"))]
+        pub(crate) fn pointer(self) -> *mut u8 {
+            self.0
+        }
+
+        pub(crate) fn set_origin(self, origin: Vec3) {
+            // SAFETY: origin is an aligned, writable three-float vector.
+            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() = origin }
+        }
+
+        #[cfg(any(feature = "sv_move", feature = "sv_phys_push"))]
+        pub(crate) fn bounds(self) -> crate::world_area::tree::Bounds {
+            // SAFETY: copy both absolute bounds from the current occupant.
+            unsafe { crate::world_area::abs_bounds(self.0) }
+        }
+    }
+
+    // The standalone HW client sweep only writes the traced origin.
+    #[cfg(any(feature = "sv_move", feature = "sv_phys_push", not(feature = "world_trace_hw")))]
+    impl Slot {
+        pub(crate) fn origin(self) -> Vec3 {
+            // SAFETY: the target supplies an aligned origin vector.
+            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() }
+        }
+
+        pub(crate) fn flags(self) -> super::c_int {
+            // SAFETY: read through the target's float-to-int conversion.
+            unsafe { super::flags(self.0) }
+        }
+
+        pub(crate) fn set_flags(self, bits: super::c_int) {
+            // SAFETY: the server stores the flags in a writable float.
+            unsafe { *v(self.0, facts().v_flags) = bits as f32 }
+        }
+
+        pub(crate) fn clear_ground(self) -> bool {
+            use crate::world_consts::FL_ONGROUND;
+            let bits = self.flags();
+            self.set_flags(bits & !FL_ONGROUND);
+            bits & FL_ONGROUND != 0
+        }
+    }
+}
+
 /// # Safety
 /// `ent` must be a live BSP edict whose model index selects a readable
 /// slot in the active server's model table. The slot may contain null.

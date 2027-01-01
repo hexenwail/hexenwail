@@ -18,7 +18,8 @@ use crate::hw_protocol::{
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
-use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_PacketError};
+use crate::packet_error::{numeric_report, Disposition, Host_PacketError};
+use crate::prepend_decimal;
 #[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
 use crate::entity_update::hw::MAX_PACKED_PROJECTILES;
 #[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
