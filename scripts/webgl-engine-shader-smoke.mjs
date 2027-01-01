@@ -58,6 +58,8 @@ const PROGRAM_SPECS = [
   ['exposure', 'RPROG_EXPOSURE', 'sbloom_vert', 'sexposure_frag'],
   // Screen-space reflections (r_ssr, #200) run on every GL tier.
   ['ssr', 'RPROG_SSR', 'sbloom_vert', 'sssr_frag'],
+  // Crepuscular rays / sun shafts (r_sunshafts, #1304 P2) run on every GL tier.
+  ['sunshaft', 'RPROG_SUNSHAFT', 'sbloom_vert', 'ssunshaft_frag'],
   // The single-sample resolve runs on the ES tier whenever OIT does.  Its MSAA
   // twin (soit_resolve_msaa_frag) is desktop-only -- sampler2DMS is ES 3.10 --
   // and deliberately not listed.

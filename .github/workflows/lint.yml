@@ -252,3 +252,6 @@ jobs:
 
       - name: Screen-space reflections math and wiring (#200)
         run: python3 tools/test_ssr.py
+
+      - name: Crepuscular rays / sun shafts math and wiring (#1304 P2)
+        run: python3 tools/test_sunshafts.py

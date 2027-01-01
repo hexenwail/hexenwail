@@ -2944,7 +2944,11 @@ static void DrawTextureChains (entity_t *e)
 					R_UseProgram (0);
 					world_state_set = false;
 				}
+				if (have_stencil)
+					R_SetStencilFunc (GL_ALWAYS, 1, 0xFF);
 				R_DrawSkyChain (s);
+				if (have_stencil)
+					R_SetStencilFunc (GL_ALWAYS, 0, 0xFF);
 			}
 			if (r_speeds.integer >= 2 && e == &r_worldentity)
 				rprof_cpu_chains_skyproc = Sys_DoubleTime() - _t0sp;
