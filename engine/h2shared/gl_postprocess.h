@@ -88,6 +88,10 @@ qboolean R_SoftEmuMdlWarp (void);
 
 /* HDR rendering (0=off, 1=ACES tonemapping) */
 extern cvar_t r_hdr;
+
+/* Screen-space reflections on floors and water (0=off, 1=on, #200). */
+extern cvar_t r_ssr;
+void GL_PostProcess_SetSsrView (const float proj[16], const float world_mv[16]);
 extern cvar_t r_hdr_exposure;
 /* Auto exposure (eye adaptation) on top of it, FTEQW's cvar (#1304 P1) */
 extern cvar_t r_hdr_irisadaptation;

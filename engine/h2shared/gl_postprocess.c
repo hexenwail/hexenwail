@@ -29,6 +29,7 @@
 #include "gl_sky.h"	/* gl_farclip: r_dof linearises depth against the far plane */
 #include "gl_dof_math.h"
 #include "gl_exposure_math.h"
+#include "gl_ssr_math.h"
 #include "gl_display_math.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU(): the chain's -gpu gates and uniform mirrors */
@@ -128,7 +129,7 @@ static GLuint	bloom_tex[BLOOM_LEVELS];
 static int	bloom_w[BLOOM_LEVELS], bloom_h[BLOOM_LEVELS];
 
 /* Bloom shader programs */
-static qboolean bloom_attempted, dof_attempted, exposure_attempted;
+static qboolean bloom_attempted, dof_attempted, exposure_attempted, ssr_attempted;
 static GLuint	bloom_bright_prog;	/* threshold extraction */
 static GLuint	bloom_down_prog;	/* downsample 4-tap box */
 static GLuint	bloom_up_prog;		/* upsample 3x3 tent + additive blend */
@@ -213,6 +214,28 @@ static int		ae_cur;
 static double		ae_time;	/* realtime of the last measured frame, 0 = none */
 static const void	*ae_world;	/* the map it was measured on */
 static qboolean		ae_failed;	/* targets refused: off until vid_restart */
+
+/* Screen-space reflections, r_ssr (#200): engine/shaders/sssr_frag.glsl, run
+ * by PP_SsrPass on the 3D scene before 2D HUD draws.  SsrParams is GL binding
+ * point 18, after ExposureParams' 17; its own buffer, as exposure's. */
+#define SSR_PARAMS_UBO_BINDING	18
+
+typedef struct {
+	float	p0[4];	/* za, zb, p00, p11 */
+	float	p1[4];	/* strength, max_steps, max_dist, thickness */
+	float	p2[4];	/* world_up_eye.xyz, slope_min */
+	float	p3[4];	/* the 3D view in uv: x0, y0, x1, y1 (bottom-up) */
+	float	p4[4];	/* vmcut, zfar, 0, 0 */
+} ssr_params_t;
+
+COMPILE_TIME_ASSERT(ssrparams_size, sizeof(ssr_params_t) == 80);
+static ssr_params_t	ssr_params;
+static GLuint		ssr_prog, ssr_ubo, ssr_vao;
+static GLuint		ssr_fbo, ssr_tex;
+static GLuint		ssr_depth_fbo, ssr_depth_tex;
+static float		ssr_p00, ssr_p11;
+static float		ssr_world_mv[16];
+static qboolean		ssr_view_valid;
 
 /* Shader state */
 static GLuint	pp_program;
@@ -486,6 +509,15 @@ cvar_t	r_dof = {"r_dof", "0", CVAR_ARCHIVE};
 cvar_t	r_dof_focus = {"r_dof_focus", "0", CVAR_ARCHIVE};
 cvar_t	r_dof_range = {"r_dof_range", "512", CVAR_ARCHIVE};
 cvar_t	r_dof_strength = {"r_dof_strength", "1", CVAR_ARCHIVE};
+/* Screen-space reflections (r_ssr, GitHub #200).  Off by default so the
+ * vanilla look is unchanged.  Raymarches upward-facing floor and water
+ * reflections from the scene colour and depth targets. */
+cvar_t	r_ssr = {"r_ssr", "0", CVAR_ARCHIVE};
+static cvar_t	r_ssr_strength = {"r_ssr_strength", "0.6", CVAR_ARCHIVE};
+static cvar_t	r_ssr_maxsteps = {"r_ssr_maxsteps", "32", CVAR_ARCHIVE};
+static cvar_t	r_ssr_maxdist = {"r_ssr_maxdist", "512", CVAR_ARCHIVE};
+static cvar_t	r_ssr_thickness = {"r_ssr_thickness", "16", CVAR_ARCHIVE};
+static cvar_t	r_ssr_slope = {"r_ssr_slope", "0.85", CVAR_ARCHIVE};
 /* Soft particles (uhexen2-mf9u).  Default off until it has been looked at on
  * real hardware; costs one full-res depth blit per frame plus a depth fetch
  * per sprite fragment when on.
@@ -628,6 +660,12 @@ static qboolean PP_DofOn (void)
 	return r_dof.integer != 0 && dof_prog != 0;
 }
 
+/* Every "is SSR on" asks this.  r_ssr first, so at r_ssr 0 nothing is touched. */
+static qboolean PP_SsrOn (void)
+{
+	return r_ssr.integer != 0 && ssr_prog != 0;
+}
+
 static qboolean PP_NeedsPostProcess (void)
 {
 	if (!pp_initialized)
@@ -688,6 +726,8 @@ static qboolean PP_NeedsPostProcess (void)
 	 * not run, and the copy would be all cost. */
 	if (!pp_fbo_failed && R_SSAO_WantsSceneFBO ())
 		return true;
+	if (PP_SsrOn ())
+		return true;
 	return false;
 }
 
@@ -697,6 +737,7 @@ static qboolean PP_NeedsPostProcess (void)
 
 static void PP_DeleteBloomFBOs (void);	/* forward decl to avoid implicit declaration */
 static void PP_DeleteDofFBOs (void);
+static void PP_DeleteSsrFBOs (void);
 
 /* r_hdr changes the FBO colour format and r_bloom decides whether the
  * pyramid exists at all, but the per-frame gate only rebuilds on a size
@@ -724,6 +765,7 @@ static void PP_DeleteFBO (void)
 	if (pp_fbo)         { R_DeleteFramebuffers(1, &pp_fbo); pp_fbo = 0; }
 	PP_DeleteBloomFBOs();
 	PP_DeleteDofFBOs();
+	PP_DeleteSsrFBOs();
 	pp_width = pp_height = pp_samples = 0;
 }
 
@@ -963,6 +1005,66 @@ fail:
 	return false;
 }
 
+static void PP_DeleteSsrFBOs (void)
+{
+	if (ssr_tex)       { R_DeleteTextures (1, &ssr_tex); ssr_tex = 0; }
+	if (ssr_fbo)       { R_DeleteFramebuffers (1, &ssr_fbo); ssr_fbo = 0; }
+	if (ssr_depth_tex) { R_DeleteTextures (1, &ssr_depth_tex); ssr_depth_tex = 0; }
+	if (ssr_depth_fbo) { R_DeleteFramebuffers (1, &ssr_depth_fbo); ssr_depth_fbo = 0; }
+}
+
+/* Allocates nothing when r_ssr is 0. */
+static qboolean PP_CreateSsrFBOs (int width, int height, int samples)
+{
+	GLenum	color_fmt, color_type;
+
+	PP_DeleteSsrFBOs ();
+	if (!PP_SsrOn ())
+		return true;
+
+	color_fmt = PP_HDRActive () ? GL_RGBA16F : GL_RGBA8;
+	color_type = PP_HDRActive () ? GL_FLOAT : GL_UNSIGNED_BYTE;
+	if (!PP_CreateTarget (&ssr_fbo, &ssr_tex, color_fmt, GL_RGBA, color_type,
+			      width, height, GL_NEAREST, NULL))
+		goto fail;
+
+	if (samples > 1)
+	{
+#ifdef USE_SDL_GPU
+		if (!R_GPU ())
+#endif
+		{
+			GLenum	none = GL_NONE, status;
+
+			R_GenTextures (1, &ssr_depth_tex);
+			R_BindTextureForEdit (GL_TEXTURE_2D, ssr_depth_tex);
+			R_TexImage2D (GL_TEXTURE_2D, ssr_depth_tex, 0, GL_DEPTH24_STENCIL8, width, height,
+				      GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+			R_TexSetFilter (GL_TEXTURE_2D, ssr_depth_tex, GL_NEAREST, GL_NEAREST);
+			R_TexSetWrap (GL_TEXTURE_2D, ssr_depth_tex, GL_CLAMP_TO_EDGE);
+			R_BindTextureForEdit (GL_TEXTURE_2D, 0);
+
+			R_GenFramebuffers (1, &ssr_depth_fbo);
+			R_BindFramebuffer (GL_FRAMEBUFFER, ssr_depth_fbo);
+			R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+						GL_TEXTURE_2D, ssr_depth_tex, 0);
+			R_DrawBuffers (1, &none);
+			status = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+			R_BindFramebuffer (GL_FRAMEBUFFER, 0);
+			if (status != GL_FRAMEBUFFER_COMPLETE)
+			{
+				Con_DPrintf ("SSR: depth copy target incomplete (status 0x%x)\n", status);
+				goto fail;
+			}
+		}
+	}
+	return true;
+
+fail:
+	PP_DeleteSsrFBOs ();
+	return false;
+}
+
 /* The MSAA sample count the scene FBO is built with: vid_config_fsaa after
  * the driver clamp and the -gpu gate.  Public because gl_lodbias auto scales
  * from it, and must read what the renderer uses, not what the player asked
@@ -1094,6 +1196,7 @@ static qboolean PP_CreateFBO (int width, int height)
 			 * silent no-op whenever vid_config_fsaa >= 2.  uhexen2-3p6p. */
 			PP_CreateBloomFBOs(width, height);
 			PP_CreateDofFBOs(width, height, samples);
+			PP_CreateSsrFBOs(width, height, samples);
 			return true;
 		}
 	}
@@ -1137,6 +1240,7 @@ static qboolean PP_CreateFBO (int width, int height)
 	OIT_CreateFBO(width, height, 0, pp_depth_tex, 0);
 	PP_CreateBloomFBOs(width, height);
 	PP_CreateDofFBOs(width, height, 0);
+	PP_CreateSsrFBOs(width, height, 0);
 	return true;
 }
 
@@ -1337,6 +1441,64 @@ static void PP_PushAutoExposureParams (void)
 	glBufferSubData_fp (GL_UNIFORM_BUFFER, 0, sizeof(ae_params), &ae_params);
 	GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
 	GL_BindBufferBase (GL_UNIFORM_BUFFER, AE_PARAMS_UBO_BINDING, ae_ubo);
+}
+
+/* r_ssr's program, block and VAO, on every tier (Desktop GL, GLES3/WebGL2,
+ * and SDL_GPU -gpu).  Optional: a failure leaves ssr_prog 0 and r_ssr inert. */
+static void PP_InitSsrShader (void)
+{
+	GLint	loc_scene, loc_depth;
+
+	ssr_prog = R_Program_Create (RPROG_SSR);
+	if (!ssr_prog)
+		return;
+	loc_scene = R_ProgramSamplerLoc (ssr_prog, "u_scene");
+	loc_depth = R_ProgramSamplerLoc (ssr_prog, "u_depth");
+	PP_BindUniformBlock (ssr_prog, "SsrParams", SSR_PARAMS_UBO_BINDING, sizeof(ssr_params_t));
+	R_UseProgram (ssr_prog);
+	R_ProgramSamplerUnit (ssr_prog, loc_scene, "u_scene", 0);
+	R_ProgramSamplerUnit (ssr_prog, loc_depth, "u_depth", 1);
+	R_UseProgram (0);
+	R_GenVertexArrays (1, &ssr_vao);
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		RG_UniformBlockRegister ("SsrParams", &ssr_params, sizeof(ssr_params));
+	else
+#endif
+	{
+		glGenBuffers_fp (1, &ssr_ubo);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, ssr_ubo);
+		glBufferData_fp (GL_UNIFORM_BUFFER, sizeof(ssr_params_t), NULL, GL_DYNAMIC_DRAW);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	}
+}
+
+static void PP_PushSsrParams (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+	{
+		RG_UniformBlockFlushed ("SsrParams");
+		return;
+	}
+#endif
+	GL_BindBuffer (GL_UNIFORM_BUFFER, ssr_ubo);
+	glBufferSubData_fp (GL_UNIFORM_BUFFER, 0, sizeof(ssr_params), &ssr_params);
+	GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	GL_BindBufferBase (GL_UNIFORM_BUFFER, SSR_PARAMS_UBO_BINDING, ssr_ubo);
+}
+
+void GL_PostProcess_SetSsrView (const float proj[16], const float world_mv[16])
+{
+	if (!proj || !world_mv || !(proj[0] > 0.0f) || !(proj[5] > 0.0f))
+	{
+		ssr_view_valid = false;
+		return;
+	}
+	ssr_p00 = proj[0];
+	ssr_p11 = proj[5];
+	memcpy (ssr_world_mv, world_mv, sizeof(ssr_world_mv));
+	ssr_view_valid = true;
 }
 
 static void PP_DeleteAutoExposureTargets (void)
@@ -3296,6 +3458,12 @@ void GL_PostProcess_Init (void)
 		Cvar_RegisterVariable(&r_dof_focus);
 		Cvar_RegisterVariable(&r_dof_range);
 		Cvar_RegisterVariable(&r_dof_strength);
+		Cvar_RegisterVariable(&r_ssr);
+		Cvar_RegisterVariable(&r_ssr_strength);
+		Cvar_RegisterVariable(&r_ssr_maxsteps);
+		Cvar_RegisterVariable(&r_ssr_maxdist);
+		Cvar_RegisterVariable(&r_ssr_thickness);
+		Cvar_RegisterVariable(&r_ssr_slope);
 		Cvar_RegisterVariable(&r_softparticles);
 		Cvar_RegisterVariable(&r_softparticles_scale);
 		Cvar_RegisterVariable(&r_pp_time);
@@ -3305,6 +3473,7 @@ void GL_PostProcess_Init (void)
 		Cvar_SetCallback(&r_js_display, PP_FormatChanged);
 		Cvar_SetCallback(&gl_bloom, PP_FormatChanged);
 		Cvar_SetCallback(&r_dof, PP_DofChanged);
+		Cvar_SetCallback(&r_ssr, PP_FormatChanged);
 		Cvar_SetCallback(&r_softemu_metric, PP_MetricChanged);
 #ifndef USE_GLES
 		Cmd_AddCommand ("r_softemu_lutcheck", PP_LutCheck_f);
@@ -3357,6 +3526,12 @@ void GL_PostProcess_Init (void)
 	ae_ubo = 0;
 	ae_prog = 0;
 	ae_vao = 0;
+	ssr_ubo = 0;
+	ssr_prog = 0;
+	ssr_vao = 0;
+	ssr_fbo = ssr_tex = 0;
+	ssr_depth_fbo = ssr_depth_tex = 0;
+	ssr_view_valid = false;
 	memset (ae_fbo, 0, sizeof(ae_fbo));
 	memset (ae_tex, 0, sizeof(ae_tex));
 	memset (ae_exp_fbo, 0, sizeof(ae_exp_fbo));
@@ -3393,7 +3568,7 @@ void GL_PostProcess_Init (void)
 	pp_initialized = true;
 	Con_Diagf (GL, "Post-processing: gamma and contrast available\n");
 	oit_resolve_attempted = false;
-	bloom_attempted = dof_attempted = exposure_attempted = false;
+	bloom_attempted = dof_attempted = exposure_attempted = ssr_attempted = false;
 	/* A restart keeps the cvar but loses the context and its program. */
 	PP_DofChanged (&r_dof);
 }
@@ -3416,6 +3591,10 @@ void GL_PostProcess_Shutdown (void)
 	if (ae_ubo) { GL_ForgetBuffer(ae_ubo); glDeleteBuffers_fp(1, &ae_ubo); ae_ubo = 0; }
 	if (ae_prog) { glDeleteProgram_fp(ae_prog); ae_prog = 0; }
 	if (ae_vao) { R_DeleteVertexArrays(1, &ae_vao); ae_vao = 0; }
+	if (ssr_ubo) { GL_ForgetBuffer(ssr_ubo); glDeleteBuffers_fp(1, &ssr_ubo); ssr_ubo = 0; }
+	if (ssr_prog) { glDeleteProgram_fp(ssr_prog); ssr_prog = 0; }
+	if (ssr_vao) { R_DeleteVertexArrays(1, &ssr_vao); ssr_vao = 0; }
+	ssr_view_valid = false;
 	PP_DeleteAutoExposureTargets ();
 	ae_failed = false;
 	if (pp_vert_ubo) { GL_ForgetBuffer(pp_vert_ubo); glDeleteBuffers_fp(1, &pp_vert_ubo); pp_vert_ubo = 0; }
@@ -3533,6 +3712,11 @@ void GL_PostProcess_BeginFrame (void)
 	{
 		exposure_attempted = true;
 		PP_InitAutoExposureShader ();
+	}
+	if (!ssr_attempted && r_ssr.integer)
+	{
+		ssr_attempted = true;
+		PP_InitSsrShader ();
 	}
 	if (!bloom_attempted && (PP_BloomOn () ||
 	    (pp_js_display && gl_bloom.integer && gl_bloom_alpha.value > 0)))
@@ -3802,6 +3986,89 @@ static qboolean PP_DofPass (void)
 	return true;
 }
 
+/* r_ssr's pass (GitHub #200): raymarch upward-facing floor and water
+ * reflections from `src_color_tex` + scene depth into ssr_tex.  Returns false
+ * (leaving the scene unchanged) when targets are unavailable or depth cannot
+ * be sampled (e.g. MSAA under -gpu). */
+static qboolean PP_SsrPass (GLuint src_color_tex)
+{
+	GLuint		depth;
+	float		za, zb, zfar, up_eye[3];
+	qboolean	reversed = gl_clipcontrol_able;
+	qboolean	valid = ssr_view_valid;
+
+	ssr_view_valid = false;
+	if (!ssr_fbo || !valid || !src_color_tex || pp_width <= 0 || pp_height <= 0)
+		return false;
+
+	zfar = gl_farclip.value;
+	if (zfar < 4096.0f) zfar = 4096.0f;
+	else if (zfar > 262144.0f) zfar = 262144.0f;
+	if (!DOF_DepthParams (4.0f, zfar, reversed, gldepthmin, gldepthmax, &za, &zb))
+		return false;
+
+	if (pp_samples > 1)
+	{
+#ifdef USE_SDL_GPU
+		if (R_GPU ())
+			return false;
+#endif
+		if (!ssr_depth_fbo)
+			return false;
+		R_BindFramebuffer (GL_READ_FRAMEBUFFER, pp_fbo);
+		R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, ssr_depth_fbo);
+		if (!R_BlitFramebuffer (0, 0, pp_width, pp_height, 0, 0, pp_width, pp_height,
+					GL_DEPTH_BUFFER_BIT, GL_NEAREST))
+			return false;
+		depth = ssr_depth_tex;
+	}
+	else
+		depth = pp_depth_tex;
+	if (!depth)
+		return false;
+
+	SSR_WorldUpEye (ssr_world_mv, up_eye);
+	ssr_params.p0[0] = za;
+	ssr_params.p0[1] = zb;
+	ssr_params.p0[2] = ssr_p00;
+	ssr_params.p0[3] = ssr_p11;
+	ssr_params.p1[0] = SSR_ClampStrength (r_ssr_strength.value);
+	ssr_params.p1[1] = (float) SSR_ClampSteps (r_ssr_maxsteps.integer);
+	ssr_params.p1[2] = SSR_ClampDist (r_ssr_maxdist.value);
+	ssr_params.p1[3] = SSR_ClampThickness (r_ssr_thickness.value);
+	ssr_params.p2[0] = up_eye[0];
+	ssr_params.p2[1] = up_eye[1];
+	ssr_params.p2[2] = up_eye[2];
+	ssr_params.p2[3] = SSR_ClampSlope (r_ssr_slope.value);
+	ssr_params.p3[0] = r_refdef.vrect.x / (float) vid.width;
+	ssr_params.p3[1] = 1.0f - (r_refdef.vrect.y + r_refdef.vrect.height) / (float) vid.height;
+	ssr_params.p3[2] = (r_refdef.vrect.x + r_refdef.vrect.width) / (float) vid.width;
+	ssr_params.p3[3] = 1.0f - r_refdef.vrect.y / (float) vid.height;
+	ssr_params.p4[0] = DOF_ViewmodelCutoff (reversed, gldepthmin, gldepthmax, za, zb);
+	ssr_params.p4[1] = zfar;
+	ssr_params.p4[2] = 0.0f;
+	ssr_params.p4[3] = 0.0f;
+
+	R_SetDepthTest (false);
+	R_SetBlend (false);
+	R_SetCull (false);
+	R_BindVertexArray (ssr_vao);
+	R_UseProgram (ssr_prog);
+	R_BindTextureSlot (0, src_color_tex);
+	R_BindTextureSlot (1, depth);
+	R_SetViewport (0, 0, pp_width, pp_height);
+	R_BindFramebuffer (GL_FRAMEBUFFER, ssr_fbo);
+	PP_PushSsrParams ();
+	R_DrawArrays (GL_TRIANGLES, 0, 3);
+
+	/* Release depth texture before next frame attaches pp_depth_tex to pp_fbo. */
+	R_BindTextureSlot (1, 0);
+	R_UseProgram (0);
+	R_BindVertexArray (0);
+	R_SetDepthTest (true);
+	return true;
+}
+
 static float PP_WaterWarp (void)
 {
 	extern mleaf_t *r_viewleaf;
@@ -3902,7 +4169,7 @@ void GL_PostProcess_End3D (void)
 {
 	int native_w, native_h;
 	float warp, blur, scale;
-	qboolean dof_done, exposed;
+	qboolean dof_done, ssr_done, exposed;
 	GLuint scene_tex;
 
 	if (!pp_active)
@@ -3991,6 +4258,9 @@ void GL_PostProcess_End3D (void)
 	/* The eye adapts to the 3D scene alone, before bloom and the tonemap
 	 * see it: measured here, applied by the copy below. */
 	scene_tex = dof_done ? dof_tex : pp_color_tex;
+	ssr_done = PP_SsrOn () && PP_SsrPass (scene_tex);
+	if (ssr_done)
+		scene_tex = ssr_tex;
 	exposed = PP_AutoExposureOn () && PP_AutoExposureMeasure (scene_tex);
 
 	/* Bind composite FBO — 2D will draw into this after we return */
@@ -4017,6 +4287,8 @@ void GL_PostProcess_End3D (void)
 	{
 		/* Simple blit: upscale (or same-size copy) with no shader overhead */
 		GLuint src = dof_done ? dof_fbo : (pp_samples > 1) ? pp_resolve_fbo : pp_fbo;
+		if (ssr_done)
+			src = ssr_fbo;
 		R_BindFramebuffer(GL_READ_FRAMEBUFFER, src);
 		R_BindFramebuffer(GL_DRAW_FRAMEBUFFER, pp_native_fbo);
 		R_BlitFramebuffer(0, 0, pp_width, pp_height,
