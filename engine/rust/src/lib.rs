@@ -340,6 +340,15 @@ pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
     unsafe { rand() }
 }
 
+// Keep mount state and lookup results with the filesystem that produced
+// them. Standalone replays supply the same ABI from their C host.
+#[cfg(feature = "quakefs")]
+#[allow(unused_imports)]
+pub(crate) use crate::quakefs as fs_api;
+#[cfg(not(feature = "quakefs"))]
+#[allow(unused_imports)]
+pub(crate) use crate::libc_ffi as fs_api;
+
 /// Common libc C ABI declarations shared across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod libc_ffi {
@@ -347,6 +356,13 @@ pub(crate) mod libc_ffi {
 
     #[cfg(feature = "platform_input")]
     pub(crate) use crate::platform_input::IN_GPRumble;
+
+    // Standalone replays can link each client consumer without its Rust owner.
+    #[cfg(all(feature = "cl_parse_h2", any(feature = "cl_input",
+              all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))))]
+    pub(crate) use crate::cl_parse_h2::cl_protocol;
+    #[cfg(all(feature = "cl_demo", any(feature = "cl_entities", feature = "cl_parse_h2")))]
+    pub(crate) use crate::cl_demo::intro_playing;
 
     // Host_Error prints a complete console line before shutdown. Sys_Error
     // adds its own line ending on the fatal path.
@@ -406,6 +422,17 @@ pub(crate) mod libc_ffi {
         extern "C" {
             pub fn R_AddDecal(origin: &crate::Vec3, kind: i32);
         }
+    }
+
+    #[cfg(not(feature = "quakefs"))]
+    extern "C" {
+        pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
+        pub static mut gameflags: core::ffi::c_uint;
+        pub static mut fs_filesize: c_long;
+        pub fn FS_GetBasedir() -> *const c_char;
+        pub fn FS_GetUserbase() -> *const c_char;
+        pub fn FS_GetGamedirPathID() -> u32;
+        pub fn FS_QuakeModeForGame(dir: *const c_char) -> c_int;
     }
 
     extern "C" {
@@ -487,6 +514,10 @@ pub(crate) mod libc_ffi {
         pub fn COM_SkipPath(pathname: *const c_char) -> *const c_char;
         pub fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
         pub fn FS_GetGamedir() -> *const c_char;
+        #[cfg(not(feature = "cl_parse_h2"))]
+        pub static mut cl_protocol: c_int;
+        #[cfg(not(feature = "cl_demo"))]
+        pub static mut intro_playing: c_int;
         pub fn Key_GetDest() -> c_int;
         pub fn Key_SetDest(dest: c_int);
         pub fn Key_IsDown(key: c_int) -> c_int;
@@ -571,7 +602,6 @@ pub(crate) mod libc_ffi {
         pub static mut pr_edict_size: c_int;
         pub static mut clients_multicast: core::ffi::c_uint;
         pub static mut vec3_origin: crate::Vec3;
-        pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
         pub static mut com_token: [c_char; 1024];
         pub static mut sv_player: *mut u8;
         #[cfg(feature = "cl_entities")]

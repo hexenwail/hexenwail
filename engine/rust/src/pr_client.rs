@@ -14,6 +14,7 @@ use crate::pr_exec::{pr_argc, pr_trace, pr_xfunction, pr_xstatement, Function, P
 use core::ffi::{c_char, CStr};
 use core::{mem, ptr, slice};
 
+use crate::fs_api::fs_filesize;
 use crate::libc_ffi::q_snprintf;
 
 // Do not form a Program reference until the whole container is admitted.
@@ -287,7 +288,6 @@ pub unsafe extern "C" fn VM_TryLoadCSQC(
 ) -> i32 {
     use crate::libc_ffi::{Host_TryPacketDebug, Host_TryPacketPrint};
     extern "C" {
-        static mut fs_filesize: core::ffi::c_long;
         fn Host_TryCSQCFile(name: *const c_char, data: *mut *mut u8, found: *mut i32) -> i32;
         fn CRC_Block(data: *mut u8, len: i32) -> u16;
     }
