@@ -18,6 +18,8 @@
  * holds there -- never extrapolates -- if the next update is late.
  */
 
+#include "game_defs.h"
+
 typedef struct hwcl_clock_s
 {
 	qboolean	update_pending;	/* an entity update arrived since the last latch */
@@ -31,7 +33,7 @@ typedef struct hwcl_clock_s
 
 extern void HWCL_ReadServerTime (hwcl_clock_t *clock, double now);
 extern qboolean HWCL_LatchFrame (hwcl_clock_t *clock, double mtime[2],
-		const int server_stats[32], int stats[32]);
+		const int server_stats[MAX_CL_STATS], int stats[MAX_CL_STATS]);
 extern void HWCL_ClockPushPose (vec3_t origins[2], vec3_t angles[2],
 		const vec3_t origin, const vec3_t angle, qboolean new_update, qboolean reset);
 extern float HWCL_ClockLerpFrac (double now, const double mtime[2], qboolean nolerp);

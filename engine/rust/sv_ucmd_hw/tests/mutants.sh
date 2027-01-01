@@ -65,6 +65,7 @@ mutants=(
 	'KILL|protocol 26 gets classic precache lists|s/protocol < PROTOCOL_VERSION_EXT/protocol <= PROTOCOL_VERSION_EXT/'
 	'KILL|kill mistakes a dying player for a live one|player_commands.rs:s/DEAD_NO: f32 = 0\.0/DEAD_NO: f32 = 1.0/'
 	'KILL|spawn omits the last lightstyle|s/f\.lightstyles, HW_MAX_LIGHTSTYLES\)/f.lightstyles, HW_MAX_LIGHTSTYLES - 1)/'
+	'KILL|spawn leaves the last stat cached|lib.rs:s/MAX_CL_STATS: usize = 32/MAX_CL_STATS: usize = 31/'
 )
 
 pick=()

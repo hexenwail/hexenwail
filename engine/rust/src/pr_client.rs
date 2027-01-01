@@ -512,12 +512,12 @@ pub unsafe extern "C" fn VM_CSQCPlayer(
 /// # Safety
 /// The VM thread provides a valid poll step, at most eight arguments,
 /// and disjoint argument, return and command blocks. Requested strings
-/// are live C strings and stat queries supply `stat_count` readable ints.
+/// are live C strings and the complete client stat array is readable.
 /// No host action may run until this poll returns.
 #[no_mangle]
 pub unsafe extern "C" fn VM_CSQCBuiltin(
     id: i32, step: i32, args: &[f32; 24], result: &mut [f32; 3], argc: i32,
-    height: i32, stats: *const i32, stat_count: i32, clients: i32,
+    height: i32, stats: &crate::ClientStats, clients: i32,
     cmd: &mut Command,
 ) -> Action {
     match id {
@@ -555,8 +555,6 @@ pub unsafe extern "C" fn VM_CSQCBuiltin(
             cmd.text = unsafe { substring(cmd.text, cvt_c(args[3]), cvt_c(args[6])) };
         }
         330 | 331 => {
-            // SAFETY: C supplies the stat array and its extent for this poll.
-            let stats = unsafe { slice::from_raw_parts(stats, stat_count as usize) };
             result[0] = rules::stat(id, stats, cvt_c(args[0]));
             return Action::Done;
         }
@@ -659,7 +657,7 @@ mod rules {
         (if id == 327 { bytes.wrapping_mul(8) } else { bytes }) as f32
     }
 
-    pub(super) fn stat(id: i32, stats: &[i32], index: i32) -> f32 {
+    pub(super) fn stat(id: i32, stats: &crate::ClientStats, index: i32) -> f32 {
         let v = stats.get(index as usize).copied().unwrap_or(0);
         if id == 330 { v as f32 } else { f32::from_bits(v as u32) }
     }

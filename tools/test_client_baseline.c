@@ -1516,7 +1516,7 @@ static void hw_hud (void)
 	int latches = view_latches;
 	cl.viewentity = 7;
 	cl.viewent.drawflags = 0x20;
-	byte records[] = {3, 31, 255, 38, 32, 1, 2, 3, 4, 44, 7,
+	byte records[] = {3, MAX_CL_STATS - 1, 255, 38, MAX_CL_STATS, 1, 2, 3, 4, 44, 7,
 			  38, 0, 254, 255, 255, 255, 34};
 	byte kick[] = {35};
 	byte buf[] = {56, 0x81, 57, 4, 10, 32, 192, 224, 53, 0xd3, 5, 0xfe, 0xff, HW_SVC_SERVERDATA, 42};
@@ -1524,7 +1524,7 @@ static void hw_hud (void)
 	cl.time = 10;
 	assert (HWCL_NextServerCommand (sizeof(records)) == -1);
 	assert (hwcl_server_state.settings.chokecount == 7 && msg_readcount == sizeof(records) && !msg_badread);
-	assert (stats[31] == 255 && stats[0] == -2);
+	assert (stats[MAX_CL_STATS - 1] == 255 && stats[0] == -2);
 	assert (cl.punchangle[0] == -2 && !cl.punchangle[1] && !cl.punchangle[2]);
 	assert (cl.punchtime == 10 && v_punchangles[1][0] == -2);
 	assert (v_punchangles[1][1] == 6 && v_punchangles[1][2] == -8);
@@ -1578,10 +1578,10 @@ static void hw_hud (void)
 	packet_begin (invalid, sizeof(invalid));
 	assert (HWCL_NextServerCommand (sizeof(invalid)) == -1);
 	assert (!msg_badread && msg_readcount == sizeof(invalid));
-	byte truncated[] = {38, 1, 3, 31, 7};
+	byte truncated[] = {38, 1, 3, MAX_CL_STATS - 1, 7};
 	packet_begin (truncated, sizeof(truncated));
 	assert (HWCL_NextServerCommand (sizeof(truncated)) == -1);
-	assert (msg_badread && stats[1] == -1 && stats[31] == 255 && msg_readcount == 2);
+	assert (msg_badread && stats[1] == -1 && stats[MAX_CL_STATS - 1] == 255 && msg_readcount == 2);
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 }
 

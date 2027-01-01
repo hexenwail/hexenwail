@@ -98,7 +98,7 @@ use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::shared_consts::{
     HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_LIGHTSTYLES, HW_MAX_MODELS,
-    HW_MAX_SOUNDS, NUM_SPAWN_PARMS, PATH_MAX,
+    HW_MAX_SOUNDS, MAX_CL_STATS, NUM_SPAWN_PARMS, PATH_MAX,
 };
 use crate::hw_redirect::RD_CLIENT;
 use crate::vm_callback::{execute, VmResult};
@@ -160,7 +160,6 @@ struct TargetFacts {
     send_message: usize,
     spawn_parms: usize,
     stats: usize,
-    stats_size: usize,
     frames: usize,
     frame_size: usize,
     senttime: usize,
@@ -676,12 +675,12 @@ unsafe fn spawn_f() {
         // SAFETY: i indexes svs.clients; reload the channel after every update.
         unsafe { SV_FullClientUpdate(client(i), out()) };
     }
-    // SAFETY: the adapter checks the HW style extent and supplies the stats size.
+    // SAFETY: the adapter checks both the HW style and stat extents.
     // Clear that cache between the two blocks. Resolve the channel for every
     // field and follow each current QC binding only when writing its value.
     unsafe {
         crate::sv_signon::lightstyles(|| out(), f.lightstyles, HW_MAX_LIGHTSTYLES);
-        memset(at(host(), f.stats), 0, f.stats_size);
+        *at::<crate::ClientStats>(host(), f.stats) = [0; MAX_CL_STATS];
         let stats = [
             f.g_total_secrets,
             f.g_total_monsters,
