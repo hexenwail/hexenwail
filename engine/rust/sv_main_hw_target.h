@@ -167,7 +167,8 @@ char		**SvMainHw_Argv (void);
  * ENGINE_VERSION, the "*version" star key's value, as the double va's
  * "%4.2f" is passed; MAX_MODELS, ss_dead and Sys_Printf's flags
  * (_PRINT_TERMONLY); and the remaining target-specific cvars in first-use
- * order. Game rules, tick bounds and download switches bind directly. */
+ * order. SV_InitLocal binds game rules, tick bounds, download switches and visibility
+ * settings directly. */
 typedef struct sv_main_hw_init_facts_s
 {
 	size_t		localmodel_size;
@@ -181,8 +182,7 @@ typedef struct sv_main_hw_init_facts_s
 	struct cvar_s	*sv_stopspeed, *sv_spectatormaxspeed, *sv_accelerate;
 	struct cvar_s	*sv_airaccelerate, *sv_wateraccelerate, *sv_friction;
 	struct cvar_s	*sv_waterfriction, *sv_aim, *sv_debugmovestep, *filterban;
-	struct cvar_s	*sv_highchars, *sv_phs;
-	struct cvar_s	*sv_namedistance;
+	struct cvar_s	*sv_highchars;
 } sv_main_hw_init_facts_t;
 
 extern const sv_main_hw_init_facts_t	SvMainHw_InitFacts;

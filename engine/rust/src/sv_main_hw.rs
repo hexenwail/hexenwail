@@ -756,9 +756,9 @@
 // SV_Init keeps its host.h prototype and C name.  SV_InitLocal and
 // SV_Callback_Serverinfo were static in sv_main.c and are private here: the
 // engine reaches the callback only through the pointer SV_InitLocal hands
-// Cvar_SetCallback, and the harness calls it the same way. Game rules, tick
-// bounds and download switches bind directly. The target supplies the rest
-// through sv_main_hw_init_facts_t in engine/rust/sv_main_hw_target.c, with
+// Cvar_SetCallback, and the harness calls it the same way. Game rules, tick bounds,
+// download switches and visibility settings bind directly. The target supplies
+// the remaining addresses through sv_main_hw_init_facts_t in sv_main_hw_target.c, with
 // sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
 // _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
 // host_parms' membase and memsize, &host_hunklevel and
@@ -825,7 +825,7 @@
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::cvar::{download, game, host, hw_game, tick, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
+use crate::cvar::{download, game, host, hw_game, tick, visibility, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
     Info_ValueForKey,
@@ -1004,15 +1004,13 @@ pub struct SvMainHwInitFacts {
     pub sv_debugmovestep: *mut CvarC,
     pub filterban: *mut CvarC,
     pub sv_highchars: *mut CvarC,
-    pub sv_phs: *mut CvarC,
-    pub sv_namedistance: *mut CvarC,
 }
 
 accessor!(SvMainHwInitFacts_sizeof, core::mem::size_of::<SvMainHwInitFacts>());
 accessor!(SvMainHwInitFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwInitFacts, engine_version));
 accessor!(SvMainHwInitFacts_offsetof_print_termonly, core::mem::offset_of!(SvMainHwInitFacts, print_termonly));
 accessor!(SvMainHwInitFacts_offsetof_sys_nostdout, core::mem::offset_of!(SvMainHwInitFacts, sys_nostdout));
-accessor!(SvMainHwInitFacts_offsetof_sv_namedistance, core::mem::offset_of!(SvMainHwInitFacts, sv_namedistance));
+accessor!(SvMainHwInitFacts_offsetof_sv_highchars, core::mem::offset_of!(SvMainHwInitFacts, sv_highchars));
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{
@@ -3470,8 +3468,8 @@ unsafe fn sv_init_local() {
         &raw mut download::allow_download_sounds,
         &raw mut download::allow_download_maps,
         g.sv_highchars,
-        g.sv_phs,
-        g.sv_namedistance,
+        &raw mut visibility::sv_phs,
+        &raw mut visibility::sv_namedistance,
         &raw mut game::sv_ce_scale,
         &raw mut game::sv_ce_max_size,
     ] {

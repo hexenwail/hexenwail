@@ -13,6 +13,7 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
+use crate::cvar::visibility::sv_phs;
 use crate::libc_ffi::{clients_multicast, strcmp, CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
@@ -30,7 +31,6 @@ struct TargetFacts {
     phs: *const *const u8,
     sounds: *const *const c_char,
     overflow: *const c_int,
-    use_phs: *const c_int,
     client_size: usize,
     state: usize,
     edict: usize,
@@ -327,7 +327,7 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     // SAFETY: the edict is in the server's VM array.
     let ent = unsafe { NUM_FOR_EDICT(entity) };
     // SAFETY: the server owns the initialized sv_phs integer.
-    let to = routing::sound_to(channel, || unsafe { *f.use_phs != 0 });
+    let to = routing::sound_to(channel, || unsafe { sv_phs.integer != 0 });
     let field = routing::sound_field(f, ent, channel, volume, attenuation);
     // SAFETY: the edict fields remain readable after NUM_FOR_EDICT.
     let (origin, _) = unsafe { sound_origin(entity, false) };

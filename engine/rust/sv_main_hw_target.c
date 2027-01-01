@@ -102,7 +102,6 @@ extern cvar_t	sv_maxvelocity, sv_gravity, sv_aim, sv_stopspeed;
 extern cvar_t	sv_spectatormaxspeed, sv_accelerate, sv_airaccelerate;
 extern cvar_t	sv_wateraccelerate, sv_friction, sv_waterfriction;
 extern cvar_t	sv_debugmovestep;
-extern cvar_t	sv_phs, sv_namedistance;
 extern int	host_hunklevel;
 
 const sv_main_hw_init_facts_t SvMainHw_InitFacts =
@@ -118,8 +117,7 @@ const sv_main_hw_init_facts_t SvMainHw_InitFacts =
 	&sv_stopspeed, &sv_spectatormaxspeed, &sv_accelerate,
 	&sv_airaccelerate, &sv_wateraccelerate, &sv_friction,
 	&sv_waterfriction, &sv_aim, &sv_debugmovestep, &filterban,
-	&sv_highchars, &sv_phs,
-	&sv_namedistance
+	&sv_highchars
 };
 
 char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }

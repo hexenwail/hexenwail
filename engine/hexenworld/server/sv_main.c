@@ -51,9 +51,6 @@ client_t	*host_client;			// current client
 
 cvar_t	sv_highchars = {"sv_highchars", "1", CVAR_NONE};
 
-cvar_t	sv_phs = {"sv_phs", "1", CVAR_NONE};
-cvar_t	sv_namedistance = {"sv_namedistance", "600", CVAR_NONE};
-
 // Shared game rules live in cvar::game; these limits are specific to HW.
 cvar_t	maxclients = {"maxclients","8", CVAR_SERVERINFO};
 cvar_t	maxspectators = {"maxspectators","8", CVAR_SERVERINFO};
