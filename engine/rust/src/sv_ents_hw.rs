@@ -71,8 +71,8 @@
 // from world_target.c (world_hull.rs's facts); the frame and scale members,
 // the world model’s leaf count, CONTENTS_SOLID and the two svc numbers
 // come from engine/rust/sv_ents_hw_target.c, compiled with hwsv’s
-// headers.  sv_magicmissmodel, sv_ravenmodel and sv_raven2model are
-// sv_send_hw_target.c's ints, read where SV_AddMissileUpdate read them.
+// headers. The projectile indices come directly from sv_send_hw and are
+// read where SV_AddMissileUpdate read them.
 //
 // G2: entity_state_t and packet_entities_t hold ints, floats and one byte,
 // so they are mirrored below as #[repr(C)]; g2_harness.c checks them against
@@ -97,8 +97,8 @@
 // ENTALPHA_DEFAULT, the two svc numbers and the PF_ bits come from
 // sv_ents_hw_target.c, and so do svs.clients, sv.num_edicts and the live
 // defLosses binding slot. The VM supplies pr_edict_size directly.
-// usercmd_t is msg_io.rs's UsercmdC.  sv_playermodel is sv_send_hw_target.c's array,
-// declared here at MAX_PLAYER_CLASS (6), which g4_harness.c checks.
+// usercmd_t is msg_io.rs's UsercmdC. SV_WritePlayersToClient compares all
+// MAX_PLAYER_CLASS entries in sv_send_hw's player model table.
 //
 // C SEMANTICS KEPT
 //
@@ -517,34 +517,28 @@ use crate::sv_spawn_hw::SV_ModelIndex;
 #[cfg(not(all(feature = "sv_spawn_hw", not(all(feature = "pr_exec_live", feature = "vm_callbacks")))))]
 use crate::libc_ffi::SV_ModelIndex;
 
+use crate::shared_consts::HW_MAX_PLAYER_CLASS as PLAYER_MODELS;
+#[cfg(feature = "sv_send_hw")]
+use crate::sv_send_hw::{sv_magicmissmodel, sv_playermodel, sv_ravenmodel, sv_raven2model};
+// Detached entity hosts supply the map indices in place of SV_FindModelNumbers.
+#[cfg(not(feature = "sv_send_hw"))]
+extern "C" {
+    static mut sv_playermodel: [c_int; PLAYER_MODELS];
+    static mut sv_magicmissmodel: c_int;
+    static mut sv_ravenmodel: c_int;
+    static mut sv_raven2model: c_int;
+}
+
 extern "C" {
     static SvEntsHw_TargetFacts: SvEntsHwFacts;
-
-    /// sv_send_hw_target.c's model indices, set per map by SV_FindModelNumbers.
-    static sv_magicmissmodel: c_int;
-    static sv_ravenmodel: c_int;
-    static sv_raven2model: c_int;
-
 
     // slice G2
     fn ED_NumFieldDefs() -> c_int;
     fn ED_FieldDefAt(i: c_int) -> *mut u8;
-    /// pr_edict.c's: Host_Error (SV_Error in hwsv) outside sv_max_edicts.
-
-    // slice G3
-    /// world_target.c: sv.time, a double.
-
     // slice G4
-    /// sv_send_hw_target.c's `int sv_playermodel[MAX_PLAYER_CLASS]`, of which
-    /// SV_FindModelNumbers sets the first five per map; see the header.
-    static sv_playermodel: [c_int; PLAYER_MODELS];
     fn SvEntsHw_Clients() -> *mut u8;
     fn SvEntsHw_NumEdicts() -> c_int;
 }
-
-/// MAX_PLAYER_CLASS: the six sv_playermodel entries SV_WritePlayersToClient
-/// compares, by literal index in the C.  The harness checks the header.
-const PLAYER_MODELS: usize = 6;
 
 #[inline(always)]
 fn hf() -> &'static SvEntsHwFacts {

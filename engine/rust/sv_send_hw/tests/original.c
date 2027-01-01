@@ -36,7 +36,7 @@ FRAME UPDATES
 */
 
 //int		sv_nailmodel, sv_supernailmodel, sv_playermodel[MAX_PLAYER_CLASS];
-/* Storage moved to engine/rust/sv_send_hw_target.c. */
+/* The fixture generator supplies storage for both copies of this oracle. */
 extern int	sv_magicmissmodel, sv_playermodel[MAX_PLAYER_CLASS];
 extern int	sv_ravenmodel, sv_raven2model;
 

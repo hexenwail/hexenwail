@@ -166,14 +166,14 @@ void SV_DebugMoveStep_Changed (void *var) { (void) var; abort (); }
 void SV_UserInit (void) { abort (); }
 FILE *Sys_fopen (const char *path, const char *mode) { (void) path; (void) mode; abort (); }
 /* Slice G1: sv_ents_hw.rs's facts, fat PVS storage and the model indices it
- * reads from sv_send_hw_target.c; none is ever used. */
+ * reads from sv_send_hw.rs; none is ever used. */
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts;
 int sv_magicmissmodel, sv_ravenmodel, sv_raven2model;
 /* Slice G2: the alpha field offset's storage and the field table the
  * HexenWorld SV_ResolveAlphaField walks; none is ever used. */
 int ED_NumFieldDefs (void) { abort (); }
 void *ED_FieldDefAt (int i) { (void) i; abort (); }
-/* Slice G4: the player models sv_send_hw_target.c holds and the server globals
+/* Slice G4: the player models sv_send_hw.rs holds and the server globals
  * sv_ents_hw_target.c reads; none is ever used. */
 int sv_playermodel[6];
 unsigned char *SvEntsHw_Clients (void) { return NULL; }
