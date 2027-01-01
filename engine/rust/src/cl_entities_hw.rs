@@ -8,7 +8,7 @@ use core::ffi::c_int;
 use core::mem::MaybeUninit;
 
 pub use crate::cl_clock::Clock;
-use crate::cl_parse_h2::baseline_fields;
+use crate::cl_parse_h2::{hw_baseline, Baseline};
 use crate::msg_io::{
     msg_badread, MSG_ReadAngle, MSG_ReadByte as byte, MSG_ReadCoord, MSG_ReadLong,
     MSG_ReadShort as short, MSG_ReadUsercmd, UsercmdC,
@@ -235,18 +235,14 @@ pub extern "C" fn HWCL_Camera(
     Camera { entity, slot: entity - 1, height }
 }
 
-/// Read the payload shared by numbered baselines and unnumbered statics.
+/// Read an HW signon baseline into a fresh packet entity.
 ///
 /// # Safety
 /// The caller owns the selected MSG reader for the duration of the record.
 pub unsafe fn read_baseline() -> Entity {
     // SAFETY: the selected MSG cursor is exclusive for the complete record.
-    let model = unsafe { short() };
-    let mut origin = [0.0; 3];
-    let mut angles = [0.0; 3];
-    let [frame, colormap, skin, scale, drawflags, abslight] =
-        // SAFETY: both outputs are local and disjoint from the same cursor.
-        unsafe { baseline_fields(&mut origin, &mut angles, false) };
+    let Baseline { model, fields, origin, angles } = unsafe { hw_baseline() };
+    let [frame, colormap, skin, scale, drawflags, abslight] = fields;
     Entity {
         active: 1, model, frame, colormap, skin, scale, drawflags, abslight, origin, angles,
         ..Entity::default()

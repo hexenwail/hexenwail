@@ -64,7 +64,8 @@ fn replay(mode: i32) {
     let mut expected = FIXTURE.lines();
     let mut statuses = [0; 4];
     for (group, count) in [("inventory", 17), ("p18", 14), ("p19", 14), ("p20", 14),
-                           ("p21", 14), ("js19", 15), ("p100", 13), ("commands", 41), ("limits", 8)] {
+                           ("p21", 14), ("js19", 15), ("p100", 13), ("commands", 41), ("limits", 8),
+                           ("baseline", 3)] {
         for _ in 0..count {
             let row = expected.next().expect("short packet fixture");
             let mut fields = row.split_ascii_whitespace();
@@ -76,7 +77,7 @@ fn replay(mode: i32) {
     }
     if mode == 0 {
         assert!(expected.next().is_none());
-        assert_eq!(statuses, [89, 58, 2, 1]);
+        assert_eq!(statuses, [89, 61, 2, 1]);
     } else {
         assert_eq!(statuses, [11, 6, 0, 0]);
     }

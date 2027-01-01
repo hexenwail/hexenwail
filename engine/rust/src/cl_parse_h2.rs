@@ -1974,32 +1974,68 @@ unsafe fn ensure(n: i32) -> *mut u8 {
     // SAFETY: The caller checked n before growing the pool.
     unsafe { entity(n) }
 }
-// HW packet baselines keep -1 in their int fields on truncation. Narrow
-// only at the destination; the two clients also validate model at different
-// points, so the shared portion starts just after it.
-/// # Safety
-/// Own the selected MSG reader; outputs must be disjoint from reader storage.
-pub(crate) unsafe fn baseline_fields(origin: &mut [f32; 3], angles: &mut [f32; 3], js19: bool) -> [i32; 6] {
-    // SAFETY: The caller owns the selected MSG reader on this thread.
-    let wire = unsafe { reader::Wire::current() };
-    let fields = core::array::from_fn(|_| wire.byte());
-    for i in 0..3 {
-        origin[i] = wire.coord();
-        angles[i] = wire.angle(js19);
+// Keep MSG_ReadByte's -1 until the destination is known: HW packet
+// baselines store ints, renderer baselines store bytes.
+pub(crate) struct Baseline {
+    pub model: i32,
+    pub fields: [i32; 6],
+    pub origin: Vec3, pub angles: Vec3,
+}
+
+impl reader::Wire {
+    // H2 can reject the model before consuming any of the remaining fields.
+    // HW always drains the record, even for an invalid slot or model.
+    #[forbid(unsafe_code)]
+    fn baseline<E>(&self, js19: bool, check: impl FnOnce(i32) -> Result<(), E>) -> Result<Baseline, E> {
+        let model = self.short();
+        check(model)?;
+        let mut b = Baseline {
+            model, fields: core::array::from_fn(|_| self.byte()),
+            origin: [0.0; 3], angles: [0.0; 3],
+        };
+        for i in 0..3 {
+            b.origin[i] = self.coord();
+            b.angles[i] = self.angle(js19);
+        }
+        Ok(b)
     }
-    fields
+}
+
+impl Values {
+    fn set_baseline_fields(&mut self, model: i32, fields: [i32; 6]) {
+        self.model = model as i16;
+        [self.frame, self.colormap, self.skin, self.scale, self.drawflags, self.abslight] =
+            fields.map(|v| v as u8);
+    }
+
+    fn set_baseline(&mut self, b: &Baseline) {
+        self.set_baseline_fields(b.model, b.fields);
+        self.origin = b.origin;
+        self.angles = b.angles;
+    }
+}
+
+/// # Safety
+/// Own the selected HW message for the entire record.
+pub(crate) unsafe fn hw_baseline() -> Baseline {
+    // SAFETY: The packet thread owns this reader; HW always uses byte angles.
+    let wire = unsafe { reader::Wire::current() };
+    let Ok(b) = wire.baseline(false, |_| Ok::<_, core::convert::Infallible>(()));
+    b
 }
 
 /// # Safety
 /// Own the active MSG reader and protocol fields, disjoint from the baseline.
 unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
-    // SAFETY: Read the model first from the active message.
-    let index = unsafe { short() };
-    base.model = index as i16;
-    if !(0..MODELS).contains(&index) { return Err(index); }
-    // SAFETY: Outputs are separate fields, and protocol selection does not reenter.
-    [base.frame, base.colormap, base.skin, base.scale, base.drawflags, base.abslight] =
-        unsafe { baseline_fields(&mut base.origin, &mut base.angles, js()) }.map(|v| v as u8);
+    // SAFETY: The client owns the reader and protocol selectors without reentry.
+    let (wire, js19) = unsafe { (reader::Wire::current(), js()) };
+    let b = wire.baseline(js19, |model| {
+        if (0..MODELS).contains(&model) { return Ok(()); }
+        // Keep the rejected model, but leave the rest of the old baseline alone.
+        base.model = model as i16;
+        Err(model)
+    })?;
+    base.set_baseline(&b);
     Ok(())
 }
 
@@ -3693,17 +3729,6 @@ unsafe extern "C" fn finish_signon(message: *mut crate::sizebuf::SizeBufC, serve
 }
 
 #[cfg(feature = "cl_entities_hw")]
-fn hw_baseline_fields(b: &mut Values, state: &crate::cl_entities_hw::Entity) {
-    b.model = state.model as i16;
-    b.frame = state.frame as u8;
-    b.colormap = state.colormap as u8;
-    b.skin = state.skin as u8;
-    b.scale = state.scale as u8;
-    b.drawflags = state.drawflags as u8;
-    b.abslight = state.abslight as u8;
-}
-
-#[cfg(feature = "cl_entities_hw")]
 const BE_ON: u8 = 1;
 
 #[cfg(feature = "cl_entities_hw")]
@@ -3801,7 +3826,9 @@ unsafe extern "C" fn try_project_packet(
         let base = &mut field!(ent, baseline, Base);
         let reset = base.flags & BE_ON == 0 || model_changed;
         base.flags = BE_ON;
-        hw_baseline_fields(&mut base.values, state);
+        base.values.set_baseline_fields(state.model, [
+            state.frame, state.colormap, state.skin, state.scale, state.drawflags, state.abslight,
+        ]);
         base.values.effects = state.effects as u8;
         base.values.alpha = state.alpha as u8;
         let origins = &mut field!(ent, msg_origins, [Vec3; 2]);
@@ -3848,7 +3875,7 @@ unsafe fn hw_static() -> i32 {
     // Drain the unnumbered prespawn record even on overflow or a bad model:
     // the reliable stream can carry "cmd spawn" immediately after it.
     // SAFETY: the packet thread owns the selected HW cursor.
-    let state = unsafe { crate::cl_entities_hw::read_baseline() };
+    let state = unsafe { hw_baseline() };
     // SAFETY: the packet thread owns the live static pool.
     let Some((slot, e)) = (unsafe { reserve_static() }) else {
         // SAFETY: The host consumes a terminated literal.
@@ -3857,12 +3884,7 @@ unsafe fn hw_static() -> i32 {
     // SAFETY: Zero is the renderer reset representation for a complete record.
     unsafe { ptr::write_bytes(e, 0, F.stride); }
     // SAFETY: The baseline offset selects a writable field of this reset record.
-    unsafe {
-        let b = &mut field!(e, baseline, Base).values;
-        hw_baseline_fields(b, &state);
-        b.origin = state.origin;
-        b.angles = state.angles;
-    }
+    unsafe { field!(e, baseline, Base).values.set_baseline(&state); }
     // SAFETY: Only this reader can have raised the sticky error.
     if unsafe { msg_badread } != 0 { return 0; }
     if !(0..MODELS).contains(&state.model) {
