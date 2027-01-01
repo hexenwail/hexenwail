@@ -351,13 +351,11 @@ pub(crate) const REWIND: [crate::cl_demo::Region; 6] = {
 #[no_mangle]
 pub unsafe extern "C" fn V_ParseDamage() {
     use crate::{
+        libc_ffi::IN_GPRumble,
         movement::{basis, dot},
         msg_io::{MSG_ReadByte, MSG_ReadCoord},
         texteff::{TextEff_BloodHit, TextEff_Rand},
     };
-    extern "C" {
-        fn IN_GPRumble(low: f32, high: f32, duration: u32);
-    }
     // SAFETY: Only these two byte and three checked coordinate reads use
     // the selected message. Leave truncation reporting to the shared reader.
     let (armor, blood, mut from): (_, _, Vec3) = unsafe {

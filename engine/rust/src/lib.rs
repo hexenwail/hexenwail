@@ -282,6 +282,9 @@ pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
 pub(crate) mod libc_ffi {
     use core::ffi::{c_char, c_int, c_long, c_void};
 
+    #[cfg(feature = "platform_input")]
+    pub(crate) use crate::platform_input::IN_GPRumble;
+
     // Host_Error prints a complete console line before shutdown. Sys_Error
     // adds its own line ending on the fatal path.
     pub const HOST_ERROR_LINE: &core::ffi::CStr = c"Host_Error: %s\n";
@@ -415,6 +418,10 @@ pub(crate) mod libc_ffi {
         pub fn FS_GetGamedir() -> *const c_char;
         pub fn Key_GetDest() -> c_int;
         pub fn Key_SetDest(dest: c_int);
+        pub fn Key_IsDown(key: c_int) -> c_int;
+        pub fn VID_MenuGetVSync() -> c_int;
+        #[cfg(not(feature = "platform_input"))]
+        pub fn IN_GPRumble(low: f32, high: f32, duration: u32);
         pub fn HWCL_Active() -> c_int;
         pub fn CL_Disconnect();
         pub fn CL_PrecacheTEntSounds();

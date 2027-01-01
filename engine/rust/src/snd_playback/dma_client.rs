@@ -29,7 +29,7 @@ use core::{
 
 use crate::Text;
 use crate::libc_ffi::{atof, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, CON_Printf, Cvar_LockVar, Cvar_Set, Cvar_SetValue, Hunk_AllocName, Sys_Error};
-use crate::libc_ffi::{host_frametime, host_parms, vec3_origin};
+use crate::libc_ffi::{host_frametime, host_parms, vec3_origin, IN_GPRumble};
 
 extern "C" {
     fn hw_snd_viewentity() -> i32;
@@ -47,7 +47,6 @@ extern "C" {
     fn S_CodecInit();
     fn S_CodecShutdown();
     fn S_SetUnderwaterIntensity(intensity: f32);
-    fn IN_GPRumble(low: f32, high: f32, duration: u32);
 }
 
 extern "C-unwind" {

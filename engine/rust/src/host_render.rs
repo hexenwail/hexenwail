@@ -32,8 +32,8 @@ pub(crate) static mut cl_fixangle_hold: CvarC =
 pub(crate) static mut sv_physfps: CvarC = CvarC::new(c"sv_physfps", c"72", 0);
 
 use crate::c_rand as rand;
+use crate::libc_ffi::VID_MenuGetVSync;
 extern "C" {
-    fn VID_MenuGetVSync() -> i32;
     fn Host_TryEvents() -> i32;
     fn Host_TryInput(hold: f64) -> i32;
     fn Host_TryScreen() -> i32;
