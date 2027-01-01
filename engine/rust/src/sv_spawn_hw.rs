@@ -415,7 +415,7 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
             unsafe {
                 *at::<c_int>(client, f.client_state) = CS_CONNECTED;
                 let edict = f.client_edict.read(client);
-                **f.g_self = (edict as isize).wrapping_sub(*f.edicts as isize) as c_int;
+                **f.g_self = crate::edict_offset(*f.edicts, edict);
                 crate::vm_callback::execute(**f.g_change_parms, c"SetChangeParms".as_ptr())?;
             }
             // SAFETY: SetChangeParms may move host_client. Reload both

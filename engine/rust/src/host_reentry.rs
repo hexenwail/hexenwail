@@ -139,7 +139,7 @@ pub(crate) unsafe fn reenter(mode: i32, old_time: f64, listen: i32) -> VmResult<
                 set_identity(ent);
                 crate::copy_spawn_parms((&raw const (*host_client).spawn_parms).cast(), sv_globals.parm);
                 *sv_globals.time = sv.time as f32;
-                *sv_globals.self_entity = (ent as usize).wrapping_sub(sv.map.edicts as usize) as i32;
+                *sv_globals.self_entity = crate::edict_offset(sv.map.edicts.cast(), ent.cast());
                 *pr_globals.add(OFS_PARM0) = delta;
                 *sv_globals.client_reenter
             };

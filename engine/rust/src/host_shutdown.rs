@@ -41,11 +41,6 @@ mod disconnect {
     pub(super) fn run_qc(active: i32, spawned: i32) -> bool {
         (!cfg!(feature = "h2ded_target") || active != 0) && spawned != 0
     }
-
-    // The VM identifies an entity by byte offset, not by slot number.
-    pub(super) fn self_entity(edict: usize, base: usize) -> i32 {
-        edict.wrapping_sub(base) as i32
-    }
 }
 
 crate::vm_export!(SV_DropClient, SV_TryDropClient, drop_client(crash: c_int));
@@ -73,7 +68,7 @@ pub(crate) unsafe fn drop_client(crash: c_int) -> crate::vm_callback::VmResult<(
         if !edict.is_null() && disconnect::run_qc(active, spawned) {
             // SAFETY: a spawned client has bound QC globals and a map edict.
             let (saved, base) = unsafe { (*sv_globals.self_entity, sv.map.edicts) };
-            let entity = disconnect::self_entity(edict as usize, base as usize);
+            let entity = crate::edict_offset(base.cast(), edict.cast());
             // SAFETY: install self for this call only. On cancellation the
             // VM owns recovery; never write back into a discarded program.
             unsafe {

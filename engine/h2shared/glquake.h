@@ -255,6 +255,27 @@ extern	float		gldepthmin, gldepthmax;
 extern	int		glx, gly, glwidth, glheight;
 extern	qboolean	r_envmap;	/* drawing a cube face, not the player view */
 
+/* Map a CANVAS_DEFAULT (vid.width x vid.height) viewport rectangle into the
+ * target's actual pixel dimensions so 3D projection and aspect calculations
+ * stay unaffected when scr_pixelaspect squashes vid.width / vid.height
+ * for the 2D interface (#3629). */
+static inline void GL_ViewRectToPixels (const vrect_t *v, int target_w, int target_h,
+					float *out_w, float *out_h)
+{
+	float	w = (float)v->width;
+	float	h = (float)v->height;
+
+	if (target_w > 0 && target_h > 0 && vid.width > 0 && vid.height > 0)
+	{
+		w = (v->width == vid.width) ? (float)target_w
+					    : ((float)v->width * (float)target_w / (float)vid.width);
+		h = (v->height == vid.height) ? (float)target_h
+					      : ((float)v->height * (float)target_h / (float)vid.height);
+	}
+	*out_w = w;
+	*out_h = h;
+}
+
 extern	glmode_t	gl_texmodes[NUM_GL_FILTERS];
 
 /* hardware-caps related globals */

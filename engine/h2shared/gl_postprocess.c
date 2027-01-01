@@ -3827,7 +3827,16 @@ static void PP_DiamondBloom (void)
 	    v->width <= 0 || v->height <= 0)
 		return;
 
-	JS_BloomSize (gl_bloom_sample_size.value, pp_native_w, pp_native_h, v->width, v->height, &w, &h);
+	{
+		float view_w, view_h;
+		int bw, bh;
+		GL_ViewRectToPixels (v, pp_native_w, pp_native_h, &view_w, &view_h);
+		bw = (int)(view_w + 0.5f);
+		bh = (int)(view_h + 0.5f);
+		if (bw < 1) bw = 1;
+		if (bh < 1) bh = 1;
+		JS_BloomSize (gl_bloom_sample_size.value, pp_native_w, pp_native_h, bw, bh, &w, &h);
+	}
 	if (w != bloom_w[0] || h != bloom_h[0])
 	{
 		PP_DeleteBloomFBOs ();
