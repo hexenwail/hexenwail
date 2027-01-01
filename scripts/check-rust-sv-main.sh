@@ -641,10 +641,7 @@ grep -qE " [BD] sv_protocol\$" <<<"$syms" || {
 }
 for sym in master_adr sv_logfile sv_fraglogfile host_hunklevel \
 	sv_highchars sv_phs sv_namedistance \
-	maxclients maxspectators \
-	damageScale shyRespawn spartanPrint meleeDamScale \
-	manaScale tomeMode tomeRespawn w2Respawn altRespawn fixedLevel autoItems dmMode \
-	easyFourth patternRunner spawn; do
+	maxclients maxspectators; do
 	grep -qE " [BCD] $sym\$" <<<"$syms" || {
 		echo "FAIL: ${objects#"$engine_build"/} does not define $sym as global data, which the Rust slices I1 and I2 read" >&2
 		exit 1

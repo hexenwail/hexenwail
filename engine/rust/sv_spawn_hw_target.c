@@ -65,9 +65,7 @@ typedef struct {
 	void		*g_w2_respawn, *g_alt_respawn, *g_fixed_level, *g_auto_items, *g_dm_mode;
 	void		*g_easy_fourth, *g_pattern_runner, *g_max_players;
 	const int	*temp_edicts;
-	const float	*damage_scale, *shy_respawn, *spartan_print;
-	const float	*melee_scale, *mana_scale, *tome_mode, *tome_respawn, *w2_respawn, *alt_respawn;
-	const float	*fixed_level, *auto_items, *dm_mode, *easy_fourth, *pattern_runner, *maxclients;
+	const float	*maxclients;
 	int		max_models, max_signon, max_clients, spawn_parms, max_leafs, max_edicts;
 	int		connected, spawned, dead, loading, active;
 	int		spawnbaseline, normal, developer;
@@ -103,10 +101,7 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	GLOBAL(autoItems), GLOBAL(dmMode), GLOBAL(easyFourth), GLOBAL(patternRunner),
 	GLOBAL(max_players),
 	&max_temp_edicts.integer,
-	&damageScale.value, &shyRespawn.value,
-	&spartanPrint.value, &meleeDamScale.value, &manaScale.value, &tomeMode.value,
-	&tomeRespawn.value, &w2Respawn.value, &altRespawn.value, &fixedLevel.value,
-	&autoItems.value, &dmMode.value, &easyFourth.value, &patternRunner.value, &maxclients.value,
+	&maxclients.value,
 	MAX_MODELS, MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS, MAX_EDICTS,
 	cs_connected, cs_spawned, ss_dead, ss_loading, ss_active,
 	svc_spawnbaseline, _PRINT_NORMAL, _PRINT_DEVEL,
