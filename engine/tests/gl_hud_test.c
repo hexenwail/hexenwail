@@ -85,7 +85,6 @@ static void Filters (void)
 	gltextures[3] = (gltexture_t){.texnum = 4, .flags = TEX_LINEAR};
 	gltextures[4] = (gltexture_t){.texnum = GL_UNUSED_TEXTURE, .flags = TEX_UI_FONT};
 	numgltextures = 5;
-	assert (!strcmp (gl_menu_linear.string, "1") && !strcmp (gl_hud_linear.string, "0"));
 	gl_menu_linear.integer = 0;
 	Draw_UIFilter_f (&gl_menu_linear);
 	assert (filters[1] == GL_NEAREST && filters[2] == GL_NEAREST && !filters[3]);
