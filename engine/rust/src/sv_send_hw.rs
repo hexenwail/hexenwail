@@ -286,7 +286,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
     let inflictor = || -> (*const Vec3, *const Vec3, *const Vec3) {
         // SAFETY: only called for pending damage, when the VM byte offset
         // addresses a live inflictor in the edict allocation.
-        let other = unsafe { (*f.edicts).offset(*at::<c_int>(ent, f.dmg_inflictor) as isize) };
+        let other = unsafe { (*f.edicts).offset(crate::int_at(ent, f.dmg_inflictor) as isize) };
         (at(other, f.origin), at(other, f.mins), at(other, f.maxs))
     };
     // SAFETY: save/take and the inflictor vectors survive each msg write.
@@ -324,7 +324,7 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
     // A spectator tracking a player gets that player's status bar.
     // SAFETY: both fields are target ints in this client.
     let (track, spectator) = unsafe {
-        (*at::<c_int>(cl, f.spec_track), *at::<c_int>(cl, f.spectator))
+        (crate::int_at(cl, f.spec_track), crate::int_at(cl, f.spectator))
     };
     if let Some(slot) = frame::tracked_slot(spectator, track) {
         // SAFETY: the caller guarantees the one-based track is valid.
@@ -335,7 +335,7 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
     // SAFETY: the live edict supplies a VM string handle. Its resolved C
     // string is consumed immediately, before any other engine call.
     let weapon = unsafe {
-        let name = PR_GetString(*at::<c_int>(ent, f.weaponmodel));
+        let name = PR_GetString(crate::int_at(ent, f.weaponmodel));
         model_index(name)?
     };
 
@@ -435,7 +435,7 @@ unsafe fn valid_to_show_name(ent: *mut u8) -> bool {
 unsafe fn player(cl: *mut u8) -> bool {
     let f = facts();
     // SAFETY: state is initialized for all slots, spectator for spawned ones.
-    unsafe { state(cl) == CS_SPAWNED as c_uint && *at::<c_int>(cl, f.spectator) == 0 }
+    unsafe { state(cl) == CS_SPAWNED as c_uint && crate::int_at(cl, f.spectator) == 0 }
 }
 
 /// # Safety
@@ -534,7 +534,7 @@ unsafe fn write_score_extra(msg: *mut SizeBufC) {
     let hc = &raw mut host_client;
     // SAFETY: resolve the current player after the preceding score writes.
     let (class, level) = unsafe {
-        (*at::<c_int>(*hc, f.playerclass), *at::<f32>(f.edict.read(*hc), f.level))
+        (crate::int_at(*hc, f.playerclass), *at::<f32>(f.edict.read(*hc), f.level))
     };
     // SAFETY: msg is the live recipient's reliable buffer.
     unsafe { MSG_WriteByte(msg, crate::hw_score::class_level(class, level)) };

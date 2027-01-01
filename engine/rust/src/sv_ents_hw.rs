@@ -749,7 +749,7 @@ unsafe fn class_dependent_index(model: c_int, client: *mut u8) -> c_int {
         |i| unsafe { *name.add(i) },
         || {
             // SAFETY: HW stores the class as an int at this target offset.
-            let pc = unsafe { *client.add(h.client_playerclass).cast::<c_int>() };
+            let pc = unsafe { crate::int_at(client, h.client_playerclass) };
             if pc <= 0 || pc > PLAYER_MODELS as c_int {
                 b'1'
             } else {
@@ -868,7 +868,7 @@ unsafe fn write_delta(
     }
     // SAFETY: Read the protocol and reborrow the records after the lookup.
     let bits = unsafe {
-        let protocol = *client.add(h.client_protocol).cast::<c_int>();
+        let protocol = crate::int_at(client, h.client_protocol);
         delta::finish(&*from, &*to, bits, temp_index, protocol)
     };
     // SAFETY: The output state is live even if the number is invalid.
@@ -982,7 +982,7 @@ pub unsafe extern "C" fn SV_EmitPacketEntities(client: *mut u8, to: *const Packe
 
     // this is the frame that we are going to delta update from
     // SAFETY: This HW client has an initialized signed delta sequence.
-    let delta_sequence = unsafe { *client.add(h.client_delta_sequence).cast::<c_int>() };
+    let delta_sequence = unsafe { crate::int_at(client, h.client_delta_sequence) };
     if delta_sequence != -1 {
         // SAFETY: Mask the sequence to a slot of the active client's frame ring.
         unsafe {
@@ -1295,15 +1295,15 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
     for (j, cl) in crate::hw_client_slots(h.clients, h.client_size).enumerate() {
         let j = j as c_int;
         // SAFETY: j selects a complete slot. Read fields beyond state only if spawned.
-        if unsafe { *cl.add(h.client_state).cast::<c_int>() } != CS_SPAWNED {
+        if unsafe { crate::int_at(cl, h.client_state) } != CS_SPAWNED {
             continue;
         }
 
         // SAFETY: Both client records are live; only copy scalar fields.
         let (ent, spectator, spec_track) = unsafe {
             (h.client_edict.read(cl),
-             *cl.add(h.client_spectator).cast::<c_int>() != 0,
-             *client.add(h.client_spec_track).cast::<c_int>())
+             crate::int_at(cl, h.client_spectator) != 0,
+             crate::int_at(client, h.client_spec_track))
         };
 
         // ZOID visibility tracking
@@ -1555,7 +1555,7 @@ pub unsafe extern "C" fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut Siz
     let h = hf();
     // SAFETY: The target tables, sequence and client edict are live on this map.
     let (w, sequence, clent) = unsafe {
-        let sequence = *client.add(h.client_incoming_sequence).cast::<c_int>();
+        let sequence = crate::int_at(client, h.client_incoming_sequence);
         (facts(), sequence, h.client_edict.read(client))
     };
     // SAFETY: The mask selects the current frame within the client's ring.

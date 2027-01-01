@@ -321,7 +321,7 @@ unsafe fn create_baseline() -> VmResult<()> {
         let number = entnum;
         entnum += 1;
         // SAFETY: e is a valid edict; the target offsets select aligned fields.
-        if unsafe { *at::<c_int>(e, f.e_free) } != 0 {
+        if unsafe { crate::int_at(e, f.e_free) } != 0 {
             continue;
         }
         // SAFETY: the VM model index belongs to this non-free edict.
@@ -383,7 +383,7 @@ pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
         levelname::resolve(
             *at::<f32>(world, f.v_message),
             || host_string_count,
-            || *at::<c_int>(world, f.v_netname),
+            || crate::int_at(world, f.v_netname),
         )
     }
 }
@@ -409,7 +409,7 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
         // callback left it valid for this iteration.
         let client = unsafe { host_client };
         // SAFETY: client_state is an initialized integer at the target offset.
-        if unsafe { *at::<c_int>(client, f.client_state) } == CS_SPAWNED {
+        if unsafe { crate::int_at(client, f.client_state) } == CS_SPAWNED {
             // SAFETY: spawned clients have a live edict. The VM uses a byte
             // offset from the edict base, not an entity number.
             unsafe {
@@ -499,7 +499,7 @@ unsafe fn calc_phs() -> VmResult<()> {
     unsafe { CON_Printf(PRINT_NORMAL, c"Building PHS...\n".as_ptr()); }
 
     // SAFETY: the loaded model has the target's integer leaf count.
-    let num = unsafe { *at::<c_int>(*f.world, f.model_numleafs) };
+    let num = unsafe { crate::int_at(*f.world, f.model_numleafs) };
     if num < 1 || num > MAX_MAP_LEAFS as c_int {
         spawn_error!(c"%s: invalid visible leaf count %d".as_ptr(), c"SV_CalcPHS".as_ptr(), num);
     }
@@ -687,7 +687,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         precache::load_inline(
             f.model_precache, f.models, MAX_MODELS,
             |i| (&raw const LOCALMODELS[i]).cast(),
-            || *at::<c_int>(*f.world, f.model_submodels),
+            || crate::int_at(*f.world, f.model_submodels),
         );
     }
 
