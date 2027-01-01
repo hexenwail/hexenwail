@@ -10,7 +10,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use super::{h2_dgram, net_message, net_time, CON_Printf, SZ_Clear, CTL, LENGTH_MASK};
+use super::{h2_dgram, net_message, net_time, wire, CON_Printf, SZ_Clear, CTL};
 use crate::print_flags::PRINT_NORMAL;
 use crate::server_client_h2::{sv, sv_globals, svs};
 use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa};
@@ -28,6 +28,7 @@ use core::ptr;
 #[path = "net_dgrm_control/client.rs"]
 pub(crate) mod client;
 
+const CONTROL_HEADER: c_int = core::mem::size_of::<u32>() as c_int;
 const INVALID: Socket = !0;
 const NAME: *const c_char = c"HEXENII".as_ptr();
 const VERSION: c_int = 5;
@@ -45,16 +46,13 @@ use crate::shared_consts::{CVAR_SERVERINFO, SRC_COMMAND};
 mod protocol {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, CTL, LENGTH_MASK, VERSION};
+    use super::{c_int, wire, CTL, VERSION};
     use core::ffi::CStr;
 
-    pub(super) fn header(len: c_int) -> [u8; 4] {
-        (CTL | (len as u32 & LENGTH_MASK)).to_be_bytes()
-    }
-
-    pub(super) fn valid(bytes: [u8; 4], len: c_int) -> bool {
-        let word = u32::from_be_bytes(bytes);
-        word & !LENGTH_MASK == CTL && word & LENGTH_MASK == len as u32
+    // Unlike data packets, control packets allow no extra flags or trailing bytes.
+    pub(super) fn valid(header: u32, len: c_int) -> bool {
+        let (flags, total) = wire::unpack_header(header);
+        flags == CTL && total == len as usize
     }
 
     // The request numbers active players, not slots in the client array.
@@ -150,9 +148,9 @@ unsafe fn begin(command: c_int) {
 /// `begin` reserved the prefix in the current engine message.
 unsafe fn finish() {
     // SAFETY: the engine thread owns the in-progress message.
-    let header = protocol::header(unsafe { net_message.cursize });
-    // SAFETY: the reserved prefix spans four bytes; byte arrays have alignment one.
-    unsafe { net_message.data.cast::<[u8; 4]>().write(header); }
+    let header = wire::pack_header(CTL, unsafe { net_message.cursize } as usize);
+    // SAFETY: begin reserved one word in the byte-aligned message.
+    unsafe { net_message.data.cast::<u32>().write_unaligned(header); }
 }
 
 /// # Safety
@@ -179,17 +177,16 @@ unsafe fn read(index: c_int, socket: Socket, from: *mut QSockAddr) -> c_int {
 /// # Safety
 /// The engine thread has just received `len` bytes into net_message.
 unsafe fn valid(len: c_int) -> bool {
-    if len < 4 { return false; }
-    // SAFETY: the length check covers the byte-aligned prefix. Advance MSG
-    // even when the flags or declared length will fail validation.
-    let bytes = unsafe {
+    if len < CONTROL_HEADER { return false; }
+    // SAFETY: the length check covers one word. Advance MSG even when the
+    // flags or declared length will fail validation.
+    let header = unsafe {
         net_message.cursize = len;
         MSG_BeginReading();
-        let bytes = net_message.data.cast::<[u8; 4]>().read();
-        MSG_ReadLong();
-        bytes
+        MSG_ReadLong() as u32
     };
-    protocol::valid(bytes, len)
+    // Undo MSG's little-endian interpretation to recover the raw wire word.
+    protocol::valid(header.to_le(), len)
 }
 
 /// # Safety

@@ -488,6 +488,8 @@ static void requests(void)
 	request(WIRE("\xff\xff\xff\xff"), 0);
 	request(WIRE("\0\0\0\5\1"), 0);
 	request(WIRE("\x80\0\0\6\1"), 0);
+	request(WIRE(PLAYER "\0"), 0); /* trailing byte */
+	request(WIRE("\x80\1\0\6\3\1"), 0); /* CTL | DATA */
 	request(WIRE("\x80\0\0\5\7"), 0);
 	request(WIRE("\x80\0\0\7\2X\0"), 0);
 	request(WIRE("\x80\0\0\7\1X\0"), 0);

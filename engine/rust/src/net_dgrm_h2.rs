@@ -23,8 +23,7 @@ use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 #[path = "net_dgrm_control.rs"]
 pub(crate) mod control;
 
-const HEADER: usize = 8;
-const LENGTH_MASK: u32 = 0xffff;
+const HEADER: usize = size_of::<[u32; 2]>();
 const DATA: u32 = 0x0001_0000;
 const ACK: u32 = 0x0002_0000;
 const EOM: u32 = 0x0008_0000;
@@ -102,6 +101,19 @@ enum Send { First, Next, Resend }
 mod wire {
     use super::*;
 
+    // All packets start with this network-order word. Only data and ACK
+    // packets have a following sequence word; total includes both when present.
+    const LENGTH_MASK: u32 = 0xffff;
+
+    pub(super) fn pack_header(flags: u32, total: usize) -> u32 {
+        (flags | (total as u32 & LENGTH_MASK)).to_be()
+    }
+
+    pub(super) fn unpack_header(header: u32) -> (u32, usize) {
+        let word = u32::from_be(header);
+        (word & !LENGTH_MASK, (word & LENGTH_MASK) as usize)
+    }
+
     pub(super) fn hex(addr: &QSockAddr) -> [u8; 33] {
         let mut text = [0; 33];
         for (pair, &byte) in text.chunks_exact_mut(2).zip(&addr.storage) {
@@ -112,7 +124,7 @@ mod wire {
 
     pub(super) fn encode(packet: &mut DatagramState, flags: u32, seq: u32, bytes: &[u8]) -> c_int {
         let total = HEADER + bytes.len();
-        packet.length = (flags | total as u32).to_be();
+        packet.length = pack_header(flags, total);
         packet.sequence = seq.to_be();
         packet.data[..bytes.len()].copy_from_slice(bytes);
         total as c_int
@@ -169,12 +181,11 @@ mod wire {
             packet.short_packets = packet.short_packets.wrapping_add(1);
             return Packet::Ignore;
         }
-        let flags = u32::from_be(packet.length);
+        let (flags, total) = unpack_header(packet.length);
         if flags & CTL != 0 {
             return Packet::Ignore;
         }
         // Never consume stale scratch bytes. Extra trailing bytes are ignored.
-        let total = (flags & LENGTH_MASK) as usize;
         if total < HEADER || total > n as usize || total > HEADER + MAX_DATAGRAM {
             packet.short_packets = packet.short_packets.wrapping_add(1);
             return Packet::Ignore;
@@ -427,7 +438,7 @@ pub unsafe extern "C" fn Datagram_GetMessage(sock: *mut QSocket) -> c_int {
         // SAFETY: ACK even duplicates and future fragments to the address Read
         // supplied. The sequence stays in scratch and ACKs don't count as sends.
         unsafe {
-            h2_dgram.length = (HEADER as u32 | ACK).to_be();
+            h2_dgram.length = wire::pack_header(ACK, HEADER);
             write_packet(sock, HEADER as c_int, &raw mut from.0);
         }
         // SAFETY: reload the socket after the driver's synchronous Write.
