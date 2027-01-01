@@ -31,6 +31,8 @@ if [[ ${1:-} == -- ]]; then
     run=("$@")
 else
     cp -R "$port/tests" "$port/Cargo.toml" "$port/build.rs" "$work/$port/"
+    mkdir -p "$work/engine/rust/tests"
+    cp engine/rust/tests/shared_abi.rs "$work/engine/rust/tests/"
     run=(replay)
 fi
 cd "$work"
