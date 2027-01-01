@@ -30,7 +30,7 @@
 
 /* rust/src/pr_builtins.rs. Host actions, including any operation that can
  * abort or reenter QC, take place only between calls to these leaves. */
-float VM_Roll (int, int, float);
+float VM_Roll (int, int);
 float VM_Round (float, int);
 float VM_Fabs (float);
 float VM_Floor (float);
@@ -1444,30 +1444,6 @@ static void PF_vectoangles (void)
 
 /*
 =================
-PF_Random
-
-Returns a number from 0 <= num < 1
-
-random()
-=================
-*/
-/* Keep hwsv's original rolls and silent extension queries unless the
- * operator opts in. Before registration both numeric fields were zero. */
-#ifdef H2W
-cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "0", CVAR_ARCHIVE};
-cvar_t	pr_checkextension = {"pr_checkextension", "0", CVAR_NONE};
-#else
-cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "1", CVAR_ARCHIVE};
-
-/* Spike's master switch over QuakeC extension negotiation.  Ironwail's name
- * and default verbatim; 0 makes checkextension answer "no" to everything
- * including anything we might later advertise, which is the one place to reach
- * for when a mod misreads the answer.  uhexen2-a5nn.35 */
-cvar_t	pr_checkextension = {"pr_checkextension", "1", CVAR_NONE};
-#endif
-
-/*
-=================
 PF_checkextension -- #130
 float checkextension(string extname)
 
@@ -1531,7 +1507,7 @@ cvar to 0 restores the old values bit for bit rather than approximately.
 static float PR_RandomFloat (void)
 {
 #ifdef PR_EXEC_LIVE
-	return VM_Roll (rand(), RAND_MAX, sv_gameplayfix_random.value);
+	return VM_Roll (rand(), RAND_MAX);
 #else
 	if (sv_gameplayfix_random.value)
 		return (float) (((rand() & 0x7fff) + 0.5) * (1.0 / 0x8000));

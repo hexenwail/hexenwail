@@ -386,7 +386,8 @@ void PR_ExtensionAsked (int extnum, const char *rawname);
 void PR_ResetExtensionQueries (void);
 	/* Called on progs load; the answers are per-mod. */
 
-extern	cvar_t	pr_checkextension;	/* 0 blocks the lot.  pr_cmds.c */
+extern	cvar_t	pr_checkextension;	/* 0 blocks the lot. */
+extern	cvar_t	sv_gameplayfix_random;
 
 extern const builtin_t *pr_builtins;
 extern int pr_numbuiltins;

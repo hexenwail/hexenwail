@@ -20,6 +20,7 @@ int pr_argc;
 static int self;
 static vec3_t forward = {1, 0, 0};
 cvar_t teamplay, deathmatch, sv_aim, registered, oem;
+cvar_t sv_gameplayfix_random, pr_checkextension;
 qboolean ignore_precache;
 static char long_arg[1200];
 static const char *texts[] = {

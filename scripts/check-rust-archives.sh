@@ -270,6 +270,10 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" net_landrivers "$h2"
         check_count "$file" UDP_Init "$h2"
         check_count "$file" sv_protocol_userset "$h2"
+        for sym in PR_RegisterGameCvars nomonsters gamecfg savedgamecfg \
+                   scratch1 scratch2 scratch3 scratch4 saved1 saved2 saved3 saved4; do
+            check_count "$file" "$sym" "$h2"
+        done
         if [[ $h2 == 1 ]]; then
             for sym in sv svs localmodels current_skill sv_max_edicts sv_protocol sv_kingofhill sv_datagram_dropped info_mask info_mask2 \
                        sv_sound_distance sv_update_player sv_update_monsters sv_update_missiles \
@@ -474,7 +478,8 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Edicts "$h2"
     check_count "$archive" Host_CopyFiles 0
     for sym in host_parms host_initialized realtime host_frametime developer hostname \
-               fraglimit timelimit teamplay samelevel noexit skill coop deathmatch randomclass sv_aim sv_ce_scale sv_ce_max_size; do
+               fraglimit timelimit teamplay samelevel noexit skill coop deathmatch randomclass sv_aim sv_ce_scale sv_ce_max_size \
+               sv_gameplayfix_random pr_checkextension; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1
     done
