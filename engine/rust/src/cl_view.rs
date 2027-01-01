@@ -349,15 +349,13 @@ pub unsafe extern "C" fn V_ParseDamage() {
     use crate::{
         libc_ffi::IN_GPRumble,
         movement::basis,
-        msg_io::{MSG_ReadByte, MSG_ReadCoord},
+        msg_io::{read_coords, MSG_ReadByte},
         texteff::{TextEff_BloodHit, TextEff_Rand},
         vector::dot,
     };
     // SAFETY: Only these two byte and three checked coordinate reads use
     // the selected message. Leave truncation reporting to the shared reader.
-    let (armor, blood, mut from): (_, _, Vec3) = unsafe {
-        (MSG_ReadByte(), MSG_ReadByte(), core::array::from_fn(|_| MSG_ReadCoord()))
-    };
+    let (armor, blood, mut from) = unsafe { (MSG_ReadByte(), MSG_ReadByte(), read_coords()) };
     let count = ((blood + armor) as f32 * 0.5).max(10.0);
     // SAFETY: Damage processing owns the local clock, overlay and private
     // random state. Neither text effect retains the supplied references.
@@ -569,7 +567,7 @@ pub unsafe extern "C" fn V_RenderView() {
 fn intermission_view(state: &mut ClientState, ent: &RenderEntity, sway: Vec3) -> (Vec3, Vec3) {
     let mut eye = ent.origin;
     eye[2] += state.crouch;
-    let angles = core::array::from_fn(|i| ent.angles[i] + sway[i]);
+    let angles = crate::vector::add(ent.angles, sway);
     state.view_model.model = core::ptr::null_mut();
     (eye, angles)
 }
@@ -695,11 +693,11 @@ fn position_view(
     eye[2] += state.crouch + bob;
     let mut angles = state.view_angles;
     view_roll(state, &mut angles, facing, roll, remaining, dt);
+    angles = crate::vector::add(angles, sway);
     let (forward, right, vertical) = crate::movement::basis([-facing[0], facing[1], facing[2]]);
     let mut gun = origin;
     gun[2] += state.crouch;
     for i in 0..3 {
-        angles[i] += sway[i];
         // Bias off BSP planes before bounding the eye to the clipping hull.
         eye[i] += 1.0 / 32.0;
         eye[i] += x * forward[i] + y * right[i] + z * vertical[i];

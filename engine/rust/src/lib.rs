@@ -20,6 +20,13 @@ extern crate std;
 // BEGIN shared replay ABI
 #[allow(dead_code)]
 #[forbid(unsafe_code)]
+pub(crate) fn hex_byte(byte: u8) -> [u8; 2] {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]]
+}
+
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
 pub(crate) fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
     let value = value.into();
     let mut start = dst.len();
@@ -90,6 +97,23 @@ pub(crate) mod player_class {
 
         pub fn id(self) -> i32 { self.0 }
         pub fn index(self) -> usize { (self.0 - 1) as usize }
+    }
+}
+
+// HexenWorld svc_updatedminfo and svc_updatepclass share one scoreboard byte.
+#[allow(dead_code)]
+#[forbid(unsafe_code)]
+pub(crate) mod hw_class_level {
+    const LEVEL_BITS: u32 = 5;
+    const LEVEL_MASK: i32 = (1 << LEVEL_BITS) - 1;
+
+    // MSG_WriteByte takes the full shifted int, even for out-of-range classes.
+    pub fn pack(class: i32, level: i32) -> i32 {
+        class.wrapping_shl(LEVEL_BITS) | (level & LEVEL_MASK)
+    }
+
+    pub fn unpack(byte: u8) -> (i32, i32) {
+        ((byte >> LEVEL_BITS) as i32, byte as i32 & LEVEL_MASK)
     }
 }
 
@@ -220,8 +244,29 @@ pub(crate) mod vector {
     use crate::Vec3;
 
     #[inline]
+    pub fn add(a: Vec3, b: Vec3) -> Vec3 {
+        [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+    }
+
+    #[inline]
+    pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    #[inline]
+    pub fn advance(start: Vec3, scale: f32, delta: Vec3) -> Vec3 {
+        core::array::from_fn(|i| start[i] + scale * delta[i])
+    }
+
+    #[inline]
     pub fn dot(a: Vec3, b: Vec3) -> f32 {
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    // Single-precision BSP tests only. The server hull trace uses DotProductDBL.
+    #[inline]
+    pub fn plane_distance(point: Vec3, normal: Vec3, dist: f32) -> f32 {
+        dot(point, normal) - dist
     }
 
     #[inline]
@@ -240,6 +285,16 @@ pub(crate) mod vector {
         length(v) as f32
     }
 
+    #[inline]
+    pub fn distance(a: Vec3, b: Vec3) -> f64 {
+        length(sub(a, b))
+    }
+
+    #[inline]
+    pub fn distance_f32(a: Vec3, b: Vec3) -> f32 {
+        distance(a, b) as f32
+    }
+
     // VectorNormalize rounds both the length and the reciprocal to float.
     // Spatialization already needs the length before its inaudible early exit.
     #[inline]
@@ -255,6 +310,12 @@ pub(crate) mod vector {
         let length = length_f32(*v);
         normalize_with_length(v, length);
         length
+    }
+
+    // VectorMA with a double scale rounds only when storing the component.
+    #[inline]
+    pub fn ma_component(base: f32, scale: f64, delta: f32) -> f32 {
+        (f64::from(base) + scale * f64::from(delta)) as f32
     }
 }
 
@@ -887,6 +948,75 @@ pub(crate) mod entity_update {
         pub type PackedRaven = [u8; 6];
         pub const MISSILE_ICE_MACE: i32 = 1;
         pub const MISSILE_MAGIC: i32 = 2;
+
+        #[forbid(unsafe_code)]
+        pub mod projectile {
+            use super::{PackedRaven, PackedXyz};
+            use crate::Vec3;
+            #[cfg(feature = "sv_ents_hw")]
+            use crate::c_cast::cvt_c;
+
+            const AXIS_BITS: u32 = 12;
+            const BIAS: i32 = 1 << AXIS_BITS;
+            const UNIT_SHIFT: u32 = 1;
+            const NIBBLE: u32 = AXIS_BITS - 8;
+
+            // C narrows only the completed bytes. Out-of-range X can spill
+            // into Y, and Z into the missile kind or raven pitch.
+            #[cfg(feature = "sv_ents_hw")]
+            pub fn pack_xyz(origin: &Vec3, top: i32) -> PackedXyz {
+                let [x, y, z] = origin.map(|v| cvt_c(v + BIAS as f32) >> UNIT_SHIFT);
+                [
+                    x as u8,
+                    ((x >> 8) | (y << NIBBLE)) as u8,
+                    (y >> NIBBLE) as u8,
+                    z as u8,
+                    ((z >> 8) | (top << NIBBLE)) as u8,
+                ]
+            }
+
+            pub fn unpack_xyz([a, b, c, d, e]: PackedXyz) -> (Vec3, i32) {
+                let xy = i32::from_le_bytes([a, b, c, 0]);
+                let z = i32::from(u16::from_le_bytes([d, e]));
+                let origin = [xy, xy >> AXIS_BITS, z].map(|v| {
+                    (((v & (BIAS - 1)) << UNIT_SHIFT) - BIAS) as f32
+                });
+                (origin, i32::from(e >> NIBBLE))
+            }
+
+            const PITCH_STEPS: i32 = 1 << NIBBLE;
+            const FRAME_SHIFT: u32 = 5;
+
+            // Only the first raven group shares its yaw byte with a frame.
+            fn yaw_steps(framed: bool) -> i32 {
+                if framed { 1 << FRAME_SHIFT } else { 256 }
+            }
+
+            #[cfg(feature = "sv_ents_hw")]
+            pub fn pack_raven(origin: &Vec3, angles: &Vec3, frame: Option<f32>) -> PackedRaven {
+                // Multiply then divide in f32: a precomputed reciprocal
+                // changes the truncation at some step boundaries.
+                let pitch = cvt_c(PITCH_STEPS as f32 * angles[0] / 360.0) & (PITCH_STEPS - 1);
+                let steps = yaw_steps(frame.is_some());
+                let yaw = cvt_c(steps as f32 * angles[1] / 360.0) & (steps - 1);
+                let frame = frame.map_or(0, |frame| cvt_c(frame) & 7);
+                let [a, b, c, d, e] = pack_xyz(origin, pitch);
+                [a, b, c, d, e, (yaw | (frame << FRAME_SHIFT)) as u8]
+            }
+
+            pub fn unpack_raven([a, b, c, d, e, last]: PackedRaven, framed: bool) -> (Vec3, Vec3, i32) {
+                let (origin, pitch) = unpack_xyz([a, b, c, d, e]);
+                let steps = yaw_steps(framed);
+                let yaw = i32::from(last) & (steps - 1);
+                let frame = if framed { i32::from(last >> FRAME_SHIFT) } else { 0 };
+                let angles = [
+                    pitch as f32 * (360.0 / PITCH_STEPS as f32),
+                    yaw as f32 * (360.0 / steps as f32),
+                    0.0,
+                ];
+                (origin, angles, frame)
+            }
+        }
     }
 }
 
@@ -903,11 +1033,22 @@ pub(crate) mod lerp_flags {
     pub const FLASH_HELD: i32 = 1 << 6;
 }
 
-// Server PVS and PHS rows use the low bit first. Linked edicts already
+// PVS and PHS rows use the low bit first. Linked edicts already
 // store bit indices; BSP queries still count the solid leaf at zero.
 #[allow(dead_code)]
 #[forbid(unsafe_code)]
 pub(crate) mod pvs {
+    // Packed BSP rows include the final partial byte, but no solid-leaf bit.
+    pub const fn row_bytes(leaves: usize) -> usize {
+        leaves.div_ceil(8)
+    }
+
+    // Only HW's precomputed PVS/PHS tables pad each row to a 32-bit word.
+    // The fat PVS uses a different padding rule.
+    pub const fn hw_row_stride(leaves: usize) -> usize {
+        super::align_up(row_bytes(leaves), 4)
+    }
+
     #[inline]
     pub fn test(bit: isize, read: impl FnOnce(isize) -> u8) -> bool {
         read(bit >> 3) & (1 << (bit & 7)) != 0
@@ -1325,6 +1466,32 @@ pub(crate) mod libc_ffi {
     // adds its own line ending on the fatal path.
     pub const HOST_ERROR_LINE: &core::ffi::CStr = c"Host_Error: %s\n";
     pub const HOST_ERROR_MESSAGE: &core::ffi::CStr = c"Host_Error: %s";
+
+    // glibc, musl and Emscripten use __errno_location. Darwin and the
+    // BSDs expose two other spellings, and Windows uses the CRT's _errno.
+    #[cfg(any(unix, windows))]
+    extern "C" {
+        #[cfg_attr(any(target_os = "macos", target_os = "ios", target_os = "freebsd",
+                       target_os = "dragonfly"), link_name = "__error")]
+        #[cfg_attr(any(target_os = "openbsd", target_os = "netbsd"), link_name = "__errno")]
+        #[cfg_attr(windows, link_name = "_errno")]
+        fn __errno_location() -> *mut c_int;
+    }
+
+    /// Capture immediately after a failed call, before libc can overwrite it.
+    #[cfg(any(unix, windows))]
+    #[inline]
+    pub(crate) fn errno() -> c_int {
+        // SAFETY: libc returns this thread's initialized errno slot.
+        unsafe { *__errno_location() }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[inline]
+    pub(crate) fn set_errno(value: c_int) {
+        // SAFETY: libc returns this thread's writable errno slot.
+        unsafe { *__errno_location() = value };
+    }
 
     // Engine paths are UTF-8. On Windows only Sys_fopen may fall back to
     // the narrow CRT; elsewhere standalone replays link libc directly.
@@ -2532,17 +2699,24 @@ pub mod chase;
 #[cfg(feature = "cdaudio")]
 pub mod cdaudio;
 #[cfg(any(
+    feature = "sv_main_connect",
+    feature = "sv_main_datagram",
+    feature = "sv_send_hw",
+    feature = "sv_main_hw",
     feature = "sv_ucmd_hw",
     feature = "host_spawn_replay",
     all(feature = "engine_storage", feature = "sv_main_init")
 ))]
 mod sv_signon;
 #[cfg(any(
-    feature = "sv_quakestats",
+    feature = "sv_main_connect",
+    feature = "sv_main_init",
+    feature = "sv_main_datagram",
+    feature = "sv_main_hw",
+    feature = "pr_exec_live",
     feature = "sv_send_hw",
     feature = "sv_ucmd_hw",
-    feature = "host_spawn_replay",
-    all(feature = "engine_storage", feature = "sv_main_init")
+    feature = "host_spawn_replay"
 ))]
 mod sv_stats;
 #[cfg(feature = "sv_quakestats")]
@@ -2673,7 +2847,7 @@ mod hw_score {
 
     #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw", feature = "pr_exec_live"))]
     pub(super) fn class_level(class: i32, level: f32) -> i32 {
-        class.wrapping_shl(5) | (cvt_c(level) & 31)
+        crate::hw_class_level::pack(class, cvt_c(level))
     }
 
     /// Append a scoreboard opcode and two byte fields. A write can roll the
@@ -2688,8 +2862,7 @@ mod hw_score {
     ) {
         // SAFETY: each write uses the same live sizebuf, not a cached data pointer.
         unsafe {
-            MSG_WriteByte(msg, opcode);
-            MSG_WriteByte(msg, first());
+            crate::sv_stats::write_prefix(|| msg, opcode, first);
             MSG_WriteByte(msg, second());
         }
     }

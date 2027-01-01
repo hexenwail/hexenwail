@@ -161,7 +161,7 @@ unsafe extern "C" fn tracepos() {
     unsafe {
         crate::mathlib::AngleVectors((&raw const cl.view_angles).cast(), end.as_mut_ptr(), ptr::null_mut(), ptr::null_mut());
     }
-    for i in 0..3 { end[i] = start[i] + 8192.0 * end[i]; }
+    end = crate::vector::advance(start, 8192.0, end);
     // Hull zero only. A miss leaves fraction untouched, unlike a hit at (0,0,0).
     let mut hit = Trace::sweep(end, ptr::null_mut());
     // SAFETY: C supplies offsetof(qmodel_t, hulls) for this renderer. The

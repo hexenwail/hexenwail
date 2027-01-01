@@ -26,4 +26,5 @@ print filter|style < level|style + 1 < level
 format substitution|*substituted == 0|*substituted == 1
 style clamp|clamp(0, 25)|clamp(0, 24)
 self only|spawn & 16 != 0|spawn & 32 != 0
+text opcode|TextOpcode::Byte(opcode)|TextOpcode::Byte(crate::svc_ops::SVC_PRINT)
 MUTANTS

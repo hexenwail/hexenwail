@@ -9,8 +9,8 @@ clip offset|from[2] -= z;|from[2] += z;
 rotation|trace_angles(pe.angles)|trace_angles([0.0; 3])
 entity tie|trace.fraction < total.fraction|trace.fraction <= total.fraction
 solid flags|trace.startsolid = 1;|trace.startsolid = 0;
-world translation|trace.endpos[j] += pe.origin[j];|trace.endpos[j] -= pe.origin[j];
+world translation|vector::add(trace.endpos, pe.origin)|vector::sub(trace.endpos, pe.origin)
 point contents|model_hull(&pmove.physents[0], 0)|model_hull(&pmove.physents[0], 1)
 position validity|trace.startsolid == 0|trace.startsolid != 0
-oblique distance|dot(plane.normal, *p) - plane.dist|dot(plane.normal, *p) + plane.dist
+oblique distance|plane_distance(*p, plane.normal, plane.dist)|plane_distance(*p, plane.normal, -plane.dist)
 CONTROLS

@@ -12,7 +12,7 @@ use crate::cmd_api::cmd_source;
 use crate::edict_h2::Edict;
 use crate::libc_ffi::{sv_player, CON_Printf, EDICT_NUM, Sys_DoubleTime};
 use crate::msg_io::{
-    MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort, MSG_WriteString,
+    MSG_WriteByte, MSG_WriteShort, MSG_WriteString,
 };
 use crate::pr_records::progs;
 use crate::server_client_h2::{
@@ -60,8 +60,9 @@ extern "C" {
     fn SV_UpdateEffects(msg: *mut SizeBufC);
 }
 
+use crate::sv_stats::write_prefix;
 use crate::svc_ops::{
-    SVC_SETANGLE, SVC_SIGNONNUM, SVC_TIME, SVC_UPDATECLASS, SVC_UPDATECOLORS,
+    SVC_UPDATECLASS, SVC_UPDATECOLORS,
     SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
 };
 
@@ -157,8 +158,7 @@ pub unsafe extern "C" fn Host_Spawn_f() {
     // use the initialized sizebuf and its normal overflow policy.
     let msg = unsafe { &raw mut (*host_client).message };
     let count = unsafe {
-        MSG_WriteByte(msg, SVC_TIME);
-        MSG_WriteFloat(msg, sv.time as f32);
+        crate::sv_signon::write_time(msg, || sv.time);
         svs.maxclients
     };
     for i in 0..count {
@@ -166,17 +166,13 @@ pub unsafe extern "C" fn Host_Spawn_f() {
         // terminated name. The message writers consume all inputs inline.
         unsafe {
             let client = svs.clients.add(i as usize);
-            MSG_WriteByte(msg, SVC_UPDATENAME);
-            MSG_WriteByte(msg, i);
+            write_prefix(|| msg, SVC_UPDATENAME, || i);
             MSG_WriteString(msg, (&raw const (*client).name).cast());
-            MSG_WriteByte(msg, SVC_UPDATECLASS);
-            MSG_WriteByte(msg, i);
+            write_prefix(|| msg, SVC_UPDATECLASS, || i);
             MSG_WriteByte(msg, cvt_c((*client).playerclass));
-            MSG_WriteByte(msg, SVC_UPDATEFRAGS);
-            MSG_WriteByte(msg, i);
+            write_prefix(|| msg, SVC_UPDATEFRAGS, || i);
             MSG_WriteShort(msg, (*client).old_frags);
-            MSG_WriteByte(msg, SVC_UPDATECOLORS);
-            MSG_WriteByte(msg, i);
+            write_prefix(|| msg, SVC_UPDATECOLORS, || i);
             MSG_WriteByte(msg, (*client).colors);
         }
     }
@@ -218,13 +214,11 @@ pub unsafe extern "C" fn Host_Spawn_f() {
     // SAFETY: read only the two restored angles; the client data writer
     // consumes the selected slot, player and initialized stream synchronously.
     unsafe {
-        MSG_WriteByte(msg, SVC_SETANGLE);
-        write_angle(msg, (*ent).v.angles[0], js);
-        write_angle(msg, (*ent).v.angles[1], js);
-        write_angle(msg, 0.0, js);
+        crate::sv_signon::write_setangle(msg, &raw const (*ent).v.angles, Some(0.0), |angle| {
+            write_angle(msg, angle, js)
+        });
         SV_WriteClientdataToMessage(host_client, sv_player.cast(), msg);
-        MSG_WriteByte(msg, SVC_SIGNONNUM);
-        MSG_WriteByte(msg, 3);
+        crate::sv_signon::write_stage(msg, 3);
         (*host_client).sendsignon = 1;
     }
 }

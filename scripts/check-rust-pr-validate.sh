@@ -19,7 +19,7 @@ diff -u "$records" "$work/abi"
 
 cargo test --release --offline --manifest-path "$port/Cargo.toml" \
     --target-dir "$work/replay" --test replay -- --test-threads=1 | tee "$work/results"
-for test in validation return_span first_failure_after_tail_request; do
+for test in validation only_branch_operand_is_signed return_span first_failure_after_tail_request; do
     grep -Fxq "test $test ... ok" "$work/results" || {
         echo "FAIL: missing pr_validate replay $test" >&2
         exit 1

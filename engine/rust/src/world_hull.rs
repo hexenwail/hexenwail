@@ -334,7 +334,7 @@ mod selection {
             return h;
         }
 
-        let size: Vec3 = core::array::from_fn(|i| maxs[i] - mins[i]);
+        let size = crate::vector::sub(maxs, mins);
         #[cfg(not(feature = "world_trace_hw"))]
         let pentacles = || size[0] <= 8.0 && (spawnflags() & 1) != 0;
         #[cfg(feature = "world_trace_hw")]

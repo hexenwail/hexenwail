@@ -14,7 +14,7 @@
 
 use crate::brush_types::{Leaf, Node, Plane};
 use crate::shared_consts::MAX_MAP_LEAFS;
-use crate::vector::{dot, normalize, squared};
+use crate::vector::{dot, normalize, plane_distance, squared};
 use core::{array, ffi::c_void, ptr};
 
 use crate::Vec3;
@@ -89,7 +89,7 @@ fn pvs_word(row: &[u8], base: usize, left: usize) -> u32 {
         return u32::from_le_bytes(bytes[..4].try_into().unwrap());
     }
     let mut tail = 0;
-    for j in 0..(available + 7) / 8 {
+    for j in 0..crate::pvs::row_bytes(available) {
         tail |= (bytes[j] as u32) << (j * 8);
     }
     if available < left { tail |= u32::MAX << available; }
@@ -122,7 +122,7 @@ pub unsafe extern "C" fn RenderVis_MarkLeaves(
         &[][..]
     } else {
         // SAFETY: only borrow the logical row, never cache padding.
-        unsafe { core::slice::from_raw_parts(vis, count.min(MAX_MAP_LEAFS).div_ceil(8)) }
+        unsafe { core::slice::from_raw_parts(vis, crate::pvs::row_bytes(count.min(MAX_MAP_LEAFS))) }
     };
     for base in (0..count).step_by(32) {
         let left = count - base;
@@ -383,6 +383,13 @@ pub unsafe extern "C" fn RenderVis_FrustumIndexes(planes: *const ClipPlane, stor
     }
 }
 
+// Software clipping promotes the rounded float dot product before subtracting
+// the plane offset. BSP splitters and lightmap tests subtract in float.
+#[inline]
+fn clip_distance(point: Vec3, normal: Vec3, dist: f32) -> f64 {
+    f64::from(dot(point, normal)) - f64::from(dist)
+}
+
 /// # Safety
 /// For each enabled flag supply a live clip plane and its corresponding
 /// initialized six-element row from `RenderVis_FrustumIndexes`.
@@ -399,7 +406,7 @@ unsafe fn soft_clip<const BRUSH: bool>(
         };
         let distance = |offset: usize| {
             let v = array::from_fn(|j| bounds[index[offset + j] as usize]);
-            dot(v, normal) as f64 - dist as f64
+            clip_distance(v, normal, dist)
         };
         if distance(0) <= 0.0 { return FULLY_CLIPPED; }
         let d = distance(3);
@@ -428,7 +435,7 @@ pub unsafe extern "C" fn RenderVis_Bmodel(
     for i in 0..4 {
         // SAFETY: i selects one of the four initialized plane equations.
         let (normal, dist) = unsafe { ((*planes.add(i)).normal, (*planes.add(i)).dist) };
-        let d = dot(*origin, normal) as f64 - dist as f64;
+        let d = clip_distance(*origin, normal, dist);
         if d <= -(radius as f64) { return FULLY_CLIPPED; }
         if d <= radius as f64 { flags |= 1 << i; }
     }
@@ -539,11 +546,10 @@ impl World {
     unsafe fn distance(&self, node: *const Node) -> f32 {
         // SAFETY: the loaded splitter owns a plane, not a leaf payload.
         let (p, origin) = unsafe { (&*(*node).plane, &*self.modelorg) };
-        let projection = match p.kind {
-            0..=2 => origin[p.kind as usize],
-            _ => dot(*origin, p.normal),
-        };
-        projection - p.dist
+        match p.kind {
+            0..=2 => origin[p.kind as usize] - p.dist,
+            _ => plane_distance(*origin, p.normal, p.dist),
+        }
     }
 }
 

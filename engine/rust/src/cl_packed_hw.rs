@@ -134,30 +134,16 @@ extern "C" fn prepare_frame(
 mod wire {
     #![forbid(unsafe_code)]
     use super::{Missile, Raven, CAPACITY};
-    use crate::entity_update::hw::{PackedRaven, PackedXyz};
-
-    fn origin([a, b, c, d, e]: PackedXyz) -> [f32; 3] {
-        let xy = u32::from_le_bytes([a, b, c, 0]);
-        let z = u16::from_le_bytes([d, e]) as u32;
-        [xy, xy >> 12, z].map(|v| ((v & 4095) as i32 * 2 - 4096) as f32)
-    }
+    use crate::entity_update::hw::{projectile, PackedRaven, PackedXyz};
 
     pub(super) fn missile(bits: PackedXyz, _: i32) -> Missile {
-        Missile { origin: origin(bits), kind: (bits[4] >> 4).into() }
+        let (origin, kind) = projectile::unpack_xyz(bits);
+        Missile { origin, kind }
     }
 
-    pub(super) fn raven([a, b, c, d, e, f]: PackedRaven, model: i32) -> Raven {
-        let (yaw, frame) = if model == 0 {
-            (f32::from(f & 31) * (360.0 / 32.0), i32::from(f >> 5))
-        } else {
-            (f32::from(f) * (360.0 / 256.0), 0)
-        };
-        Raven {
-            origin: origin([a, b, c, d, e]),
-            angles: [f32::from(e >> 4) * (360.0 / 16.0), yaw, 0.0],
-            frame,
-            model,
-        }
+    pub(super) fn raven(bits: PackedRaven, model: i32) -> Raven {
+        let (origin, angles, frame) = projectile::unpack_raven(bits, model == 0);
+        Raven { origin, angles, frame, model }
     }
 
     // Stage only wire bytes that fit. Even a full pool must consume every

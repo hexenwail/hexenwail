@@ -87,7 +87,22 @@ static inline int QP_RouteEntry (const qp_routes_t *r, int fnum)
 }
 
 /* Quake's items and spawn parameters (defs.qc, client.qc). */
+#define QP_IT_SHOTGUN		1
+#define QP_IT_SUPER_SHOTGUN	2
+#define QP_IT_NAILGUN		4
+#define QP_IT_SUPER_NAILGUN	8
+#define QP_IT_GRENADE_LAUNCHER	16
+#define QP_IT_ROCKET_LAUNCHER	32
+#define QP_IT_LIGHTNING		64
 #define QP_IT_AXE		4096
+#define QP_IT_ARMOR1		8192
+#define QP_IT_ARMOR2		16384
+#define QP_IT_ARMOR3		32768
+#define QP_IT_INVISIBILITY	524288
+#define QP_IT_INVULNERABILITY	1048576
+#define QP_IT_SUIT		2097152
+#define QP_IT_QUAD		4194304
+
 #define QP_PARM_ITEMS		0	/* parm1 */
 #define QP_PARM_HEALTH		1	/* parm2 */
 #define QP_PARM_SHELLS		3	/* parm4 */
@@ -95,6 +110,13 @@ static inline int QP_RouteEntry (const qp_routes_t *r, int fnum)
 #define QP_PARM_ROCKETS		5	/* parm6 */
 #define QP_PARM_CELLS		6	/* parm7 */
 #define QP_PARM_WEAPON		7	/* parm8 */
+
+/* Quake's ammo caps (items.qc bound_other_ammo) and Shotgun first-pickup shells. */
+#define QP_MAX_SHELLS		100.0f
+#define QP_MAX_NAILS		200.0f
+#define QP_MAX_ROCKETS		100.0f
+#define QP_MAX_CELLS		100.0f
+#define QP_SHOTGUN_SHELLS	10.0f
 
 /* Where Quake's parm<i+1> lives in the joined image: pr_cross_globals.h
  * aliases it to Hexen II's numeric parameters, which skip H2's string
@@ -202,13 +224,175 @@ static inline const char *QP_MonsterName (const char *classname)
 	return "a monster";
 }
 
+/* Hexen II's Ring of Flight for the Quake player (#1264).  Three SP maps
+ * in the base campaign (meso9, romeric2, tower) and two in Portals place
+ * Ring_Flight; Quake has no flight powerup, and Hexen II's PlayerPreThink
+ * never runs for the Quake player so leaving the ring unticked would leave
+ * him flying forever.  Numbers match constant.hc (RING_FLIGHT, RING_FLIGHT_MAX)
+ * and client.hc (CheckRings, ClientReEnter). */
+#define QP_RING_FLIGHT		1
+#define QP_RING_FLIGHT_MAX	60.0f
+#define QP_RING_FLIGHT_LOW	25.0f
+
+enum {
+	QP_FLIGHT_NONE,
+	QP_FLIGHT_TICK,
+	QP_FLIGHT_LOW,
+	QP_FLIGHT_EXPIRED
+};
+
+static inline void QP_FlightClear (int *rings, int *rings_active, int *rings_low,
+				   float *ring_flight, float *ring_flight_time)
+{
+	*rings &= ~QP_RING_FLIGHT;
+	*rings_active &= ~QP_RING_FLIGHT;
+	*rings_low &= ~QP_RING_FLIGHT;
+	*ring_flight = 0.0f;
+	*ring_flight_time = 0.0f;
+}
+
+static inline int QP_FlightTick (int alive, int *rings, int *rings_active, int *rings_low,
+				 float *ring_flight, float *ring_flight_time, float now)
+{
+	if (!(*rings & QP_RING_FLIGHT))
+		return QP_FLIGHT_NONE;
+	if (!alive)
+	{
+		QP_FlightClear (rings, rings_active, rings_low, ring_flight, ring_flight_time);
+		return QP_FLIGHT_EXPIRED;
+	}
+	if (*ring_flight_time >= now)
+		return QP_FLIGHT_NONE;
+	*ring_flight -= 100.0f / QP_RING_FLIGHT_MAX;
+	*ring_flight_time = now + 1.0f;
+	if (*ring_flight <= 0.001f)
+	{
+		QP_FlightClear (rings, rings_active, rings_low, ring_flight, ring_flight_time);
+		return QP_FLIGHT_EXPIRED;
+	}
+	if (*ring_flight < QP_RING_FLIGHT_LOW && !(*rings_low & QP_RING_FLIGHT))
+	{
+		*rings_low |= QP_RING_FLIGHT;
+		return QP_FLIGHT_LOW;
+	}
+	return QP_FLIGHT_TICK;
+}
+
+/* Campaign weapon progression (#1264), without modifying Quake's progs.
+ * Hexen II places only four weapon classnames (wp_weapon2, wp_weapon3,
+ * wp_weapon4_head, wp_weapon4_staff); Hub 1 places wp_weapon2 three times
+ * (demo1, demo2, demo3), Hub 2 places wp_weapon3 four times and both
+ * wp_weapon4 halves, and Hub 3+ repeats wp_weapon4.  Upgrading on pickup
+ * when the earlier tier is already owned unlocks Quake's full arsenal
+ * (Shotgun -> Super Shotgun -> Nailgun -> Super Nailgun -> Grenade
+ * Launcher -> Rocket Launcher -> Thunderbolt) at campaign pace.
+ * Returns the upgraded Quake classname ("weapon_shotgun" is handled in C
+ * since vanilla Quake's weapon_touch has no branch for it), or NULL to
+ * run Quake's weapon_touch unchanged. */
+static inline const char *QP_WeaponUpgrade (const char *classname, int items,
+					    int deathmatch, const char **netname)
+{
+	if (!classname || deathmatch)
+		return NULL;
+	if (!strcmp (classname, "weapon_supershotgun") &&
+	    !(items & (QP_IT_SHOTGUN | QP_IT_SUPER_SHOTGUN)))
+	{
+		if (netname)
+			*netname = "Shotgun";
+		return "weapon_shotgun";
+	}
+	if (!strcmp (classname, "weapon_nailgun") &&
+	    (items & QP_IT_NAILGUN) && !(items & QP_IT_SUPER_NAILGUN))
+	{
+		if (netname)
+			*netname = "Super Nailgun";
+		return "weapon_supernailgun";
+	}
+	if (!strcmp (classname, "weapon_rocketlauncher") &&
+	    (items & QP_IT_ROCKET_LAUNCHER) && !(items & QP_IT_LIGHTNING))
+	{
+		if (netname)
+			*netname = "Thunderbolt";
+		return "weapon_lightning";
+	}
+	if (!strcmp (classname, "weapon_grenadelauncher") &&
+	    (items & QP_IT_GRENADE_LAUNCHER) && (items & QP_IT_ROCKET_LAUNCHER) &&
+	    !(items & QP_IT_LIGHTNING))
+	{
+		if (netname)
+			*netname = "Thunderbolt";
+		return "weapon_lightning";
+	}
+	return NULL;
+}
+
+/* Runtime-dropped Hexen II artifacts (DropBackpack / item_spawner ->
+ * spawn_artifact sets model, not classname).  Returns the matching Quake
+ * effect kind, or QP_DROP_REMOVE for unmapped Hexen II-only artifacts. */
+enum {
+	QP_DROP_REMOVE,
+	QP_DROP_HEALTH,
+	QP_DROP_MEGAHEALTH,
+	QP_DROP_CELLS,
+	QP_DROP_QUAD,
+	QP_DROP_INVULN,
+	QP_DROP_INVIS,
+	QP_DROP_FLIGHT
+};
+
+static inline int QP_DropArtifactKind (const char *model)
+{
+	if (!model)
+		return QP_DROP_REMOVE;
+	if (!strcmp (model, "models/a_hboost.mdl"))
+		return QP_DROP_HEALTH;
+	if (!strcmp (model, "models/a_shbost.mdl"))
+		return QP_DROP_MEGAHEALTH;
+	if (!strcmp (model, "models/a_mboost.mdl"))
+		return QP_DROP_CELLS;
+	if (!strcmp (model, "models/a_tome.mdl"))
+		return QP_DROP_QUAD;
+	if (!strcmp (model, "models/a_invinc.mdl"))
+		return QP_DROP_INVULN;
+	if (!strcmp (model, "models/a_invis.mdl"))
+		return QP_DROP_INVIS;
+	if (!strcmp (model, "models/ringft.mdl"))
+		return QP_DROP_FLIGHT;
+	return QP_DROP_REMOVE;
+}
+
+/* Quake's armor_touch upgrade rule: take the new armor only if its
+ * effective protection (type * value) strictly exceeds the current one. */
+static inline int QP_ApplyArmor (float *armortype, float *armorvalue, int *items,
+				 float new_type, float new_val, int new_bit)
+{
+	if (*armortype * *armorvalue >= new_type * new_val)
+		return 0;
+	*armortype = new_type;
+	*armorvalue = new_val;
+	*items = (*items & ~(QP_IT_ARMOR1 | QP_IT_ARMOR2 | QP_IT_ARMOR3)) | new_bit;
+	return 1;
+}
+
+/* Add ammo up to cap; returns 1 if the player received any ammo. */
+static inline int QP_AddAmmo (float *cur, float amount, float cap)
+{
+	if (amount <= 0.0f || *cur >= cap)
+		return 0;
+	*cur += amount;
+	if (*cur > cap)
+		*cur = cap;
+	return 1;
+}
+
 /* Hexen II pickups placed by the map, and the Quake pickup that spawns in
- * their place. The defaults await maintainer sign-off (#1174); change a
- * row here and nowhere else. A Quake name of "SUB_Remove" takes the pickup
- * off the map: Quake has nothing like it, and Hexen II's own touch would
- * hand the Quake player Hexen II inventory. Classnames not listed, puzzle
- * pieces among them, stay Hexen II's. Matched exactly, as ED_FindFunction
- * matches the spawn function. */
+ * their place (#1174, #1264).  Change a row here and nowhere else;
+ * tools/campaign_item_survey.py reads this table directly.  A Quake name
+ * of "SUB_Remove" takes the pickup off the map: Quake has nothing like
+ * it, and Hexen II's own touch would hand the Quake player Hexen II
+ * inventory.  Classnames not listed (puzzle pieces and Ring_Flight) stay
+ * Hexen II's.  Matched exactly, as ED_FindFunction matches the spawn
+ * function. */
 #define QP_SF_KEEP_BIG	-1	/* Hexen II mana's BIG (2) becomes Quake ammo's big (1) */
 typedef struct
 {
@@ -225,20 +409,22 @@ static const qp_pickup_t qp_pickups[] = {
 	{ "item_mana_blue",	"item_shells",			QP_SF_KEEP_BIG },
 	{ "item_mana_green",	"item_spikes",			QP_SF_KEEP_BIG },
 	{ "item_mana_both",	"item_rockets",			QP_SF_KEEP_BIG },
+	{ "art_manaboost",	"item_cells",			1 },	/* large cells (12) */
 	{ "item_armor_amulet",	"item_armor1",			0 },
 	{ "item_armor_bracer",	"item_armor1",			0 },
-	{ "item_armor_helmet",	"item_armor1",			0 },
-	{ "item_armor_breastplate", "item_armor2",		0 },
+	{ "item_armor_helmet",	"item_armor2",			0 },
+	{ "item_armor_breastplate", "item_armorInv",		0 },
 	{ "item_health",	"item_health",			0 },
 	{ "art_HealthBoost",	"item_health",			0 },
 	{ "art_SuperHBoost",	"item_health",			2 },	/* megahealth */
 	{ "Ring_WaterBreathing", "item_artifact_envirosuit",	0 },
+	{ "Ring_Regeneration",	"item_health",			2 },	/* megahealth */
+	{ "Ring_Turning",	"item_artifact_invulnerability", 0 },
 	{ "art_invincibility",	"item_artifact_invulnerability", 0 },
 	{ "art_invisibility",	"item_artifact_invisibility",	0 },
 	{ "art_tomeofpower",	"item_artifact_super_damage",	0 },
 	{ "art_torch",		"SUB_Remove",			0 },
 	{ "art_blastradius",	"SUB_Remove",			0 },
-	{ "art_manaboost",	"SUB_Remove",			0 },
 	{ "art_teleport",	"SUB_Remove",			0 },
 	{ "art_summon",		"SUB_Remove",			0 },
 	{ "art_glyph",		"SUB_Remove",			0 },

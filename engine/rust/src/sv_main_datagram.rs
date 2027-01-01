@@ -84,7 +84,7 @@ use crate::sv_artifacts as inventory;
 
 use crate::clientdata_bits::*;
 use crate::inventory_bits::*;
-use crate::svc_ops::{SVC_CLIENTDATA, SVC_NOP, SVC_TIME, SVC_UPDATEFRAGS, SVC_UPDATE_INV};
+use crate::svc_ops::{SVC_CLIENTDATA, SVC_NOP, SVC_UPDATEFRAGS, SVC_UPDATE_INV};
 
 use crate::world_consts::FL_ONGROUND;
 
@@ -512,8 +512,7 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> crate::vm_callback:
     // SAFETY: the header now refers to our stack storage; sample server
     // time and the player's edict in order after the preceding writes.
     let edict = unsafe {
-        MSG_WriteByte(&mut msg, SVC_TIME);
-        MSG_WriteFloat(&mut msg, sv.time as f32);
+        crate::sv_signon::write_time(&mut msg, || sv.time);
         (*client).edict
     };
     // SAFETY: the current spawned slot owns this player and its caches.

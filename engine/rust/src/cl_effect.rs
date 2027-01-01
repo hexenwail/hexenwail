@@ -197,7 +197,7 @@ mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, RenderEntity};
     use crate::cl_debris::{material, ChunkTrails};
-    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    use crate::msg_io::{read_coords, MSG_ReadAngle as angle, MSG_ReadByte as byte};
     use crate::shared_consts::{DRF_TRANSLUCENT, MAX_VISEDICTS, MLS_ABSLIGHT, SCALE_TYPE_XYONLY};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
@@ -207,6 +207,7 @@ mod live {
     static mut EFFECT_ENTITIES: [RenderEntity; ENTITY_COUNT] = unsafe { zeroed() };
     static mut USED: Slots = [0; ENTITY_WORDS];
     use crate::server_client_h2::map::effect_types::{Effect, Xbow};
+    use crate::vector::{add, advance};
     use crate::Vec3;
 
     struct Volley {
@@ -234,7 +235,7 @@ mod live {
     /// Own the active MSG cursor at a volley origin or turned bolt.
     unsafe fn bolt_pose() -> (Vec3, Vec3) {
         // SAFETY: MSG bounds each of the three coordinates and two angles.
-        unsafe { ([coord(), coord(), coord()], [angle(), angle(), 0.0]) }
+        unsafe { (read_coords(), [angle(), angle(), 0.0]) }
     }
 
     /// # Safety
@@ -475,7 +476,7 @@ mod live {
                     }
                     let mut forward = x.vel[b];
                     crate::cl_stream::direction(&mut forward);
-                    ent.origin = core::array::from_fn(|i| x.origin[b][i] + value * forward[i]);
+                    ent.origin = advance(x.origin[b], value, forward);
                     // SAFETY: the renderer reads the corrected position
                     // synchronously and does not mutate this child.
                     unsafe { projectile_impact(kind, command, &ent.origin) };
@@ -502,7 +503,7 @@ mod live {
         let byte = || unsafe { byte() };
         let short = || unsafe { short() };
         let float = || unsafe { float() };
-        let point = || unsafe { [coord(), coord(), coord()] };
+        let point = || unsafe { read_coords() };
         let vector = || [float(), float(), float()];
         // SAFETY: the negotiated protocol describes the current packet.
         let (protocol, js19) = unsafe { crate::cl_parse_h2::wire_protocol() };
@@ -740,8 +741,7 @@ mod live {
                 continue;
             }
             // Push half a blast radius out, stopping before any second wall.
-            let mut end = hit.endpos;
-            advance(&mut end, 12.0, hit.plane.normal);
+            let mut end = advance(hit.endpos, 12.0, hit.plane.normal);
             let mut moved = Trace::sweep(end, ptr::null_mut());
             // SAFETY: the second trace uses the same live hull, a fresh
             // sweep and nonoverlapping local endpoints.
@@ -1246,10 +1246,7 @@ mod live {
                     return false;
                 }
                 if !ripple {
-                    let scale = dt / step;
-                    for (x, v) in ent.origin.iter_mut().zip(s.velocity) {
-                        *x += scale * v;
-                    }
+                    ent.origin = advance(ent.origin, dt / step, s.velocity);
                 }
                 while s.time >= step {
                     ent.frame = ent.frame.wrapping_add(1);
@@ -1440,9 +1437,7 @@ mod live {
                 // SAFETY: all eight puffs were allocated together. The
                 // first-child borrow ended before revisiting slot zero.
                 let ent = unsafe { &mut EFFECT_ENTITIES[t.entities[i] as usize] };
-                for axis in 0..3 {
-                    ent.origin[axis] += scale * t.velocity[i][axis];
-                }
+                ent.origin = advance(ent.origin, scale, t.velocity[i]);
                 ent.frame = frame;
                 // SAFETY: the puff is initialized for this frame.
                 unsafe { link_entity(ent) };
@@ -1456,13 +1451,6 @@ mod live {
             -> i32;
     }
 
-    #[forbid(unsafe_code)]
-    fn advance(pos: &mut Vec3, dt: f32, velocity: Vec3) {
-        for i in 0..3 {
-            pos[i] += dt * velocity[i];
-        }
-    }
-
     /// # Safety
     /// `e` is an initialized missile owning a live child. Muzzle and
     /// renderer callbacks run synchronously on the client thread.
@@ -1471,8 +1459,8 @@ mod live {
         let m = unsafe { &mut e.data.missile };
         let ent = unsafe { &mut EFFECT_ENTITIES[m.entity as usize] };
         let mut old = ent.origin;
-        advance(&mut ent.origin, dt, m.velocity);
-        advance(&mut ent.angles, dt, m.angular);
+        ent.origin = advance(old, dt, m.velocity);
+        ent.angles = advance(ent.angles, dt, m.angular);
         match e.kind {
             40 | 41 => m.time += dt,
             67 | 73 => {
@@ -1519,8 +1507,8 @@ mod live {
         }
         // SAFETY: slot zero always identifies the allocated base.
         let base = unsafe { &mut EFFECT_ENTITIES[s.entities[0] as usize] };
-        advance(&mut base.origin, dt, s.velocity);
-        advance(&mut base.angles, dt, s.angular);
+        base.origin = advance(base.origin, dt, s.velocity);
+        base.angles = advance(base.angles, dt, s.angular);
         let pos = base.origin;
         // SAFETY: the base is complete for this frame.
         unsafe { link_entity(base) };
@@ -1562,7 +1550,7 @@ mod live {
             if x.active & (1 << i) != 0 {
                 // SAFETY: a nonnegative active bolt owns this child.
                 let ent = unsafe { &mut EFFECT_ENTITIES[slot] };
-                advance(&mut ent.origin, dt, x.vel[i]);
+                ent.origin = advance(ent.origin, dt, x.vel[i]);
                 if kind == 65 {
                         use crate::c_rand as rand;
                     // The original used two rand() arguments. Shipped Clang
@@ -1651,8 +1639,8 @@ mod live {
             b.time = 0.0;
             b.count -= 1;
             // SAFETY: owner lookup reads the stable client entity table.
-            if let Some(mut pos) = unsafe { owner_origin(b.owner) } {
-                advance(&mut pos, 1.0, b.offset);
+            if let Some(origin) = unsafe { owner_origin(b.owner) } {
+                let pos = add(origin, b.offset);
                 // SAFETY: a loaded world returns a live BSP leaf; consume
                 // its contents before any particle callback.
                 if unsafe { (*Mod_PointInLeaf(&pos, cl.world)).contents } != crate::world_consts::CONTENTS_WATER {
@@ -1676,7 +1664,7 @@ mod live {
         let ent = unsafe { &mut EFFECT_ENTITIES[c.entity as usize] };
         let mut tag = 1;
         if e.kind == 66 {
-            advance(&mut ent.origin, dt, c.velocity);
+            ent.origin = advance(ent.origin, dt, c.velocity);
         }
         if e.kind == 70 {
             tag = c.tag;
@@ -1717,7 +1705,7 @@ mod live {
                     c.state = 1;
                     ent.origin = pos;
                 } else {
-                    advance(&mut ent.origin, step, dir);
+                    ent.origin = advance(ent.origin, step, dir);
                 }
             }
         }
@@ -1798,11 +1786,11 @@ mod live {
             // SAFETY: every recorded child is uniquely owned by this chunk.
             let ent = unsafe { &mut EFFECT_ENTITIES[slot as usize] };
             let mut old = ent.origin;
-            advance(&mut ent.origin, dt, c.velocity[i]);
+            ent.origin = advance(old, dt, c.velocity[i]);
             // SAFETY: the live BSP returns a leaf for the supplied position.
             let moving = unsafe { (*Mod_PointInLeaf(&ent.origin, cl.world)).contents } == -1;
             if moving {
-                advance(&mut ent.angles, dt, c.angular[i % 3]);
+                ent.angles = advance(ent.angles, dt, c.angular[i % 3]);
             } else {
                 ent.origin = old;
                 c.velocity[i] = [0.0; 3];

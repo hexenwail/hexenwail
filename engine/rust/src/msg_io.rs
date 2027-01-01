@@ -394,9 +394,36 @@ pub unsafe extern "C" fn MSG_WriteString(sb: *mut SizeBufC, s: *const c_char) {
     unsafe { SZ_Write(sb, src.cast(), len) };
 }
 
+pub(crate) enum TextOpcode {
+    Byte(c_int),
+    Char(c_int),
+}
+
+/// A diagnostic can change the active channel or the data used to format
+/// the text. Build the string after the opcode, then resolve its destination.
+///
+/// # Safety
+/// Each `out` result must accept its own MSG write. `text` must return null
+/// or a disjoint C string valid through the second lookup and reservation.
+pub(crate) unsafe fn write_text(
+    out: impl Fn() -> *mut SizeBufC,
+    opcode: TextOpcode,
+    text: impl FnOnce() -> *const c_char,
+) {
+    // SAFETY: The caller supplies live buffers and a stable string. Keep
+    // separate reservations so an overflow can discard just the prefix.
+    unsafe {
+        match opcode {
+            TextOpcode::Byte(code) => MSG_WriteByte(out(), code),
+            TextOpcode::Char(code) => MSG_WriteChar(out(), code),
+        }
+        let value = text();
+        MSG_WriteString(out(), value);
+    }
+}
+
 /// Both client protocols frame a reliable command as clc_stringcmd and
-/// one NUL-terminated string. Keep the reservations separate: overflow
-/// on the text must restart the buffer exactly as the two writes did.
+/// one NUL-terminated string.
 ///
 /// # Safety
 /// Uphold `MSG_WriteByte` and `MSG_WriteString`'s contracts. The command
@@ -404,11 +431,9 @@ pub unsafe extern "C" fn MSG_WriteString(sb: *mut SizeBufC, s: *const c_char) {
 #[cfg(not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target")))]
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteStringCmd(sb: *mut SizeBufC, command: *const c_char) {
+    let opcode = TextOpcode::Byte(crate::clc_ops::CLC_STRINGCMD.into());
     // SAFETY: the caller supplies the live buffer and disjoint command.
-    unsafe {
-        MSG_WriteByte(sb, crate::clc_ops::CLC_STRINGCMD.into());
-        MSG_WriteString(sb, command);
-    }
+    unsafe { write_text(|| sb, opcode, || command) };
 }
 
 /// # Safety
@@ -426,6 +451,19 @@ pub unsafe extern "C" fn MSG_WriteCoord(sb: *mut SizeBufC, f: c_float) {
     let value = wire::coord(f);
     // SAFETY: a coordinate is a single short reservation.
     unsafe { MSG_WriteShort(sb, value) };
+}
+
+/// Write a contiguous XYZ triple. An overflow diagnostic can change the
+/// remaining components, so load each just before its own short reservation.
+///
+/// # Safety
+/// Uphold `MSG_WriteCoord`'s contract for all three writes. `v` must point
+/// to three aligned, readable floats outside the buffer through any callbacks.
+pub(crate) unsafe fn write_coords(sb: *mut SizeBufC, v: *const f32) {
+    for i in 0..3 {
+        // SAFETY: each live component is read by value; no borrow spans a write.
+        unsafe { MSG_WriteCoord(sb, *v.add(i)) };
+    }
 }
 
 /// # Safety
@@ -545,10 +583,6 @@ mod scalar {
         bytes.map_or(0.0, f32::from_le_bytes)
     }
 
-    pub(super) fn coord(value: c_int) -> c_float {
-        value as c_float * (1.0 / 8.0)
-    }
-
     pub(super) fn angle(value: c_int) -> c_float {
         value as c_float * (360.0 / 256.0)
     }
@@ -599,6 +633,10 @@ mod scalar {
             } else {
                 angle
             }
+        }
+
+        pub fn coord(&mut self) -> c_float {
+            short(self.next()) as c_float * (1.0 / 8.0)
         }
 
         fn angle16(&mut self) -> c_float {
@@ -796,7 +834,17 @@ pub unsafe extern "C" fn MSG_ReadStringLine() -> *const c_char {
 #[no_mangle]
 pub unsafe extern "C" fn MSG_ReadCoord() -> c_float {
     // SAFETY: only a checked short read uses the selected message.
-    scalar::coord(unsafe { MSG_ReadShort() })
+    unsafe { read(|r| r.coord()) }
+}
+
+/// Read contiguous XYZ as three independent shorts. A partial final short
+/// remains available to a following byte read, even with sticky badread.
+///
+/// # Safety
+/// Uphold `MSG_ReadChar`'s message and reader-state contract for all three fields.
+pub unsafe fn read_coords() -> [f32; 3] {
+    // SAFETY: no callback or other reader can intervene between components.
+    unsafe { read(|r| core::array::from_fn(|_| r.coord())) }
 }
 
 /// # Safety

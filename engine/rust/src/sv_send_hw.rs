@@ -179,7 +179,7 @@ const MODEL_NAMES: [&core::ffi::CStr; 8] = [
 
 #[forbid(unsafe_code)]
 mod frame {
-    use super::{c_int, cvt_c, Vec3};
+    use super::{c_int, cvt_c};
 
     pub(super) fn target_distance(dist: f32) -> c_int {
         if dist < 255.0 { cvt_c(dist) } else { 255 }
@@ -191,10 +191,6 @@ mod frame {
 
     pub(super) fn piv_due(time: f64, next: f64) -> bool {
         time - next >= 1.0
-    }
-
-    pub(super) fn distance(to: Vec3, from: Vec3) -> f32 {
-        crate::vector::length_f32(core::array::from_fn(|i| to[i] - from[i]))
     }
 }
 
@@ -347,11 +343,7 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
         if changed {
             if (0..=255).contains(&stat) {
                 // SAFETY: the reliable sizebuf stays live through these writes.
-                unsafe {
-                    MSG_WriteByte(msg, SVC_UPDATESTAT);
-                    MSG_WriteByte(msg, i as c_int);
-                    MSG_WriteByte(msg, stat);
-                }
+                unsafe { crate::hw_score::write_pair(msg, SVC_UPDATESTAT, || i as c_int, || stat) };
             } else {
                 // SAFETY: the same buffer remains writable for a long stat.
                 unsafe { crate::sv_stats::write_long(|| msg, HW_SVC_UPDATESTATLONG, i as c_int, || stat) };
@@ -486,7 +478,7 @@ unsafe fn update_piv() {
                 let (to, from) = unsafe {
                     (*at::<Vec3>(f.edict.read(other), f.origin), *at::<Vec3>(f.edict.read(*hc), f.origin))
                 };
-                let dist = frame::distance(to, from);
+                let dist = crate::vector::distance_f32(to, from);
                 // SAFETY: the server thread owns this live cvar across traces.
                 let limit = unsafe { sv_namedistance.value };
                 if dist > limit {

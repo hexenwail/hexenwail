@@ -17,7 +17,7 @@ use crate::cvar::visibility::sv_phs;
 use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::hw_client_state::CS_SPAWNED;
 use crate::print_flags::PRINT_TERMONLY;
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
+use crate::msg_io::{write_coords, MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::shared_consts::HW_MAX_SOUNDS as MAX_SOUNDS;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sound_bits::{packed_channel, CHANNEL_MASK, HW};
@@ -79,7 +79,7 @@ mod routing {
             PVS | PVS_R => (false, leaf),
             _ => return None,
         };
-        Some((hearable, source * ((count + 31) >> 5) * 4))
+        Some((hearable, source * crate::pvs::hw_row_stride(count)))
     }
 
     pub(super) fn sound_to(channel: c_int, use_phs: impl FnOnce() -> bool) -> c_int {
@@ -225,7 +225,7 @@ pub(crate) unsafe fn dispatch_sound_control(entity: *mut u8, channel: c_int, kin
     // SAFETY: the stage and map are live; both stack vectors span delivery.
     unsafe {
         wire::sound_control(f.multicast, kind, opcode, ent, channel, false, |msg| {
-            wire::coords(msg, center.as_ptr());
+            write_coords(msg, center.as_ptr());
         });
         SV_Multicast(origin.as_ptr(), to);
     }
@@ -264,7 +264,7 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
         MSG_WriteShort(f.multicast, field);
         wire::sound_options(f.multicast, field, &HW, volume, attenuation);
         MSG_WriteByte(f.multicast, sound);
-        wire::coords(f.multicast, origin.as_ptr());
+        write_coords(f.multicast, origin.as_ptr());
         SV_Multicast(origin.as_ptr(), to);
     }
     SoundResult::Ok
@@ -300,7 +300,7 @@ pub unsafe extern "C" fn SV_StartRainEffect(
     // SAFETY: both input vectors remain readable across the staged writes.
     unsafe {
         wire::effect_begin(msg, HW_SVC_RAINEFFECT, org);
-        wire::coords(msg, size);
+        write_coords(msg, size);
     }
     // SAFETY: the caller keeps the stage and map live through delivery.
     unsafe {

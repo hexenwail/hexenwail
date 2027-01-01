@@ -782,7 +782,7 @@ void RG_TexImage (GLenum target, GLuint tex, GLint level, GLint internalformat,
 		 * (gl_postprocess.c, gl_worldcull.c); P4 binds them. */
 		if (depthfmt)
 			t->usage |= SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-		else if (!pixels && ttype == RG_TT_2D)
+		else if (!pixels && (ttype == RG_TT_2D || ttype == RG_TT_CUBE))
 			t->usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 		t->defined = true;
 	}

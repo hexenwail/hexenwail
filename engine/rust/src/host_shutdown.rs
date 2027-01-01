@@ -30,6 +30,7 @@ extern "C" {
     fn NET_SendMessage(sock: *mut QSocket, msg: *mut SizeBufC) -> c_int;
 }
 
+use crate::sv_stats::write_prefix;
 use crate::svc_ops::{SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort, MSG_WriteString};
 
@@ -126,14 +127,11 @@ pub(crate) unsafe fn drop_client(crash: c_int) -> crate::vm_callback::VmResult<(
         // consumes its argument immediately and manages its own overflow.
         unsafe {
             let msg = &raw mut (*peer).message;
-            MSG_WriteByte(msg, SVC_UPDATENAME);
-            MSG_WriteByte(msg, slot);
+            write_prefix(|| msg, SVC_UPDATENAME, || slot);
             MSG_WriteString(msg, c"".as_ptr());
-            MSG_WriteByte(msg, SVC_UPDATEFRAGS);
-            MSG_WriteByte(msg, slot);
+            write_prefix(|| msg, SVC_UPDATEFRAGS, || slot);
             MSG_WriteShort(msg, 0);
-            MSG_WriteByte(msg, SVC_UPDATECOLORS);
-            MSG_WriteByte(msg, slot);
+            write_prefix(|| msg, SVC_UPDATECOLORS, || slot);
             MSG_WriteByte(msg, 0);
         }
     }

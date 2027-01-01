@@ -178,10 +178,6 @@ mod movement {
         pub angles: Vec3,
     }
 
-    pub(super) fn translate(delta: Vec3, value: Vec3) -> Vec3 {
-        core::array::from_fn(|i| delta[i] + value[i])
-    }
-
     // The leader's motion is fixed before the first callback. Only that
     // callback's updated link determines the next child.
     pub(super) fn chain<E>(
@@ -193,8 +189,8 @@ mod movement {
             return Ok(());
         }
         let delta = Pose {
-            origin: core::array::from_fn(|i| new.origin[i] - old.origin[i]),
-            angles: core::array::from_fn(|i| new.angles[i] - old.angles[i]),
+            origin: crate::vector::sub(new.origin, old.origin),
+            angles: crate::vector::sub(new.angles, old.angles),
         };
         for _ in 0..10 {
             let Some(next) = move_child(child, &delta, moved)? else { break };
@@ -479,10 +475,10 @@ unsafe fn run_movechain(ent: *mut u8, first: *mut u8, old: movement::Pose) -> Vm
         // SAFETY: update only this child's vectors before calling the VM.
         let chainmoved = unsafe {
             let origin = v(child, f.v_origin).cast::<Vec3>();
-            *origin = movement::translate(delta.origin, *origin);
+            *origin = crate::vector::add(delta.origin, *origin);
             if flags(child) & FL_MOVECHAIN_ANGLE != 0 {
                 let angles = v(child, f.v_angles).cast::<Vec3>();
-                *angles = movement::translate(delta.angles, *angles);
+                *angles = crate::vector::add(delta.angles, *angles);
             }
             *vi(child, p.v_chainmoved)
         };

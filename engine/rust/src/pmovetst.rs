@@ -15,7 +15,7 @@ use core::ffi::{c_char, c_int, CStr};
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::mathlib::{MPlane, Vec3};
-use crate::vector::dot;
+use crate::vector::plane_distance;
 use crate::world_hull::facts;
 use crate::world_trace::{contents, hull_check, BoxHull, Hull, HullQuery, Trace, TracePlane};
 
@@ -90,7 +90,7 @@ impl HullQuery for Player {
     #[inline]
     fn oblique(plane: &MPlane, p: &Vec3) -> f32 {
         // pmovetst uses DotProduct (single), not world.c's DotProductDBL.
-        dot(plane.normal, *p) - plane.dist
+        plane_distance(*p, plane.normal, plane.dist)
     }
 }
 
@@ -141,9 +141,7 @@ mod collision {
             }
             // A tie belongs to the first physent, even at fraction zero.
             if trace.fraction < total.fraction {
-                for j in 0..3 {
-                    trace.endpos[j] += pe.origin[j];
-                }
+                trace.endpos = crate::vector::add(trace.endpos, pe.origin);
                 total = trace;
             }
         }

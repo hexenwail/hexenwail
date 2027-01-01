@@ -28,7 +28,7 @@ mutants=(
 	'KILL|bubble owner num_edicts allowed|s/owner < 0 \|\| owner >= num_edicts\(\)/owner < 0 || owner > num_edicts()/'
 	'KILL|bubble origin from inside the world edict (#1156)|s/\*EDICT_NUM\(owner\)\.add\(f\.runtime\.edict_origin\)\.cast::<Vec3>\(\)/(*f.edicts).wrapping_add(owner as usize).wrapping_add(f.runtime.edict_origin).cast::<Vec3>().read_unaligned()/'
 	'KILL|tripmine sent to all|s/CE_SCARABCHAIN \| CE_TRIPMINE => test = e\.get\(f\.chain_origin\),/CE_SCARABCHAIN => test = e.get(f.chain_origin),\n            CE_TRIPMINE => do_test = false,/'
-	'WIRE|rain wait as a coord|s/self\.float\(e\.get\(f\.rain_wait\)\);/self.coord(e.get(f.rain_wait));/'
+	'WIRE|rain wait as a coord|s/impl Message \{/impl Message {\n    fn coord(self, v: f32) { unsafe { crate::msg_io::MSG_WriteCoord(self.0, v) } }/; s/self\.float\(e\.get\(f\.rain_wait\)\);/self.coord(e.get(f.rain_wait));/'
 	'WIRE|fountain count as a short|s/self\.byte\(e\.get\(f\.fountain_cnt\)\);/self.short(e.get(f.fountain_cnt));/'
 	'KILL|drilla speed by a saturating cast|s/cvt_c\(e\.get\(f\.missile_speed\)\)/e.get(f.missile_speed) as c_int/'
 	'KILL|bubble offsets by a saturating cast|s/msg\.byte\(cvt_c\(value\)\);/msg.byte(value as c_int);/'

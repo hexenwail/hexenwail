@@ -115,9 +115,7 @@ mod collision {
         }
         trace.rotate_impact(angles);
         if trace.fraction != 1.0 {
-            for i in 0..3 {
-                trace.endpos[i] += offset[i];
-            }
+            trace.endpos = crate::vector::add(trace.endpos, offset);
         }
         if trace.fraction < 1.0 || trace.startsolid != 0 {
             trace.ent = ent.cast::<c_void>();

@@ -163,6 +163,13 @@ fn handle_boundaries() {
     let mut handle = FSHandleC {
         file, pak: 1, start: 6, length: 0, pos: 0, data: ptr::null_mut(),
     };
+    // A bad destination takes precedence over a zero-length read. With a
+    // valid destination the same read must clear the previous libc error.
+    assert_eq!(unsafe { FS_fread(ptr::null_mut(), 1, 0, &mut handle) }, 0);
+    assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(14)); // EFAULT
+    assert_eq!(unsafe { FS_fread(bytes.as_mut_ptr().cast(), 1, 0, &mut handle) }, 0);
+    assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(0));
+
     for memory in [true, false] {
         handle.data = if memory { bytes[6..].as_mut_ptr() } else { ptr::null_mut() };
         for len in 0..=bytes.len() - 12 {

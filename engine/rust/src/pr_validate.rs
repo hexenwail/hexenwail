@@ -327,6 +327,7 @@ pub(crate) unsafe extern "C" fn VM_ValidateBytecode(
 
 mod validation {
     #![forbid(unsafe_code)]
+    use crate::pr_exec::branch_offset;
     use super::{CStr, Definition, Failure, Function, Program, Statement, ROLES,
                 A, G, J, U, V, CALL0, CALL1, CALL8, DONE, GOTO, RETURN};
 
@@ -482,9 +483,8 @@ mod validation {
                 let last = match role {
                     U => continue,
                     J => {
-                        // Only branches sign-extend v6 operands. Preserve the C
-                        // diagnostic's int-sized target even for extreme offsets.
-                        let delta = if v6 != 0 { ofs as i16 as i32 } else { ofs };
+                        // Preserve the C diagnostic's int-sized target even on overflow.
+                        let delta = branch_offset(ofs, v6 != 0);
                         let target = i.wrapping_add(delta);
                         if target < 0 || target >= num_statements {
                             return Err(Failure::Jump(i, target, num_statements));

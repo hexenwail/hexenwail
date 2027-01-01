@@ -19,6 +19,7 @@ pub(crate) mod diagnostics;
 use crate::Vec3;
 use crate::lerp_flags::{FINISH, FLASH_HELD, MOVESTEP, RESETANIM, RESETMOVE};
 use crate::libc_ffi::Glow;
+use crate::vector::{add, advance, distance, distance_f32, sub};
 
 // Match the engine pools and the standalone C replay (cl_entities.h).
 use crate::shared_consts::{H2_MAX_LIGHTSTYLES, MAX_DLIGHTS};
@@ -450,8 +451,9 @@ fn present(state: &mut State, count: &mut i32) {
 
 #[forbid(unsafe_code)]
 fn blend(old: Vec3, new: Vec3, fraction: f32, angles: bool) -> Vec3 {
+    let delta = sub(new, old);
     core::array::from_fn(|i| {
-        let d = new[i] - old[i];
+        let d = delta[i];
         let d = if angles { crate::angles::half_turn(d) } else { d };
         old[i] + fraction * d
     })
@@ -528,7 +530,7 @@ impl Entity<'_> {
     fn move_to_frame(&mut self, frame: &Frame, viewer: bool, fresh: bool) {
         let [pos, last] = *self.origins();
         let [angle, old] = *self.angles();
-        let teleport = fresh && (0..3).any(|i| (pos[i] - last[i]).abs() > 100.0);
+        let teleport = fresh && sub(pos, last).into_iter().any(|d| d.abs() > 100.0);
         let force = *self.force() != 0;
         if force || teleport { *self.flags() |= RESETMOVE | RESETANIM; }
         if !force && !viewer && frame.step != 0 && *self.flags() & MOVESTEP != 0 {
@@ -903,10 +905,6 @@ pub(crate) use presentation::relink_frame;
 #[cfg(feature = "cl_entities_hw")]
 pub(crate) use presentation::hw_muzzle_flash;
 
-fn distance(a: Vec3, b: Vec3) -> f64 {
-    crate::vector::length(core::array::from_fn(|i| a[i] - b[i]))
-}
-
 use crate::libm_math::sin as sine;
 
 #[forbid(unsafe_code)]
@@ -928,7 +926,7 @@ impl Lights<'_> {
         if owner.is_some_and(|org| distance(org, self.eye) > 600.0) { return None; }
         let (mut victim, mut worst, mut far) = (0, 0.0, 0.0);
         for (i, dl) in self.lights.iter().enumerate() {
-            let dist = distance(dl.origin, self.eye) as f32;
+            let dist = distance_f32(dl.origin, self.eye);
             let score = dist - dl.radius.abs();
             if i == 0 || score > worst { (victim, worst, far) = (i, score, dist); }
         }
@@ -971,7 +969,7 @@ impl Lights<'_> {
         let die = (self.now + 0.001) as f32;
         let dl = self.alloc(key, Some(org));
         dl.die = die;
-        dl.origin = core::array::from_fn(|i| org[i] + gs[i + 4]);
+        dl.origin = add(org, [gs[4], gs[5], gs[6]]);
         dl.radius = if gs[9] >= 1.0 { gs[9] } else { 200.0 };
         for (i, c) in dl.color.iter_mut().enumerate() {
             if gs[i] != 0.0 { *c = gs[i]; }
@@ -1086,9 +1084,7 @@ fn jitter(radius: i32) -> f32 { (radius + (random() & 31)) as f32 }
 #[forbid(unsafe_code)]
 impl Light {
     fn muzzle(&mut self, origin: Vec3, forward: &Vec3, now: f64, intensity: f32, rgb: Vec3) {
-        for i in 0..3 {
-            self.origin[i] = origin[i] + 18.0 * forward[i];
-        }
+        self.origin = advance(origin, 18.0, *forward);
         self.radius = jitter(200) * intensity;
         self.minlight = 32.0;
         self.die = (now + 0.1) as f32;

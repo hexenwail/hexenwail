@@ -277,8 +277,8 @@ def main():
 
     def rust_payload(source, signature):
         body = function_body(source, signature)
-        sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
-        return sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", body))
+        sizes = {"byte": 1, "float": 4, "coord": 2, "coords": 6}
+        return sum(sizes[k] for k in re.findall(r"\.(byte|float|coord|coords)\(\)", body))
 
     r_multi = rust_payload(parser, "fn CL_TryMultiHWEffect(")
     if m_size != r_multi:

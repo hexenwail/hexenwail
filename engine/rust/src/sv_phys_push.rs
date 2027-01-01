@@ -380,17 +380,10 @@ mod motion {
 
     use super::*;
     use crate::movetypes::qc;
+    use crate::vector::{add, sub};
     #[cfg(feature = "world_trace_hw")]
     use crate::world_consts::SOLID_BSP;
     use crate::world_consts::{FL_ONGROUND, SOLID_NOT, SOLID_TRIGGER};
-
-    fn add(a: Vec3, b: Vec3) -> Vec3 {
-        core::array::from_fn(|i| a[i] + b[i])
-    }
-
-    fn sub(a: Vec3, b: Vec3) -> Vec3 {
-        core::array::from_fn(|i| a[i] - b[i])
-    }
 
     struct Bounds {
         mins: Vec3,

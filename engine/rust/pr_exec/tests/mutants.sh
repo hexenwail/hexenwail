@@ -49,6 +49,7 @@ v=src/pr_exec.rs
 mutant limit "$v" 's/STEP_LIMIT: i32 = 100_000/STEP_LIMIT: i32 = 99_999/'
 mutant add "$v" 's/OP_ADD_F => arithmetic!(+)/OP_ADD_F => arithmetic!(-)/'
 mutant sign "$v" 's/word!(a).to_bits() != 0/word!(a) != 0.0/'
+mutant fused-jump "$v" 's/offset(next.b)/next.b as isize/'
 mutant equal "$v" 's/OP_EQ_F => compare!(==)/OP_EQ_F => compare!(!=)/'
 mutant vector "$v" 's/g\[b + i\] = g\[a + i\];/g[b + i] = g[a];/'
 mutant handles "$v" 's/OP_EQ_E | OP_EQ_FNC => g\[c\] = truth(g\[a\].to_bits() ==/OP_EQ_E | OP_EQ_FNC => g[c] = truth(g[a].to_bits() !=/'

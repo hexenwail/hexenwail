@@ -503,8 +503,7 @@ unsafe fn calc_phs() -> VmResult<()> {
     // visible leaf has a row of its own.  Bits start with leaf 1; solid
     // leaf 0 has no bit, and its row (mod_novis) sees every leaf.
     let n = num as usize;
-    let rowwords = (n + 31) >> 5;
-    let rowbytes = rowwords * 4;
+    let rowbytes = crate::pvs::hw_row_stride(n);
     let size = (rowbytes as c_int) * (num + 1);
 
     // SAFETY: the target's leaf limit bounds size. The hunk returns initialized
@@ -512,7 +511,7 @@ unsafe fn calc_phs() -> VmResult<()> {
     let pvs = unsafe { Hunk_AllocName(size, c"pvs".as_ptr()).cast::<u8>() };
     // SAFETY: publish the table before invoking the first leaf callback.
     unsafe { *f.pvs = pvs; }
-    let used = (n + 7) >> 3;
+    let used = crate::pvs::row_bytes(n);
     let mut vcount: u32 = 0;
     for i in 0..=n {
         // SAFETY: the loaded leaf array spans 0..=n. Re-read the world

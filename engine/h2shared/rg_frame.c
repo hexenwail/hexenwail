@@ -2318,6 +2318,7 @@ static void RGF_EndSegment (void)
 			for (i = 0; i < rgf_tgt.ncolor; i++)
 			{
 				ct[i].texture = rgf_tgt.color[i];
+				ct[i].layer_or_depth_plane = (Uint32) rgf_tgt.clayer[i];
 				ct[i].store_op = SDL_GPU_STOREOP_STORE;
 				/* Never cycled, any attachment: a pass draws into
 				 * what the passes before it left, and a cycle hands

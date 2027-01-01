@@ -13,19 +13,84 @@ pub mod sizebuf;
 #[no_mangle]
 pub static mut net_message: sizebuf::SizeBufC = unsafe { std::mem::zeroed() };
 
-// All buffers use caller storage. Overflow or allocation fails the test.
+// All buffers use caller storage. Only the rollover test permits overflow.
 // Only the fixed prefix of the engine's variadic callbacks is needed.
 #[no_mangle]
 pub extern "C" fn Sys_Error(_: *const c_char) -> ! {
     std::process::abort()
 }
 
+#[cfg(test)]
+thread_local! {
+    static POSITION: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([1., 2., 3.]) };
+}
+
 #[no_mangle]
 pub extern "C" fn CON_Printf(_: c_uint, _: *const c_char) {
+    #[cfg(test)]
+    POSITION.set([4., 5., 6.]);
+    #[cfg(not(test))]
     std::process::abort()
 }
 
 #[no_mangle]
 pub extern "C" fn Hunk_AllocName(_: c_int, _: *const c_char) -> *mut c_void {
     std::process::abort()
+}
+
+#[test]
+fn coords_across_overflow() {
+    let mut data = [0; 4];
+    let mut msg = sizebuf::SizeBufC {
+        allowoverflow: 1,
+        overflowed: 0,
+        data: data.as_mut_ptr(),
+        maxsize: 4,
+        cursize: 2,
+        name: std::ptr::null(),
+    };
+    // X fills the buffer. Y is fetched before its reservation triggers
+    // CON_Printf, Z after it. Only Y and Z survive the reset.
+    POSITION.with(|v| unsafe { msg_io::write_coords(&mut msg, v.as_ptr().cast()) });
+    assert_eq!((msg.overflowed, msg.cursize), (1, 4));
+    assert_eq!(data, [16, 0, 48, 0]);
+}
+
+#[test]
+fn text_after_opcode_overflow() {
+    use std::cell::Cell;
+
+    let mut old = [0; 4];
+    let mut first = sizebuf::SizeBufC {
+        allowoverflow: 1,
+        overflowed: 0,
+        data: old.as_mut_ptr(),
+        maxsize: 4,
+        cursize: 4,
+        name: std::ptr::null(),
+    };
+    let mut new = [0; 4];
+    let mut second = sizebuf::SizeBufC { data: new.as_mut_ptr(), cursize: 0, ..first };
+    let initial = &raw mut first;
+    let channel = Cell::new(initial);
+    // Like HW's va(), formatting runs after the first reservation and can
+    // change the active client before the string's destination is selected.
+    unsafe {
+        msg_io::write_text(|| channel.get(), msg_io::TextOpcode::Byte(9), || {
+            channel.set(&raw mut second);
+            if (*initial).overflowed != 0 { c"new" } else { c"old" }.as_ptr()
+        });
+    }
+    assert_eq!((first.cursize, old[0]), (1, 9));
+    assert_eq!((second.cursize, new), (4, *b"new\0"));
+
+    // A fixed destination with room for just the char opcode must restart
+    // at the text, not reserve the complete record in one piece.
+    first.cursize = 3;
+    first.overflowed = 0;
+    unsafe {
+        msg_io::write_text(|| initial, msg_io::TextOpcode::Char(9), || c"go".as_ptr());
+    }
+    assert_eq!((first.overflowed, first.cursize), (1, 3));
+    assert_eq!(old, [b'g', b'o', 0, 9]);
 }
