@@ -7,6 +7,8 @@
 // gate separately compares every observation made by the actual C callers.
 #[path = "../../src/brush_types.rs"]
 pub mod brush_types;
+#[path = "../../src/cl_clock.rs"]
+mod cl_clock;
 #[path = "../../src/texteff.rs"]
 mod texteff;
 #[path = "../../src/orientation.rs"]
@@ -24,6 +26,21 @@ use wire::*;
 include!("../../src/cl_entities.rs");
 
 use std::mem::{offset_of, size_of, zeroed};
+
+#[test]
+fn server_clock_uses_float_ticks_and_allows_reversed_time() {
+    // This gap is just under 100 ms, but rounds to a float above 0.1.
+    let mut times = [1.0, 0.900000001];
+    let mut now = 1.2;
+    assert_eq!(cl_clock::h2_lerp(&mut now, &mut times, 0, 0), 2.0);
+    assert_eq!(times[1], 0.9);
+    assert_eq!(now, 1.0 + f64::from(0.1_f32));
+
+    let mut times = [1.0, 1.125];
+    let mut now = 1.0625;
+    assert_eq!(cl_clock::h2_lerp(&mut now, &mut times, 0, 0), 0.5);
+    assert_eq!(now, 1.0625);
+}
 
 #[test]
 fn angle_blend_preserves_half_turn_ties_and_corrects_only_once() {
@@ -144,7 +161,7 @@ fn relink_frames() {
             let timedemo = next() as i32;
             let hw = next() != 0.;
             let intro = next() as i32;
-            let fraction = if hw { 0.375 } else { lerp(&mut time, &mut msg, disabled, timedemo) };
+            let fraction = if hw { 0.375 } else { cl_clock::h2_lerp(&mut time, &mut msg, disabled, timedemo) };
             assert_eq!([time, msg[1]], [next(), next()]);
             begin(&mut state, &mut count, fraction, &speeds, &mut velocity, &views, &mut angles, 1, intro);
             assert_eq!(count, 0);

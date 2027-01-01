@@ -165,6 +165,7 @@ derived_map() {
 	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
 	engine/rust/src/cl_packed_hw.rs         engine/rust/cl_entities_hw/tests/packed.c
 	engine/rust/src/cl_clock.rs             engine/rust/cl_entities_hw/tests/clock.c
+	engine/rust/src/cl_clock.rs             engine/rust/cl_entities/tests/cl_main.c
 	engine/rust/src/cl_clock.rs             engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_clock.rs             engine/hexen2/view.notice
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c

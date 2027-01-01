@@ -13,9 +13,8 @@ ln -s "$here/../../../hexenworld" ../hexenworld
 ln -s "$here/../../"{hashindex,mathlib} .
 cp "$here/../../"{Cargo.toml,build.rs} .
 ln -s "$here/../../src/"*.rs src/
-rm src/cl_entities.rs
-original=$here/../../src/cl_entities.rs
-cp "$original" src/cl_entities.rs
+rm src/{cl_entities,cl_clock}.rs
+cp "$here/../../src/"{cl_entities,cl_clock}.rs src/
 export CARGO_TARGET_DIR=$work/target
 
 replay() {
@@ -63,7 +62,7 @@ mutants=(
     'static-count@count as usize * stride@0 * stride'
     'pool-sentinel@*reference = 199;@*reference = 99;'
     'repeat-view@*count = state.count;@*count = state.count + 1;'
-    'tick-cap@msg[0] - 0.1@msg[0] - 0.2'
+    'tick-cap@times[0] - MAX_TICK@times[0] - 0.2'
     'extrapolation@frac.clamp(0.0, 2.0)@frac.clamp(0.0, 1.0)'
     'wrap-angle@crate::angles::half_turn(d)@if d > 180.0 { d - 180.0 } else { crate::angles::half_turn(d) }'
     'step-finish@(now - start) / (finish - start)@1.0'
@@ -100,11 +99,17 @@ mutants=(
 survived=0
 for mutation in "${mutants[@]}"; do
     IFS=@ read -r name from to <<< "$mutation"
+    case "$name" in
+        tick-cap|extrapolation) source_file=cl_clock.rs ;;
+        *) source_file=cl_entities.rs ;;
+    esac
+    original=$here/../../src/$source_file
     FROM="$from" TO="$to" perl -0pe '
         die "expected one match\n" unless s/\Q$ENV{FROM}\E/$ENV{TO}/g == 1;
-    ' "$original" > src/cl_entities.rs
+    ' "$original" > "src/$source_file"
     status=0
     "${check[@]}" > "$work/check.log" 2>&1 || status=$?
+    cp "$original" "src/$source_file"
     case $status in
         0) echo "SURVIVED $name"; survived=$((survived + 1)) ;;
         1) echo "killed $name" ;;
