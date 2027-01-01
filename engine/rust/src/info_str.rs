@@ -279,19 +279,14 @@ mod text {
         }
     }
 
-    // SERVERONLY: keep bytes above 13, or only 32..=127 after stripping the
-    // high bit when sv_highchars is clear.
-    pub(super) fn filter_char(highchars: c_int, mut c: c_int) -> c_int {
+    // SERVERONLY: setters and scoreboard names share this byte policy,
+    // but handle quotes and field lengths differently.
+    pub(crate) fn filter_char(highchars: c_int, c: u8) -> Option<u8> {
         if highchars == 0 {
-            c &= 127;
-            if c < 32 || c > 127 {
-                return -1;
-            }
-        }
-        if c > 13 {
-            c
+            let c = c & 127;
+            (c >= 32).then_some(c)
         } else {
-            -1
+            (c > 13).then_some(c)
         }
     }
 
@@ -303,18 +298,14 @@ mod text {
         found: &mut c_int,
     ) -> usize {
         let mut len = 0;
-        for &byte in src {
-            let c = filter_char(highchars, byte as c_int);
-            if c < 0 {
-                continue;
-            }
-            if c == b'\\' as c_int {
+        for c in src.iter().filter_map(|&byte| filter_char(highchars, byte)) {
+            if c == b'\\' {
                 *found |= FOUND_BACKSLASH;
-            } else if c == b'"' as c_int {
+            } else if c == b'"' {
                 *found |= FOUND_QUOTE;
             }
             if len < FILTER_BUF - 1 {
-                out[len] = c as u8;
+                out[len] = c;
             }
             len += 1;
         }
@@ -365,6 +356,8 @@ mod text {
         }
     }
 }
+
+pub(crate) use text::filter_char;
 
 /// `Info_SetValueForStarKey` -- the SERVERONLY variant, which is the one hwsv
 /// compiles.  See the module comment for the client variant's differences.
@@ -456,18 +449,18 @@ pub unsafe extern "C" fn Info_SetValueForKey(
     // SAFETY: the engine thread owns the cvar registry.
     let highchars = unsafe { sv_highchars_integer() };
     let mut k = key;
-    let mut c: c_int = -1;
+    let mut first = None;
 
-    while c < 0 {
+    while first.is_none() {
         // SAFETY: advance only past a non-NUL byte of the caller's key.
         let byte = unsafe { *k };
         if byte == 0 {
             break;
         }
-        c = text::filter_char(highchars, byte as u8 as c_int);
+        first = filter_char(highchars, byte as u8);
         k = k.wrapping_add(1);
     }
-    if c == b'*' as c_int {
+    if first == Some(b'*') {
         // SAFETY: literal format takes no arguments.
         unsafe { CON_Printf(PRINT_NORMAL, c"Can't set * keys\n".as_ptr()) };
         return;
