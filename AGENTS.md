@@ -4,9 +4,8 @@ This file provides instructions and context for AI coding agents working on this
 
 ## omp and Antigravity
 
-omp owns VM, server, networking and Rust integration. Antigravity owns rendering,
-models, menus and HUD. Route shared ABI, Cargo, CMake and CI changes through
-omp; split out an integration PR when both agents need the same files.
+Either agent can work on any subsystem. Claims reserve paths only for the
+current task. If work overlaps, agree on a split or handoff before editing.
 
 From your own worktree, run `scripts/agent-work status`, then
 `scripts/agent-work claim 123 --agent omp --paths engine/rust/src/foo.rs`

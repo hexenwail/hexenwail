@@ -11,8 +11,6 @@ import sys
 
 AGENTS = ('omp', 'antigravity')
 BUSY = {'status:active', 'status:blocked'}
-INTEGRATION = ('engine/rust/src/lib.rs', 'engine/rust/Cargo.toml',
-               'engine/CMakeLists.txt', '.github/workflows')
 LABELS = BUSY | {'status:review', *(f'agent:{a}' for a in AGENTS)}
 
 
@@ -59,8 +57,6 @@ def main():
             changed += output('git', '-C', root, 'ls-files', '-z', '--others', '--exclude-standard')
             args.paths = changed.rstrip('\0').split('\0') if changed else []
         if args.action in ('status', 'conflicts', 'claim'):
-            if args.action == 'claim' and args.agent != 'omp' and overlaps(args.paths, INTEGRATION):
-                sys.exit('Split shared integration files into an omp claim.')
             found = False
             for number, item in sorted(claims.items()):
                 if args.action == 'conflicts' and item['root'] == root:
