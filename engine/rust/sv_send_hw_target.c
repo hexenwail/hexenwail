@@ -11,7 +11,7 @@ _Static_assert (cs_free == 0 && cs_zombie == 1 && cs_connected == 2 && cs_spawne
 _Static_assert (MAX_MODELS == 512, "Rust HW model precache limit");
 _Static_assert (MAX_DATAGRAM == 1400, "send buffer size");
 _Static_assert (MAX_PLAYER_CLASS == 6, "player model table");
-_Static_assert (MAX_CL_STATS == 32, "stats array");
+_Static_assert (MAX_CL_STATS == 32 && STAT_WEAPON == 2, "Rust HW stat layout");
 _Static_assert (EF_MUZZLEFLASH == 2, "shared server muzzle flash bit");
 _Static_assert (svc_damage == 19 && svc_setangle == 10, "shared client feedback opcodes");
 _Static_assert (svc_updatestat == 3 && svc_updatestatlong == 38, "HW stat opcodes");
@@ -40,7 +40,6 @@ const struct {
 	size_t message, cleartime, piv, last_piv;
 	size_t origin, angles, effects, mins, maxs, hull, frags, weaponmodel, level, deadflag;
 	size_t fixangle, wpn_sound, targ_ang, targ_pitch, targ_dist, dmg_take, dmg_save, dmg_inflictor;
-	int stat_weapon;
 } SvSendHw_TargetFacts = {
 	svs.clients, &sv.edicts, &sv.num_edicts, sv.model_precache,
 	&sv.time, &sv.next_PIV_time, &sv_globals.defLosses, &sv_globals.attLosses,
@@ -49,6 +48,5 @@ const struct {
 	C(datagram), C(send_message), C(old_frags), C(stats), C(spec_track), C(chokecount), C(netchan),
 	C(netchan.message), C(netchan.cleartime), C(PIV), C(LastPIV),
 	V(origin), V(angles), V(effects), V(mins), V(maxs), V(hull), V(frags), V(weaponmodel), V(level), V(deadflag),
-	V(fixangle), V(wpn_sound), V(targAng), V(targPitch), V(targDist), V(dmg_take), V(dmg_save), V(dmg_inflictor),
-	STAT_WEAPON
+	V(fixangle), V(wpn_sound), V(targAng), V(targPitch), V(targDist), V(dmg_take), V(dmg_save), V(dmg_inflictor)
 };

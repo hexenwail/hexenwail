@@ -754,6 +754,7 @@ pub(crate) mod shared_consts {
     pub const ROLL: usize = 2;
     pub const DIST_EPSILON: f64 = 0.03125;
     pub const MAX_STATICS: i32 = 2048;
+    pub const STAT_WEAPON: usize = 2;
     // game_defs.h: entity draw flags shared by the clients and renderer.
     pub const MLS_ABSLIGHT: i32 = 7;
     pub const SCALE_TYPE_XYONLY: i32 = 8;
