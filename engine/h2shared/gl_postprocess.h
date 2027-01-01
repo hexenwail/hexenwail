@@ -94,6 +94,14 @@ extern cvar_t r_ssr;
 void GL_PostProcess_SetSsrView (const float proj[16], const float world_mv[16]);
 extern cvar_t r_sunshafts;
 qboolean GL_PostProcess_SunShaftsOn (void);
+extern cvar_t r_projection;
+extern cvar_t ffov;
+qboolean GL_PostProcess_ProjectionActive (void);
+qboolean GL_PostProcess_ProjectionCapturing (void);
+int GL_PostProcess_ProjectionSize (void);
+qboolean GL_PostProcess_ProjectionBegin (int *out_size);
+void GL_PostProcess_ProjectionBindFace (int face);
+void GL_PostProcess_ProjectionEnd (const float forward[3], const float right[3], const float up[3]);
 extern cvar_t r_hdr_exposure;
 /* Auto exposure (eye adaptation) on top of it, FTEQW's cvar (#1304 P1) */
 extern cvar_t r_hdr_irisadaptation;

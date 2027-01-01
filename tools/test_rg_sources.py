@@ -2879,11 +2879,12 @@ PP_RAW_FUNCS = {}
 # (function, GL entry point) -> (calls, why) that stay raw in the rest.
 PP_RAW_OK = {
     ("GL_PostProcess_Shutdown", "glDeleteProgram"):
-        (10, "programs at shutdown including the three lazy bloom stages; r_dof's is desktop GL only (#181); "
-             "auto exposure's (#1304 P1), SSR's (#200) and sun shafts' (#1304 P2) are every tier's, like bloom's"),
+        (11, "programs at shutdown including the three lazy bloom stages; r_dof's is desktop GL only (#181); "
+             "auto exposure's (#1304 P1), SSR's (#200), sun shafts' (#1304 P2) and projection's (#1304 P4) "
+             "are every tier's, like bloom's"),
     ("GL_PostProcess_Shutdown", "glDeleteBuffers"):
-        (8, "each under `if (*_ubo)`: -gpu creates none of the eight (dof_ubo: desktop GL only, #181; "
-            "ae_ubo, ssr_ubo and sunshaft_ubo: registered mirrors under -gpu, #1304 P1, #200, #1304 P2)"),
+        (9, "each under `if (*_ubo)`: -gpu creates none of the nine (dof_ubo: desktop GL only, #181; "
+            "ae_ubo, ssr_ubo, sunshaft_ubo and proj_ubo: registered mirrors under -gpu, #1304 P1, #200, #1304 P2, #1304 P4)"),
 }
 # The GL entry point each gl_fbo.c seam is the bare call to.
 FBO_SEAMS = ("GenFramebuffers", "DeleteFramebuffers", "BindFramebuffer", "FramebufferTexture2D",

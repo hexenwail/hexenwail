@@ -31,6 +31,7 @@
 #include "gl_exposure_math.h"
 #include "gl_ssr_math.h"
 #include "gl_sunshafts_math.h"
+#include "gl_projection_math.h"
 #include "r_rtlights.h"
 #include "gl_display_math.h"
 #ifdef USE_SDL_GPU
@@ -131,7 +132,7 @@ static GLuint	bloom_tex[BLOOM_LEVELS];
 static int	bloom_w[BLOOM_LEVELS], bloom_h[BLOOM_LEVELS];
 
 /* Bloom shader programs */
-static qboolean bloom_attempted, dof_attempted, exposure_attempted, ssr_attempted, sunshaft_attempted;
+static qboolean bloom_attempted, dof_attempted, exposure_attempted, ssr_attempted, sunshaft_attempted, proj_attempted;
 static GLuint	bloom_bright_prog;	/* threshold extraction */
 static GLuint	bloom_down_prog;	/* downsample 4-tap box */
 static GLuint	bloom_up_prog;		/* upsample 3x3 tent + additive blend */
@@ -259,6 +260,30 @@ static GLuint		sunshaft_fbo, sunshaft_tex;
 static GLuint		sunshaft_occ_fbo, sunshaft_occ_tex;
 static GLuint		sunshaft_depth_tex;
 static qboolean		sunshaft_view_valid;
+
+/* Wide-FOV cubemap projections, r_projection 1..6 (#1304 P4):
+ * engine/shaders/sprojection_frag.glsl, run by PP_ProjectionPass on the
+ * 6-face cubemap captured at the camera origin.  ProjParams is GL binding
+ * point 20, after SunShaftParams' 19. */
+#define PROJ_PARAMS_UBO_BINDING	20
+
+typedef struct {
+	float	p0[4];	/* camera forward.xyz, mode (1..6) */
+	float	p1[4];	/* camera right.xyz, ffov_deg */
+	float	p2[4];	/* camera up.xyz, aspect */
+	float	p3[4];	/* the 3D view in uv: x0, y0, x1, y1 (bottom-up) */
+} proj_params_t;
+
+COMPILE_TIME_ASSERT(projparams_size, sizeof(proj_params_t) == 64);
+static proj_params_t	proj_params;
+static GLuint		proj_prog, proj_ubo, proj_vao;
+static GLuint		proj_fbo, proj_tex;
+static GLuint		proj_cube_fbo, proj_cube_tex, proj_cube_depth;
+static int		proj_cube_size;
+static GLenum		proj_cube_fmt;
+static GLuint		proj_prev_draw, proj_prev_read;
+static qboolean		proj_capturing, proj_captured, proj_cube_failed;
+static float		proj_fwd[3], proj_right[3], proj_up[3];
 
 /* Shader state */
 static GLuint	pp_program;
@@ -553,6 +578,13 @@ static cvar_t	r_sunshafts_weight = {"r_sunshafts_weight", "0.20", CVAR_ARCHIVE};
 static cvar_t	r_sunshafts_samples = {"r_sunshafts_samples", "48", CVAR_ARCHIVE};
 static cvar_t	r_sunshafts_dir = {"r_sunshafts_dir", "", CVAR_ARCHIVE};
 static cvar_t	r_sunshafts_color = {"r_sunshafts_color", "", CVAR_ARCHIVE};
+/* Wide-FOV cubemap projections (r_projection 1..6 + ffov, GitHub #1304 P4).
+ * 0 = regular rectilinear perspective (default, zero overhead).
+ * 1 = stereographic, 2 = fisheye, 3 = panoramic, 4 = LAEA,
+ * 5 = equirectangular, 6 = panini. */
+cvar_t	r_projection = {"r_projection", "0", CVAR_ARCHIVE};
+cvar_t	ffov = {"ffov", "120", CVAR_ARCHIVE};
+static cvar_t	r_projection_size = {"r_projection_size", "512", CVAR_ARCHIVE};
 /* Soft particles (uhexen2-mf9u).  Default off until it has been looked at on
  * real hardware; costs one full-res depth blit per frame plus a depth fetch
  * per sprite fragment when on.
@@ -712,6 +744,28 @@ qboolean GL_PostProcess_SunShaftsOn (void)
 	return pp_active && PP_SunShaftsOn ();
 }
 
+/* Every "is wide-FOV projection on" asks this.  r_projection first, so at 0
+ * nothing is touched. */
+static qboolean PP_ProjectionOn (void)
+{
+	return PROJ_ClampMode (r_projection.integer) != PROJ_RECTILINEAR && proj_prog != 0;
+}
+
+qboolean GL_PostProcess_ProjectionActive (void)
+{
+	return pp_active && PP_ProjectionOn ();
+}
+
+qboolean GL_PostProcess_ProjectionCapturing (void)
+{
+	return proj_capturing;
+}
+
+int GL_PostProcess_ProjectionSize (void)
+{
+	return proj_cube_size;
+}
+
 static qboolean PP_NeedsPostProcess (void)
 {
 	if (!pp_initialized)
@@ -776,6 +830,8 @@ static qboolean PP_NeedsPostProcess (void)
 		return true;
 	if (PP_SunShaftsOn ())
 		return true;
+	if (PP_ProjectionOn ())
+		return true;
 	return false;
 }
 
@@ -787,6 +843,8 @@ static void PP_DeleteBloomFBOs (void);	/* forward decl to avoid implicit declara
 static void PP_DeleteDofFBOs (void);
 static void PP_DeleteSsrFBOs (void);
 static void PP_DeleteSunShaftFBOs (void);
+static void PP_DeleteProjectionFBOs (void);
+static void PP_DeleteProjectionCube (void);
 
 /* r_hdr changes the FBO colour format and r_bloom decides whether the
  * pyramid exists at all, but the per-frame gate only rebuilds on a size
@@ -816,6 +874,7 @@ static void PP_DeleteFBO (void)
 	PP_DeleteDofFBOs();
 	PP_DeleteSsrFBOs();
 	PP_DeleteSunShaftFBOs();
+	PP_DeleteProjectionFBOs();
 	pp_width = pp_height = pp_samples = 0;
 }
 
@@ -1189,6 +1248,147 @@ fail:
 	return false;
 }
 
+static void PP_DeleteProjectionFBOs (void)
+{
+	if (proj_tex) { R_DeleteTextures (1, &proj_tex); proj_tex = 0; }
+	if (proj_fbo) { R_DeleteFramebuffers (1, &proj_fbo); proj_fbo = 0; }
+}
+
+static void PP_DeleteProjectionCube (void)
+{
+	if (proj_cube_fbo)   { R_DeleteFramebuffers (1, &proj_cube_fbo); proj_cube_fbo = 0; }
+	if (proj_cube_tex)   { R_DeleteTextures (1, &proj_cube_tex); proj_cube_tex = 0; }
+	if (proj_cube_depth) { R_DeleteTextures (1, &proj_cube_depth); proj_cube_depth = 0; }
+	proj_cube_size = 0;
+	proj_cube_fmt = 0;
+	proj_captured = false;
+}
+
+/* Allocates nothing when r_projection is 0. */
+static qboolean PP_CreateProjectionFBOs (int width, int height)
+{
+	GLenum	color_fmt, color_type;
+
+	PP_DeleteProjectionFBOs ();
+	if (!PP_ProjectionOn ())
+		return true;
+
+	color_fmt = PP_HDRActive () ? GL_RGBA16F : GL_RGBA8;
+	color_type = PP_HDRActive () ? GL_FLOAT : GL_UNSIGNED_BYTE;
+	if (!PP_CreateTarget (&proj_fbo, &proj_tex, color_fmt, GL_RGBA, color_type,
+			      width, height, GL_NEAREST, NULL))
+	{
+		PP_DeleteProjectionFBOs ();
+		return false;
+	}
+	return true;
+}
+
+static qboolean PP_EnsureProjectionCube (int size, GLenum fmt)
+{
+	GLuint	prev_draw, prev_read;
+	GLenum	status;
+
+	if (proj_cube_fbo && size == proj_cube_size && fmt == proj_cube_fmt)
+		return true;
+	PP_DeleteProjectionCube ();
+
+	R_GenTextures (1, &proj_cube_tex);
+	R_BindTextureForEdit (GL_TEXTURE_CUBE_MAP, proj_cube_tex);
+#ifdef USE_GLES
+	{
+		int	f;
+
+		for (f = 0; f < 6; f++)
+			R_TexImage2D (GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, proj_cube_tex, 0, fmt,
+				      size, size, GL_RGBA,
+				      fmt == GL_RGBA16F ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, NULL);
+	}
+#else
+	R_TexStorage2D (GL_TEXTURE_CUBE_MAP, proj_cube_tex, 1, fmt, size, size);
+#endif
+	R_TexSetFilter (GL_TEXTURE_CUBE_MAP, proj_cube_tex, GL_LINEAR, GL_LINEAR);
+	R_TexSetWrap (GL_TEXTURE_CUBE_MAP, proj_cube_tex, GL_CLAMP_TO_EDGE);
+	R_BindTextureForEdit (GL_TEXTURE_CUBE_MAP, 0);
+
+	R_GenTextures (1, &proj_cube_depth);
+	R_BindTextureForEdit (GL_TEXTURE_2D, proj_cube_depth);
+#ifdef USE_GLES
+	R_TexImage2D (GL_TEXTURE_2D, proj_cube_depth, 0, GL_DEPTH24_STENCIL8,
+		      size, size, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+#else
+	R_TexStorage2D (GL_TEXTURE_2D, proj_cube_depth, 1, GL_DEPTH24_STENCIL8, size, size);
+#endif
+	R_TexSetFilter (GL_TEXTURE_2D, proj_cube_depth, GL_NEAREST, GL_NEAREST);
+	R_TexSetWrap (GL_TEXTURE_2D, proj_cube_depth, GL_CLAMP_TO_EDGE);
+	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
+
+	prev_draw = R_FramebufferBinding (GL_DRAW_FRAMEBUFFER_BINDING);
+	prev_read = R_FramebufferBinding (GL_READ_FRAMEBUFFER_BINDING);
+	R_GenFramebuffers (1, &proj_cube_fbo);
+	R_BindFramebuffer (GL_FRAMEBUFFER, proj_cube_fbo);
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+				GL_TEXTURE_CUBE_MAP_POSITIVE_X, proj_cube_tex, 0);
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+				GL_TEXTURE_2D, proj_cube_depth, 0);
+	status = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+	R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, prev_draw);
+	R_BindFramebuffer (GL_READ_FRAMEBUFFER, prev_read);
+	if (status != GL_FRAMEBUFFER_COMPLETE)
+	{
+		Con_Printf ("r_projection: %dx%d cubemap target incomplete (0x%x), off until vid_restart\n",
+			    size, size, status);
+		PP_DeleteProjectionCube ();
+		proj_cube_failed = true;
+		return false;
+	}
+	proj_cube_size = size;
+	proj_cube_fmt = fmt;
+	return true;
+}
+
+qboolean GL_PostProcess_ProjectionBegin (int *out_size)
+{
+	int	size;
+	GLenum	fmt;
+
+	if (!GL_PostProcess_ProjectionActive () || proj_cube_failed || !proj_fbo)
+		return false;
+	size = PROJ_ClampSize (r_projection_size.integer, gl_hardware_max_size);
+	fmt = PP_HDRActive () ? GL_RGBA16F : GL_RGBA8;
+	if (!PP_EnsureProjectionCube (size, fmt))
+		return false;
+	proj_prev_draw = R_FramebufferBinding (GL_DRAW_FRAMEBUFFER_BINDING);
+	proj_prev_read = R_FramebufferBinding (GL_READ_FRAMEBUFFER_BINDING);
+	R_BindFramebuffer (GL_FRAMEBUFFER, proj_cube_fbo);
+	proj_capturing = true;
+	if (out_size)
+		*out_size = proj_cube_size;
+	return true;
+}
+
+void GL_PostProcess_ProjectionBindFace (int face)
+{
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+				GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, proj_cube_tex, 0);
+	R_SetViewport (0, 0, proj_cube_size, proj_cube_size);
+	R_SetDepthMask (true);
+	R_SetClearStencil (0);
+	R_ClearBuffers (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT |
+			(have_stencil ? GL_STENCIL_BUFFER_BIT : 0));
+}
+
+void GL_PostProcess_ProjectionEnd (const float forward[3], const float right[3], const float up[3])
+{
+	proj_capturing = false;
+	VectorCopy (forward, proj_fwd);
+	VectorCopy (right, proj_right);
+	VectorCopy (up, proj_up);
+	proj_captured = true;
+	R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, proj_prev_draw);
+	R_BindFramebuffer (GL_READ_FRAMEBUFFER, proj_prev_read);
+}
+
 /* The MSAA sample count the scene FBO is built with: vid_config_fsaa after
  * the driver clamp and the -gpu gate.  Public because gl_lodbias auto scales
  * from it, and must read what the renderer uses, not what the player asked
@@ -1322,6 +1522,7 @@ static qboolean PP_CreateFBO (int width, int height)
 			PP_CreateDofFBOs(width, height, samples);
 			PP_CreateSsrFBOs(width, height, samples);
 			PP_CreateSunShaftFBOs(width, height, samples);
+			PP_CreateProjectionFBOs(width, height);
 			return true;
 		}
 	}
@@ -1367,6 +1568,7 @@ static qboolean PP_CreateFBO (int width, int height)
 	PP_CreateDofFBOs(width, height, 0);
 	PP_CreateSsrFBOs(width, height, 0);
 	PP_CreateSunShaftFBOs(width, height, 0);
+	PP_CreateProjectionFBOs(width, height);
 	return true;
 }
 
@@ -1674,6 +1876,51 @@ static void PP_PushSunShaftParams (void)
 	glBufferSubData_fp (GL_UNIFORM_BUFFER, 0, sizeof(sunshaft_params), &sunshaft_params);
 	GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
 	GL_BindBufferBase (GL_UNIFORM_BUFFER, SUNSHAFT_PARAMS_UBO_BINDING, sunshaft_ubo);
+}
+
+/* r_projection's program, block and VAO, on every tier (Desktop GL,
+ * GLES3/WebGL2, and SDL_GPU -gpu).  Optional: a failure leaves proj_prog 0
+ * and r_projection inert. */
+static void PP_InitProjectionShader (void)
+{
+	GLint	loc_cube;
+
+	proj_prog = R_Program_Create (RPROG_PROJECTION);
+	if (!proj_prog)
+		return;
+	loc_cube = R_ProgramSamplerLoc (proj_prog, "u_projcube");
+	PP_BindUniformBlock (proj_prog, "ProjParams",
+			     PROJ_PARAMS_UBO_BINDING, sizeof(proj_params_t));
+	R_UseProgram (proj_prog);
+	R_ProgramSamplerUnit (proj_prog, loc_cube, "u_projcube", 0);
+	R_UseProgram (0);
+	R_GenVertexArrays (1, &proj_vao);
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		RG_UniformBlockRegister ("ProjParams", &proj_params, sizeof(proj_params));
+	else
+#endif
+	{
+		glGenBuffers_fp (1, &proj_ubo);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, proj_ubo);
+		glBufferData_fp (GL_UNIFORM_BUFFER, sizeof(proj_params_t), NULL, GL_DYNAMIC_DRAW);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	}
+}
+
+static void PP_PushProjectionParams (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+	{
+		RG_UniformBlockFlushed ("ProjParams");
+		return;
+	}
+#endif
+	GL_BindBuffer (GL_UNIFORM_BUFFER, proj_ubo);
+	glBufferSubData_fp (GL_UNIFORM_BUFFER, 0, sizeof(proj_params), &proj_params);
+	GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	GL_BindBufferBase (GL_UNIFORM_BUFFER, PROJ_PARAMS_UBO_BINDING, proj_ubo);
 }
 
 static void PP_DeleteAutoExposureTargets (void)
@@ -3647,6 +3894,9 @@ void GL_PostProcess_Init (void)
 		Cvar_RegisterVariable(&r_sunshafts_samples);
 		Cvar_RegisterVariable(&r_sunshafts_dir);
 		Cvar_RegisterVariable(&r_sunshafts_color);
+		Cvar_RegisterVariable(&r_projection);
+		Cvar_RegisterVariable(&ffov);
+		Cvar_RegisterVariable(&r_projection_size);
 		Cvar_RegisterVariable(&r_softparticles);
 		Cvar_RegisterVariable(&r_softparticles_scale);
 		Cvar_RegisterVariable(&r_pp_time);
@@ -3658,6 +3908,7 @@ void GL_PostProcess_Init (void)
 		Cvar_SetCallback(&r_dof, PP_DofChanged);
 		Cvar_SetCallback(&r_ssr, PP_FormatChanged);
 		Cvar_SetCallback(&r_sunshafts, PP_FormatChanged);
+		Cvar_SetCallback(&r_projection, PP_FormatChanged);
 		Cvar_SetCallback(&r_softemu_metric, PP_MetricChanged);
 #ifndef USE_GLES
 		Cmd_AddCommand ("r_softemu_lutcheck", PP_LutCheck_f);
@@ -3723,6 +3974,14 @@ void GL_PostProcess_Init (void)
 	sunshaft_occ_fbo = sunshaft_occ_tex = 0;
 	sunshaft_depth_tex = 0;
 	sunshaft_view_valid = false;
+	proj_ubo = 0;
+	proj_prog = 0;
+	proj_vao = 0;
+	proj_fbo = proj_tex = 0;
+	proj_cube_fbo = proj_cube_tex = proj_cube_depth = 0;
+	proj_cube_size = 0;
+	proj_cube_fmt = 0;
+	proj_capturing = proj_captured = proj_cube_failed = false;
 	memset (ae_fbo, 0, sizeof(ae_fbo));
 	memset (ae_tex, 0, sizeof(ae_tex));
 	memset (ae_exp_fbo, 0, sizeof(ae_exp_fbo));
@@ -3759,7 +4018,7 @@ void GL_PostProcess_Init (void)
 	pp_initialized = true;
 	Con_Diagf (GL, "Post-processing: gamma and contrast available\n");
 	oit_resolve_attempted = false;
-	bloom_attempted = dof_attempted = exposure_attempted = ssr_attempted = sunshaft_attempted = false;
+	bloom_attempted = dof_attempted = exposure_attempted = ssr_attempted = sunshaft_attempted = proj_attempted = false;
 	/* A restart keeps the cvar but loses the context and its program. */
 	PP_DofChanged (&r_dof);
 }
@@ -3790,6 +4049,11 @@ void GL_PostProcess_Shutdown (void)
 	if (sunshaft_prog) { glDeleteProgram_fp(sunshaft_prog); sunshaft_prog = 0; }
 	if (sunshaft_vao) { R_DeleteVertexArrays(1, &sunshaft_vao); sunshaft_vao = 0; }
 	sunshaft_view_valid = false;
+	if (proj_ubo) { GL_ForgetBuffer(proj_ubo); glDeleteBuffers_fp(1, &proj_ubo); proj_ubo = 0; }
+	if (proj_prog) { glDeleteProgram_fp(proj_prog); proj_prog = 0; }
+	if (proj_vao) { R_DeleteVertexArrays(1, &proj_vao); proj_vao = 0; }
+	PP_DeleteProjectionCube ();
+	proj_capturing = proj_captured = proj_cube_failed = false;
 	PP_DeleteAutoExposureTargets ();
 	ae_failed = false;
 	if (pp_vert_ubo) { GL_ForgetBuffer(pp_vert_ubo); glDeleteBuffers_fp(1, &pp_vert_ubo); pp_vert_ubo = 0; }
@@ -3918,6 +4182,12 @@ void GL_PostProcess_BeginFrame (void)
 		sunshaft_attempted = true;
 		PP_InitSunShaftShader ();
 	}
+	if (!proj_attempted && PROJ_ClampMode (r_projection.integer) != PROJ_RECTILINEAR)
+	{
+		proj_attempted = true;
+		PP_InitProjectionShader ();
+	}
+	proj_captured = false;
 	if (!bloom_attempted && (PP_BloomOn () ||
 	    (pp_js_display && gl_bloom.integer && gl_bloom_alpha.value > 0)))
 		PP_InitBloomShaders ();
@@ -4388,6 +4658,60 @@ static qboolean PP_SunShaftsPass (GLuint src_color_tex)
 	return true;
 }
 
+/* r_projection's pass (GitHub #1304 P4): sample the 6-face cubemap captured
+ * at the player camera through the selected wide-FOV projection into proj_fbo. */
+static qboolean PP_ProjectionPass (void)
+{
+	int	mode;
+	float	aspect;
+
+	if (!proj_fbo || !proj_cube_tex || !proj_captured ||
+	    pp_width <= 0 || pp_height <= 0 || vid.width <= 0 || vid.height <= 0 ||
+	    r_refdef.vrect.width <= 0 || r_refdef.vrect.height <= 0)
+		return false;
+
+	mode = PROJ_ClampMode (r_projection.integer);
+	if (mode == PROJ_RECTILINEAR)
+		return false;
+
+	aspect = (float) r_refdef.vrect.width / (float) r_refdef.vrect.height;
+	proj_params.p0[0] = proj_fwd[0];
+	proj_params.p0[1] = proj_fwd[1];
+	proj_params.p0[2] = proj_fwd[2];
+	proj_params.p0[3] = (float) mode;
+	proj_params.p1[0] = proj_right[0];
+	proj_params.p1[1] = proj_right[1];
+	proj_params.p1[2] = proj_right[2];
+	proj_params.p1[3] = PROJ_ClampFov (ffov.value);
+	proj_params.p2[0] = proj_up[0];
+	proj_params.p2[1] = proj_up[1];
+	proj_params.p2[2] = proj_up[2];
+	proj_params.p2[3] = aspect;
+	proj_params.p3[0] = r_refdef.vrect.x / (float) vid.width;
+	proj_params.p3[1] = 1.0f - (r_refdef.vrect.y + r_refdef.vrect.height) / (float) vid.height;
+	proj_params.p3[2] = (r_refdef.vrect.x + r_refdef.vrect.width) / (float) vid.width;
+	proj_params.p3[3] = 1.0f - r_refdef.vrect.y / (float) vid.height;
+
+	R_SetDepthTest (false);
+	R_SetDepthMask (false);
+	R_SetBlend (false);
+	R_SetCull (false);
+	R_SetViewport (0, 0, pp_width, pp_height);
+	R_BindFramebuffer (GL_FRAMEBUFFER, proj_fbo);
+	R_BindVertexArray (proj_vao);
+	R_UseProgram (proj_prog);
+	R_BindTextureTarget (0, GL_TEXTURE_CUBE_MAP, proj_cube_tex);
+	PP_PushProjectionParams ();
+	R_DrawArrays (GL_TRIANGLES, 0, 3);
+
+	R_BindTextureTarget (0, GL_TEXTURE_CUBE_MAP, 0);
+	R_UseProgram (0);
+	R_BindVertexArray (0);
+	R_SetDepthMask (true);
+	R_SetDepthTest (true);
+	return true;
+}
+
 static float PP_WaterWarp (void)
 {
 	extern mleaf_t *r_viewleaf;
@@ -4488,7 +4812,7 @@ void GL_PostProcess_End3D (void)
 {
 	int native_w, native_h;
 	float warp, blur, scale;
-	qboolean dof_done, ssr_done, sunshaft_done, exposed;
+	qboolean dof_done, ssr_done, sunshaft_done, proj_done, exposed;
 	GLuint scene_tex;
 
 	if (!pp_active)
@@ -4583,6 +4907,9 @@ void GL_PostProcess_End3D (void)
 	sunshaft_done = PP_SunShaftsOn () && PP_SunShaftsPass (scene_tex);
 	if (sunshaft_done)
 		scene_tex = sunshaft_tex;
+	proj_done = PP_ProjectionOn () && PP_ProjectionPass ();
+	if (proj_done)
+		scene_tex = proj_tex;
 	exposed = PP_AutoExposureOn () && PP_AutoExposureMeasure (scene_tex);
 
 	/* Bind composite FBO — 2D will draw into this after we return */
@@ -4613,6 +4940,8 @@ void GL_PostProcess_End3D (void)
 			src = ssr_fbo;
 		if (sunshaft_done)
 			src = sunshaft_fbo;
+		if (proj_done)
+			src = proj_fbo;
 		R_BindFramebuffer(GL_READ_FRAMEBUFFER, src);
 		R_BindFramebuffer(GL_DRAW_FRAMEBUFFER, pp_native_fbo);
 		R_BlitFramebuffer(0, 0, pp_width, pp_height,

@@ -62,6 +62,7 @@ static const rprog_refl_t rprog_refl[] = {
 	{ "spart_oit.frag", RPROG_REFL_FRAGMENT, 5, 0, 0, 0, 0, 2, { 0, 0, 0 } },
 	{ "spp.frag", RPROG_REFL_FRAGMENT, 4, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "spp.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 1, { 0, 0, 0 } },
+	{ "sprojection.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "ssao_composite.frag", RPROG_REFL_FRAGMENT, 4, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "ssao_composite.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 0, { 0, 0, 0 } },
 	{ "ssao_evaluate.comp", RPROG_REFL_COMPUTE, 1, 2, 0, 2, 0, 1, { 8, 8, 1 } },

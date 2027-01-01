@@ -145,6 +145,9 @@ CANON.update({
     # crepuscular rays / sun shafts (PP_InitSunShaftShader, #1304 P2):
     # u_scene at 0, sky occlusion target u_occ at 1
     "u_occ": "1",
+    # wide-FOV cubemap projections (PP_InitProjectionShader, #1304 P4):
+    # u_projcube at 0 (sole sampler in sprojection_frag.glsl)
+    "u_projcube": "0",
     # the SSAO composite (gl_ssao.c SS_BindSamplers, #340 P5a-1): the units
     # SS_BindTex / R_SSAO_Apply bind its four textures on, in sampler order
     "u_world_depth": "SSAO_TEX_UNIT", "u_scene_depth": "SSAO_TEX_UNIT + 1",

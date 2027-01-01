@@ -96,7 +96,7 @@ def check(src: dict[str, str]) -> list[str]:
     need(setup, "flip = R_EnvMap_Capturing () ? RF_FLIP_Y :", "R_SetupGL flip")
     scene = body(c["rmain"], r"static void R_RenderScene \(void\)")
     need(scene, "r_waterpass || R_EnvMap_Capturing ()", "R_RenderScene secondary pass")
-    need(scene, "if (!R_EnvMap_Capturing ()) R_WaterReflect_Oblique ();", "R_RenderScene oblique guard")
+    need(scene, "if (!R_EnvMap_Capturing ()", "R_RenderScene oblique guard")
     upd = body(c["rmain"], r"static void R_EnvMap_UpdateDynamic \(void\)")
     need(upd, "if (!r_envmap_dynamic.integer) { R_EnvMap_DisableDynamic (); return; }", "R_EnvMap_UpdateDynamic disable")
     need(upd, "r_oldviewleaf = NULL; r_viewleaf = NULL;", "R_EnvMap_UpdateDynamic PVS restore")
@@ -126,7 +126,7 @@ MUTANTS = [
     ("rmisc", "R_EnvMap_NewMap ();", ";"),
     ("rsurf", "r_waterpass || r_envmap", "r_waterpass"),
     ("rmain", "flip = R_EnvMap_Capturing () ? RF_FLIP_Y :", "flip = R_EnvMap_Capturing () ? RF_NORMAL :"),
-    ("rmain", "if (!R_EnvMap_Capturing ())\n\t\t\t\tR_WaterReflect_Oblique ();", "R_WaterReflect_Oblique ();"),
+    ("rmain", "if (!R_EnvMap_Capturing () && !GL_PostProcess_ProjectionCapturing ())\n\t\t\t\tR_WaterReflect_Oblique ();", "R_WaterReflect_Oblique ();"),
     ("rmain", "r_oldviewleaf = NULL;\n\tr_viewleaf = NULL;", ";"),
     ("rmain", "r_framecount = saved_framecount;", ";"),
     ("rmain", "R_EnvMap_UpdateDynamic ();", ";"),

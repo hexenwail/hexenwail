@@ -554,6 +554,9 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 	[RPROG_SUNSHAFT] = { "sunshaft", RPROG_LINK_PLAIN, {
 		{ PP_VERT_HEADER, sbloom_vert, "sbloom.vert" },
 		{ PP_FRAG_HEADER, ssunshaft_frag, "ssunshaft.frag" } } },
+	[RPROG_PROJECTION] = { "projection", RPROG_LINK_PLAIN, {
+		{ PP_VERT_HEADER, sbloom_vert, "sbloom.vert" },
+		{ PP_FRAG_HEADER, sprojection_frag, "sprojection.frag" } } },
 	[RPROG_OIT_RESOLVE] = { "oit_resolve", RPROG_LINK_PLAIN, {
 		{ PP_VERT_HEADER, soit_resolve_vert, "soit_resolve.vert" },
 		{ PP_FRAG_HEADER, soit_resolve_frag, "soit_resolve.frag" } } },

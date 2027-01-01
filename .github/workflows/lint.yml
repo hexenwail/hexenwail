@@ -258,3 +258,6 @@ jobs:
 
       - name: Skyrooms math and wiring (#1304 S1)
         run: python3 tools/test_skyroom.py
+
+      - name: Wide-FOV cubemap projections math and wiring (#1304 P4)
+        run: python3 tools/test_projection.py
