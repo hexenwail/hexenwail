@@ -305,6 +305,33 @@ pub(crate) mod svc_ops {
     pub const HW_SVC_PLAYERSKIPPED: i32 = 83;
 }
 
+// Hexen II svc_clientdata (engine/hexen2/protocol.h). HexenWorld sends
+// playerinfo, kicks and stat updates instead of this short mask.
+#[allow(dead_code)]
+pub(crate) mod clientdata_bits {
+    pub const SU_VIEWHEIGHT: i32 = 1 << 0;
+    pub const SU_IDEALPITCH: i32 = 1 << 1;
+    pub const SU_PUNCH1: i32 = 1 << 2;
+    pub const SU_PUNCH2: i32 = 1 << 3;
+    pub const SU_PUNCH3: i32 = 1 << 4;
+    pub const SU_VELOCITY1: i32 = 1 << 5;
+    pub const SU_VELOCITY2: i32 = 1 << 6;
+    pub const SU_VELOCITY3: i32 = 1 << 7;
+    pub const SU_IDEALROLL: i32 = 1 << 8;
+    // Ground and water carry no payload. Only the reader uses SU_INWATER.
+    pub const SU_ONGROUND: i32 = 1 << 10;
+    pub const SU_INWATER: i32 = 1 << 11;
+    pub const SU_WEAPONFRAME: i32 = 1 << 12;
+    pub const SU_ARMOR: i32 = 1 << 13;
+    pub const SU_WEAPON: i32 = 1 << 14;
+
+    // The payload interleaves punch and velocity, unlike the mask.
+    pub const MOTION_BITS: [(i32, i32); 3] = [
+        (SU_PUNCH1, SU_VELOCITY1), (SU_PUNCH2, SU_VELOCITY2), (SU_PUNCH3, SU_VELOCITY3),
+    ];
+    pub const VELOCITY_SCALE: i32 = 16;
+}
+
 // engine/h2shared/entity_alpha.h and engine/hexen2/protocol.h.
 #[allow(dead_code)]
 pub(crate) mod entity_update {

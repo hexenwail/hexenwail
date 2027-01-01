@@ -260,6 +260,31 @@ fn truncated_lightstyle() {
 }
 
 #[test]
+fn sparse_clientdata() {
+    isolated("sparse_clientdata", || unsafe {
+        // Complementary wire masks: a full update cannot catch permuted bits.
+        // Height, roll, X/Z velocity, Y punch, water and armor.
+        let mut first = [15, 0xa9, 0x29, 23, 0xfd, 0xfe, 5, 7, 222];
+        let mut packet = begin(&mut first);
+        assert!(advance(&mut packet) == End);
+        assert_eq!((*F.ground, *F.water), (0, 1));
+        assert_eq!((*F.viewheight, *F.roll), (23.0, -3.0));
+        assert_eq!((*F.stats)[4], 222);
+
+        // Pitch, X/Z punch, Y velocity, ground, frame and weapon. Omitted
+        // payloads persist, but absent status bits clear and history advances.
+        let mut second = [15, 0x56, 0x54, 4, 9, 0xfc, 6, 171, 0x26, 2];
+        let mut packet = begin(&mut second);
+        assert!(advance(&mut packet) == End);
+        assert_eq!((*F.ground, *F.water), (1, 0));
+        assert_eq!((*F.viewheight, *F.pitch, *F.roll), (23.0, 4.0, -3.0));
+        assert_eq!(*F.punch, [9.0, 5.0, 6.0]);
+        assert_eq!(*F.velocity, [[-32.0, -64.0, 112.0], [-32.0, 0.0, 112.0]]);
+        assert_eq!(((*F.stats)[2], (*F.stats)[4], (*F.stats)[5]), (550, 222, 171));
+    });
+}
+
+#[test]
 fn sparse_inventory_masks() {
     isolated("sparse_inventory_masks", || unsafe {
         for groups in 0..=u8::MAX {

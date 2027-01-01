@@ -11,6 +11,7 @@
 // and precaches can all change while an action runs.
 
 use crate::cl_colors::color_components;
+use crate::clientdata_bits::*;
 use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use core::ffi::{c_char, CStr};
 use core::ptr;
@@ -1750,6 +1751,7 @@ fn set_angles(wire: &reader::Wire, dest: &mut Vec3, interpolate: bool, js19: boo
 }
 
 const STAT_WEAPON: usize = 2;
+const STAT_ARMOR: usize = 4;
 const STAT_WEAPONFRAME: usize = 5;
 
 /// # Safety
@@ -1758,7 +1760,7 @@ unsafe fn client_data() {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let bits = wire.short();
-    if bits & 1 != 0 {
+    if bits & SU_VIEWHEIGHT != 0 {
         // SAFETY: Height and crouch are live scalar fields; signed reads cannot reenter.
         unsafe {
             let old = *F.viewheight;
@@ -1768,16 +1770,16 @@ unsafe fn client_data() {
     }
     // SAFETY: Each bit selects one disjoint pitch or roll output.
     unsafe {
-        if bits & 2 != 0 { *F.pitch = wire.signed() as f32; }
-        if bits & 256 != 0 { *F.roll = wire.signed() as f32; }
+        if bits & SU_IDEALPITCH != 0 { *F.pitch = wire.signed() as f32; }
+        if bits & SU_IDEALROLL != 0 { *F.roll = wire.signed() as f32; }
     }
     // SAFETY: The velocity history is separate from punch and reader storage.
     let velocity = unsafe { &mut *F.velocity };
     velocity[1] = velocity[0];
-    for i in 0..3 {
+    for (i, (punch, speed)) in MOTION_BITS.into_iter().enumerate() {
         // SAFETY: The three-axis loop stays inside the current punch vector.
-        if bits & (4 << i) != 0 { unsafe { (*F.punch)[i] = wire.signed() as f32; } }
-        if bits & (32 << i) != 0 { velocity[0][i] = (wire.signed() * 16) as f32; }
+        if bits & punch != 0 { unsafe { (*F.punch)[i] = wire.signed() as f32; } }
+        if bits & speed != 0 { velocity[0][i] = (wire.signed() * VELOCITY_SCALE) as f32; }
     }
     // SAFETY: Separate history and timestamp outputs, with clock and punch by value.
     unsafe {
@@ -1787,14 +1789,14 @@ unsafe fn client_data() {
     }
     // SAFETY: The motion bits update only the corresponding client scalars.
     unsafe {
-        *F.ground = (bits & 1024 != 0) as i32;
-        *F.water = (bits & 2048 != 0) as i32;
+        *F.ground = (bits & SU_ONGROUND != 0) as i32;
+        *F.water = (bits & SU_INWATER != 0) as i32;
     }
     // SAFETY: The fixed stats array is exclusive during these scalar reads.
     let stats = unsafe { &mut *F.stats };
-    if bits & 4096 != 0 { stats[STAT_WEAPONFRAME] = wire.byte(); }
-    if bits & 8192 != 0 { stats[4] = wire.byte(); }
-    if bits & 16384 != 0 { stats[STAT_WEAPON] = wire.short(); }
+    if bits & SU_WEAPONFRAME != 0 { stats[STAT_WEAPONFRAME] = wire.byte(); }
+    if bits & SU_ARMOR != 0 { stats[STAT_ARMOR] = wire.byte(); }
+    if bits & SU_WEAPON != 0 { stats[STAT_WEAPON] = wire.short(); }
 }
 
 // Entity updates. Model changes can enter the renderer before the frame

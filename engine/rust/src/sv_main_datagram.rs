@@ -82,17 +82,8 @@ use crate::server_client_h2::write_angle;
 use crate::c_cast::cvt_c;
 use crate::sv_artifacts as inventory;
 
+use crate::clientdata_bits::*;
 use crate::svc_ops::{SVC_CLIENTDATA, SVC_NOP, SVC_TIME, SVC_UPDATEFRAGS, SVC_UPDATE_INV};
-
-const SU_VIEWHEIGHT: c_int = 1 << 0;
-const SU_IDEALPITCH: c_int = 1 << 1;
-const SU_IDEALROLL: c_int = 1 << 8;
-const SU_PUNCH1: c_int = 1 << 2;
-const SU_VELOCITY1: c_int = 1 << 5;
-const SU_ONGROUND: c_int = 1 << 10;
-const SU_WEAPONFRAME: c_int = 1 << 12;
-const SU_ARMOR: c_int = 1 << 13;
-const SU_WEAPON: c_int = 1 << 14;
 
 const SC1_WEAPON: c_int = 1 << 6;
 const SC2_HASTE_T: c_int = 1 << 9;
@@ -107,48 +98,41 @@ mod delta {
 
     use super::*;
 
+    // The refresh cycle covers exactly the payload fields of a full update,
+    // but visits all velocities before the punches, not in wire order.
+    const REFRESH_BITS: [c_int; 12] = [
+        SU_VIEWHEIGHT, SU_IDEALPITCH, SU_IDEALROLL,
+        SU_VELOCITY1, SU_VELOCITY2, SU_VELOCITY3,
+        SU_PUNCH1, SU_PUNCH2, SU_PUNCH3,
+        SU_WEAPONFRAME, SU_ARMOR, SU_WEAPON,
+    ];
+
     // Every third call forces one extra bit. As in the C, increment before
     // selecting, and keep counting even on full updates and across maps.
-    pub(super) fn refresh(count: &mut c_int, next: &mut c_int) -> c_int {
+    pub(super) fn refresh(count: &mut c_int, next: &mut usize) -> c_int {
         *count += 1;
         if *count < 3 {
             return 0;
         }
         *count = 0;
         *next += 1;
-        if *next > 11 {
+        if *next == REFRESH_BITS.len() {
             *next = 0;
         }
-        match *next {
-            0 => SU_VIEWHEIGHT,
-            1 => SU_IDEALPITCH,
-            2 => SU_IDEALROLL,
-            3 => SU_VELOCITY1,
-            4 => SU_VELOCITY1 << 1,
-            5 => SU_VELOCITY1 << 2,
-            6 => SU_PUNCH1,
-            7 => SU_PUNCH1 << 1,
-            8 => SU_PUNCH1 << 2,
-            9 => SU_WEAPONFRAME,
-            10 => SU_ARMOR,
-            _ => SU_WEAPON,
-        }
+        REFRESH_BITS[*next]
     }
 
     pub(super) fn view(v: &EntVars, old: &EntVars, full: bool) -> c_int {
         let mut bits = 0;
         if full {
-            bits = SU_VIEWHEIGHT | SU_IDEALPITCH | SU_IDEALROLL
-                | SU_VELOCITY1 | (SU_VELOCITY1 << 1) | (SU_VELOCITY1 << 2)
-                | SU_PUNCH1 | (SU_PUNCH1 << 1) | (SU_PUNCH1 << 2)
-                | SU_WEAPONFRAME | SU_ARMOR | SU_WEAPON;
+            bits = REFRESH_BITS.into_iter().fold(0, |mask, bit| mask | bit);
         } else {
             inventory::mark(&mut bits, SU_VIEWHEIGHT, v.view_ofs[2], old.view_ofs[2]);
             inventory::mark(&mut bits, SU_IDEALPITCH, v.idealpitch, old.idealpitch);
             inventory::mark(&mut bits, SU_IDEALROLL, v.idealroll, old.idealroll);
-            for i in 0..3 {
-                inventory::mark(&mut bits, SU_PUNCH1 << i, v.punchangle[i], old.punchangle[i]);
-                inventory::mark(&mut bits, SU_VELOCITY1 << i, v.velocity[i], old.velocity[i]);
+            for (i, (punch, velocity)) in MOTION_BITS.into_iter().enumerate() {
+                inventory::mark(&mut bits, punch, v.punchangle[i], old.punchangle[i]);
+                inventory::mark(&mut bits, velocity, v.velocity[i], old.velocity[i]);
             }
             inventory::mark(&mut bits, SU_WEAPONFRAME, v.weaponframe, old.weaponframe);
             inventory::mark(&mut bits, SU_ARMOR, v.armorvalue, old.armorvalue);
@@ -266,7 +250,7 @@ use crate::libc_ffi::realtime;
 /// next_count`: every third call forces one more SU_* bit, cycling through
 /// the twelve.  Unresettable, like the C's; the differential harness runs
 /// both sides in lockstep call counts.
-static mut NEXT_UPDATE: c_int = 0;
+static mut NEXT_UPDATE: usize = 0;
 static mut NEXT_COUNT: c_int = 0;
 
 /// SV_ClearDatagram: the broadcast datagram is cleared every frame, and a
@@ -396,9 +380,9 @@ unsafe fn write_view(msg: *mut SizeBufC, v: *const EntVars, bits: c_int) {
     field!(SU_VIEWHEIGHT, MSG_WriteChar, (*v).view_ofs[2]);
     field!(SU_IDEALPITCH, MSG_WriteChar, (*v).idealpitch);
     field!(SU_IDEALROLL, MSG_WriteChar, (*v).idealroll);
-    for i in 0..3 {
-        field!(SU_PUNCH1 << i, MSG_WriteChar, (*v).punchangle[i]);
-        field!(SU_VELOCITY1 << i, MSG_WriteChar, (*v).velocity[i] / 16.0);
+    for (i, (punch, velocity)) in MOTION_BITS.into_iter().enumerate() {
+        field!(punch, MSG_WriteChar, (*v).punchangle[i]);
+        field!(velocity, MSG_WriteChar, (*v).velocity[i] / VELOCITY_SCALE as f32);
     }
     field!(SU_WEAPONFRAME, MSG_WriteByte, (*v).weaponframe);
     field!(SU_ARMOR, MSG_WriteByte, (*v).armorvalue);
