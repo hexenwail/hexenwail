@@ -62,7 +62,7 @@ done <<'MUTANTS'
 frame ceiling|clamp(1, 255)|clamp(1, 254)
 move low bound|clamp(-512, 508)|clamp(-508, 508)
 negative half angle|else { -0.5 }|else { 0.5 }
-angle sign extension|as i16 as f32|as u16 as f32
+angle sign extension|angle16(angle) as i16|angle16(angle) as u16
 impulse mask|self.impulse & 255|self.impulse & 127
 ack inclusive|.sequence <= ack)|.sequence < ack)
 reuse stale prediction|slot.predicted = 0;|slot.predicted = 1;
@@ -74,7 +74,7 @@ error streak|self.bad_streak >= 3|self.bad_streak >= 2
 respawn snap|if respawned|if !respawned
 correction decay|exp(-dt / tau)|exp(-dt * tau)
 stale ack|ack < p.ack|ack > p.ack
-split boundary|while cmd.msec > 50|while cmd.msec >= 50
+split boundary|while msec > 50|while msec >= 50
 split impulse|self.cmd.impulse = 0;|self.cmd.impulse = 1;
 partial impulse|            cmd.impulse = 0;|            cmd.impulse = 3;
 choke hold|if p.choked == 0|if p.choked != 0
