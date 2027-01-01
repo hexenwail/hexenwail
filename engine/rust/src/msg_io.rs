@@ -578,6 +578,20 @@ mod scalar {
             l
         }
 
+        // Keep non-finite values and out-of-range fixed-point conversions
+        // away from anglemod. Preserve ordinary angles, including signed zero.
+        pub fn js_angle(&mut self) -> f32 {
+            let angle = float(self.next());
+            if !angle.is_finite() {
+                self.badread = 1;
+                0.0
+            } else if angle.abs() > 360.0 * 32767.0 {
+                angle % 360.0
+            } else {
+                angle
+            }
+        }
+
         fn angle16(&mut self) -> c_float {
             angle16(short(self.next()))
         }
@@ -782,6 +796,17 @@ pub unsafe extern "C" fn MSG_ReadCoord() -> c_float {
 pub unsafe extern "C" fn MSG_ReadAngle() -> c_float {
     // SAFETY: only a checked signed byte read uses the selected message.
     scalar::angle(unsafe { MSG_ReadChar() })
+}
+
+/// Only jsHexen2 protocol 19 replaces Raven's signed byte with a float.
+///
+/// # Safety
+/// Uphold `MSG_ReadChar`'s message and reader-state contract.
+pub unsafe fn read_h2_angle(js19: bool) -> f32 {
+    // SAFETY: either dialect consumes one checked field on the selected reader.
+    unsafe {
+        if js19 { read(|r| r.js_angle()) } else { MSG_ReadAngle() }
+    }
 }
 
 /// # Safety

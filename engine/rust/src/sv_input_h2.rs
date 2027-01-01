@@ -8,7 +8,7 @@
 
 use crate::cvar::Cvar_RegisterVariable;
 use crate::msg_io::{
-    msg_badread, msg_readcount, MSG_BeginReading, MSG_ReadAngle, MSG_ReadByte, MSG_ReadChar,
+    msg_badread, msg_readcount, read_h2_angle, MSG_BeginReading, MSG_ReadByte, MSG_ReadChar,
     MSG_ReadFloat, MSG_ReadShort, MSG_ReadString,
 };
 use crate::sizebuf::SizeBufC;
@@ -89,43 +89,13 @@ fn valid_move_stream(mut bytes: &[u8], js: bool) -> bool {
     }
 }
 
-#[forbid(unsafe_code)]
-fn js_angle(angle: f32) -> Option<f32> {
-    // H2_ReadAngle: keep non-finite values and out-of-range fixed-point
-    // conversions away from anglemod.
-    if !angle.is_finite() {
-        None
-    } else if angle.abs() > 360.0 * 32767.0 {
-        Some(angle % 360.0)
-    } else {
-        Some(angle)
-    }
-}
-
-/// # Safety
-/// The server thread owns the MSG reader, with a live packet selected.
-unsafe fn read_angle(js: bool) -> f32 {
-    if !js {
-        // SAFETY: read a Raven angle from the selected packet.
-        return unsafe { MSG_ReadAngle() };
-    }
-    // SAFETY: same reader, but this peer sends a float for each angle.
-    if let Some(angle) = js_angle(unsafe { MSG_ReadFloat() }) {
-        angle
-    } else {
-        // SAFETY: only this reader updates the bad-read flag.
-        unsafe { msg_badread = 1 };
-        0.0
-    }
-}
-
 /// # Safety
 /// The server thread owns the packet reader and a live host client with
 /// a writable player edict. MSG scalar reads do not reenter the server.
 unsafe fn read_client_move(js: bool) {
     // SAFETY: consume all three angles even after a failed read.
     let timestamp = unsafe { MSG_ReadFloat() };
-    let angles = unsafe { [read_angle(js), read_angle(js), read_angle(js)] };
+    let angles = core::array::from_fn(|_| unsafe { read_h2_angle(js) });
     if unsafe { msg_badread != 0 } {
         return;
     }

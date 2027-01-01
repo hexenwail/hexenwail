@@ -39,17 +39,18 @@ run_case() {
     echo "killed: $VARIANT $label"
 }
 mutant() {
-    sed "$2" "$rust/src/$port.rs" > "../src/$port.rs"
-    if cmp -s "$rust/src/$port.rs" "../src/$port.rs"; then echo "missed: $1" >&2; exit 2; fi
+    local file=${3:-$port}.rs
+    sed "$2" "$rust/src/$file" > "../src/$file"
+    if cmp -s "$rust/src/$file" "../src/$file"; then echo "missed: $1" >&2; exit 2; fi
     run_case "$1"
+    cp "$rust/src/$file" "../src/$file"
 }
 export VARIANT
 for VARIANT in client h2ded; do
-    cp "$rust/src/$port.rs" "../src/$port.rs"
     run_case baseline
     mutant prefix 's/start.eq_ignore_ascii_case(prefix)/start == *prefix/'
     mutant suffix 's/CLC_FRAME => 2/CLC_FRAME => 1/'
-    mutant nonfinite 's/if !angle.is_finite()/if angle.is_nan()/'
+    mutant nonfinite 's/if !angle.is_finite()/if angle.is_nan()/' msg_io
     mutant ping 's/time - timestamp/time + timestamp/'
     mutant impulse 's/if impulse != 0/if impulse >= 0/'
     mutant inventory 's/\.v\.inventory =/.v.impulse =/'

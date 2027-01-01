@@ -533,9 +533,9 @@ mod live {
                 // SAFETY: kind 2 selects the cleared fountain arm.
                 let f = unsafe { &mut d.fountain };
                 f.pos = point();
-                // SAFETY: wire_angle reads the negotiated checked format.
+                // SAFETY: the selected packet is stable throughout the fountain read.
                 f.angle = core::array::from_fn(|_| unsafe {
-                    crate::cl_parse_h2::wire_angle(hw == 0 && js19)
+                    crate::msg_io::read_h2_angle(hw == 0 && js19)
                 });
                 f.movedir = point();
                 f.color = short();
