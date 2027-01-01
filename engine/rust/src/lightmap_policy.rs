@@ -9,11 +9,11 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::brush_types::{Plane, Style};
+use crate::brush_types::{level, Plane, Style};
 use crate::cvar::CvarC;
 use crate::shared_consts::H2_MAX_LIGHTSTYLES;
 use crate::vector::{dot, plane_distance, squared};
-use core::{array, ffi::c_char, ptr};
+use core::{array, ptr};
 
 #[no_mangle]
 pub static mut r_lerplightstyles: CvarC = CvarC::new(c"r_lerplightstyles", c"1", 1); // CVAR_ARCHIVE
@@ -43,11 +43,6 @@ fn clock(time: f64, rate: usize, interpolate: bool) -> (u32, f32) {
     }
     let frame = ticks as i32;
     (frame as u32, if interpolate { ticks - frame as f32 } else { 0.0 })
-}
-
-#[forbid(unsafe_code)]
-fn level(letter: c_char) -> i32 {
-    (i32::from(letter) - i32::from(b'a')) * 22
 }
 
 #[forbid(unsafe_code)]
