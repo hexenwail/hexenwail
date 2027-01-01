@@ -291,8 +291,6 @@ crate::vm_import!(feature = "sv_user_hw", sv_user_hw::replay_commands,
 
 extern "C" {
     static SvUcmdHw_TargetFacts: TargetFacts;
-    #[cfg(not(feature = "world_link"))]
-    fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
     #[cfg(not(feature = "vm_callbacks"))]
     fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int);
     #[cfg(feature = "vm_callbacks")]
@@ -1435,11 +1433,9 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                     // SAFETY: copy the vector into the current spectator edict,
                     // then link without retaining a reference through the callback.
                     unsafe {
-                        *at::<[c_float; 3]>(player(), f.v_origin) = origin;
-                        #[cfg(feature = "world_link")]
-                        crate::world_link::link_edict(player(), 0)?;
-                        #[cfg(not(feature = "world_link"))]
-                        SV_LinkEdict(player(), 0);
+                        let spectator = player();
+                        *at::<[c_float; 3]>(spectator, f.v_origin) = origin;
+                        crate::vm_callback::link_without_touch(spectator)?;
                     }
                 }
             }

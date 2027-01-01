@@ -55,8 +55,6 @@ use crate::libc_ffi::COM_Parse;
 extern "C" {
     #[cfg(not(feature = "sv_main_spawn"))]
     fn SV_SpawnServer(name: *const c_char, spot: *const c_char);
-    #[cfg(not(feature = "world_link"))]
-    fn SV_LinkEdict(ent: *mut Edict, touch: i32);
     #[cfg(not(feature = "engine_storage"))]
     static old_svtime: f64;
 }
@@ -439,13 +437,9 @@ pub(crate) unsafe fn load_level(
                 }
             }
             Phase::Link => {
-                #[cfg(feature = "world_link")]
                 // SAFETY: link the parsed non-free slot without trigger touches;
                 // no arena reference survives this call or cancellation.
-                unsafe { crate::world_link::link_edict(ent.cast(), 0) }?;
-                #[cfg(not(feature = "world_link"))]
-                // SAFETY: the direct fixture links the same validated slot.
-                unsafe { SV_LinkEdict(ent, 0) };
+                unsafe { crate::vm_callback::link_without_touch(ent.cast()) }?;
                 // SAFETY: linking without touches preserves the arena slot.
                 (g.model, g.value) = unsafe { ((*ent).v.model, (*ent).v.modelindex) };
             }

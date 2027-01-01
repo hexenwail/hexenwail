@@ -886,6 +886,29 @@ pub mod vm_callback {
     pub type Cancelled = core::convert::Infallible;
     pub type VmResult<T> = Result<T, Cancelled>;
 
+    /// Restore spatial links without firing triggers during load or teleport.
+    ///
+    /// # Safety
+    /// Pass a live writable edict in the current server's arena. Release all
+    /// borrows of the slot and area links before calling.
+    #[cfg(any(feature = "sv_ucmd_hw", all(feature = "host_save", feature = "sv_main_inv")))]
+    pub(crate) unsafe fn link_without_touch(ent: *mut u8) -> VmResult<()> {
+        #[cfg(feature = "world_link")]
+        // SAFETY: the caller owns the slot and linking state on this thread.
+        unsafe { crate::world_link::link_edict(ent, 0) }
+
+        #[cfg(not(feature = "world_link"))]
+        {
+            extern "C" {
+                fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
+            }
+            // SAFETY: detached hosts link the same slot synchronously. With
+            // touches disabled they cannot enter a trigger's VM callback.
+            unsafe { SV_LinkEdict(ent, 0) };
+            Ok(())
+        }
+    }
+
     // HW startup and map changes use SV_Error, not the listen host's
     // Host_Error. Checked callers must return immediately after recording.
     #[cfg(all(feature = "vm_callbacks", any(feature = "sv_main_hw", feature = "sv_spawn_hw")))]
