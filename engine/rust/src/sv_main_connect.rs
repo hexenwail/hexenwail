@@ -71,7 +71,7 @@ use crate::server_client_h2::{is_js19, sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_int, c_uint, c_ushort, c_void};
 
 use crate::msg_io::{
-    MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat,
+    write_text, TextOpcode::{Byte, Char}, MSG_WriteByte, MSG_WriteFloat,
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
@@ -90,10 +90,7 @@ unsafe fn send_text(client: *mut ServerClient, opcode: c_int, text: *const c_cha
     // SAFETY: Project only the live message; keep no borrow across writes.
     let message = unsafe { &raw mut (*client).message };
     // SAFETY: The caller supplies the buffer and disjoint C string.
-    unsafe {
-        MSG_WriteByte(message, opcode);
-        MSG_WriteString(message, text);
-    }
+    unsafe { write_text(|| message, Byte(opcode), || text) };
 }
 
 /// # Safety
@@ -468,17 +465,14 @@ unsafe fn send_extensions(msg: *mut SizeBufC) {
 pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     // SAFETY: The connected client has an initialized reliable message.
     let msg = unsafe { &raw mut (*client).message };
-    // SAFETY: Write the opcode before reading the live progs checksum.
-    let crc = unsafe {
-        MSG_WriteByte(msg, SVC_PRINT);
-        pr_crc
-    };
     let mut message = [0u8; 2048];
-    banner(&mut message, crc);
-    // SAFETY: The banner is a local terminated string; read the socket
-    // and protocol only after it has been copied into the client message.
+    // SAFETY: Sample the live checksum after the opcode. The local banner
+    // stays live until copied, before the socket and protocol are read.
     let (netconnection, proto) = unsafe {
-        MSG_WriteString(msg, message.as_ptr().cast::<c_char>());
+        write_text(|| msg, Byte(SVC_PRINT), || {
+            banner(&mut message, pr_crc);
+            message.as_ptr().cast()
+        });
         ((*client).netconnection.cast(), sv_protocol)
     };
 
@@ -548,13 +542,10 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
         MSG_WriteByte(msg, SVC_CDTRACK);
         MSG_WriteByte(msg, sv.map.cd_track as c_int);
         MSG_WriteByte(msg, sv.map.cd_track as c_int);
-        MSG_WriteByte(msg, SVC_MIDI_NAME);
-        MSG_WriteString(msg, (&raw const sv.map.midi_name).cast());
+        write_text(|| msg, Byte(SVC_MIDI_NAME), || (&raw const sv.map.midi_name).cast());
         if proto >= PROTOCOL_UQE_113 {
-            MSG_WriteByte(msg, SVC_MOD_NAME);
-            MSG_WriteString(msg, (&raw const sv.map.mod_name).cast());
-            MSG_WriteByte(msg, SVC_SKYBOX);
-            MSG_WriteString(msg, (&raw const sv.map.skybox).cast());
+            write_text(|| msg, Byte(SVC_MOD_NAME), || (&raw const sv.map.mod_name).cast());
+            write_text(|| msg, Byte(SVC_SKYBOX), || (&raw const sv.map.skybox).cast());
         }
     }
 
@@ -1012,9 +1003,9 @@ pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
     // SAFETY: The local sizebuf owns 128 disjoint bytes for this short
     // command. The network call consumes it synchronously without retaining it.
     unsafe {
-        MSG_WriteChar(&raw mut msg, SVC_STUFFTEXT);
-        MSG_WriteString(&raw mut msg, c"reconnect\n".as_ptr());
-        let _ = NET_SendToAll(&raw mut msg, 5.0);
+        let buf = &raw mut msg;
+        write_text(|| buf, Char(SVC_STUFFTEXT), || c"reconnect\n".as_ptr());
+        let _ = NET_SendToAll(buf, 5.0);
     }
     // The C's `#if !defined(SERVERONLY)` listen-server arm: the local
     // client runs Host_Reconnect_f synchronously here, instead of only

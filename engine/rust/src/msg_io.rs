@@ -394,9 +394,36 @@ pub unsafe extern "C" fn MSG_WriteString(sb: *mut SizeBufC, s: *const c_char) {
     unsafe { SZ_Write(sb, src.cast(), len) };
 }
 
+pub(crate) enum TextOpcode {
+    Byte(c_int),
+    Char(c_int),
+}
+
+/// A diagnostic can change the active channel or the data used to format
+/// the text. Build the string after the opcode, then resolve its destination.
+///
+/// # Safety
+/// Each `out` result must accept its own MSG write. `text` must return null
+/// or a disjoint C string valid through the second lookup and reservation.
+pub(crate) unsafe fn write_text(
+    out: impl Fn() -> *mut SizeBufC,
+    opcode: TextOpcode,
+    text: impl FnOnce() -> *const c_char,
+) {
+    // SAFETY: The caller supplies live buffers and a stable string. Keep
+    // separate reservations so an overflow can discard just the prefix.
+    unsafe {
+        match opcode {
+            TextOpcode::Byte(code) => MSG_WriteByte(out(), code),
+            TextOpcode::Char(code) => MSG_WriteChar(out(), code),
+        }
+        let value = text();
+        MSG_WriteString(out(), value);
+    }
+}
+
 /// Both client protocols frame a reliable command as clc_stringcmd and
-/// one NUL-terminated string. Keep the reservations separate: overflow
-/// on the text must restart the buffer exactly as the two writes did.
+/// one NUL-terminated string.
 ///
 /// # Safety
 /// Uphold `MSG_WriteByte` and `MSG_WriteString`'s contracts. The command
@@ -404,11 +431,9 @@ pub unsafe extern "C" fn MSG_WriteString(sb: *mut SizeBufC, s: *const c_char) {
 #[cfg(not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target")))]
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteStringCmd(sb: *mut SizeBufC, command: *const c_char) {
+    let opcode = TextOpcode::Byte(crate::clc_ops::CLC_STRINGCMD.into());
     // SAFETY: the caller supplies the live buffer and disjoint command.
-    unsafe {
-        MSG_WriteByte(sb, crate::clc_ops::CLC_STRINGCMD.into());
-        MSG_WriteString(sb, command);
-    }
+    unsafe { write_text(|| sb, opcode, || command) };
 }
 
 /// # Safety
