@@ -5,6 +5,6 @@ edition = "2021"
 publish = false
 
 [lib]
-path = "wire.rs"
+path = "tests/wire/mod.rs"
 crate-type = ["staticlib"]
 test = false
