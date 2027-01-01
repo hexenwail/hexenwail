@@ -80,7 +80,7 @@ void SV_ListIP_f (void);
 void SV_WriteIP_f (void);
 size_t SvMainHwFacts_sizeof (void);
 size_t SvMainHwFacts_offsetof_engine_version (void);
-size_t SvMainHwFacts_offsetof_print_termonly (void);
+size_t SvMainHwFacts_offsetof_ss_dead (void);
 
 /* --- the engine's storage --------------------------------------------------- */
 
@@ -1137,17 +1137,17 @@ int main (int argc, char **argv)
 	for (j = 0; j < NKNOWN; j++)
 		known_strings[j] = (char *) known_cvars[j]->string;
 
-	if (h->engine_version != ENGINE_VERSION || h->ss_dead != ss_dead || h->print_termonly != _PRINT_TERMONLY
+	if (h->engine_version != ENGINE_VERSION || h->ss_dead != ss_dead
 #ifdef VM_CALLBACKS
 	 || SvMainHwFacts_sizeof () != sizeof (sv_main_hw_facts_t)
 	 || SvMainHwFacts_offsetof_engine_version () != offsetof (sv_main_hw_facts_t, engine_version)
-	 || SvMainHwFacts_offsetof_print_termonly () != offsetof (sv_main_hw_facts_t, print_termonly)
+	 || SvMainHwFacts_offsetof_ss_dead () != offsetof (sv_main_hw_facts_t, ss_dead)
 #endif
 	 || h->svs_info != offsetof (server_static_t, info) || h->svs_logsequence != offsetof (server_static_t, logsequence)
 	 || h->svs_logtime != offsetof (server_static_t, logtime) || h->svs_log != offsetof (server_static_t, log)
 	 || h->svs_log_buf != offsetof (server_static_t, log_buf) || h->sizebuf_size != sizeof (sizebuf_t)
 	 || h->log_buf_size != sizeof (svs.log_buf[0]) || h->max_serverinfo_string != MAX_SERVERINFO_STRING
-	 || h->src_command != src_command || h->print_normal != _PRINT_NORMAL
+	 || h->src_command != src_command
 	 || h->protocol_version != PROTOCOL_VERSION || h->protocol_version_ext != PROTOCOL_VERSION_EXT
 	 || h->protocol_version_hexenwail_1 != PROTOCOL_VERSION_HEXENWAIL_1
 	 || (sv.state = ss_loading, *(const server_state_t *) h->sv_state != ss_loading)

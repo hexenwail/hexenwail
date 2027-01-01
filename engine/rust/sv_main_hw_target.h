@@ -66,19 +66,19 @@ typedef struct sv_main_hw_facts_s
 	size_t	stats_latched_active, stats_latched_idle, stats_latched_packets;
 	/* I1: server_static_t's last_heartbeat and heartbeat_sequence */
 	size_t	svs_last_heartbeat, svs_heartbeat_sequence;
-	/* H1: cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
-	 * CLASS_PALADIN, CLASS_DEMON and MAX_PLAYER_CLASS */
-	int	cs_spawned, max_clients, update_backup, max_info_string;
-	int	dm_siege, class_paladin, class_demon, max_player_class;
-	/* H2: Con_Printf's flags (_PRINT_NORMAL), FS_USERDIR for writeip's
-	 * FS_MakePath, and A2C_PRINT, the fifth byte of SV_SendBan's packet */
-	int	print_normal, fs_userdir, a2c_print;
-	/* H3: cs_connected; Con_DPrintf's flags (_PRINT_DEVEL); RD_PACKET, the
-	 * redirect the replies go through; src_command, the source rcon's
-	 * command runs as; the one-character requests and replies A2A_PING,
-	 * A2A_ACK, A2A_NACK and A2S_ECHO, as the C's char literals read; and
-	 * MAX_DATAGRAM, which sizes SVC_Log's buffer */
-	int	cs_connected, print_devel, rd_packet, src_command;
+	/* H1: cs_spawned, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
+	 * CLASS_PALADIN and CLASS_DEMON */
+	int	cs_spawned, update_backup, max_info_string;
+	int	dm_siege, class_paladin, class_demon;
+	/* H2: FS_USERDIR for writeip's FS_MakePath, and A2C_PRINT, the fifth
+	 * byte of SV_SendBan's packet */
+	int	fs_userdir, a2c_print;
+	/* H3: cs_connected; RD_PACKET, the redirect the replies go through;
+	 * src_command, the source rcon's command runs as; the one-character
+	 * requests and replies A2A_PING, A2A_ACK, A2A_NACK and A2S_ECHO, as
+	 * the C's char literals read; and MAX_DATAGRAM, which sizes SVC_Log's
+	 * buffer */
+	int	cs_connected, rd_packet, src_command;
 	int	a2a_ping, a2a_ack, a2a_nack, a2s_echo, max_datagram;
 	/* H4a: cs_free and cs_zombie; PRINT_HIGH, the timeout broadcast's level;
 	 * CVAR_CHANGED, the flag SV_CheckVars tests and clears; and
@@ -99,7 +99,7 @@ typedef struct sv_main_hw_facts_s
 	float **def_losses, **att_losses;
 	/* I2: *version and startup constants. */
 	double	engine_version;
-	int	ss_dead, print_termonly;
+	int	ss_dead;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;

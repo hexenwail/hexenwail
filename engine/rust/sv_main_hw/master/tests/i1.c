@@ -796,11 +796,11 @@ int main (int argc, char **argv)
 	if (h->svs_last_heartbeat != offsetof (server_static_t, last_heartbeat)
 	 || h->svs_heartbeat_sequence != offsetof (server_static_t, heartbeat_sequence)
 	 || h->client_netchan != offsetof (client_t, netchan) || h->client_state != offsetof (client_t, state)
-	 || h->client_size != sizeof (client_t) || h->max_clients != MAX_CLIENTS
+	 || h->client_size != sizeof (client_t)
 	 || h->cs_connected != cs_connected || h->cs_spawned != cs_spawned
 	 || h->print_high != PRINT_HIGH
 	 || h->s2m_heartbeat != S2M_HEARTBEAT || h->s2m_shutdown != S2M_SHUTDOWN
-	 || h->port_server != PORT_SERVER || h->print_normal != _PRINT_NORMAL
+	 || h->port_server != PORT_SERVER
 	 || h->svs != (unsigned char *) &svs
 	 || h->clients != (unsigned char *) svs.clients)
 	{
