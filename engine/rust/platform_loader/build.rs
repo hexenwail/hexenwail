@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::{env, path::PathBuf, process::Command};
 
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
+
 fn main() {
+    shared_abi::generate();
     // Mutants compile a private copy of the Rust source against these same C adapters.
     let root = PathBuf::from(env::var_os("LOADER_ROOT").unwrap_or_else(|| "../../..".into()));
     let out = env::var("OUT_DIR").unwrap();

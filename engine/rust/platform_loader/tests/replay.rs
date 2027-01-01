@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
+
 // Compile the production module directly, including its private predicates.
 #[path = "../../src/platform_loader.rs"]
 mod loader;
