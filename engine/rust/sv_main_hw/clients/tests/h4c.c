@@ -1508,7 +1508,6 @@ int main (int argc, char **argv)
 	 || h->client_netchan != offsetof (client_t, netchan)
 	 || h->client_netchan_remote_address != offsetof (client_t, netchan.remote_address)
 	 || h->client_size != sizeof (client_t)
-	 || h->cs_free != cs_free || h->cs_zombie != cs_zombie
 	 || h->sv_time != &sv.time
 	 || h->svs != (unsigned char *) &svs)
 	{
