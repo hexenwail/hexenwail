@@ -829,7 +829,7 @@
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
+use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
     Info_ValueForKey,
@@ -1068,10 +1068,9 @@ extern "C" {
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cbuf_AddText, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, Cmd_TokenizeString};
 #[cfg(feature = "cvar")]
-use crate::cvar::{Cvar_LockVar, Cvar_Set, Cvar_SetValueQuick, Cvar_UnlockAll};
+use crate::cvar::{Cvar_LockVar, Cvar_Set, Cvar_UnlockAll};
 #[cfg(not(feature = "cvar"))]
 extern "C" {
-    fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
     fn Cvar_UnlockAll();
 }
 #[cfg(not(feature = "cvar"))]

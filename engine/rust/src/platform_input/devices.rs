@@ -18,17 +18,8 @@ pub(super) const GYRO: i32 = 2;
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Argv};
 #[cfg(not(feature = "cmd"))]
-extern "C" {
-}
-#[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
 use crate::cvar::Cvar_SetQuick;
-#[cfg(feature = "cvar")]
-pub(super) use crate::cvar::Cvar_SetValueQuick;
-#[cfg(not(feature = "cvar"))]
-extern "C" {
-    pub(super) fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
-}
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]

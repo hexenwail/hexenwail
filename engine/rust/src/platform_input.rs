@@ -12,7 +12,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::CvarC;
+use crate::cvar::{CvarC, Cvar_SetValueQuick};
 use core::ffi::{c_char, c_void, CStr};
 use crate::libc_ffi::{safemode, COM_CheckParm, CON_Printf, Key_GetDest};
 use core::ptr::{null, null_mut};
