@@ -69,9 +69,9 @@ mutants=(
 	'KILL|idle from the last start|s/\Q        START = Sys_DoubleTime();\E\n\Q        let idle = stats_at::<f64>(h.stats_idle);\E\n\Q        *idle += START - END;\E\n\Q\E/        let idle = stats_at::<f64>(h.stats_idle);\n        *idle += START - END;\n        START = Sys_DoubleTime();\n/'
 	'EQUIVALENT|start as a local|s/\Q        START = Sys_DoubleTime();\E\n\Q\E/        let start = Sys_DoubleTime();\n/; s/\Q        *idle += START - END;\E\n\Q\E\n\Q    }\E\n\Q\E/        *idle += start - END;\n        start\n    };\n/; s/\Q    \/\/ SAFETY: The frame owns the timing statics and target idle accumulator.\E\n\Q    \/\/ The initial END is zero, as for the C static.\E\n\Q    unsafe {\E\n\Q\E/    \/\/ SAFETY: The frame owns the timing statics and target idle accumulator.\n    \/\/ The initial END is zero, as for the C static.\n    let start = unsafe {\n/; s/\Q        *active += END - START;\E\n\Q\E/        *active += END - start;\n/'
 	'KILL|rand not called|s/\Q    unsafe { rand() };\E\n\Q\E//'
-	'KILL|rand after the times|s/\Q    unsafe { rand() };\E\n\Q\E//; s/\Q        *SvMainHw_SvTimeAddr() += time as f64;\E\n\Q\E/        *SvMainHw_SvTimeAddr() += time as f64;\n        rand();\n/'
+	'KILL|rand after the times|s/\Q    unsafe { rand() };\E\n\Q\E//; s/\Q        *h.sv_time += time as f64;\E\n\Q\E/        *h.sv_time += time as f64;\n        rand();\n/'
 	'KILL|realtime advanced in float|s/\Qrealtime += time as f64;\E/realtime = (realtime as f32 + time) as f64;/'
-	'KILL|sv.time not advanced|s/\Q    *SvMainHw_SvTimeAddr() += time as f64;\E\n//'
+	'KILL|sv.time not advanced|s/\Q        *h.sv_time += time as f64;\E\n//'
 	'KILL|realtime advanced after the timeouts|s/\Q        realtime += time as f64;\E\n\Q\E//; s/\Q    unsafe { check_timeouts() }?;\E\n\Q\E/    unsafe { check_timeouts() }?;\n    unsafe { realtime += time as f64 };\n/'
 	# SV_Frame: the order of the calls
 	'KILL|the log before the timeouts|s/\Q    unsafe { check_timeouts() }?;\E\n\Q\E/    unsafe { SV_CheckLog() };\n/; s/\Q    unsafe { SV_CheckLog() };\E\n\Q\E\n\Q    \/\/ move autonomous things around if enough time has passed\E\n\Q\E/    unsafe { check_timeouts() }?;\n\n    \/\/ move autonomous things around if enough time has passed\n/'

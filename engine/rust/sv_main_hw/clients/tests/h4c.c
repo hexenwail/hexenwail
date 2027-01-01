@@ -1509,8 +1509,8 @@ int main (int argc, char **argv)
 	 || h->client_netchan_remote_address != offsetof (client_t, netchan.remote_address)
 	 || h->client_size != sizeof (client_t) || h->max_clients != MAX_CLIENTS
 	 || h->cs_free != cs_free || h->cs_zombie != cs_zombie
-	 || SvMainHw_SvTimeAddr () != &sv.time
-	 || SvMainHw_Svs () != (unsigned char *) &svs)
+	 || h->sv_time != &sv.time
+	 || h->svs != (unsigned char *) &svs)
 	{
 		fprintf (stderr, "sv_main_hw driver (h4c): FAIL, the facts table does not match the headers\n");
 		return 1;

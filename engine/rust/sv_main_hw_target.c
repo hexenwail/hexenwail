@@ -1,7 +1,6 @@
 /* sv_main_hw_target.c -- the facts engine/rust/src/sv_main_hw.rs needs from
- * hwsv's own headers, and the server globals it reads.  See
- * sv_main_hw_target.h.  Nothing here is game logic: each value is an
- * offsetof, a sizeof, a header constant or a global read as it stands.
+ * hwsv's headers. The constant table holds fixed addresses, including
+ * addresses of slots the engine rebinds when loading a map.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
@@ -12,12 +11,17 @@
 
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
+_Static_assert (sizeof (server_state_t) == sizeof (int), "Rust HW server state");
 
 #define C(member)	offsetof (client_t, member)
 #define V(member)	offsetof (entvars_t, member)
 
 const sv_main_hw_facts_t SvMainHw_TargetFacts =
 {
+	(unsigned char *) svs.clients, (unsigned char *) &svs, &sv.time, &sv.state,
+	&sv.edicts, &sv.reliable_datagram, &sv_globals.self,
+	&sv_globals.ClientDisconnect, &SpectatorDisconnect, &sv_globals.SetNewParms,
+	&sv_globals.parm, "Exe: " __TIME__ " " __DATE__ "\n",
 	C(state), C(portals), C(userid), C(userinfo),
 	C(edict), C(name), C(playerclass), C(siege_team),
 	C(next_playerclass), C(messagelevel),
@@ -63,21 +67,4 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead, _PRINT_TERMONLY
 };
 
-unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
-double SvMainHw_SvTime (void)		{ return sv.time; }
-unsigned char *SvMainHw_Svs (void)	{ return (unsigned char *) &svs; }
-unsigned char *SvMainHw_SvEdicts (void)	{ return (unsigned char *) sv.edicts; }
-sizebuf_t *SvMainHw_ReliableDatagram (void)	{ return &sv.reliable_datagram; }
-int *SvMainHw_GlobalSelf (void)		{ return sv_globals.self; }
-int SvMainHw_ClientDisconnect (void)	{ return *sv_globals.ClientDisconnect; }
-int SvMainHw_SpectatorDisconnect (void)	{ return SpectatorDisconnect; }
-int SvMainHw_SetNewParms (void)		{ return *sv_globals.SetNewParms; }
-float *SvMainHw_Parms (void)		{ return sv_globals.parm; }
-double *SvMainHw_SvTimeAddr (void)	{ return &sv.time; }
-
 char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }
-/* qboolean is a 4-byte enum, which GCC gives unsigned int: written as an
- * int, true (1) is the same bytes */
-int SvMainHw_SvState (void)		{ return sv.state; }
-/* the C printed sv_main.c's own stamp; this is this file's */
-const char *SvMainHw_ExeStamp (void)	{ return "Exe: " __TIME__ " " __DATE__ "\n"; }
