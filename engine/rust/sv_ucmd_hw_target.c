@@ -34,8 +34,8 @@ _Static_assert (MAX_OSPATH <= 4096, "sv_ucmd_hw.rs: download name buffer");
 
 /* sv_ucmd_hw.rs's TargetFacts, field for field. */
 typedef struct {
-	client_t	*clients, **host_client;
-	edict_t		**sv_player, **edicts;
+	client_t	*clients;
+	edict_t		**edicts;
 	double		*time;
 	int		*spawncount;
 	char		*info;
@@ -81,7 +81,7 @@ typedef struct {
 } sv_ucmd_hw_facts_t;
 
 const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
-	svs.clients, &host_client, &sv_player, &sv.edicts, &sv.time, &svs.spawncount,
+	svs.clients, &sv.edicts, &sv.time, &svs.spawncount,
 	svs.info, sv.model_precache, sv.sound_precache, sv.lightstyles,
 	&sv.num_signon_buffers, sv.signon_buffer_size, sv.signon_buffers[0], sizeof (sv.signon_buffers[0]),
 	sv.midi_name, &sv.cd_track, &sv.num_edicts,

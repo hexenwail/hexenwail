@@ -491,7 +491,8 @@ derived_map() {
 	engine/rust/src/sv_command_fields_hw.rs engine/rust/sv_ucmd_hw/tests/original.c
 	engine/rust/src/sv_command_fields_hw.rs engine/rust/sv_ccmds_hw/tests/original.c
 	engine/rust/src/sv_user_hw.rs         engine/rust/sv_user_hw/tests/sv_user_replay.c
-	engine/rust/src/sv_user_hw.rs         engine/hexenworld/server/sv_user.c
+	engine/rust/src/player_hw.rs          engine/rust/sv_user_hw/tests/sv_user_replay.c
+	engine/rust/src/player_hw.rs          engine/hexenworld/server/sv_main.c
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c

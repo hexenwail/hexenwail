@@ -10,15 +10,15 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// hwsv only.  sv_user.c keeps sv_player. A clc_move runs sv_user_hw.rs's
-// replay directly when it is linked. Target-specific layouts, globals and
+// hwsv only. A clc_move runs sv_user_hw.rs's replay directly when it is
+// linked. Target-specific layouts, globals and
 // constants come from engine/rust/sv_ucmd_hw_target.c.  The C is frozen in
 // engine/rust/sv_ucmd_hw/tests/original.c, which supplies the command
 // and message records for the replay.
 //
 // C SEMANTICS KEPT
 //
-//   * host_client and sv_player are the C globals, re-read after every
+//   * host_client and sv_player are shared cursors, re-read after every
 //     engine call, as the C re-reads them: QuakeC runs inside begin and
 //     kill, and a string command runs inside SV_ExecuteClientMessage's loop.
 //   * #964: a full sound precache has no NULL terminator.  The classic list
@@ -83,6 +83,7 @@ use crate::msg_io::{
     msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
     MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
 };
+use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::vm_callback::{execute, VmResult};
 
@@ -95,8 +96,6 @@ pub static mut sv_allowtaunts: CvarC = CvarC::new(c"sv_allowtaunts", c"1", 0);
 #[repr(C)]
 struct TargetFacts {
     clients: *mut u8,
-    host_client: *mut *mut u8,
-    sv_player: *mut *mut u8,
     edicts: *const *mut u8,
     time: *const c_double,
     spawncount: *const c_int,
@@ -1314,7 +1313,7 @@ unsafe fn execute_user_command(s: *const c_char) -> VmResult<()> {
     // SAFETY: rebind sv_player to the post-tokenization host before redirecting.
     unsafe {
         Cmd_TokenizeString(s);
-        *f.sv_player = edict_of(host());
+        sv_player = edict_of(host());
         SV_BeginRedirect(f.rd_client);
     }
 

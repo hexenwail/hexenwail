@@ -50,7 +50,6 @@ typedef struct {
 	int		*spawncount, *serverflags;
 	qboolean	*changelevel_issued;
 	byte		*clients;
-	client_t	**host_client;
 	size_t		client_size, client_state, client_edict, client_old_frags, client_spawn_parms;
 	size_t		model_name, model_submodels, model_entities, model_numleafs, model_leafs, leaf_size;
 	size_t		e_free, es_origin, es_angles, es_modelindex, es_frame, es_colormap, es_skin;
@@ -80,7 +79,7 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	&sv.num_signon_buffers, sv.signon_buffer_size,
 	sv.signon_buffers[0], sizeof (sv.signon_buffers[0]),
 	&svs.spawncount, &svs.serverflags, &svs.changelevel_issued,
-	(byte *) svs.clients, &host_client,
+	(byte *) svs.clients,
 	sizeof (client_t), offsetof (client_t, state), offsetof (client_t, edict),
 	offsetof (client_t, old_frags), offsetof (client_t, spawn_parms),
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels), offsetof (qmodel_t, entities),

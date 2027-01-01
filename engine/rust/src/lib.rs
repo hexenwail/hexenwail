@@ -424,9 +424,9 @@ pub(crate) mod libc_ffi {
               not(any(feature = "sys_unix_hw", feature = "hwsv_target"))))]
     pub(crate) use crate::sys_start::isDedicated;
 
-    // H2 input and movement own the typed player slot. HexenWorld and
-    // standalone command/physics hosts supply their own edict pointer in C.
-    #[cfg(all(any(feature = "sv_user_h2", feature = "sv_input_h2"), not(feature = "sv_user_hw")))]
+    // H2 input and movement own the typed player slot. Standalone H2
+    // command and physics hosts supply their own edict pointer in C.
+    #[cfg(any(feature = "sv_user_h2", feature = "sv_input_h2"))]
     #[cfg(any(feature = "sv_phys", feature = "host_spawn_replay",
               all(feature = "engine_storage", feature = "sv_main_init")))]
     pub(crate) use crate::player_h2::sv_player;
@@ -682,7 +682,9 @@ pub(crate) mod libc_ffi {
         #[cfg(not(feature = "mathlib"))]
         pub static mut vec3_origin: crate::Vec3;
         pub static mut com_token: [c_char; 1024];
-        #[cfg(any(feature = "sv_user_hw", not(any(feature = "sv_user_h2", feature = "sv_input_h2"))))]
+        #[cfg(not(any(feature = "sv_user_h2", feature = "sv_input_h2")))]
+        #[cfg(any(all(feature = "sv_phys", not(feature = "world_trace_hw")),
+                  feature = "host_spawn_replay", all(feature = "engine_storage", feature = "sv_main_init")))]
         pub static mut sv_player: *mut u8;
         #[cfg(feature = "cl_entities")]
         pub static mut gl_missile_glows: crate::cvar::CvarC;
@@ -1372,6 +1374,9 @@ mod movement;
 pub mod edict_h2;
 #[cfg(any(feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod player_h2;
+#[cfg(any(feature = "sv_user_hw", feature = "sv_send_hw", feature = "sv_spawn_hw",
+          feature = "sv_ucmd_hw", feature = "sv_ccmds_hw"))]
+mod player_hw;
 #[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod server_client_h2;
 #[cfg(feature = "sv_user_h2")]

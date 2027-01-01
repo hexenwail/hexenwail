@@ -36,8 +36,8 @@ _Static_assert (A2A_PING >= 0 && A2A_PING < 256 && PORT_MASTER < 65536, "ping by
 
 /* sv_ccmds_hw.rs's TargetFacts, field for field. */
 typedef struct {
-	client_t	*clients, **host_client;
-	edict_t		**sv_player, **edicts;
+	client_t	*clients;
+	edict_t		**edicts;
 	double		*last_heartbeat;
 	qboolean	*allow_cheats;
 	const double	*latched_active, *latched_idle;
@@ -64,7 +64,7 @@ typedef struct {
 } sv_ccmds_hw_facts_t;
 
 const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
-	svs.clients, &host_client, &sv_player, &sv.edicts, &svs.last_heartbeat,
+	svs.clients, &sv.edicts, &svs.last_heartbeat,
 	&sv_allow_cheats,
 	&svs.stats.latched_active, &svs.stats.latched_idle, &svs.stats.latched_packets,
 	&sv.time, sv.name, (const int *) &sv.state,

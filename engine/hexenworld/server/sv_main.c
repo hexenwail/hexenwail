@@ -24,8 +24,6 @@
 #include "huffman.h"
 
 
-client_t	*host_client;			// current client
-
 /* The timeout, zombietime, password and spectator_password cvars are
  * engine/rust/src/sv_main_hw.rs (#469 slice H4a), as are SV_DropClient,
  * SV_CheckTimeouts, SV_GetConsoleCommands and SV_CheckVars, which read them.

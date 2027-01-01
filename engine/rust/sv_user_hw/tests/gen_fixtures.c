@@ -22,6 +22,7 @@ server_t sv;
 areanode_t sv_areanodes[AREA_NODES];
 #endif
 client_t *host_client;
+edict_t *sv_player;
 sv_globals_t sv_globals;
 double realtime, host_frametime;
 int net_drop;

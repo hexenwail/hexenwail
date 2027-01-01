@@ -11,7 +11,7 @@
 //
 // Clients, edicts and buffers are the server's, reached through
 // SvSendHw_TargetFacts (engine/rust/sv_send_hw_target.c). Nothing is cached
-// across an engine call. host_client is the C global and is walked exactly as
+// across an engine call. The shared host_client cursor is walked exactly as
 // the C loops walk it, re-read after every call, because the callbacks run
 // while it points at the client being updated and the loops advance from
 // wherever it was left.
@@ -48,6 +48,7 @@ use core::mem::MaybeUninit;
 use crate::c_cast::cvt_c;
 use crate::cvar::visibility::sv_namedistance;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong};
+use crate::player_hw::host_client;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::sv_clientdata;
 use crate::vm_callback::VmResult;
@@ -58,7 +59,6 @@ use crate::Vec3;
 #[repr(C)]
 struct TargetFacts {
     clients: *mut u8,
-    host_client: *mut *mut u8,
     edicts: *const *mut u8,
     num_edicts: *const c_int,
     models: *const *const c_char,
@@ -471,7 +471,7 @@ unsafe fn player(cl: *mut u8) -> bool {
 /// player with enough subsequent slots for the remainder of the walk.
 unsafe fn update_piv() {
     let f = facts();
-    let hc = f.host_client;
+    let hc = &raw mut host_client;
 
     // SAFETY: this thread owns the host cursor and client array.
     unsafe { *hc = client(0) };
@@ -558,7 +558,7 @@ unsafe fn update_piv() {
 /// across writes; siege loss globals are either absent or both readable.
 unsafe fn write_score_extra(msg: *mut SizeBufC) {
     let f = facts();
-    let hc = f.host_client;
+    let hc = &raw mut host_client;
     // SAFETY: resolve the current player after the preceding score writes.
     let (class, level) = unsafe {
         (*at::<c_int>(*hc, f.playerclass), *at::<f32>(edict_of(*hc), f.level))
@@ -579,7 +579,7 @@ unsafe fn write_score_extra(msg: *mut SizeBufC) {
 /// staging buffers, connected channels and the cursor contract of `update_piv`.
 unsafe fn update_to_reliable_messages() {
     let f = facts();
-    let hc = f.host_client;
+    let hc = &raw mut host_client;
     let recipients = || {
         (0..MAX_CLIENTS).filter_map(|j| {
             let cl = client(j);

@@ -27,8 +27,8 @@
 //
 // C SEMANTICS KEPT
 //
-//   * host_client, sv_player and every sv_globals pointer are the C
-//     globals, re-read after every engine call, as the C re-reads them.
+//   * Re-read host_client, sv_player and every sv_globals pointer after
+//     every engine call, as the C re-reads them.
 //   * god, noclip, give and user go through SV_SetPlayer, which leaves
 //     host_client and sv_player pointing at the named player.
 //   * setmaster clears the master list first, and a bad address or "none"
@@ -126,8 +126,6 @@ use crate::vm_callback::{execute, VmResult};
 #[repr(C)]
 struct TargetFacts {
     clients: *mut u8,
-    host_client: *mut *mut u8,
-    sv_player: *mut *mut u8,
     edicts: *const *mut u8,
     last_heartbeat: *mut c_double,
     allow_cheats: *mut c_int,
