@@ -40,9 +40,12 @@ const struct {
 	vec3_t *speeds, *velocity, *views, *angles;
 	const qboolean *demo, *timedemo;
 	const int *view, *count, *clients;
+	entity_t **visible;
+	int *visible_count;
 } CL_ReplayFrame = {
 	&cl.time, cl.mtime, cl.mvelocity, &cl.velocity, cl.mviewangles, &cl.viewangles,
-	&cls.demoplayback, &cls.timedemo, &cl.viewentity, &cl.num_entities, &cl.maxclients
+	&cls.demoplayback, &cls.timedemo, &cl.viewentity, &cl.num_entities, &cl.maxclients,
+	cl_visedicts, &cl_numvisedicts
 };
 #include <setjmp.h>
 static jmp_buf trail_abort;

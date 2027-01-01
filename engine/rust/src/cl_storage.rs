@@ -14,6 +14,7 @@ use crate::edict_h2::EntVars;
 use crate::server_client_h2::{UserCommand, INVENTORY_PAGES};
 use crate::server_client_h2::map::effect_types::Effect;
 use crate::server_client_h2::map::{MAX_CLIENT_STATES, MAX_EDICTS, MAX_MODELS, MAX_SOUNDS};
+use crate::shared_consts::MAX_VISEDICTS;
 use core::ffi::c_char;
 use core::mem::{align_of, size_of, zeroed};
 
@@ -144,7 +145,7 @@ pub(crate) static mut cl_dlights: [Light; 128] = unsafe { zeroed() };
 #[no_mangle]
 pub(crate) static mut cl_numvisedicts: i32 = 0;
 #[no_mangle]
-pub(crate) static mut cl_visedicts: [*mut RenderEntity; 16384] = [core::ptr::null_mut(); 16384];
+pub(crate) static mut cl_visedicts: [*mut RenderEntity; MAX_VISEDICTS] = [core::ptr::null_mut(); MAX_VISEDICTS];
 
 /// # Safety
 /// Own the visible list on the client thread. The builder must return a

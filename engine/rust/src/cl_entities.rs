@@ -700,6 +700,7 @@ mod presentation {
         cl_init::{cl_nolerp, r_lerpmove, r_dlight_profiles}, chase::chase_active};
     use crate::cvar::CvarC;
     use crate::libc_ffi::{gl_missile_glows, intro_playing, r_origin};
+    use crate::shared_consts::MAX_VISEDICTS;
 
     #[repr(C)]
     struct RenderLayout { kind: usize, flags: usize, profile: usize, extra: usize, renderer: i32 }
@@ -710,6 +711,7 @@ mod presentation {
         speeds: *const [Vec3; 2], velocity: *mut Vec3, views: *const [Vec3; 2], angles: *mut Vec3,
         demo: *const i32, timedemo: *const i32, view: *const i32, count: *const i32,
         clients: *const i32,
+        visible: *mut *mut u8, visible_count: *mut i32,
     }
     #[cfg(feature = "engine_storage")]
     // SAFETY: take only addresses of permanent client/connection fields.
@@ -721,6 +723,7 @@ mod presentation {
             demo: &raw const cls.demoplayback, timedemo: &raw const cls.timedemo,
             view: &raw const cl.view_entity, count: &raw const cl.num_entities,
             clients: &raw const cl.max_clients,
+            visible: (&raw mut cl_visedicts).cast(), visible_count: &raw mut cl_numvisedicts,
         }
     };
 
@@ -740,13 +743,11 @@ mod presentation {
     #[cfg(not(feature = "engine_storage"))]
     extern "C" {
         static cl_entity_layout: Entities;
-        static mut cl_numvisedicts: i32;
         static mut cl_dlights: [Light; 128];
         static cl_lightstyle: [Style; 256];
         static mut cl_entities: u8;
         #[link_name = "CL_ReplayFrame"]
         static INPUTS: Inputs;
-        static mut cl_visedicts: [*mut u8; 16384];
         static mut cl_nolerp: CvarC;
         static mut r_lerpmove: CvarC;
         static mut chase_active: CvarC;
@@ -810,7 +811,7 @@ mod presentation {
     #[no_mangle]
     pub unsafe extern "C" fn CL_VisEdictsForRender() {
         // SAFETY: the relink counters and visible length are distinct globals.
-        let (state, count) = unsafe { (&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts)) };
+        let (state, count) = unsafe { (&mut *(&raw mut STATE), &mut *INPUTS.visible_count) };
         present(state, count);
     }
 
@@ -842,7 +843,7 @@ mod presentation {
         // SAFETY: the descriptor's input, output and counter fields are
         // initialized and pairwise disjoint. begin invokes no callbacks.
         unsafe {
-            begin(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts), fraction,
+            begin(&mut *(&raw mut STATE), &mut *f.visible_count, fraction,
                 &*f.speeds, &mut *f.velocity, &*f.views, &mut *f.angles, *f.demo, intro_playing);
         }
         // SAFETY: snapshot live settings and the static layout. Keep only
@@ -857,7 +858,7 @@ mod presentation {
                 missile: gl_missile_glows.integer, colored: gl_coloredlight.integer,
                 renderer: model.renderer, layout: &cl_entity_layout,
                 model_type: model.kind, model_flags: model.flags, model_profile: model.profile,
-                visible: (&raw mut cl_visedicts).cast(), count: &raw mut cl_numvisedicts, capacity: 16384,
+                visible: f.visible, count: f.visible_count, capacity: MAX_VISEDICTS as i32,
             }
         }
     }
