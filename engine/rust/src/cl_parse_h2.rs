@@ -27,6 +27,7 @@ use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, read_coords, r
     MSG_ReadByte as byte, MSG_ReadChar as signed, MSG_ReadShort as short,
     MSG_ReadLong as long, MSG_ReadFloat as float, MSG_ReadCoord as coord,
     MSG_ReadString as string};
+use crate::particle_wire::{decode_direction, Particle};
 use crate::player_class::ClientClass;
 use crate::shared_consts::HW_MAX_CLIENTS;
 use crate::sizebuf::SizeBufC;
@@ -55,8 +56,7 @@ mod svc {
         SVC_MIDI_NAME as MIDI_NAME, SVC_REFERENCE as REFERENCE, SVC_CLEAR_EDICTS as CLEAR_EDICTS,
         SVC_UPDATE_INV as UPDATE_INV, SVC_MOD_NAME as MOD_NAME, SVC_SKYBOX as SKY_BOX,
         SVC_DISCONNECT as DISCONNECT, SVC_SOUND as SOUND, SVC_STOPSOUND as STOP_SOUND,
-        SVC_PARTICLE as PARTICLE, SVC_PARTICLE2 as PARTICLE2, SVC_PARTICLE3 as PARTICLE3,
-        SVC_PARTICLE4 as PARTICLE4, SVC_SOUND_UPDATE_POS as UPDATE_SOUND,
+        SVC_SOUND_UPDATE_POS as UPDATE_SOUND,
         SVC_STOPSOUND_LARGE as STOP_LARGE, SVC_SOUND_UPDATE_POS_LARGE as UPDATE_LARGE,
         SVC_VERSION as VERSION, SVC_SPAWNSTATIC as SPAWN_STATIC,
         SVC_RAINEFFECT as RAIN_EFFECT, SVC_TEMP_ENTITY as TEMP_ENTITY,
@@ -84,7 +84,7 @@ enum Action {
     Music, Intermission, QuakeIntermission, Finale, MapsFinale, BadFinale,
     BadSell, Damage, Temp, StartEffect, EndEffect, Fog,
     Sky, ModName, Sound, BadSoundEntity, BadSoundIndex,
-    StaticSound, BadStaticSound, UpdateSound, BadUpdateEntity, StopSound, Particles, Static,
+    StaticSound, BadStaticSound, UpdateSound, BadUpdateEntity, StopSound, Particles(ParticleEvent), Static,
     FullStatics, DemoBarrier, BadBaseline, BadEntity, BadModel, Truncated,
     Unsupported, Skin, NewEntity, Removed, BadRemoval, InventoryCount,
     InventoryChanged, BeginInfo, WrongProtocol, BadClients, Scores, Title,
@@ -1301,22 +1301,28 @@ pub(crate) unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap)
             HW_SVC_PLAQUE => return display(svc::PLAQUE, true),
             svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND | HW_SVC_PLAYER_SOUND => return hw_sound(command),
             HW_SVC_SOUND_UPDATE_POS => return hw_sound(svc::UPDATE_SOUND),
-            svc::PARTICLE => svc::PARTICLE,
-            HW_SVC_PARTICLE_EXPLOSION => svc::EXPLOSION,
-            HW_SVC_PARTICLE2 => svc::PARTICLE2,
-            HW_SVC_PARTICLE3 => svc::PARTICLE3,
-            HW_SVC_PARTICLE4 => svc::PARTICLE4,
-            HW_SVC_RAINEFFECT => svc::RAIN_EFFECT,
-            _ => return unknown_hw_service(command),
+            HW_SVC_PARTICLE_EXPLOSION => ParticleEvent::Explosion,
+            HW_SVC_RAINEFFECT => ParticleEvent::Rain,
+            _ => match Particle::from_opcode(command, true) {
+                Some(kind) => ParticleEvent::Effect(kind),
+                None => return unknown_hw_service(command),
+            },
         };
         particles(particle, Some(map))
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ParticleEvent {
+    Effect(Particle),
+    Explosion,
+    Rain,
+}
+
 /// # Safety
-/// Run on the client thread with the selected MSG reader. Supply only
-/// particle opcodes and a live effect map for HW.
-unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
+/// Run on the client thread with the selected MSG reader at this event's
+/// payload and a live effect map for HW.
+unsafe fn particles(event: ParticleEvent, hw: Option<&ParticleMap>) -> i32 {
     extern "C" {
         fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
         fn Host_TryParticle2(org: *mut f32, min: *mut f32, max: *mut f32, color: i32, effect: i32, count: i32) -> i32;
@@ -1338,34 +1344,34 @@ unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
     }
     let mut origin = wire.coords();
     let org = origin.as_mut_ptr();
-    match command {
-        svc::PARTICLE => {
-            let mut dir: Vec3 = core::array::from_fn(|_| wire.signed() as f32 / 16.0);
+    match event {
+        ParticleEvent::Effect(Particle::Direction) => {
+            let mut dir: Vec3 = core::array::from_fn(|_| decode_direction(wire.signed()));
             let count = match wire.byte() { 255 => 1024, n => n };
             let color = wire.byte();
             render!(Host_TryParticle(org, dir.as_mut_ptr(), color, count))
         }
-        svc::PARTICLE2 => {
+        ParticleEvent::Effect(Particle::Bounds) => {
             let mut min = [wire.float(), wire.float(), wire.float()];
             let mut max = [wire.float(), wire.float(), wire.float()];
             let (color, count, effect) = particle_tail(&wire, hw);
             render!(Host_TryParticle2(org, min.as_mut_ptr(), max.as_mut_ptr(), color, effect, count))
         }
-        svc::PARTICLE3 => {
+        ParticleEvent::Effect(Particle::Box) => {
             let mut bounds: Vec3 = core::array::from_fn(|_| wire.byte() as f32);
             let (color, count, effect) = particle_tail(&wire, hw);
             render!(Host_TryParticle3(org, bounds.as_mut_ptr(), color, effect, count))
         }
-        svc::PARTICLE4 => {
+        ParticleEvent::Effect(Particle::Radius) => {
             let radius = wire.byte() as f32;
             let (color, count, effect) = particle_tail(&wire, hw);
             render!(Host_TryParticle4(org, radius, color, effect, count))
         }
-        svc::EXPLOSION => {
+        ParticleEvent::Explosion => {
             let (color, radius, count) = (wire.short(), wire.short(), wire.short());
             render!(Host_TryExplosion(org, color, radius, count))
         }
-        svc::RAIN_EFFECT => {
+        ParticleEvent::Rain => {
             let mut size = wire.coords();
             // SAFETY: Only H2 uses the client-thread protocol selector.
             let js19 = hw.is_none() && unsafe { wire_protocol().1 };
@@ -1375,7 +1381,6 @@ unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
             // Neither protocol sends Z; zero selects the renderer's random fall speed.
             render!(Host_TryRain(org, size.as_mut_ptr(), x, y, 0, color, count))
         }
-        _ => unreachable!(),
     }
 }
 
@@ -3137,7 +3142,8 @@ impl Packet {
             UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
             // SAFETY: Only the client thread updates the active player index.
             KING_OF_HILL => unsafe { sv_kingofhill = wire.short() - 1 },
-            PARTICLE | PARTICLE2 | PARTICLE3 | PARTICLE4 | RAIN_EFFECT | EXPLOSION => return Particles,
+            RAIN_EFFECT => return Particles(ParticleEvent::Rain),
+            EXPLOSION => return Particles(ParticleEvent::Explosion),
             // SAFETY: The command determines which live entity pool receives this record.
             SPAWN_BASELINE | SPAWN_STATIC => return unsafe { self.spawn(self.cmd == SPAWN_BASELINE) },
             TEMP_ENTITY => return Temp,
@@ -3224,7 +3230,10 @@ impl Packet {
             // SAFETY: MSG returns terminated text even on a short read.
             SKY_BOX => { self.s = wire.string(); if unsafe { *self.s } != 0 { return Sky; } }
             FOG => return Fog,
-            _ => return Unknown,
+            _ => return match Particle::from_opcode(self.cmd, false) {
+                Some(kind) => Particles(ParticleEvent::Effect(kind)),
+                None => Unknown,
+            },
         }
         Done
     }
@@ -4129,8 +4138,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
             // SAFETY: Terminal actions carry the matching error fields and live text.
             InvalidMessage | ReliableMessage | NotNop => return unsafe { packet_error(&packet) },
-            // SAFETY: This opcode selects H2 particle data in the current MSG reader.
-            Particles => checked!(unsafe { particles(packet.cmd, None) }),
+            // SAFETY: The command selected this event in the current H2 MSG reader.
+            Particles(event) => checked!(unsafe { particles(event, None) }),
             // SAFETY: The decoder selected this sound action and validated the sample.
             Sound | StaticSound | StopSound | UpdateSound => checked!(unsafe { packet.sound.play(action, false) }),
             // SAFETY: the decoder accepted 1..=16 clients and owns the map hunk.

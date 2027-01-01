@@ -5,7 +5,7 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// The host owns admission, opcodes and delivery. Keep the individual writes
+// The host owns admission and delivery. Keep the individual writes
 // in wire order: overflow can reset a sizebuf partway through a vector.
 
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -14,6 +14,7 @@ use core::ffi::{c_char, c_int};
 
 use crate::c_cast::cvt_c;
 use crate::msg_io::{write_coords, MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat, MSG_WriteShort};
+use crate::particle_wire::{encode_direction, Particle};
 use crate::sizebuf::SizeBufC;
 use crate::sound_bits::{packed_channel, OptionBits};
 
@@ -61,10 +62,6 @@ mod fields {
         if field & bits.attenuation != 0 {
             byte(cvt_c(attenuation * bits.units));
         }
-    }
-
-    pub(super) fn velocity(component: f32) -> c_int {
-        cvt_c(component * 16.0).clamp(-128, 127)
     }
 }
 
@@ -188,15 +185,6 @@ pub(crate) unsafe fn effect_begin(msg: *mut SizeBufC, opcode: c_int, org: *const
     unsafe { write_coords(msg, org) };
 }
 
-/// Each host maps these to its own opcodes and writes the header before
-/// invoking the payload writer. Only Hexen II has a datagram admission test.
-pub(crate) enum Particle {
-    Direction,
-    Bounds,
-    Box,
-    Radius,
-}
-
 /// # Safety
 /// The server thread owns the event buffers and, for multicast, the loaded
 /// world and client slots. Both three-float vectors stay readable through delivery.
@@ -207,7 +195,7 @@ pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, colo
     unsafe {
         dispatch_particle(org, Particle::Direction, |msg| {
             for i in 0..3 {
-                MSG_WriteChar(msg, fields::velocity(*dir.add(i)));
+                MSG_WriteChar(msg, encode_direction(*dir.add(i)));
             }
             MSG_WriteByte(msg, count);
             MSG_WriteByte(msg, color);

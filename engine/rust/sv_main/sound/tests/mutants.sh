@@ -41,9 +41,10 @@ mutant low 's/const SND_OVERFLOW: i32 = 1 << 2/const SND_OVERFLOW: i32 = 0/' lib
 mutant volume 's/flags |= self.volume;/flags |= self.attenuation;/' lib
 mutant precache-zero 's/1\.\.MAX_SOUNDS as c_int/0..MAX_SOUNDS as c_int/'
 mutant precache-warning 's/%s: %s not precached/%s: %s missing/' sv_precache_index
-mutant direction-room 's/(SVC_PARTICLE, 16)/(SVC_PARTICLE, 15)/'
-mutant bounds-room 's/(SVC_PARTICLE2, 36)/(SVC_PARTICLE2, 35)/'
-mutant box-room 's/(SVC_PARTICLE3, 15)/(SVC_PARTICLE3, 14)/'
-mutant radius-room 's/(SVC_PARTICLE4, 13)/(SVC_PARTICLE4, 12)/'
+mutant direction-room 's/h2_room: 16/h2_room: 15/' lib
+mutant bounds-room 's/h2_room: 36/h2_room: 35/' lib
+mutant box-room 's/h2_room: 15/h2_room: 14/' lib
+mutant radius-room 's/h2_room: 13/h2_room: 12/' lib
+mutant direction-scale 's/DIRECTION_UNITS: f32 = 16.0/DIRECTION_UNITS: f32 = 15.0/' lib
 mutant box 's/\[dmin, dmax\]/[dmax, dmin]/' sv_event_wire
 mutant particle '/MSG_WriteByte(msg, count);/{s/count/color/;n;s/color/count/;}' sv_event_wire
