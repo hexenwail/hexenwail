@@ -9,7 +9,7 @@ tests=engine/rust/platform_window/tests
 bash "$tests/gen_fixtures.sh" --check
 cargo test --offline --release --manifest-path "$tests/../Cargo.toml" | tee "$work/results"
 for test in display_tables user_modes sizing recovery; do
-    grep -Fqx "test replay::$test ... ok" "$work/results"
+    grep -Fqx "test platform_window::replay::$test ... ok" "$work/results"
 done
 cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
     --target-dir "$work/target" --features platform_window

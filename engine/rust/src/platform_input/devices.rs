@@ -491,8 +491,7 @@ pub unsafe extern "C" fn IN_JoyAdvancedUpdate_f() {
 #[no_mangle]
 pub unsafe extern "C" fn IN_StartupGamepad() {
     // SAFETY: read startup state with static argument strings.
-    if unsafe { safemode != 0 || COM_CheckParm(c"-nojoy".as_ptr()) != 0 ||
-                COM_CheckParm(c"-nogamepad".as_ptr()) != 0 } {
+    if unsafe { flags::disabled(&[c"-nojoy", c"-nogamepad"]) } {
         return;
     }
     // SAFETY: initialize on SDL's thread and consume its current error as %s.

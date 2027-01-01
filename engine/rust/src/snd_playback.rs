@@ -18,6 +18,35 @@ mod music;
 #[cfg(feature = "playback_client")]
 mod dma_client;
 
+// The registry and playback client can be built independently. Both must
+// agree on the null driver's precedence and the host option-value bounds.
+#[cfg(any(test, feature = "platform_audio", feature = "playback_client"))]
+#[path = "platform_flags.rs"]
+pub(crate) mod flags;
+
+/// # Safety
+/// Call on the engine thread after argument and safe-mode setup.
+#[cfg(any(test, feature = "platform_audio", feature = "playback_client"))]
+pub(crate) unsafe fn sound_disabled() -> bool {
+    // SAFETY: Startup state is initialized and immutable on this thread.
+    unsafe { flags::disabled(&[c"-nosound", c"-s"]) }
+}
+
+/// # Safety
+/// The host's argument vector must be live and match COM_CheckParm's indices.
+#[cfg(any(feature = "playback_client", feature = "platform_alsa"))]
+pub(crate) unsafe fn switch(name: &core::ffi::CStr) -> crate::Text {
+    use crate::libc_ffi::host_parms;
+    // SAFETY: A match is a positive index in the live host argument list.
+    let arg = unsafe { flags::first(&[name]) };
+    if arg != 0 && arg < unsafe { (*host_parms).argc } - 1 {
+        // SAFETY: The bound above leaves one more argument in the array.
+        unsafe { *(*host_parms).argv.add((arg + 1) as usize) }
+    } else {
+        ptr::null()
+    }
+}
+
 const AMBIENTS: usize = 4;
 const STATIC: usize = AMBIENTS + 128;
 type Channels = [Channel; MAX_CHANNELS];

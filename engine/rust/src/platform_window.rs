@@ -185,32 +185,36 @@ pub struct Options {
     library: i32,
 }
 
-use crate::libc_ffi::COM_CheckParm;
+#[path = "platform_flags.rs"]
+mod flags;
 
 /// # Safety
 /// Call on the main thread with the engine's immutable argv initialized.
 #[no_mangle]
 pub unsafe extern "C" fn hw_window_options(argc: i32) -> Options {
-    // SAFETY: flag names are NUL-terminated and COM_CheckParm only reads argv.
-    options(argc, |s| unsafe { COM_CheckParm(s.as_ptr()) })
+    // SAFETY: The main thread has initialized argv before querying video options.
+    options(argc, |names| unsafe { flags::first(names) })
 }
 
 #[forbid(unsafe_code)]
-fn options(argc: i32, flag: impl Fn(&CStr) -> i32 + Copy) -> Options {
-    let value = |i: i32| if i > 0 && i + 1 < argc { i + 1 } else { 0 };
-    let library = [c"--gllibrary", c"-gllibrary", c"-g"].into_iter().map(flag).find(|&i| i != 0).unwrap_or(0);
-    let fs = if flag(c"-fullscreen") != 0 || flag(c"-f") != 0 { 2 }
-        else if flag(c"-borderless") != 0 { 1 }
-        else if flag(c"-window") != 0 || flag(c"-w") != 0 { 0 }
+fn options(argc: i32, flag: impl Fn(&[&CStr]) -> i32) -> Options {
+    let value = |names: &[&CStr]| {
+        let i = flag(names);
+        if i > 0 && i + 1 < argc { i + 1 } else { 0 }
+    };
+    let library = value(&[c"--gllibrary", c"-gllibrary", c"-g"]);
+    let fs = if flag(&[c"-fullscreen", c"-f"]) != 0 { 2 }
+        else if flag(&[c"-borderless"]) != 0 { 1 }
+        else if flag(&[c"-window", c"-w"]) != 0 { 0 }
         else { -1 };
     Options {
         fs,
-        width: value(flag(c"-width")),
-        height: value(flag(c"-height")),
-        conwidth: value(flag(c"-conwidth")),
-        samples: value(flag(c"-fsaa")),
-        sync: (flag(c"-sync") != 0 || flag(c"-vsync") != 0) as i32,
-        library: value(library),
+        width: value(&[c"-width"]),
+        height: value(&[c"-height"]),
+        conwidth: value(&[c"-conwidth"]),
+        samples: value(&[c"-fsaa"]),
+        sync: (flag(&[c"-sync", c"-vsync"]) != 0) as i32,
+        library,
     }
 }
 

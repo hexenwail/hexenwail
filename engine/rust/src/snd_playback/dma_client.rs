@@ -28,8 +28,8 @@ use core::{
 };
 
 use crate::Text;
-use crate::libc_ffi::{atof, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, Cvar_LockVar, Cvar_Set, Cvar_SetValue, Hunk_AllocName, Sys_Error};
-use crate::libc_ffi::{host_frametime, host_parms, safemode, vec3_origin};
+use crate::libc_ffi::{atof, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, CON_Printf, Cvar_LockVar, Cvar_Set, Cvar_SetValue, Hunk_AllocName, Sys_Error};
+use crate::libc_ffi::{host_frametime, host_parms, vec3_origin};
 
 extern "C" {
     fn hw_snd_viewentity() -> i32;
@@ -412,20 +412,6 @@ unsafe extern "C" fn resample_changed(var: *mut CvarC) {
 }
 
 /// # Safety
-/// The host's argument vector must be live and match COM_CheckParm's indices.
-unsafe fn switch(name: &CStr) -> Text {
-    // SAFETY: COM_CheckParm consumes the terminated switch name synchronously.
-    let arg = unsafe { COM_CheckParm(name.as_ptr()) };
-    // SAFETY: a nonzero result is a positive index into the host argument list.
-    if arg != 0 && arg < unsafe { (*host_parms).argc } - 1 {
-        // SAFETY: the bound above leaves one more argument in the array.
-        unsafe { *(*host_parms).argv.add((arg + 1) as usize) }
-    } else {
-        null()
-    }
-}
-
-/// # Safety
 /// Run on the engine thread with live host arguments and exclusive access
 /// to the requested device format.
 #[no_mangle]
@@ -444,7 +430,7 @@ pub unsafe extern "C" fn S_ProcessCmdline() {
             switch(c"-mixspeed"),
             switch(c"-sndbits"),
             switch(c"-sndchannels"),
-            COM_CheckParm(c"-sndmono".as_ptr()),
+            flags::first(&[c"-sndmono"]),
         )
     };
     if warnings & 1 != 0 {
@@ -595,13 +581,8 @@ pub unsafe extern "C-unwind" fn S_Init() {
         Cvar_RegisterVariable(&raw mut _snd_mixahead);
         Cmd_AddCommand(c"soundinfo".as_ptr(), Some(sound_info));
     }
-    // SAFETY: host options are live, and both switch names are terminated.
-    let disabled = unsafe {
-        safemode != 0
-            || COM_CheckParm(c"-nosound".as_ptr()) != 0
-            || COM_CheckParm(c"-s".as_ptr()) != 0
-    };
-    if disabled {
+    // SAFETY: The engine thread has completed argument and safe-mode setup.
+    if unsafe { sound_disabled() } {
         return;
     }
     // SAFETY: these static commands run synchronously on the engine thread.
