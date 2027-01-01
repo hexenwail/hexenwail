@@ -146,7 +146,7 @@ struct TargetFacts {
     clients: *mut u8,
     client_size: usize,
     client_state: usize,
-    client_edict: usize,
+    client_edict: crate::ClientEdictOffset,
     client_old_frags: usize,
     client_spawn_parms: usize,
     model_name: usize,
@@ -414,7 +414,7 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
             // offset from the edict base, not an entity number.
             unsafe {
                 *at::<c_int>(client, f.client_state) = CS_CONNECTED;
-                let edict = *at::<*mut u8>(client, f.client_edict);
+                let edict = f.client_edict.read(client);
                 **f.g_self = (edict as isize).wrapping_sub(*f.edicts as isize) as c_int;
                 crate::vm_callback::execute(**f.g_change_parms, c"SetChangeParms".as_ptr())?;
             }
@@ -648,7 +648,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
             || HW_MAX_CLIENTS as c_int,
             |i, ent| {
                 let cl = crate::hw_client_at(f.clients, f.client_size, i as usize);
-                *at::<*mut u8>(cl, f.client_edict) = ent;
+                f.client_edict.write(cl, ent);
                 *at::<c_int>(cl, f.client_old_frags) = 0;
             },
         );

@@ -79,7 +79,7 @@ struct TargetFacts {
     sendinfo: usize,
     maxspeed: usize,
     entgravity: usize,
-    edict: usize,
+    edict: crate::ClientEdictOffset,
     name: usize,
     playerclass: usize,
     client_datagram: usize,
@@ -209,14 +209,6 @@ fn client(i: usize) -> *mut u8 {
     crate::hw_client_at(f.clients, f.client_size, i)
 }
 
-/// # Safety
-/// `cl` must point at a live client with an initialized edict pointer.
-#[inline(always)]
-unsafe fn edict_of(cl: *mut u8) -> *mut u8 {
-    // SAFETY: the target locates client_t::edict within this slot.
-    unsafe { *at::<*mut u8>(cl, facts().edict) }
-}
-
 // client_state_t has no negative enumerator, so C compares it unsigned.
 /// # Safety
 /// `cl` must point at a live client slot with initialized state.
@@ -276,7 +268,7 @@ pub unsafe extern "C" fn SV_FindModelNumbers() {
 pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut SizeBufC) {
     let f = facts();
     // SAFETY: the caller supplies a client with an initialized edict.
-    let ent = unsafe { edict_of(cl) };
+    let ent = unsafe { f.edict.read(cl) };
 
     let choke = at::<c_int>(cl, f.chokecount);
     // SAFETY: the target locates the counter in the live client.
@@ -327,7 +319,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
 unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
     let f = facts();
     // SAFETY: the spawned slot has a live edict.
-    let mut ent = unsafe { edict_of(cl) };
+    let mut ent = unsafe { f.edict.read(cl) };
 
     // A spectator tracking a player gets that player's status bar.
     // SAFETY: both fields are target ints in this client.
@@ -336,7 +328,7 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
     };
     if let Some(slot) = frame::tracked_slot(spectator, track) {
         // SAFETY: the caller guarantees the one-based track is valid.
-        ent = unsafe { edict_of(client(slot)) };
+        ent = unsafe { f.edict.read(client(slot)) };
     }
 
     // Every other stat is a constant zero in HexenWorld.
@@ -470,12 +462,12 @@ unsafe fn update_piv() {
         // SAFETY: the cursor points to a live slot on each iteration.
         if unsafe { player(*hc) } {
             // SAFETY: the spawned player's edict has a three-float origin.
-            let mut org1 = unsafe { *at::<Vec3>(edict_of(*hc), f.origin) };
+            let mut org1 = unsafe { *at::<Vec3>(f.edict.read(*hc), f.origin) };
             org1[2] += 24.0;
 
             // SAFETY: temporarily select the point hull in the live edict.
             let save_hull = unsafe {
-                let hull = at::<f32>(edict_of(*hc), f.hull);
+                let hull = at::<f32>(f.edict.read(*hc), f.hull);
                 let saved = *hull;
                 *hull = 0.0;
                 saved
@@ -494,7 +486,7 @@ unsafe fn update_piv() {
                 // SAFETY: both players have live edicts. Reload host_client
                 // after any preceding trace rather than retaining its origin.
                 let (to, from) = unsafe {
-                    (*at::<Vec3>(edict_of(other), f.origin), *at::<Vec3>(edict_of(*hc), f.origin))
+                    (*at::<Vec3>(f.edict.read(other), f.origin), *at::<Vec3>(f.edict.read(*hc), f.origin))
                 };
                 let squared = frame::distance_squared(to, from);
                 let dist = crate::libm_math::sqrt(squared) as f32;
@@ -509,9 +501,9 @@ unsafe fn update_piv() {
 
                 // SAFETY: the current host has a live edict in the loaded
                 // world. Only local endpoints are borrowed across the trace.
-                let trace = unsafe { trace_point(&org1, &org2, MOVE_NORMAL, edict_of(*hc)) };
+                let trace = unsafe { trace_point(&org1, &org2, MOVE_NORMAL, f.edict.read(*hc)) };
                 // SAFETY: the partner slot and its edict survive SV_Move.
-                let partner = unsafe { edict_of(other) };
+                let partner = unsafe { f.edict.read(other) };
                 if trace.ent == partner.cast() {
                     // SAFETY: test the live partner before updating the
                     // post-callback host slot, not the original trace source.
@@ -520,14 +512,14 @@ unsafe fn update_piv() {
                         unsafe { *at::<c_uint>(*hc, f.piv) |= 1 << j };
                     }
                     // SAFETY: the current host edict remains readable.
-                    if unsafe { valid_to_show_name(edict_of(*hc)) } {
+                    if unsafe { valid_to_show_name(f.edict.read(*hc)) } {
                         // SAFETY: other retains the writable partner slot.
                         unsafe { *at::<c_uint>(other, f.piv) |= 1 << i };
                     }
                 }
             }
             // SAFETY: restore through the current host's live edict.
-            unsafe { *at::<f32>(edict_of(*hc), f.hull) = save_hull };
+            unsafe { *at::<f32>(f.edict.read(*hc), f.hull) = save_hull };
         }
         // SAFETY: only this thread advances the cursor between callbacks.
         unsafe { *hc = (*hc).wrapping_add(f.client_size) };
@@ -542,7 +534,7 @@ unsafe fn write_score_extra(msg: *mut SizeBufC) {
     let hc = &raw mut host_client;
     // SAFETY: resolve the current player after the preceding score writes.
     let (class, level) = unsafe {
-        (*at::<c_int>(*hc, f.playerclass), *at::<f32>(edict_of(*hc), f.level))
+        (*at::<c_int>(*hc, f.playerclass), *at::<f32>(f.edict.read(*hc), f.level))
     };
     // SAFETY: msg is the live recipient's reliable buffer.
     unsafe { MSG_WriteByte(msg, crate::hw_score::class_level(class, level)) };
@@ -599,7 +591,7 @@ unsafe fn update_to_reliable_messages() {
             // SAFETY: each closure resolves the cursor afresh. The server
             // guarantees a live player and edict after each recipient write.
             let cached = || unsafe { at::<c_int>(*hc, f.old_frags) };
-            let frags = || unsafe { *at::<f32>(edict_of(*hc), f.frags) };
+            let frags = || unsafe { *at::<f32>(f.edict.read(*hc), f.frags) };
             // SAFETY: connected recipients supply live reliable buffers;
             // the callbacks access current host fields, not borrowed state.
             unsafe {
@@ -614,7 +606,7 @@ unsafe fn update_to_reliable_messages() {
             }
 
             // SAFETY: all three arguments belong to the current spawned slot.
-            unsafe { SV_WriteInventory(*hc, edict_of(*hc), message(*hc)) };
+            unsafe { SV_WriteInventory(*hc, f.edict.read(*hc), message(*hc)) };
 
             // SAFETY: the post-inventory host has initialized PIV fields.
             if check_piv && unsafe { *at::<c_uint>(*hc, f.piv) != *at::<c_uint>(*hc, f.last_piv) } {
@@ -627,7 +619,7 @@ unsafe fn update_to_reliable_messages() {
             }
 
             // SAFETY: this edict stays live for both field lookups.
-            let ent = unsafe { edict_of(*hc) };
+            let ent = unsafe { f.edict.read(*hc) };
             for (field, offset, opcode) in [
                 (c"gravity", f.entgravity, HW_SVC_ENTGRAVITY),
                 (c"maxspeed", f.maxspeed, HW_SVC_MAXSPEED),
