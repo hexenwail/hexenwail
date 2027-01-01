@@ -116,6 +116,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
+use crate::shared_consts::HW_MAX_CLIENTS;
 use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
@@ -172,7 +173,6 @@ struct TargetFacts {
     v_health: usize,
     v_frags: usize,
     cvar_string: usize,
-    max_clients: c_int,
     port_master: c_int,
     a2a_ping: c_int,
     max_qpath: c_int,
@@ -259,7 +259,7 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::spawn_server,
     SV_SpawnServer, SV_TrySpawnServer, (server: *const c_char, startspot: *const c_char));
 
 server_facts!(SvCcmdsHw_TargetFacts, SvCcmdsHw_RustLayout,
-    g_time, client_size, max_clients, st_attacker);
+    g_time, client_size, port_master, st_attacker);
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
 
@@ -570,7 +570,7 @@ unsafe extern "C" fn fraglogfile_f() {
 /// The server thread must own the initialized client slots during lookup.
 unsafe fn find_user(uid: c_int, spawned: bool) -> Option<*mut u8> {
     let f = facts();
-    for i in 0..f.max_clients {
+    for i in 0..HW_MAX_CLIENTS as c_int {
         let cl = client(i);
         // SAFETY: i selects one complete slot with target-provided int fields.
         let state = unsafe { int_of(cl, f.state_off) };
@@ -886,7 +886,7 @@ unsafe extern "C" fn status_f() {
             con(c"----- ------ --------------- --------------- ---- ---- ----- -----\n");
         }
     }
-    for i in 0..f.max_clients {
+    for i in 0..HW_MAX_CLIENTS as c_int {
         let cl = client(i);
         // SAFETY: i selects a complete slot, including its state field.
         if unsafe { int_of(cl, f.state_off) } == 0 {

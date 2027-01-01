@@ -15,6 +15,7 @@ use core::ffi::{c_float, c_int};
 use super::{facts, Cmd_Argv};
 use crate::libc_ffi::atoi;
 use crate::player_hw::{host_client, sv_player};
+use crate::shared_consts::HW_MAX_CLIENTS;
 
 // Address calculation alone does not promise a valid field.
 pub(super) use crate::ptr_at as at;
@@ -72,7 +73,7 @@ pub(super) unsafe fn is_spectator(cl: *mut u8) -> bool {
 /// The server thread must own the initialized client array throughout the walk.
 pub(super) unsafe fn for_each_spawned(mut visit: impl FnMut(c_int, *mut u8)) {
     let f = facts();
-    for i in 0..f.max_clients {
+    for i in 0..HW_MAX_CLIENTS as c_int {
         let cl = client(i);
         // SAFETY: i selects a complete client_t with an initialized state.
         if unsafe { int_of(cl, f.state_off) } == f.cs_spawned {

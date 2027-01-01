@@ -13,6 +13,7 @@ _Static_assert (sizeof (client_state_t) == sizeof (int) && sizeof (redirect_t) =
 		sizeof (server_state_t) == sizeof (int), "client, server and redirect states are ints");
 _Static_assert (sizeof (qboolean) == sizeof (int) && sizeof (func_t) == sizeof (int), "qboolean and func_t are ints");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, port) == 4, "netadr_t: ip[4], port, pad");
+_Static_assert (MAX_CLIENTS == 32, "HW client slots");
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (MAX_LOCALINFO_STRING == 32768, "Rust HW localinfo limit");
 _Static_assert (sizeof (((server_static_t *) 0)->stats.latched_active) == sizeof (double) &&
@@ -48,7 +49,7 @@ typedef struct {
 	size_t		siege_team, userinfo, remote_address, frame_rate, drop_count;
 	size_t		incoming_sequence, old_health, old_flags2;
 	size_t		v_flags, v_movetype, v_items, v_health, v_frags, cvar_string;
-	int		max_clients, master_port, a2a_ping, max_qpath, max_ospath;
+	int		master_port, a2a_ping, max_qpath, max_ospath;
 	int		max_serverinfo, fs_userdir;
 	int		cs_zombie, cs_connected, cs_spawned, ss_active, rd_none, dm_siege;
 	int		print_high, print_chat, it_shotgun;
@@ -68,7 +69,7 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	CL(netchan.drop_count), CL(netchan.incoming_sequence), CL(old_v.health), CL(old_v.flags2),
 	V(flags), V(movetype), V(items), V(health), V(frags),
 	offsetof (cvar_t, string),
-	MAX_CLIENTS, PORT_MASTER, A2A_PING, MAX_QPATH, MAX_OSPATH,
+	PORT_MASTER, A2A_PING, MAX_QPATH, MAX_OSPATH,
 	MAX_SERVERINFO_STRING, FS_USERDIR,
 	cs_zombie, cs_connected, cs_spawned, ss_active, RD_NONE, DM_SIEGE,
 	PRINT_HIGH, PRINT_CHAT, IT_SHOTGUN,

@@ -62,12 +62,11 @@ typedef struct sv_ents_hw_facts_s
 	 * model and health above) */
 	size_t	v_velocity, v_skin, v_effects, v_drawflags, v_abslight;
 	size_t	v_weaponframe, v_playerclass, v_colormap, v_wpn_sound;
-	/* G2: UPDATE_MASK and PROTOCOL_VERSION_HEXENWAIL_1 */
-	int	update_mask, protocol_hexenwail_1;
+	int	protocol_hexenwail_1;
 	/* G4: cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
-	 * MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT */
+	 * ENTALPHA_DEFAULT */
 	int	cs_spawned, ef_nodraw, dm_siege, class_dwarf, hull_crouch;
-	int	max_clients, max_packet_entities, entalpha_default;
+	int	entalpha_default;
 	float **def_losses;
 } sv_ents_hw_facts_t;
 

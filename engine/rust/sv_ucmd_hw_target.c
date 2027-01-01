@@ -8,6 +8,8 @@
 
 _Static_assert (sizeof (client_state_t) == sizeof (int) && sizeof (redirect_t) == sizeof (int),
 		"client state and redirect are ints");
+_Static_assert (MAX_CLIENTS == 32 && UPDATE_BACKUP == 64 && UPDATE_MASK == 63,
+                "HW client slots and frame ring");
 _Static_assert (sizeof (qboolean) == sizeof (int) && sizeof (string_t) == sizeof (int) &&
 		sizeof (func_t) == sizeof (int), "qboolean, string_t and func_t are ints");
 _Static_assert (sizeof (((client_t *) 0)->whensaid[0]) == sizeof (double) &&
@@ -66,7 +68,7 @@ typedef struct {
 	size_t		v_has_portals, v_origin, v_view_ofs, v_classname, v_health, v_deadflag;
 	size_t		v_skin, v_inventory;
 	int		cs_connected, cs_spawned, protocol_ext, max_sounds, max_models, max_datagram;
-	int		max_clients, max_lightstyles, spawn_parms_count, update_mask;
+	int		max_lightstyles, spawn_parms_count;
 	int		max_ospath, max_info_string, dm_siege, dead_no;
 	int		print_high, print_chat, print_sound, rd_client;
 } sv_ucmd_hw_facts_t;
@@ -99,7 +101,7 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	V(has_portals), V(origin), V(view_ofs), V(classname), V(health), V(deadflag),
 	V(skin), V(inventory),
 	cs_connected, cs_spawned, PROTOCOL_VERSION_EXT, MAX_SOUNDS, MAX_MODELS, MAX_DATAGRAM,
-	MAX_CLIENTS, MAX_LIGHTSTYLES, NUM_SPAWN_PARMS, UPDATE_MASK,
+	MAX_LIGHTSTYLES, NUM_SPAWN_PARMS,
 	MAX_OSPATH, MAX_INFO_STRING, DM_SIEGE, DEAD_NO,
 	PRINT_HIGH, PRINT_CHAT, PRINT_SOUND, RD_CLIENT
 };

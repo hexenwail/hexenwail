@@ -90,7 +90,7 @@ mutants=(
 	'KILL|sound as a byte|s~\QMSG_WriteShort(msg, (*to).wpn_sound)\E~MSG_WriteByte(msg, (*to).wpn_sound)~'
 	# SV_EmitPacketEntities
 	'KILL|negative delta sequences ignored|s/if delta_sequence != -1 \{/if delta_sequence >= 0 {/'
-	'KILL|frame picked by 5 bits|s/\(delta_sequence & h.update_mask\)/(delta_sequence \& 31)/'
+	'KILL|frame picked by 5 bits|s/hw_frame_offset\(delta_sequence,/hw_frame_offset(delta_sequence \& 31,/'
 	'KILL|the old count from the new frame|s/oldmax = \(\*from\).num_entities;/oldmax = (*to).num_entities;/'
 	'KILL|the delta header svc_packetentities|s/MSG_WriteByte\(msg, HW_SVC_DELTAPACKETENTITIES\);/MSG_WriteByte(msg, HW_SVC_PACKETENTITIES);/'
 	'KILL|the delta sequence not written|s~\QMSG_WriteByte(msg, delta_sequence);\E~~'

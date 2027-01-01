@@ -10,6 +10,7 @@
 #include "sv_main_hw_target.h"
 
 _Static_assert (MAX_CLIENTS == 32 && MAX_PLAYER_CLASS == 6, "Rust HW client and class limits");
+_Static_assert (UPDATE_BACKUP == 64, "Rust HW client frame history");
 _Static_assert (_PRINT_NORMAL == 0 && _PRINT_TERMONLY == 1 && _PRINT_DEVEL == 2, "Rust console print flags");
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
@@ -55,7 +56,7 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (svstats_t, latched_packets),
 	offsetof (server_static_t, last_heartbeat),
 	offsetof (server_static_t, heartbeat_sequence),
-	cs_spawned, UPDATE_BACKUP, MAX_INFO_STRING,
+	cs_spawned, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON,
 	FS_USERDIR, A2C_PRINT,
 	cs_connected, RD_PACKET, src_command,

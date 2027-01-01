@@ -66,9 +66,9 @@ typedef struct sv_main_hw_facts_s
 	size_t	stats_latched_active, stats_latched_idle, stats_latched_packets;
 	/* I1: server_static_t's last_heartbeat and heartbeat_sequence */
 	size_t	svs_last_heartbeat, svs_heartbeat_sequence;
-	/* H1: cs_spawned, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
+	/* H1: cs_spawned, MAX_INFO_STRING, DM_SIEGE,
 	 * CLASS_PALADIN and CLASS_DEMON */
-	int	cs_spawned, update_backup, max_info_string;
+	int	cs_spawned, max_info_string;
 	int	dm_siege, class_paladin, class_demon;
 	/* H2: FS_USERDIR for writeip's FS_MakePath, and A2C_PRINT, the fifth
 	 * byte of SV_SendBan's packet */

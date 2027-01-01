@@ -11,6 +11,9 @@
 
 #define V(member)	offsetof (entvars_t, member)
 
+_Static_assert (MAX_CLIENTS == 32 && UPDATE_BACKUP == 64 && UPDATE_MASK == 63,
+                "HW client slots and frame ring");
+_Static_assert (MAX_PACKET_ENTITIES == 64, "HW packet entity capacity");
 _Static_assert (svc_playerinfo == 42 && svc_nails == 43 &&
 		svc_packetentities == 47 && svc_deltapacketentities == 48 &&
 		svc_update_inv == 58 && svc_packmissile == 67 &&
@@ -66,9 +69,8 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	sizeof (client_t),
 	V(velocity), V(skin), V(effects), V(drawflags), V(abslight),
 	V(weaponframe), V(playerclass), V(colormap), V(wpn_sound),
-	UPDATE_MASK,
 	PROTOCOL_VERSION_HEXENWAIL_1,
 	cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
-	MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT,
+	ENTALPHA_DEFAULT,
 	&sv_globals.defLosses
 };

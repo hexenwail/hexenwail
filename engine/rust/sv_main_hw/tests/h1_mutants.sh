@@ -47,8 +47,8 @@ mutants=(
 	# SV_CalcPing
 	'PING:KILL|a zero ping counts|s/t > 0\.0/t >= 0.0/'
 	'PING:KILL|NaN pings count|s/t > 0\.0/!(t <= 0.0)/'
-	'KILL|one frame short|s/\Q0..h.update_backup\E/0..h.update_backup - 1/'
-	'KILL|frames at the wrong stride|s/\Qi as usize * h.frame_size\E/i as usize * (h.frame_size + 4)/'
+	'KILL|one frame short|s/\Q0..HW_UPDATE_BACKUP\E/0..HW_UPDATE_BACKUP - 1/'
+	'KILL|frames at the wrong stride|s/\Qi * h.frame_size\E/i * (h.frame_size + 4)/'
 	'PING:KILL|no ping is 999|s/map_or\(9999,/map_or(999,/'
 	'PING:KILL|mean in double|s~\Qtotal / count as f32 * 1000.0\E~(total as f64 / count as f64 * 1000.0) as f32~'
 	'PING:KILL|seconds not milliseconds|s/\* 1000\.0/* 100.0/'
