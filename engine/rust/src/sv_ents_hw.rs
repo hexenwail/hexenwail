@@ -91,7 +91,7 @@
 // G4: the client_t members the two functions read (state, spectator,
 // lastcmd, localtime, edict, spec_track, netchan.incoming_sequence) and its
 // size, the entvars members not already listed, EF_NODRAW,
-// DM_SIEGE, CLASS_DWARF, HULL_CROUCH and ENTALPHA_DEFAULT come from
+// DM_SIEGE and ENTALPHA_DEFAULT come from
 // sv_ents_hw_target.c, along with the addresses of svs.clients, sv.num_edicts
 // and the defLosses binding slot. The VM supplies pr_edict_size directly.
 // usercmd_t is msg_io.rs's UsercmdC. SV_WritePlayersToClient compares all
@@ -237,6 +237,7 @@ use crate::msg_io::{
     MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort,
     MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
 };
+use crate::player_class::CLASS_DWARF;
 use crate::sizebuf::SizeBufC;
 use crate::entity_update::{hw::*, U_ALPHA};
 use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
@@ -347,8 +348,6 @@ pub struct SvEntsHwFacts {
     // slice G4
     pub ef_nodraw: c_int,
     pub dm_siege: c_int,
-    pub class_dwarf: c_int,
-    pub hull_crouch: c_int,
     pub entalpha_default: c_int,
     pub def_losses: *const *mut f32,
 }
@@ -1198,14 +1197,15 @@ unsafe fn siege() -> bool {
 mod player {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, SvEntsHwFacts, UsercmdC, PLAYER_MODELS};
+    use super::{c_int, UsercmdC, PLAYER_MODELS};
     use crate::entity_update::hw::*;
+    use crate::world_consts::HULL_CROUCH;
     use core::ffi::c_long;
 
     // Keep the model-match latch across clients, including spectators.
     #[inline]
     pub(super) fn flags(
-        h: &SvEntsHwFacts, modelindex: f32, pm: &[c_int; PLAYER_MODELS],
+        modelindex: f32, pm: &[c_int; PLAYER_MODELS],
         playermodel: &mut bool, velocity: &[f32; 3], effects: c_long,
         skin: f32, siege: bool, health: f32, hull: f32, spectator: bool,
         personal: bool, weaponframe: f32, drawflags: f32, scale: f32,
@@ -1239,7 +1239,7 @@ mod player {
         if health <= 0.0 {
             pflags |= PF_DEAD;
         }
-        if hull == h.hull_crouch as f32 {
+        if hull == HULL_CROUCH as f32 {
             pflags |= PF_CROUCH;
         }
 
@@ -1316,7 +1316,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
             // SAFETY: The spawned player's edict has a readable effects field.
             if cvt_c(unsafe { vf(ent, h.v_effects) }) & h.ef_nodraw != 0 {
                 // SAFETY: Only consult the active viewer's class in siege mode.
-                if unsafe { siege() && vf(clent, h.v_playerclass) == h.class_dwarf as f32 } {
+                if unsafe { siege() && vf(clent, h.v_playerclass) == CLASS_DWARF as f32 } {
                     invis_level = 0;
                 } else {
                     invis_level = 1; // still can hear
@@ -1364,7 +1364,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
         // during pure flag selection. No reference escapes into a message call.
         let pflags = unsafe {
             player::flags(
-                h, modelindex, &*(&raw const sv_playermodel), &mut playermodel,
+                modelindex, &*(&raw const sv_playermodel), &mut playermodel,
                 &*vp(ent, h.v_velocity).cast(), effects, skin, in_siege, health,
                 vf(ent, w.v_hull), spectator, ent == clent, vf(ent, h.v_weaponframe),
                 vf(ent, h.v_drawflags), scale, abslight, wpn_sound,

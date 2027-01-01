@@ -20,13 +20,16 @@ use crate::libc_ffi::host_frametime;
 use crate::mathlib::Vec3;
 use crate::movement::{hw::movevars, model_roll, set_model_facing};
 use crate::msg_io::UsercmdC;
+use crate::player_class::CLASS_DWARF;
 use crate::player_hw::{host_client, sv_player};
 use crate::pmove::{onground, pmove, realtime, waterlevel, watertype, PlayerMove, MAX_PHYSENTS};
 use crate::pmovetst::player_mins;
 use crate::sv_buttons::Buttons;
 use crate::vm_callback::{execute, VmResult};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, tree::Bounds, AreaNode};
-use crate::world_consts::{SOLID_BBOX, SOLID_BSP, SOLID_SLIDEBOX};
+use crate::world_consts::{
+    FL2_CROUCHED, FL_ONGROUND, HULL_CROUCH, SOLID_BBOX, SOLID_BSP, SOLID_SLIDEBOX,
+};
 use crate::world_hull::{brush_model, edict_to_prog, facts, v};
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
@@ -61,10 +64,6 @@ struct TargetFacts {
     flags: usize,
     groundentity: usize,
     touch: usize,
-    class_dwarf: c_int,
-    fl2_crouched: c_int,
-    hull_crouch: c_int,
-    fl_onground: c_int,
     frame_time: f64,
     player_pre_think: *const *const c_int,
     player_post_think: *const *const c_int,
@@ -194,8 +193,8 @@ unsafe fn apply_input(cmd: &UsercmdC) {
         *scalar(f.button0) = buttons.attack();
         *scalar(f.button2) = buttons.jump();
         let flags = cvt_c(*scalar(f.flags2));
-        let dwarf = *scalar(f.playerclass) == f.class_dwarf as f32;
-        *scalar(f.flags2) = buttons.flags2(flags, f.fl2_crouched, dwarf);
+        let dwarf = *scalar(f.playerclass) == CLASS_DWARF as f32;
+        *scalar(f.flags2) = buttons.flags2(flags, FL2_CROUCHED, dwarf);
     }
     if cmd.impulse != 0 {
         // SAFETY: preserve the existing player impulse on a zero input.
@@ -327,7 +326,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
         pmove.oldbuttons = *host_client.add(f.oldbuttons).cast::<c_int>();
         pmove.hasted = *scalar(f.hasted);
         pmove.movetype = cvt_c(*scalar(f.movetype));
-        pmove.crouched = (*scalar(f.hull) == f.hull_crouch as f32) as c_int;
+        pmove.crouched = (*scalar(f.hull) == HULL_CROUCH as f32) as c_int;
         pmove.teleport_time = (realtime + (*scalar(f.teleport_time) as f64 - World_SvTime())) as f32;
         movevars.entgravity = *scalar(f.gravity);
         movevars.maxspeed = *host_client.add(f.maxspeed).cast::<f32>();
@@ -355,13 +354,13 @@ unsafe fn move_player(cmd: *const UsercmdC) {
         // SAFETY: PlayerMove selected a collected slot containing a live
         // edict number. Store its VM byte offset, not the number.
         unsafe {
-            *scalar(f.flags) = (flags | f.fl_onground) as f32;
+            *scalar(f.flags) = (flags | FL_ONGROUND) as f32;
             let ent = EDICT_NUM(pmove.physents[ground as usize].info);
             *sv_player.add(f.groundentity).cast::<c_int>() = edict_to_prog(ent);
         }
     } else {
         // SAFETY: the player owns this flag word; leave groundentity alone.
-        unsafe { *scalar(f.flags) = (flags & !f.fl_onground) as f32 };
+        unsafe { *scalar(f.flags) = (flags & !FL_ONGROUND) as f32 };
     }
     // SAFETY: copy the movement results into the player's distinct vectors.
     unsafe {
