@@ -7,7 +7,9 @@ publish = false
 autotests = false
 
 [features]
-default = ["sv_main_sound", "cmd", "zone", "sizebuf", "vm_callbacks", "strlcpy", "strlcat"]
+default = ["sv_main_sound", "cmd", "zone", "sizebuf", "vm_callbacks", "strlcpy", "strlcat", "msg_io", "host_spawn_replay"]
+msg_io = []
+host_spawn_replay = []
 sv_main_sound = []
 cmd = []
 zone = []

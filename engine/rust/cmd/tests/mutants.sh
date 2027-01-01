@@ -7,12 +7,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 rust=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/engine/rust/cmd/tests"
+mkdir -p "$work/engine/rust/"{cmd/tests,tests}
 ln -s "$rust"/../../{common,scripts} "$work/"
 ln -s "$rust"/../{hexen2,hexenworld,h2shared} "$work/engine/"
 cd "$work/engine/rust"
 ln -s "$rust"/{vm_disposition.h,pr_boundary} .
 cp -R "$rust"/{src,Cargo.toml,build.rs} .
+cp "$rust/tests/shared_abi.rs" tests/
 cp -R "$here"/. cmd/tests/
 export CARGO_TARGET_DIR="$work/target"
 perl -0pe 's/\nconst _: \(\) = \{.*?\n\};\n//s' src/cmd.rs > original

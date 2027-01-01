@@ -8,7 +8,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::c_char;
-use crate::libc_ffi::{CON_Printf, Sys_Error};
+#[cfg(feature = "engine_storage")]
+use crate::libc_ffi::{CON_Printf, SCR_EndLoadingPlaque, Sys_Error};
 
 extern "C" {
     fn CL_AbortCSProgs();
@@ -16,8 +17,13 @@ extern "C" {
 }
 
 #[cfg(not(feature = "engine_storage"))]
-use crate::libc_ffi::CL_Disconnect;
-use crate::libc_ffi::SCR_EndLoadingPlaque;
+extern "C" {
+    fn CL_Disconnect();
+    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+    fn Host_ShutdownServer(crash: i32);
+    fn SCR_EndLoadingPlaque();
+    fn Sys_Error(fmt: *const c_char, ...) -> !;
+}
 #[cfg(feature = "engine_storage")]
 use crate::vm_callback::invoke;
 #[cfg(feature = "engine_storage")]
@@ -91,7 +97,6 @@ pub unsafe extern "C" fn Host_RecoverError(
         }
         #[cfg(not(feature = "engine_storage"))]
         {
-            use crate::libc_ffi::Host_ShutdownServer;
             // SAFETY: the recorder's shutdown callback returns normally.
             unsafe { Host_ShutdownServer(0) };
         }
