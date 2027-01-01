@@ -15,7 +15,6 @@ extern "C" {
     fn R_UpdateParticles();
     fn CL_UpdateEffects();
     fn CL_Muzzle_ApplyEffects();
-    fn CL_UpdateTEnts();
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -119,7 +118,7 @@ pub(crate) unsafe fn frame() -> DemoResult<()> {
     unsafe {
         invoke(CL_UpdateEffects)?;
         invoke(CL_Muzzle_ApplyEffects)?;
-        invoke(CL_UpdateTEnts)?;
+        invoke(crate::cl_stream::update)?;
     }
     #[cfg(feature = "cl_hw_serverdata")]
     // SAFETY: only an applied HW frame has HW temporary entities.

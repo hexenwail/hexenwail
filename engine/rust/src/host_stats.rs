@@ -23,6 +23,9 @@ pub static mut devstats: CvarC = CvarC::new(c"devstats", c"0", 0);
 
 // devstats_t in client.h. The target asserts each slot before exposing
 // the two arrays to the overlay and the stream counter.
+// The Streams row counts rendered segments and layers from the previous
+// pass, not the number of keyed beams active now.
+pub(crate) const STREAM_ENTITIES: usize = 5;
 #[no_mangle]
 pub static mut dev_stats: [i32; 7] = [0; 7];
 #[no_mangle]

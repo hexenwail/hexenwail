@@ -182,7 +182,7 @@ mod cl_storage {
     pub struct Client { pub punch: [f32; 3], pub punch_time: f64, pub time: f64 }
     extern "C" { pub static mut cl: Client; }
 }
-use libc_ffi as host_frame;
+use libc_ffi as host_state;
 ''' + RUST_PRELUDE + f'#[path = "{ROOT}/engine/rust/src/cl_clock.rs"] mod cl_clock;\n'
     + f'#[path = "{ROOT}/engine/rust/src/cl_punch.rs"] mod cl_punch;\n')
         obj = Path(tmp) / "punch.o"

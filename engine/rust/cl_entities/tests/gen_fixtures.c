@@ -41,6 +41,7 @@ void TextEff_BloodReset (texteff_blood_t *b)
 	b->pick = 0;
 }
 
+void CL_ClearTEnts (void);
 #include "cl_main.c"
 #define ORIGINAL
 #include "schedule.h"

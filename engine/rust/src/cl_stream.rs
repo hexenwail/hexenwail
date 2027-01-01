@@ -12,7 +12,10 @@ use crate::stream_kind::*;
 use core::{mem::zeroed, ptr};
 
 use crate::Vec3;
-type Models = [*mut u8; 4];
+
+// Each keyed beam has one cached orientation, but can consume any number
+// of the frame's render slots (segments, extra layers and end caps).
+const STREAM_SLOTS: usize = 32;
 
 struct Stream {
     kind: i32,
@@ -29,14 +32,13 @@ struct Stream {
     fixed_dest: i32,
 }
 
-type Pool = [Stream; 32];
+type Pool = [Stream; STREAM_SLOTS];
 // SAFETY: Stream contains only numbers, arrays and nullable raw pointers.
 static mut STREAMS: Pool = unsafe { zeroed() };
 
 /// # Safety
 /// The client thread must exclusively own the pool, outside a draw or rewind.
-#[no_mangle]
-pub unsafe extern "C" fn CL_ClearTEnts() {
+pub(crate) unsafe fn clear() {
     // SAFETY: zeroes restore the initial empty pool in its stable storage.
     unsafe { ptr::write_bytes(&raw mut STREAMS, 0, 1) };
 }
@@ -221,12 +223,13 @@ impl Stream {
 pub(crate) use draw::REWIND;
 
 #[cfg(feature = "engine_storage")]
-pub(crate) use draw::{beam, generated_stream, wire_stream};
+pub(crate) use draw::{beam, generated_stream, update, wire_stream};
 
 #[cfg(feature = "engine_storage")]
 mod draw {
     use super::*;
     use crate::cl_storage::{cl, cl_entities, publish_temp_entity, RenderEntity};
+    use crate::host_stats;
     use crate::shared_consts::{DRF_TRANSLUCENT, MLS_ABSLIGHT};
 
     fn valid(entity: i32) -> bool {
@@ -327,6 +330,8 @@ mod draw {
         } else {
             0
         };
+        let mut models = Models::default();
+        models[0] = model;
         // SAFETY: model comes from the active precache.
         unsafe {
             generated_stream(
@@ -336,7 +341,7 @@ mod draw {
                 0,
                 0.2,
                 0,
-                [model, ptr::null_mut(), ptr::null_mut(), ptr::null_mut()],
+                models,
                 e.pos,
                 e.dest,
                 None,
@@ -363,7 +368,7 @@ mod draw {
             }
             return Ok(());
         }
-        let mut models = [ptr::null_mut(); 4];
+        let mut models = Models::default();
         for (slot, name) in models.iter_mut().zip(e.models) {
             if let Some(name) = name {
                 // SAFETY: the static name survives the checked model load.
@@ -387,12 +392,12 @@ mod draw {
     use crate::c_rand as rand;
     use crate::libc_ffi::AngleVectors;
 
-    const CAPACITY: usize = 128;
+    const RENDER_SLOTS: usize = 128;
     // SAFETY: the entity record contains only numbers and nullable pointers.
-    static mut STREAM_ENTITIES: [RenderEntity; CAPACITY] = unsafe { zeroed() };
+    static mut STREAM_ENTITIES: [RenderEntity; RENDER_SLOTS] = unsafe { zeroed() };
     static mut STREAM_ENTITY_COUNT: i32 = 0;
     // SAFETY: all-zero integer and float cache fields are valid.
-    static mut ORIENTATION: [Orientation; 32] = unsafe { zeroed() };
+    static mut ORIENTATION: [Orientation; STREAM_SLOTS] = unsafe { zeroed() };
     #[cfg(feature = "cl_demo")]
     pub(crate) const REWIND: [crate::cl_demo::Region; 3] = {
         use crate::cl_demo::region;
@@ -418,7 +423,7 @@ mod draw {
         // borrow the next unused stream entity, never a published slot.
         unsafe {
             let index = STREAM_ENTITY_COUNT as usize;
-            if index >= CAPACITY { return None; }
+            if index >= RENDER_SLOTS { return None; }
             publish_temp_entity(|| {
                 let e = &mut STREAM_ENTITIES[index];
                 ptr::write_bytes(e, 0, 1);
@@ -435,11 +440,11 @@ mod draw {
     }
 
     /// # Safety
-    /// Draw a reserved stream at its cache index on the client thread.
+    /// Draw a reserved stream with its own cache entry on the client thread.
     /// Attached owners were checked at installation; all models and the
     /// colormap remain live. Particle callbacks may advance the endpoints
     /// but must not reenter this stream or the visible-list builder.
-    unsafe fn draw(s: &mut Stream, slot: usize, aim: bool, map: *mut u8, now: f64) -> Option<()> {
+    unsafe fn draw(s: &mut Stream, orientation: &mut Orientation, aim: bool, map: *mut u8, now: f64) -> Option<()> {
         let active = s.end as f64 >= now;
         if active && s.flags & ATTACHED != 0 {
             // SAFETY: only validated entity streams can be attached.
@@ -472,8 +477,7 @@ mod draw {
                 delta[i] = s.dest[i] - s.source[i];
             }
         }
-        // SAFETY: cache and stream pool have the same fixed slot count.
-        let angles = unsafe { ORIENTATION[slot].angles(delta) };
+        let angles = orientation.angles(delta);
         let mut pos = s.source;
         let mut distance = direction(&mut delta);
         if s.kind == ICE {
@@ -482,7 +486,7 @@ mod draw {
                 pos[i] += delta[i] * offset;
             }
         }
-        // Every iteration consumes at least one of CAPACITY slots. Even if
+        // Every iteration consumes at least one render slot. Even if
         // a large distance rounds back to itself, emit stops at exhaustion.
         while distance > 0.0 {
             // SAFETY: model zero is present for every active stream; emit
@@ -549,25 +553,25 @@ mod draw {
     /// Run once per visible-list rebuild on the client thread, after
     /// previous stream entities are no longer in use. Models and view
     /// state must be live and trail callbacks must not rebuild the pool.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_UpdateTEnts() {
+    pub(crate) unsafe extern "C" fn update() {
         // Report the previous pass, even if the entity list filled up.
         // SAFETY: frame stats, renderer state and scratch counters belong
         // to this pass. Read the old count before resetting it.
         let (map, aim, now) = unsafe {
-            crate::host_stats::dev_stats[5] = STREAM_ENTITY_COUNT;
+            host_stats::dev_stats[host_stats::STREAM_ENTITIES] = STREAM_ENTITY_COUNT;
             STREAM_ENTITY_COUNT = 0;
             (crate::cl_parse_h2::renderer_colormap(), crate::cl_init::cl_truelightning.value, cl.time)
         };
-        // SAFETY: no pool mutation or rewind competes with this walk.
-        let pool = unsafe { &mut *(&raw mut STREAMS) };
-        for (i, s) in pool.iter_mut().enumerate() {
+        // SAFETY: no pool mutation, recursive draw or rewind competes with
+        // this walk. The cache is separate from the rewindable stream data.
+        let (pool, cache) = unsafe { (&mut *(&raw mut STREAMS), &mut *(&raw mut ORIENTATION)) };
+        for (s, orientation) in pool.iter_mut().zip(cache) {
             if s.models[0].is_null() {
                 break;
             }
-            // SAFETY: the index and stream come from the same pool; draw
-            // only accesses the separate output and orientation arrays.
-            if s.visible(now) && unsafe { draw(s, i, aim != 0.0, map, now) }.is_none() {
+            // SAFETY: the stream and its cache entry are exclusive to this
+            // iteration. Only the separate render pool is published.
+            if s.visible(now) && unsafe { draw(s, orientation, aim != 0.0, map, now) }.is_none() {
                 break;
             }
         }
@@ -615,10 +619,10 @@ mod tests {
         // SAFETY: this is the only test using the global stream pool.
         // The model is an opaque identity; no rendering occurs.
         unsafe {
-            CL_ClearTEnts();
+            clear();
             let model = &raw mut MODEL;
             static mut MODEL: u8 = 0;
-            let mut models = [model; 4];
+            let mut models: Models = core::array::from_fn(|_| model);
             let start = [10.0, 3.0, 6.0];
             let target = [1.0, 2.0, 9.0];
             let install = |ent, kind, now, models: &Models| {
@@ -648,18 +652,22 @@ mod tests {
             // 0/0 selects the fresh slot before reusing expired slot zero.
             assert_eq!(install(0, SUNSTAFF2, 2.0, &models), 1);
             assert_eq!({ STREAMS[2].models[0] }, model);
-            for ent in 3..33 {
+            let last = STREAM_SLOTS as i32;
+            for ent in 3..=last {
                 assert_eq!(install(ent, SUNSTAFF2, 2.0, &models), 1);
             }
-            assert_eq!(install(33, SUNSTAFF2, 3.0, &models), -1);
+            assert_eq!(install(last + 1, SUNSTAFF2, 3.0, &models), -1);
+            // A full pool must still refresh a matching key in its last slot.
+            assert_eq!(install(last, SUNSTAFF2, 3.0, &models), 1);
+            assert_eq!({ STREAMS[STREAM_SLOTS - 1].end }, 4.0);
             assert!(reserve_effect(0, 0, 3.0).is_null());
             let effect = reserve_effect(0, 0, 3.01);
             assert_eq!(effect, &raw mut STREAMS[0]);
             assert_eq!((*effect).entity, -1);
             assert_eq!((*effect).flags, 0);
             assert!((*effect).models[0].is_null());
-            CL_ClearTEnts();
-            assert!(STREAMS[1].models[0].is_null());
+            clear();
+            assert!(STREAMS[STREAM_SLOTS - 1].models[0].is_null());
         }
     }
 }
