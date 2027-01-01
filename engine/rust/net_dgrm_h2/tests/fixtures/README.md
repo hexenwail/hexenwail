@@ -39,7 +39,7 @@ The normal gate supplies these settings and `OUT`.
   handles unsafe declared lengths, reassembly overflow with/without EOM, and
   oversize release sends. Rust tests also check every nonempty unreliable
   length 1–4096 with an unaligned input and a wrapping sequence.
-- Control: 769 client / 199 h2ded lines. Ordered callbacks, writes, cursor,
+- Control: 775 client / 205 h2ded lines. Ordered callbacks, writes, cursor,
   socket, stats, ban, command, menu, cache, retry and poll records preserve
   the native trace. Console strings are quoted to retain whitespace; the
   two native IPv4 family bytes in address diagnostics are checked locally
@@ -71,3 +71,8 @@ compiled and were killed by both the live harness and replay:
 | Data | h2ded | EOM boundary, resend sequence, ACK shift, ACK destination, drop count, debug fatal (6 / 6) |
 | Control | client | listen state, ban mask, reply version, handshake retries, poll interval (5 / 5) |
 | Control | h2ded | stats counter, player ordinal, reconnect boundary (3 / 3) |
+
+The replay also checks header byte order, ACK flags, and padded data against
+the original driver. Extra flags or padding must invalidate a control packet,
+while data delivers just the declared payload and acknowledges its original
+sequence. Five additional replay mutations cover these distinctions.

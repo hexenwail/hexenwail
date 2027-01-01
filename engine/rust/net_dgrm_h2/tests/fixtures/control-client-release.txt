@@ -105,6 +105,12 @@ check 2
 read 22 5 10.0.0.7:29500
 result -1 size 5 overflow 0 cursor 4 badread 0
 check 2
+read 22 7 10.0.0.7:29500
+result -1 size 7 overflow 0 cursor 4 badread 0
+check 2
+read 22 6 10.0.0.7:29500
+result -1 size 6 overflow 0 cursor 4 badread 0
+check 2
 read 22 5 10.0.0.7:29500
 result -1 size 5 overflow 0 cursor 5 badread 0
 check 2

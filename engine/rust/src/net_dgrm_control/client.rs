@@ -271,7 +271,7 @@ unsafe extern "C" fn poll_rules(_: *mut c_void) {
     let mut from = Addr::new();
     // SAFETY: read from this endpoint into the shared message and aligned local.
     let len = unsafe { read(query.driver, query.socket, &raw mut from.0) };
-    if len < 4 {
+    if len < CONTROL_HEADER {
         // SAFETY: on a short read the current unlinked node can be rescheduled.
         unsafe { SchedulePollProcedure(&raw mut RULE_POLL, 0.05); }
         return;
@@ -383,7 +383,7 @@ unsafe fn search(i: c_int, xmit: c_int) {
         // SAFETY: read into the engine buffer and the aligned source address.
         let len = unsafe { read(i, socket, &raw mut from.0) };
         if len <= 0 { break; }
-        if len < 4 { continue; }
+        if len < CONTROL_HEADER { continue; }
         // SAFETY: publish the received size even for ignored frames. Both
         // addresses are locals; reload the cache count after comparison.
         unsafe { net_message.cursize = len; }

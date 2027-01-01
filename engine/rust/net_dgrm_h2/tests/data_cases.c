@@ -442,6 +442,17 @@ static void delivery(void)
 	inject(NETFLAG_UNRELIABLE, UINT_MAX, 7);
 	call(&sender, GET, 0, 2);
 	CHECK(!active->unreliableSendSequence && !active->unreliableReceiveSequence);
+
+	/* A padded datagram delivers only the declared bytes and still echoes
+	 * the original network-order sequence in the ACK. */
+	reset(0, 20, 20, 0);
+	sender.sock.receiveSequence = 0x01234567;
+	inject(NETFLAG_DATA | NETFLAG_EOM, 0x01234567, 4);
+	io->input[0].bytes[io->input[0].len++] = 0xff;
+	CHECK(run(&sender, GET, 0) == 1);
+	CHECK(io->msg.cursize == 4 && !memcmp(io->data, payload, 4));
+	CHECK(active->receiveSequence == 0x01234568 && !STAT(shortPacketCount));
+	golden(0, NETFLAG_ACK, 0x01234567, NULL, 0);
 }
 
 #ifndef ORIGINAL

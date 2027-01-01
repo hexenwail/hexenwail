@@ -69,6 +69,11 @@ net_dgrm_h2@h2ded@drop count@dropped.wrapping_add(count)@dropped.wrapping_add(1)
 net_dgrm_h2@client@sequence wrap@unreliable_send_sequence = seq.wrapping_add(1)@unreliable_send_sequence = seq.saturating_add(1)
 net_dgrm_h2@h2ded@debug fatal@zero length message@empty message
 net_dgrm_h2@client@malformed length@total > n as usize@total > n as usize + 1
+net_dgrm_h2@h2ded@padded data@total > n as usize@total != n as usize
+net_dgrm_h2@client@ACK header@wire::pack_header(ACK, HEADER)@wire::pack_header(DATA, HEADER)
+net_dgrm_h2@h2ded@header byte order@u32::from_be(header)@u32::from_le(header)
+net_dgrm_control@client@extra control flags@flags == CTL@flags & CTL != 0
+net_dgrm_control@h2ded@padded control@total == len as usize@total <= len as usize
 net_dgrm_control@client@listen state@listen.unwrap()(state)@listen.unwrap()(1 - state)
 net_dgrm_control@h2ded@stats counter@h2_dgram.packets_resent as c_int@h2_dgram.packets_sent as c_int
 net_dgrm_control@client@ban mask@ip & mask == banned@ip == banned
