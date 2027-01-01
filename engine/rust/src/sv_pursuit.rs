@@ -69,7 +69,7 @@ mod search {
     // Also sweep horizontally so a long stride can't hop a thin obstacle.
     // Cross a riser only if there is room to step up and across.
     fn walk(actor: Actor, step: Point, publish: bool) -> VmResult<bool> {
-        let a = actor.origin();
+        let a = actor.slot().origin();
         let b = along(a, step, 1.0);
         let hit = actor.sweep(a, b);
         if !clear(&hit) {
@@ -87,11 +87,12 @@ mod search {
     // Dispatch excludes partial ground, fliers and swimmers. A non-linking
     // trial writes only origin and groundentity, never triggers or globals.
     fn probe(actor: Actor, start: Point, step: Point) -> VmResult<Option<Point>> {
-        let saved = (actor.origin(), actor.floor());
-        actor.set_origin(start);
+        let slot = actor.slot();
+        let saved = (slot.origin(), actor.floor());
+        slot.set_origin(start);
         let ok = walk(actor, step, false)?;
-        let end = actor.origin();
-        actor.set_origin(saved.0);
+        let end = slot.origin();
+        slot.set_origin(saved.0);
         actor.set_floor(saved.1);
         Ok(ok.then_some(end))
     }
@@ -182,11 +183,12 @@ mod search {
     }
 
     fn pursue(actor: Actor, route: &mut Route, dist: f32) -> VmResult<bool> {
-        let pos = actor.origin();
+        let slot = actor.slot();
+        let pos = slot.origin();
         let target = if route.count == 0 { route.goal } else { route.points[route.count - 1] };
         let [x, y, _] = delta(target, pos);
         let distance = length_f32([x, y, 0.0]);
-        let publish = actor.flags() & actor.layout().fl_set_trace != 0;
+        let publish = slot.flags() & actor.layout().fl_set_trace != 0;
         if distance > 0.01 {
             let mut yaw = heading(y, x).to_degrees() as f32;
             if yaw < 0.0 {
@@ -246,7 +248,8 @@ mod search {
     }
 
     fn fly(actor: Actor, route: &mut Route, dist: f32) -> bool {
-        let pos = actor.origin();
+        let slot = actor.slot();
+        let pos = slot.origin();
         let d = delta(route.goal, pos);
         let remaining = length_f32(d);
         if remaining < 0.01 {
@@ -258,7 +261,7 @@ mod search {
         let direct = actor.sweep(pos, along(pos, dir, ahead));
         if !clear(&direct) && route.count == 0 {
             let Some(bend) = flight_bend(actor, pos, dir, ahead) else {
-                if actor.flags() & actor.layout().fl_set_trace != 0 {
+                if slot.flags() & actor.layout().fl_set_trace != 0 {
                     actor.publish(&direct);
                 }
                 return false;
@@ -271,14 +274,14 @@ mod search {
         let len = length_f32(d);
         let end = if len <= dist { target } else { along(pos, d, dist / len) };
         let t = actor.sweep(pos, end);
-        if actor.flags() & actor.layout().fl_set_trace != 0 {
+        if slot.flags() & actor.layout().fl_set_trace != 0 {
             actor.publish(&t);
         }
         if !clear(&t) {
             route.count = 0;
             return false;
         }
-        actor.set_origin(t.endpos);
+        slot.set_origin(t.endpos);
         if len <= dist {
             route.count = 0;
         }
@@ -306,7 +309,7 @@ mod search {
                 r.count = 0;
                 return Ok(false);
             }
-            let mut goal = enemy.origin();
+            let mut goal = enemy.slot().origin();
             // Compare feet, not two different monsters' origin conventions.
             goal[2] += enemy.foot_offset() - actor.foot_offset();
             if length_f32(delta(goal, r.goal)) > 96.0 {
@@ -358,14 +361,15 @@ unsafe fn pursue_goal(ent: *mut u8, enemy: *mut u8, dist: f32, visible: c_int, d
     let now = unsafe { World_SvTime() };
     // SAFETY: The optional destination names three readable floats.
     let goal = (!destination.is_null()).then(|| unsafe { *destination.cast::<Point>() });
-    let before = actor.origin();
+    let slot = actor.slot();
+    let before = slot.origin();
     let ok = {
         // SAFETY: The server thread owns this cache slot. Search uses
         // non-linking probes only; no borrow survives the reentrant link.
         let route = unsafe { &mut ROUTES[search::slot(ids.0)] };
         search::advance(route, actor, opponent, ids, dist, visible != 0, goal, now)?
     };
-    if ok && actor.origin() != before {
+    if ok && slot.origin() != before {
         actor.link()?;
     }
     Ok(ok as c_int)

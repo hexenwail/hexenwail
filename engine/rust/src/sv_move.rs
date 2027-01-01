@@ -72,7 +72,7 @@ use core::ffi::{c_char, c_int, CStr};
 use crate::mathlib::anglemod;
 use crate::c_cast::cvt_c;
 use crate::movement::STEP_SIZE;
-use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, PROG_WORLD};
+use crate::world_hull::{edict_to_prog, facts, prog_to_edict, slot::Slot, v, WorldTargetFacts, PROG_WORLD};
 use crate::world_link::{link_edict, VmResult};
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
 use crate::world_trace::{solid_corners, trace_point, Trace, CONTENTS_EMPTY};
@@ -142,31 +142,10 @@ mod server {
             unsafe { facts() }
         }
 
-        pub(super) fn flags(self) -> c_int {
-            // SAFETY: Read the current value, including any changes by touches.
-            unsafe { flags(self.0) }
-        }
-
-        pub(super) fn set_flags(self, value: c_int) {
-            let field = self.layout().v_flags;
-            // SAFETY: A scalar field of the installed slot.
-            unsafe { *v(self.0, field) = value as f32 };
-        }
-
-        pub(super) fn origin(self) -> Point {
-            // SAFETY: Copy the live vec3; no field borrow escapes.
-            unsafe { *v(self.0, self.layout().v_origin).cast::<Point>() }
-        }
-
-        pub(super) fn set_origin(self, point: Point) {
-            // SAFETY: The server owns this slot's three origin components.
-            unsafe { *v(self.0, self.layout().v_origin).cast::<Point>() = point };
-        }
-
-        pub(super) fn bounds(self) -> (Point, Point) {
-            let f = self.layout();
-            // SAFETY: Both absolute bounds are vec3s in this slot.
-            unsafe { (*v(self.0, f.v_absmin).cast::<Point>(), *v(self.0, f.v_absmax).cast::<Point>()) }
+        pub(super) fn slot(self) -> Slot {
+            // SAFETY: Actor requires the slot to persist across touches,
+            // even if the occupant is freed or replaced.
+            unsafe { Slot::new(self.0) }
         }
 
         pub(super) fn enemy(self) -> Option<Self> {
@@ -486,15 +465,16 @@ mod steps {
     }
 
     fn flight(actor: Actor, motion: Point, relink: bool, noenemy: bool, publish: bool) -> VmResult<c_int> {
+        let slot = actor.slot();
         let mut first = true;
         loop {
-            let origin = actor.origin();
+            let origin = slot.origin();
             let mut neworg = core::array::from_fn(|i| origin[i] + motion[i]);
             let enemy = if noenemy { None } else { actor.enemy() };
             if first {
                 if let Some(enemy) = enemy {
                     // H2's flier test has already excluded FL_HUNTFACE.
-                    let dz = origin[2] - enemy.origin()[2];
+                    let dz = origin[2] - enemy.slot().origin()[2];
                     if dz > 40.0 {
                         neworg[2] -= 8.0;
                     } else if dz < 30.0 {
@@ -504,7 +484,7 @@ mod steps {
             }
 
             #[cfg(not(feature = "world_trace_hw"))]
-            let flatten = actor.flags() & FL_SWIM != 0 && actor.empty(neworg);
+            let flatten = slot.flags() & FL_SWIM != 0 && actor.empty(neworg);
             #[cfg(not(feature = "world_trace_hw"))]
             if flatten {
                 neworg[2] = origin[2];
@@ -523,11 +503,11 @@ mod steps {
             // Allow escaping a starting overlap, never moving through it.
             if trace.fraction == 1.0 && trace.allsolid == 0 {
                 #[cfg(feature = "world_trace_hw")]
-                if actor.flags() & FL_SWIM != 0 && actor.empty(trace.endpos) {
+                if slot.flags() & FL_SWIM != 0 && actor.empty(trace.endpos) {
                     actor.blocked(&trace, true);
                     return Ok(0);
                 }
-                actor.set_origin(trace.endpos);
+                slot.set_origin(trace.endpos);
                 if relink {
                     actor.link()?;
                 }
@@ -542,7 +522,8 @@ mod steps {
     }
 
     pub(super) fn try_step(actor: Actor, motion: Point, relink: bool, noenemy: bool, publish: bool) -> VmResult<c_int> {
-        let flags = actor.flags();
+        let slot = actor.slot();
+        let flags = slot.flags();
         let flier = flags & (FL_SWIM | FL_FLY) != 0;
         #[cfg(not(feature = "world_trace_hw"))]
         let flier = {
@@ -554,7 +535,7 @@ mod steps {
         }
 
         // Push down from one step above the desired position.
-        let oldorg = actor.origin();
+        let oldorg = slot.origin();
         let desired: Point = core::array::from_fn(|i| oldorg[i] + motion[i]);
         let mut start = desired;
         start[2] += STEP_SIZE;
@@ -581,35 +562,35 @@ mod steps {
             }
         }
         if trace.fraction == 1.0 {
-            if actor.flags() & FL_PARTIALGROUND != 0 {
+            if slot.flags() & FL_PARTIALGROUND != 0 {
                 // The ground was pulled out. Fall, then clear onground
                 // on the current occupant, not on a pre-touch snapshot.
-                actor.set_origin(desired);
+                slot.set_origin(desired);
                 if relink {
                     actor.link()?;
                 }
-                actor.set_flags(actor.flags() & !FL_ONGROUND);
+                slot.clear_ground();
                 return Ok(1);
             }
             actor.ledge(&trace, motion);
             return Ok(0);
         }
 
-        actor.set_origin(trace.endpos);
+        slot.set_origin(trace.endpos);
         if !actor.supported() {
-            if actor.flags() & FL_PARTIALGROUND != 0 {
+            if slot.flags() & FL_PARTIALGROUND != 0 {
                 if relink {
                     actor.link()?;
                 }
                 return Ok(1);
             }
             actor.unsupported(&trace);
-            actor.set_origin(oldorg);
+            slot.set_origin(oldorg);
             return Ok(0);
         }
-        let flags = actor.flags();
+        let flags = slot.flags();
         if flags & FL_PARTIALGROUND != 0 {
-            actor.set_flags(flags & !FL_PARTIALGROUND);
+            slot.set_flags(flags & !FL_PARTIALGROUND);
         }
         actor.land(&trace);
         if relink {
@@ -624,16 +605,17 @@ mod steps {
         let yaw = ((yaw as f64 * M_PI * 2.0) / 360.0) as f32;
         let (cos, sin) = trig(yaw as f64);
         let motion = [(cos * dist as f64) as f32, (sin * dist as f64) as f32, 0.0];
-        let old = actor.origin();
+        let slot = actor.slot();
+        let old = slot.origin();
         #[cfg(not(feature = "world_trace_hw"))]
-        let publish = actor.flags() & actor.layout().fl_set_trace != 0;
+        let publish = slot.flags() & actor.layout().fl_set_trace != 0;
         #[cfg(feature = "world_trace_hw")]
         let publish = false;
         let moved = try_step(actor, motion, false, false, publish)? != 0;
         if moved {
             let delta = actor.facing() - actor.ideal_yaw();
             if delta > 45.0 && delta < 315.0 {
-                actor.set_origin(old); // not turned far enough
+                slot.set_origin(old); // not turned far enough
             }
         }
         actor.link()?;
@@ -644,8 +626,9 @@ mod steps {
         // Preserve C's wrapping imul for an out-of-range ideal yaw.
         let olddir = wrap(cvt_c(actor.ideal_yaw() / 45.0).wrapping_mul(45) as f32);
         let turnaround = wrap(olddir - 180.0);
-        let from = actor.origin();
-        let to = enemy.origin();
+        let slot = actor.slot();
+        let from = slot.origin();
+        let to = enemy.slot().origin();
         let deltax = to[0] - from[0];
         let deltay = to[1] - from[1];
         let mut x = if deltax > 10.0 { 0.0 } else if deltax < -10.0 { 180.0 } else { DI_NODIR };
@@ -686,16 +669,16 @@ mod steps {
         }
         actor.set_ideal_yaw(olddir);
         if !actor.supported() {
-            actor.set_flags(actor.flags() | FL_PARTIALGROUND);
+            slot.set_flags(slot.flags() | FL_PARTIALGROUND);
         }
         Ok(())
     }
 
     pub(super) fn close_enough(actor: Actor, goal: Actor, dist: f32) -> bool {
-        let (mins, maxs) = actor.bounds();
-        let (lo, hi) = goal.bounds();
+        let bounds = actor.slot().bounds();
+        let target = goal.slot().bounds();
         for i in 0..3 {
-            if lo[i] > maxs[i] + dist || hi[i] < mins[i] - dist {
+            if target.min[i] > bounds.max[i] + dist || target.max[i] < bounds.min[i] - dist {
                 return false;
             }
         }
@@ -706,7 +689,7 @@ mod steps {
         let goal = actor.goal();
         #[cfg(not(feature = "world_trace_hw"))]
         actor.reset_plane();
-        if actor.flags() & (FL_ONGROUND | FL_FLY | FL_SWIM) == 0 {
+        if actor.slot().flags() & (FL_ONGROUND | FL_FLY | FL_SWIM) == 0 {
             actor.result(0.0);
             return Ok(());
         }
