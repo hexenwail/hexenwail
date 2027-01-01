@@ -150,7 +150,7 @@ mod engine {
         pub(super) fn no_step(self) -> bool {
             // SAFETY: the server exposes the current cvar and sv_player.
             // The latter is deliberately not necessarily this player.
-            unsafe { Phys_NoStep() != 0 || flags(sv_player) & pf().fl_waterjump != 0 }
+            unsafe { Phys_NoStep() != 0 || flags(sv_player.cast()) & pf().fl_waterjump != 0 }
         }
 
         pub(super) fn stuck(self) -> bool {
