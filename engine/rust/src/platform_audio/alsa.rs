@@ -12,6 +12,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::*;
+use crate::libc_ffi::host_parms;
 use core::ffi::{c_long, c_ulong};
 
 type Frames = c_ulong;
@@ -28,7 +29,6 @@ const RTLD_GLOBAL: i32 = if cfg!(any(target_arch = "mips", target_arch = "mips64
 const RTLD_NOW: i32 = 2;
 
 extern "C" {
-    static host_parms: *const crate::host_args::QuakeParmsC;
     static MAX_TRYRATES: i32;
     static tryrates: i32;
     static mut paintedtime: i32;

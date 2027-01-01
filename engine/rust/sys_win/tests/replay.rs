@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Compile the shipping implementation and its actual C layouts, not a model.
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 #[path = "../../src/cvar.rs"]
 pub mod cvar;
 #[path = "../../src/sys_start.rs"]

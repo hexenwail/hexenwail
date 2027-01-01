@@ -8,3 +8,6 @@ publish = false
 [features]
 default = ["platform_alsa"]
 platform_alsa = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cmd", "cvar", "engine_storage", "host_save", "host_spawn_replay", "host_tick", "msg_io", "net_dgrm_control", "net_dgrm_h2", "net_lifecycle_h2", "net_loop_h2", "net_udp_h2", "net_udp_hw", "net_win_h2", "playback_client", "quakefs", "silent_client", "snd_mix", "sv_main_init", "sv_main_inv", "sv_main_spawn", "zone"))'] }

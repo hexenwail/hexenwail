@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::{env, fs, process::Command};
 
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
+
 fn main() {
+    shared_abi::generate();
     let target = match (cfg!(feature = "h2ded_target"), cfg!(feature = "hwsv_target")) {
         (false, false) => "CLIENT",
         (true, false) => "H2DED",
