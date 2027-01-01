@@ -841,7 +841,7 @@ fn launch_chunk(
     let volume = matches!(sizing, crate::cl_debris::ChunkScale::Volume(_));
     if volume {
         for i in 0..3 {
-            ex.origin[i] = (pos[i] as f64 + draw() as f64 * unit * source[i] as f64) as f32;
+            ex.origin[i] = crate::vector::ma_component(pos[i], draw() as f64 * unit, source[i]);
         }
         for i in 0..3 {
             let spread = if i == 2 { 490.0 } else { 420.0 };
@@ -1548,7 +1548,7 @@ fn step_meteor_flight(
         let mut point = core::array::from_fn(|i| {
             // VectorScale stored a float before VectorMA added the old origin.
             let scaled = (ex.origin[i] as f64 * t) as f32;
-            (scaled as f64 + (1.0 - t) * ex.previous[i] as f64) as f32
+            crate::vector::ma_component(scaled, 1.0 - t, ex.previous[i])
         });
         if empty(&mut point) == 0 {
             ex.origin = last;
@@ -2263,10 +2263,10 @@ unsafe fn step_explosion(
     for i in 0..3 {
         // VectorMA promotes to double through host_frametime and rounds
         // only on assignment. Position uses the pre-acceleration velocity.
-        ex.origin[i] = (ex.origin[i] as f64 + dt * ex.velocity[i] as f64) as f32;
-        ex.velocity[i] = (ex.velocity[i] as f64 + dt * ex.acceleration[i] as f64) as f32;
+        ex.origin[i] = crate::vector::ma_component(ex.origin[i], dt, ex.velocity[i]);
+        ex.velocity[i] = crate::vector::ma_component(ex.velocity[i], dt, ex.acceleration[i]);
         if ex.effect_flags & ROTATE != 0 {
-            ex.angles[i] = (ex.angles[i] as f64 + dt * ex.angular_velocity[i] as f64) as f32;
+            ex.angles[i] = crate::vector::ma_component(ex.angles[i], dt, ex.angular_velocity[i]);
         }
     }
     if ex.start > now { return SKIP; }
@@ -2358,7 +2358,7 @@ fn flame_pair(
             origin[i] += lateral * right[i];
             origin[i] += vertical * up[i];
             velocity[i] = (lateral as f64 * 4.0 * right[i] as f64) as f32;
-            velocity[i] = (velocity[i] as f64 + vertical as f64 * 4.0 * up[i] as f64) as f32;
+            velocity[i] = crate::vector::ma_component(velocity[i], vertical as f64 * 4.0, up[i]);
         }
         FlameLaunch { origin, velocity, model: FLAME_STREAK }
     })

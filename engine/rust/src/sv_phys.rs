@@ -206,11 +206,6 @@ mod motion {
         }
     }
 
-    #[cfg(any(feature = "sv_phys_move", all(feature = "sv_phys_walk", not(feature = "world_trace_hw"))))]
-    pub(super) fn advance(a: f32, b: f32, dt: f64) -> f32 {
-        (a as f64 + dt * b as f64) as f32
-    }
-
     pub(super) fn due(thinktime: f32, now: f64, dt: f64) -> Option<f32> {
         if thinktime <= 0.0 || thinktime as f64 > now + dt {
             None
@@ -452,7 +447,7 @@ pub(crate) unsafe fn ma_frametime(a: *mut f32, b: *const f32) {
     let dt = unsafe { host_frametime };
     for i in 0..3 {
         // SAFETY: component-wise accesses retain VectorMA's overlap order.
-        unsafe { *a.add(i) = motion::advance(*a.add(i), *b.add(i), dt) };
+        unsafe { *a.add(i) = crate::vector::ma_component(*a.add(i), dt, *b.add(i)) };
     }
 }
 
