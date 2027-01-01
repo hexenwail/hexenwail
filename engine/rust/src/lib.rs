@@ -45,7 +45,6 @@ pub(crate) mod hw_redirect {
     pub const RD_PACKET: i32 = 2;
     pub const A2C_PRINT: i32 = b'n' as i32;
 }
-
 // engine/h2shared/server_defs.h: edict movetype values shared across H2 and HW.
 #[allow(dead_code)]
 pub(crate) mod movetypes {
