@@ -91,7 +91,7 @@ use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
 use crate::hw_protocol::PROTOCOL_VERSION_EXT;
 use crate::movement::hw::movevars;
 use crate::msg_io::{
-    msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
+    msg_badread, read_coords, MSG_ReadByte, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
     MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
 };
 use crate::player_hw::sv_player;
@@ -1349,7 +1349,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
             }
             HW_CLC_TMOVE => {
                 // SAFETY: consume all coordinates even for non-spectators.
-                let origin = unsafe { [MSG_ReadCoord(), MSG_ReadCoord(), MSG_ReadCoord()] };
+                let origin = unsafe { read_coords() };
                 // SAFETY: consult the live host after any preceding user command.
                 if unsafe { is_spectator(host()) } {
                     // SAFETY: copy the vector into the current spectator edict,

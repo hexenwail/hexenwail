@@ -272,6 +272,35 @@ fn scalar_truncation() {
 }
 
 #[test]
+fn coordinate_prefixes() {
+    let _lock = READERS.lock().unwrap();
+    let mut data = [0; CAP];
+    let mut sb = buffer(&mut data, 0, &[0x55, 8, 0, 0xf0, 0xff, 42, 0]);
+    // SAFETY: the lock owns the cursor; keep the selected buffer live until reset.
+    unsafe {
+        for remaining in 0..=6 {
+            sb.cursize = 1 + remaining;
+            MSG_BeginReadingFrom(&raw mut sb);
+            assert_eq!(MSG_ReadByte(), 0x55);
+            let mut expected = [1.0, -2.0, 5.25];
+            expected[(remaining / 2) as usize..].fill(-0.125);
+            assert_eq!(read_coords(), expected);
+            assert_eq!((msg_readcount, msg_badread), (1 + remaining / 2 * 2, i32::from(remaining < 6)));
+            if remaining % 2 != 0 {
+                assert_eq!(MSG_ReadByte(), [8, 0xf0, 42][(remaining / 2) as usize]);
+                assert_eq!((msg_readcount, msg_badread), (sb.cursize, 1));
+            }
+        }
+        MSG_BeginReadingFrom(&raw mut sb);
+        msg_badread = 1;
+        msg_readcount = 1;
+        assert_eq!(read_coords(), [1.0, -2.0, 5.25]);
+        assert_eq!((msg_readcount, msg_badread), (7, 1));
+        MSG_BeginReading();
+    }
+}
+
+#[test]
 fn signed_wire_grid() {
     let _lock = READERS.lock().unwrap();
     // Each signed short is both an exact eighth-unit coordinate and an exact

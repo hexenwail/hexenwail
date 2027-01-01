@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::msg_io::{
-    msg_badread, MSG_ReadByte as byte, MSG_ReadCoord as coord, MSG_ReadShort as short,
+    msg_badread, read_coords, MSG_ReadByte as byte, MSG_ReadCoord as coord, MSG_ReadShort as short,
 };
 #[cfg(feature = "cl_hw_serverdata")]
 use crate::shared_consts::{DRF_TRANSLUCENT, MLS_ABSLIGHT, SCALE_TYPE_XYONLY};
@@ -288,7 +288,7 @@ unsafe fn try_read_fixed_beam(
     // Preserve wire order even on truncation: sword sends its point first,
     // radial lightning last. A complete negative entity is not a bad read.
     let entity = || unsafe { short() };
-    let point = || unsafe { message_point() };
+    let point = || unsafe { read_coords() };
     let failed = || unsafe { msg_badread != 0 };
     match kind {
         43 => try_storm(entity(), dt, draw),
@@ -1332,7 +1332,7 @@ struct DirectionalEffect {
 #[cfg(feature = "cl_hw_serverdata")]
 unsafe fn checked_directional_effect(kind: i32) -> Option<DirectionalEffect> {
     // SAFETY: no callbacks run while consuming the common prefix and suffix.
-    let origin = unsafe { message_point() };
+    let origin = unsafe { read_coords() };
     let byte = || unsafe { crate::msg_io::MSG_ReadByte() };
     let short = || unsafe { crate::msg_io::MSG_ReadShort() };
     let mut effect = DirectionalEffect {
@@ -1835,7 +1835,7 @@ unsafe fn try_read_fixed_hit(
 ) -> i32 {
     // SAFETY: read only the selected packet. Finish the entire layout before
     // any mark, random draw, model lookup or mixer callback.
-    let point = || unsafe { message_point() };
+    let point = || unsafe { read_coords() };
     let field = || unsafe { byte() };
     let failed = || unsafe { msg_badread != 0 };
 
@@ -3367,19 +3367,12 @@ pub enum Action {
 }
 
 /// # Safety
-/// Same exclusive packet and reader contract as message_point.
+/// Same exclusive packet and reader contract as read_coords.
 #[cfg(feature = "cl_hw_serverdata")]
 unsafe fn checked_point() -> Option<Vec3> {
     // SAFETY: inspect the cursor immediately after all three coordinates.
-    let point = unsafe { message_point() };
+    let point = unsafe { read_coords() };
     (unsafe { msg_badread } == 0).then_some(point)
-}
-
-/// # Safety
-/// Own the active MSG reader and its packet until all three fields are read.
-unsafe fn message_point() -> Vec3 {
-    // SAFETY: each coordinate checks the selected packet before advancing.
-    unsafe { [coord(), coord(), coord()] }
 }
 
 // Choose the endpoint format and its renderer together. Consume the full
@@ -3409,7 +3402,7 @@ unsafe fn try_read_beam(
     for index in 0.. {
         if counted == Some(index) { break; }
         // SAFETY: the selected message remains live throughout the loop.
-        let point = unsafe { message_point() };
+        let point = unsafe { read_coords() };
         if unsafe { msg_badread != 0 } { return 0; }
         if counted.is_none() && point == [0.0; 3] { break; }
         if kept < limit {
@@ -3461,7 +3454,7 @@ pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
         e,
         || unsafe { byte() },
         || unsafe { short() },
-        || unsafe { message_point() },
+        || unsafe { read_coords() },
         || unsafe { msg_badread != 0 },
     )
 }
@@ -3488,7 +3481,7 @@ unsafe fn try_read_impact(kind: i32) -> i32 {
     let mut pos = [0.0; 3];
     // SAFETY: decode synchronously on the same cursor as the type byte.
     let count = read_impact(kind, &mut pos, Some(|| unsafe { byte() }), |out| unsafe {
-        *out = message_point();
+        *out = read_coords();
         msg_badread == 0
     });
     let Some(count) = count else {

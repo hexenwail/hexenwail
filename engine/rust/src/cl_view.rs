@@ -349,15 +349,13 @@ pub unsafe extern "C" fn V_ParseDamage() {
     use crate::{
         libc_ffi::IN_GPRumble,
         movement::basis,
-        msg_io::{MSG_ReadByte, MSG_ReadCoord},
+        msg_io::{read_coords, MSG_ReadByte},
         texteff::{TextEff_BloodHit, TextEff_Rand},
         vector::dot,
     };
     // SAFETY: Only these two byte and three checked coordinate reads use
     // the selected message. Leave truncation reporting to the shared reader.
-    let (armor, blood, mut from): (_, _, Vec3) = unsafe {
-        (MSG_ReadByte(), MSG_ReadByte(), core::array::from_fn(|_| MSG_ReadCoord()))
-    };
+    let (armor, blood, mut from) = unsafe { (MSG_ReadByte(), MSG_ReadByte(), read_coords()) };
     let count = ((blood + armor) as f32 * 0.5).max(10.0);
     // SAFETY: Damage processing owns the local clock, overlay and private
     // random state. Neither text effect retains the supplied references.
