@@ -64,7 +64,7 @@ use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
 use crate::c_cast::cvt_c;
-use crate::cvar::game;
+use crate::cvar::{game, hw_game};
 use crate::libc_ffi::{host_frametime, realtime};
 use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
@@ -195,20 +195,6 @@ struct TargetFacts {
     g_pattern_runner: *const *mut c_float,
     g_max_players: *const *mut c_float,
     temp_edicts: *const c_int,
-    damage_scale: *const c_float,
-    shy_respawn: *const c_float,
-    spartan_print: *const c_float,
-    melee_scale: *const c_float,
-    mana_scale: *const c_float,
-    tome_mode: *const c_float,
-    tome_respawn: *const c_float,
-    w2_respawn: *const c_float,
-    alt_respawn: *const c_float,
-    fixed_level: *const c_float,
-    auto_items: *const c_float,
-    dm_mode: *const c_float,
-    easy_fourth: *const c_float,
-    pattern_runner: *const c_float,
     maxclients: *const c_float,
     max_models: c_int,
     max_signon: c_int,
@@ -624,13 +610,6 @@ unsafe fn init_buffer(b: &SpawnBuffer) {
     unsafe { SZ_Init(b.buf, b.data, b.size); }
 }
 
-/// # Safety
-/// The VM global must be bound to a writable float and the cvar readable.
-unsafe fn set_global(global: *const *mut c_float, value: *const c_float) {
-    // SAFETY: caller checks optional bindings before copying the cvar.
-    unsafe { **global = *value; }
-}
-
 crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const c_char, startspot: *const c_char));
 /// Change the server to a new map, taking all connected clients along with
 /// it.  Only SV_Map_f calls it.
@@ -784,24 +763,24 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         **f.g_coop = game::coop.value;
         **f.g_deathmatch = game::deathmatch.value;
         **f.g_randomclass = game::randomclass.value;
-        set_global(f.g_damage_scale, f.damage_scale);
-        set_global(f.g_shy_respawn, f.shy_respawn);
+        **f.g_damage_scale = hw_game::damageScale.value;
+        **f.g_shy_respawn = hw_game::shyRespawn.value;
         if !(*f.g_spartan_print).is_null() {
-            set_global(f.g_spartan_print, f.spartan_print);
+            **f.g_spartan_print = hw_game::spartanPrint.value;
         }
-        set_global(f.g_melee_scale, f.melee_scale);
-        set_global(f.g_mana_scale, f.mana_scale);
-        set_global(f.g_tome_mode, f.tome_mode);
-        set_global(f.g_tome_respawn, f.tome_respawn);
-        set_global(f.g_w2_respawn, f.w2_respawn);
-        set_global(f.g_alt_respawn, f.alt_respawn);
-        set_global(f.g_fixed_level, f.fixed_level);
-        set_global(f.g_auto_items, f.auto_items);
-        set_global(f.g_dm_mode, f.dm_mode);
-        set_global(f.g_easy_fourth, f.easy_fourth);
-        set_global(f.g_pattern_runner, f.pattern_runner);
+        **f.g_melee_scale = hw_game::meleeDamScale.value;
+        **f.g_mana_scale = hw_game::manaScale.value;
+        **f.g_tome_mode = hw_game::tomeMode.value;
+        **f.g_tome_respawn = hw_game::tomeRespawn.value;
+        **f.g_w2_respawn = hw_game::w2Respawn.value;
+        **f.g_alt_respawn = hw_game::altRespawn.value;
+        **f.g_fixed_level = hw_game::fixedLevel.value;
+        **f.g_auto_items = hw_game::autoItems.value;
+        **f.g_dm_mode = hw_game::dmMode.value;
+        **f.g_easy_fourth = hw_game::easyFourth.value;
+        **f.g_pattern_runner = hw_game::patternRunner.value;
         if !(*f.g_max_players).is_null() {
-            set_global(f.g_max_players, f.maxclients);
+            **f.g_max_players = *f.maxclients;
         }
     }
 

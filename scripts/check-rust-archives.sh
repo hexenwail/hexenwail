@@ -124,7 +124,7 @@ for target in hexenwail h2ded hwsv; do
         for sym in sv_maxspeed sv_accelerate; do
             check_count "$file" "$sym" 1
         done
-        for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction; do
+        for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction sv_mintic sv_maxtic; do
             check_count "$file" "$sym" "$((1-h2))"
         done
         for sym in pmove movevars onground waterlevel watertype player_mins player_maxs player_maxs_crouch beast_mins beast_maxs; do
@@ -557,6 +557,12 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" "$hwents"
     done
     check_count "$binary" Master_Shutdown 0
+    for sym in damageScale shyRespawn spartanPrint meleeDamScale manaScale \
+        tomeMode tomeRespawn w2Respawn altRespawn fixedLevel autoItems dmMode \
+        easyFourth patternRunner spawn; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
     # Only hwsv registers the download and visibility settings.
     for sym in allow_download allow_download_skins allow_download_models \
         allow_download_sounds allow_download_maps sv_phs sv_namedistance; do

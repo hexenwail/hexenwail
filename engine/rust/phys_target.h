@@ -67,8 +67,6 @@ int		Phys_FreezeNonClients (void);
 #else
 float		*Phys_FrameTimeGlobal (void);
 int		*Phys_Newmis (void);
-float		Phys_MinTic (void);
-float		Phys_MaxTic (void);
 #endif
 /* The sound SV_CheckWaterTransition plays: Hexen II's misc/hith2o.wav, or
  * Quake's misc/h2ohit1.wav (under its private name, quake_sound.h) when

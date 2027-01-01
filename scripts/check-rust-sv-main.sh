@@ -196,6 +196,7 @@ hwinit_private=(SV_InitLocal SV_Callback_Serverinfo)
 hwinit_private_rs=(sv_init_local sv_callback_serverinfo)
 hwpolicy_cvars=(allow_download allow_download_skins allow_download_models
 	allow_download_sounds allow_download_maps sv_phs sv_namedistance)
+hwtick_cvars=(sv_mintic sv_maxtic)
 
 for port in "${parts[@]}"; do
 	variant=h2
@@ -408,9 +409,9 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
-	# The H4a and policy cvars likewise; SV_DropClient once in every binary
+	# The H4a, policy and tick cvars likewise; SV_DropClient once in every binary
 	# (the listen host propagates checked failure through its C entry point)
-	for sym in "${hwdrop_cvars[@]}" "${hwpolicy_cvars[@]}"; do
+	for sym in "${hwdrop_cvars[@]}" "${hwpolicy_cvars[@]}" "${hwtick_cvars[@]}"; do
 		n=$(grep -cE " [BbDd] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
@@ -611,7 +612,7 @@ for sym in "${hwuserinfo_symbols[@]}" "${hwfilter_symbols[@]}" StringToFilter \
 	filterban ipfilters numipfilters "${hwconnless_symbols[@]}" "${hwconnless_private[@]}" \
 	rcon_password "${hwdrop_symbols[@]}" SV_DropClient "${hwdrop_cvars[@]}" SVC_DirectConnect \
 	"${hwframe_symbols[@]}" "${hwframe_private[@]}" "${hwmaster_symbols[@]}" "${hwmaster_private[@]}" \
-	SV_Init "${hwinit_private[@]}" "${hwpolicy_cvars[@]}"; do
+	SV_Init "${hwinit_private[@]}" "${hwpolicy_cvars[@]}" "${hwtick_cvars[@]}"; do
 	if grep -qE " [A-Za-z] $sym\$" <<<"$defined"; then
 		echo "FAIL: ${objects#"$engine_build"/} still defines $sym, which belongs to Rust" >&2
 		exit 1
@@ -626,7 +627,7 @@ done
 for sym in SV_SendBan SV_FilterPacket "${hwconnless_symbols[@]}" "${hwdrop_symbols[@]}" \
 	SV_DropClient SVC_DirectConnect Master_Heartbeat \
 	SV_AddIP_f SV_RemoveIP_f SV_ListIP_f SV_WriteIP_f filterban rcon_password "${hwdrop_cvars[@]}" \
-	"${hwpolicy_cvars[@]}" \
+	"${hwpolicy_cvars[@]}" "${hwtick_cvars[@]}" \
 	SV_InitNet SV_BroadcastCommand Cvar_RegisterVariable Cvar_SetCallback Cmd_AddCommand \
 	Memory_Init HuffInit Pmove_Init Cbuf_InsertText Cmd_StuffCmds_f Info_SetValueForStarKey; do
 	if grep -qE " U $sym\$" <<<"$syms"; then
@@ -639,11 +640,8 @@ grep -qE " [BD] sv_protocol\$" <<<"$syms" || {
 	exit 1
 }
 for sym in master_adr sv_logfile sv_fraglogfile host_hunklevel \
-	sv_mintic sv_maxtic sv_highchars \
-	maxclients maxspectators \
-	damageScale shyRespawn spartanPrint meleeDamScale \
-	manaScale tomeMode tomeRespawn w2Respawn altRespawn fixedLevel autoItems dmMode \
-	easyFourth patternRunner spawn; do
+	sv_highchars \
+	maxclients maxspectators; do
 	grep -qE " [BCD] $sym\$" <<<"$syms" || {
 		echo "FAIL: ${objects#"$engine_build"/} does not define $sym as global data, which the Rust slices I1 and I2 read" >&2
 		exit 1

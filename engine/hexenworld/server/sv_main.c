@@ -41,9 +41,6 @@ netadr_t	master_adr[MAX_MASTERS];	// address of group servers
 
 client_t	*host_client;			// current client
 
-cvar_t	sv_mintic = {"sv_mintic", "0.03", CVAR_NONE};	// bound the size of the
-cvar_t	sv_maxtic = {"sv_maxtic", "0.1", CVAR_NONE};	// physics time tic
-
 /* The timeout, zombietime, password and spectator_password cvars are
  * engine/rust/src/sv_main_hw.rs (#469 slice H4a), as are SV_DropClient,
  * SV_CheckTimeouts, SV_GetConsoleCommands and SV_CheckVars, which read them.
@@ -57,21 +54,6 @@ cvar_t	sv_highchars = {"sv_highchars", "1", CVAR_NONE};
 // Shared game rules live in cvar::game; these limits are specific to HW.
 cvar_t	maxclients = {"maxclients","8", CVAR_SERVERINFO};
 cvar_t	maxspectators = {"maxspectators","8", CVAR_SERVERINFO};
-cvar_t	damageScale = {"damagescale", "1.0", CVAR_SERVERINFO};
-cvar_t	shyRespawn = {"shyRespawn", "0", CVAR_SERVERINFO};
-cvar_t	spartanPrint = {"spartanPrint", "1.0", CVAR_SERVERINFO};
-cvar_t	meleeDamScale = {"meleeDamScale", "0.66666", CVAR_SERVERINFO};
-cvar_t	manaScale = {"manascale", "1.0", CVAR_SERVERINFO};
-cvar_t	tomeMode = {"tomemode", "0", CVAR_SERVERINFO};
-cvar_t	tomeRespawn = {"tomerespawn", "0", CVAR_SERVERINFO};
-cvar_t	w2Respawn = {"w2respawn", "0", CVAR_SERVERINFO};
-cvar_t	altRespawn = {"altrespawn", "0", CVAR_SERVERINFO};
-cvar_t	fixedLevel = {"fixedlevel", "0", CVAR_SERVERINFO};
-cvar_t	autoItems = {"autoitems", "0", CVAR_SERVERINFO};
-cvar_t	dmMode = {"dmmode", "0", CVAR_SERVERINFO};
-cvar_t	easyFourth = {"easyfourth", "0", CVAR_SERVERINFO};
-cvar_t	patternRunner= {"patternrunner", "0", CVAR_SERVERINFO};
-cvar_t	spawn = {"spawn", "0", CVAR_SERVERINFO};
 
 FILE	*sv_logfile;
 FILE	*sv_fraglogfile;

@@ -167,7 +167,7 @@ char		**SvMainHw_Argv (void);
  * ENGINE_VERSION, the "*version" star key's value, as the double va's
  * "%4.2f" is passed; MAX_MODELS, ss_dead and Sys_Printf's flags
  * (_PRINT_TERMONLY); and the remaining target-specific cvars in first-use
- * order. SV_InitLocal binds game rules, download switches and visibility
+ * order. SV_InitLocal binds game rules, tick bounds, download switches and visibility
  * settings directly. */
 typedef struct sv_main_hw_init_facts_s
 {
@@ -175,12 +175,9 @@ typedef struct sv_main_hw_init_facts_s
 	double		engine_version;
 	int		max_models, ss_dead, print_termonly;
 	struct cvar_s	*sys_nostdout, *rcon_password, *password;
-	struct cvar_s	*spectator_password, *sv_mintic, *sv_maxtic;
+	struct cvar_s	*spectator_password;
 	struct cvar_s	*maxclients, *maxspectators;
-	struct cvar_s	*damagescale, *shyrespawn, *spartanprint, *meleedamscale;
-	struct cvar_s	*manascale, *tomemode, *tomerespawn, *w2respawn;
-	struct cvar_s	*altrespawn, *fixedlevel, *autoitems, *dmmode, *easyfourth;
-	struct cvar_s	*patternrunner, *spawn, *sv_maxspeed;
+	struct cvar_s	*sv_maxspeed;
 	struct cvar_s	*timeout, *zombietime, *sv_maxvelocity, *sv_gravity;
 	struct cvar_s	*sv_stopspeed, *sv_spectatormaxspeed, *sv_accelerate;
 	struct cvar_s	*sv_airaccelerate, *sv_wateraccelerate, *sv_friction;

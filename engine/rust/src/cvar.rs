@@ -269,6 +269,68 @@ pub(crate) mod game {
     }
 }
 
+// Keep the C symbols distinct from the case-sensitive serverinfo keys.
+#[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
+pub(crate) mod hw_game {
+    use super::CvarC;
+    use crate::shared_consts::CVAR_SERVERINFO;
+
+    #[no_mangle]
+    pub static mut damageScale: CvarC = CvarC::new(c"damagescale", c"1.0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut shyRespawn: CvarC = CvarC::new(c"shyRespawn", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut spartanPrint: CvarC = CvarC::new(c"spartanPrint", c"1.0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut meleeDamScale: CvarC = CvarC::new(c"meleeDamScale", c"0.66666", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut manaScale: CvarC = CvarC::new(c"manascale", c"1.0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut tomeMode: CvarC = CvarC::new(c"tomemode", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut tomeRespawn: CvarC = CvarC::new(c"tomerespawn", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut w2Respawn: CvarC = CvarC::new(c"w2respawn", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut altRespawn: CvarC = CvarC::new(c"altrespawn", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut fixedLevel: CvarC = CvarC::new(c"fixedlevel", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut autoItems: CvarC = CvarC::new(c"autoitems", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut dmMode: CvarC = CvarC::new(c"dmmode", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut easyFourth: CvarC = CvarC::new(c"easyfourth", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut patternRunner: CvarC = CvarC::new(c"patternrunner", c"0", CVAR_SERVERINFO);
+    #[no_mangle]
+    pub static mut spawn: CvarC = CvarC::new(c"spawn", c"0", CVAR_SERVERINFO);
+}
+
+#[cfg(all(any(feature = "sv_main_hw", feature = "sv_spawn_hw"),
+          not(all(feature = "engine_storage", feature = "sv_main_hw"))))]
+pub(crate) mod hw_game {
+    use super::CvarC;
+
+    extern "C" {
+        pub static mut damageScale: CvarC;
+        pub static mut shyRespawn: CvarC;
+        pub static mut spartanPrint: CvarC;
+        pub static mut meleeDamScale: CvarC;
+        pub static mut manaScale: CvarC;
+        pub static mut tomeMode: CvarC;
+        pub static mut tomeRespawn: CvarC;
+        pub static mut w2Respawn: CvarC;
+        pub static mut altRespawn: CvarC;
+        pub static mut fixedLevel: CvarC;
+        pub static mut autoItems: CvarC;
+        pub static mut dmMode: CvarC;
+        pub static mut easyFourth: CvarC;
+        pub static mut patternRunner: CvarC;
+        pub static mut spawn: CvarC;
+    }
+}
+
 // HW registers these switches at startup and reads them on each download.
 #[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
 pub(crate) mod download {
@@ -345,6 +407,25 @@ pub(crate) mod roll {
     #[no_mangle]
     pub static mut cl_rollangle: CvarC =
         CvarC::new(c"cl_rollangle", c"2.0", if CLIENT { CVAR_ARCHIVE } else { 0 });
+}
+
+// HW reads these bounds on every physics frame, not just at map spawn.
+#[cfg(any(feature = "sv_main_hw", all(feature = "sv_phys_move", feature = "world_trace_hw")))]
+pub(crate) mod tick {
+    use super::CvarC;
+
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_mintic: CvarC = CvarC::new(c"sv_mintic", c"0.03", 0);
+    #[cfg(feature = "engine_storage")]
+    #[no_mangle]
+    pub static mut sv_maxtic: CvarC = CvarC::new(c"sv_maxtic", c"0.1", 0);
+
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        pub static mut sv_mintic: CvarC;
+        pub static mut sv_maxtic: CvarC;
+    }
 }
 
 // H2 registers these objects and reads them during movement. HW snapshots

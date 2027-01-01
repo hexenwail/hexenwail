@@ -50,7 +50,7 @@ mutants=(
 	# SV_InitLocal: the cvars
 	'KILL|sys_nostdout not registered|s/\Q    Cvar_RegisterVariable(g.sys_nostdout);\E\n//'
 	'KILL|the two passwords swapped|s/\Q        Cvar_RegisterVariable(g.password);\E\n\Q        Cvar_RegisterVariable(g.spectator_password);\E\n\Q\E/        Cvar_RegisterVariable(g.spectator_password);\n        Cvar_RegisterVariable(g.password);\n/'
-	'KILL|sv_maxtic not registered|s/\Q    Cvar_RegisterVariable(g.sv_maxtic);\E\n//'
+	'KILL|sv_maxtic not registered|s/\Q        Cvar_RegisterVariable(&raw mut tick::sv_maxtic);\E\n//'
 	'KILL|no serverinfo callback on sv_maxspeed|s/\Q        &raw mut game::noexit,\E\n\Q        g.sv_maxspeed,\E\n\Q\E/        &raw mut game::noexit,\n/'
 	'KILL|a serverinfo callback on skill|s/\Q        &raw mut game::noexit,\E\n\Q        g.sv_maxspeed,\E\n\Q\E/        &raw mut game::noexit,\n        &raw mut game::skill,\n        g.sv_maxspeed,\n/'
 	'KILL|the callbacks for coop and deathmatch swapped|s/\Q        &raw mut game::deathmatch,\E\n\Q        &raw mut game::coop,\E\n\Q        &raw mut game::fraglimit,\E\n\Q        &raw mut game::timelimit,\E\n\Q        &raw mut game::teamplay,\E\n\Q        &raw mut game::samelevel,\E\n\Q        g.maxclients,\E\n\Q        g.maxspectators,\E\n\Q        &raw mut game::randomclass,\E/        &raw mut game::coop,\n        &raw mut game::deathmatch,\n        &raw mut game::fraglimit,\n        &raw mut game::timelimit,\n        &raw mut game::teamplay,\n        &raw mut game::samelevel,\n        g.maxclients,\n        g.maxspectators,\n        &raw mut game::randomclass,/'
