@@ -83,13 +83,8 @@ use crate::c_cast::cvt_c;
 use crate::sv_artifacts as inventory;
 
 use crate::clientdata_bits::*;
+use crate::inventory_bits::*;
 use crate::svc_ops::{SVC_CLIENTDATA, SVC_NOP, SVC_TIME, SVC_UPDATEFRAGS, SVC_UPDATE_INV};
-
-const SC1_WEAPON: c_int = 1 << 6;
-const SC2_HASTE_T: c_int = 1 << 9;
-const SC2_TOME_T: c_int = 1 << 10;
-const SC2_OBJ: c_int = 1 << 22;
-const SC2_OBJ2: c_int = 1 << 23;
 
 use crate::world_consts::FL_ONGROUND;
 
@@ -144,11 +139,6 @@ mod delta {
         bits
     }
 
-    // SC1 bits 10 through 24 correspond to extended inventory IDs 1 through 15.
-    pub(super) const fn artifact_bit(id: c_int) -> c_int {
-        1 << (9 + id)
-    }
-
     pub(super) fn inventory_masks(
         v: &EntVars, old: &EntVars, objectives: Option<([u32; 2], [u32; 2])>,
     ) -> (c_int, c_int) {
@@ -157,19 +147,17 @@ mod delta {
             ($mask:ident, $field:ident, $bit:expr) => {
                 inventory::mark(&mut $mask, $bit, v.$field, old.$field);
             };
-            ($hw_bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
-                diff!($mask, $field, 1 << $n);
+            ($bit:ident, $mask:ident, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+                diff!($mask, $field, $bit);
             };
-        }
-        macro_rules! diff_count {
-            ($hw_bit:ident, $field:ident, $id:literal) => {
-                diff!(sc1, $field, artifact_bit($id));
+            ($bit:ident, $field:ident) => {
+                diff!(sc1, $field, $bit);
             };
         }
         inventory::stats!(diff, sc1);
         diff!(sc1, weapon, SC1_WEAPON);
         inventory::mana_experience!(diff, sc1);
-        inventory::artifact_counts!(diff_count);
+        inventory::artifact_counts!(diff);
         inventory::equipment!(diff, sc1, sc2, float);
         diff!(sc2, haste_time, SC2_HASTE_T);
         diff!(sc2, tome_time, SC2_TOME_T);
@@ -413,19 +401,19 @@ unsafe fn write_inventory(
                 unsafe { inventory::write_field!($wire, hc_msg, (*v).$field) };
             }
         };
-        ($hw_bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
-            put!($mask, 1 << $n, $field, $wire);
+        ($bit:ident, $mask:ident, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+            put!($mask, $bit, $field, $wire);
         };
     }
     macro_rules! cnt {
-        ($bit:ident, $field:ident, $id:expr) => {
-            if sc1 & delta::artifact_bit($id) != 0 {
+        ($bit:ident, $field:ident) => {
+            if sc1 & $bit != 0 {
                 // SAFETY: each artifact ID names a host inventory item. The
                 // count must reach the wire before updating its page.
                 unsafe {
                     let n = cvt_c((*v).$field);
                     MSG_WriteByte(hc_msg, n);
-                    INV_UpdateExItem(ex, $id, n, 0);
+                    INV_UpdateExItem(ex, artifact_id(sc_index($bit)), n, 0);
                 }
             }
         };

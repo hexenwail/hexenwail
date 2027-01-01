@@ -332,6 +332,87 @@ pub(crate) mod clientdata_bits {
     pub const VELOCITY_SCALE: i32 = 16;
 }
 
+// svc_update_inv (engine/h2shared/inventory_delta.h and each protocol.h).
+#[allow(dead_code)]
+pub(crate) mod inventory_bits {
+    pub const SC1_HEALTH: i32 = 1 << 0;
+    pub const SC1_LEVEL: i32 = 1 << 1;
+    pub const SC1_INTELLIGENCE: i32 = 1 << 2;
+    pub const SC1_WISDOM: i32 = 1 << 3;
+    pub const SC1_STRENGTH: i32 = 1 << 4;
+    pub const SC1_DEXTERITY: i32 = 1 << 5;
+    // Bit 6 sends a weapon byte in H2, but only signals a movement lock in HW.
+    pub const SC1_WEAPON: i32 = 1 << 6;
+    pub const SC1_TELEPORT_TIME: i32 = 1 << 6;
+    pub const SC1_BLUEMANA: i32 = 1 << 7;
+    pub const SC1_GREENMANA: i32 = 1 << 8;
+    pub const SC1_EXPERIENCE: i32 = 1 << 9;
+    pub const SC1_CNT_TORCH: i32 = 1 << 10;
+    pub const SC1_CNT_H_BOOST: i32 = 1 << 11;
+    pub const SC1_CNT_SH_BOOST: i32 = 1 << 12;
+    pub const SC1_CNT_MANA_BOOST: i32 = 1 << 13;
+    pub const SC1_CNT_TELEPORT: i32 = 1 << 14;
+    pub const SC1_CNT_TOME: i32 = 1 << 15;
+    pub const SC1_CNT_SUMMON: i32 = 1 << 16;
+    pub const SC1_CNT_INVISIBILITY: i32 = 1 << 17;
+    pub const SC1_CNT_GLYPH: i32 = 1 << 18;
+    pub const SC1_CNT_HASTE: i32 = 1 << 19;
+    pub const SC1_CNT_BLAST: i32 = 1 << 20;
+    pub const SC1_CNT_POLYMORPH: i32 = 1 << 21;
+    pub const SC1_CNT_FLIGHT: i32 = 1 << 22;
+    pub const SC1_CNT_CUBEOFFORCE: i32 = 1 << 23;
+    pub const SC1_CNT_INVINCIBILITY: i32 = 1 << 24;
+    pub const SC1_ARTIFACT_ACTIVE: i32 = 1 << 25;
+    pub const SC1_ARTIFACT_LOW: i32 = 1 << 26;
+    pub const SC1_MOVETYPE: i32 = 1 << 27;
+    pub const SC1_CAMERAMODE: i32 = 1 << 28;
+    pub const SC1_HASTED: i32 = 1 << 29;
+    pub const SC1_INVENTORY: i32 = 1 << 30;
+    pub const SC1_RINGS_ACTIVE: i32 = 1 << 31;
+
+    pub const SC2_RINGS_LOW: i32 = 1 << 0;
+    pub const SC2_AMULET: i32 = 1 << 1;
+    pub const SC2_BRACER: i32 = 1 << 2;
+    pub const SC2_BREASTPLATE: i32 = 1 << 3;
+    pub const SC2_HELMET: i32 = 1 << 4;
+    pub const SC2_FLIGHT_T: i32 = 1 << 5;
+    pub const SC2_WATER_T: i32 = 1 << 6;
+    pub const SC2_TURNING_T: i32 = 1 << 7;
+    pub const SC2_REGEN_T: i32 = 1 << 8;
+    // Only H2 sends these timers, even when HW sets every bit.
+    pub const SC2_HASTE_T: i32 = 1 << 9;
+    pub const SC2_TOME_T: i32 = 1 << 10;
+    pub const SC2_PUZZLE1: i32 = 1 << 11;
+    pub const SC2_PUZZLE2: i32 = 1 << 12;
+    pub const SC2_PUZZLE3: i32 = 1 << 13;
+    pub const SC2_PUZZLE4: i32 = 1 << 14;
+    pub const SC2_PUZZLE5: i32 = 1 << 15;
+    pub const SC2_PUZZLE6: i32 = 1 << 16;
+    pub const SC2_PUZZLE7: i32 = 1 << 17;
+    pub const SC2_PUZZLE8: i32 = 1 << 18;
+    pub const SC2_MAXHEALTH: i32 = 1 << 19;
+    pub const SC2_MAXMANA: i32 = 1 << 20;
+    pub const SC2_FLAGS: i32 = 1 << 21;
+    // Objectives follow the common fields in H2 after Raven 1.11.
+    pub const SC2_OBJ: i32 = 1 << 22;
+    pub const SC2_OBJ2: i32 = 1 << 23;
+
+    // H2 redraws the status bar for stats through the counts, or armor.
+    pub const SC1_STAT_BAR: i32 = SC1_ARTIFACT_ACTIVE - 1;
+    pub const SC2_STAT_BAR: i32 = SC2_AMULET | SC2_BRACER | SC2_BREASTPLATE | SC2_HELMET;
+    pub const SC1_INV: i32 = SC1_STAT_BAR & !(SC1_CNT_TORCH - 1);
+
+    // The client QC slots follow bit order up to the separately stored puzzles.
+    pub const fn sc_index(bit: i32) -> usize {
+        bit.trailing_zeros() as usize
+    }
+
+    // SC1 count slots 10..=24 correspond to extended inventory IDs 1..=15.
+    pub const fn artifact_id(slot: usize) -> i32 {
+        (slot + 1 - sc_index(SC1_CNT_TORCH)) as i32
+    }
+}
+
 // engine/h2shared/entity_alpha.h and engine/hexen2/protocol.h.
 #[allow(dead_code)]
 pub(crate) mod entity_update {
