@@ -602,6 +602,9 @@ typedef struct {
 	SDL_GPUTextureUsageFlags	cusage[RG_MAX_COLOR], dusage;
 	int				ncolor;
 	int				w, h;
+	/* the layer/face of each colour target (0 for a 2D texture, 0..5 for a
+	 * cubemap face attached via glFramebufferTexture2D, #185) */
+	int				clayer[RG_MAX_COLOR];
 	/* the layer of `depth` the pass draws into, and whether it is one
 	 * layer of a layered texture (glFramebufferTextureLayer: a layer-face
 	 * of the shadow maps' cube-map array) or a whole 2D one (layer 0;

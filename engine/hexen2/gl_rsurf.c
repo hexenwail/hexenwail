@@ -3975,7 +3975,8 @@ void R_DrawWorld (void)
 	 * and omit only the opaque faces the GPU actually handles. */
 #ifndef USE_GLES
 	const int pass = RenderVis_WorldPass (R_WorldCullAvailable (), r_gpucull.integer,
-		lm_atlas_enabled, lm_atlas_texture, r_drawworld.integer, mirror, r_waterpass,
+		lm_atlas_enabled, lm_atlas_texture, r_drawworld.integer, mirror,
+		r_waterpass || r_envmap,
 		mirrortexturenum, r_mirroralpha.value, gl_cull.integer);
 	const qboolean late_walk = pass == VIS_DISPATCH && lm_gpu_styles && !r_texture_streaming.integer;
 #else

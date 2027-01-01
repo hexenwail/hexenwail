@@ -775,6 +775,7 @@ void R_NewMap (void)
 	R_DlightMark_NewMap ();	/* GitHub #496 */
 	R_Shadow_NewMap ();	/* GitHub #97: the maps are of the old world */
 	R_RTLights_NewMap ();	/* GitHub #158 */
+	R_EnvMap_NewMap ();	/* GitHub #185 */
 	for (i = 0; i < cl.worldmodel->numtextures; i++)
 	{
 		if (!cl.worldmodel->textures[i])
