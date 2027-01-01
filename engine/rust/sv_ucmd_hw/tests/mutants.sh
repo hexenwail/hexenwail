@@ -56,7 +56,7 @@ mutants=(
 	'KILL|team chat reaches spectators|s/strcmp\(sender_team\.as_ptr\(\), t2\) == 0 \&\& !is_spectator\(cl\)/strcmp(sender_team.as_ptr(), t2) == 0/'
 	'KILL|default gamedir h2|s/gamedir = c"hw"/gamedir = c"h2"/'
 	'KILL|chunk index at the last slot accepted|s/if n >= last \{/if n > last {/'
-	'KILL|sv_allowtaunts never registered|s/, f\.allowtaunts\]/]/'
+	'KILL|sv_allowtaunts never registered|s/\QCvar_RegisterVariable(&raw mut sv_allowtaunts);\E//'
 	'KILL|effects sent without a type|s/\* f\.effect_size\)\.cast::<c_int>\(\) != 0/* f.effect_size).cast::<c_int>() != 1/'
 	'KILL|flood lock on the IEEE side of NaN|s/if realtime < locked \{/if !(realtime >= locked) {/'
 	'KILL|maps policy before lowercasing only|s/Some\(is_map\)/Some(false)/'
