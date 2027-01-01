@@ -30,9 +30,7 @@ extern "C" {
     fn NET_SendMessage(sock: *mut QSocket, msg: *mut SizeBufC) -> c_int;
 }
 
-const SVC_DISCONNECT: u8 = 2;
-use crate::svc_ops::{SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
-
+use crate::svc_ops::{SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort, MSG_WriteString};
 
 mod disconnect {
@@ -66,7 +64,7 @@ pub(crate) unsafe fn drop_client(crash: c_int) -> crate::vm_callback::VmResult<(
             // SAFETY: the current slot owns a writable reliable buffer. Read
             // the cursor again for the send after the potentially overflowing write.
             unsafe {
-                MSG_WriteByte(&raw mut (*host_client).message, SVC_DISCONNECT.into());
+                MSG_WriteByte(&raw mut (*host_client).message, SVC_DISCONNECT);
                 NET_SendMessage((*host_client).netconnection, &raw mut (*host_client).message);
             }
         }
@@ -254,7 +252,7 @@ pub(crate) unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResu
         }
     }
 
-    let mut message = [SVC_DISCONNECT, 0, 0, 0];
+    let mut message = [SVC_DISCONNECT as u8, 0, 0, 0];
     let mut packet = SizeBufC {
         data: message.as_mut_ptr(),
         maxsize: message.len() as c_int,

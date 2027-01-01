@@ -67,11 +67,11 @@ mutants=(
 	# SV_FinalMessage
 	'KILL|net_message not cleared|s/\Q    SZ_Clear(msg);\E\n//'
 	'KILL|the print at PRINT_NORMAL|s/\QMSG_WriteByte(msg, h.print_high);\E/MSG_WriteByte(msg, h.print_normal);/'
-	'KILL|no disconnect|s/\Q    MSG_WriteByte(msg, h.msg_disconnect);\E\n//'
+	'KILL|no disconnect|s/\Q        MSG_WriteByte(msg, SVC_DISCONNECT);\E\n//'
 	'KILL|the transmit test signed|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } >= h.cs_spawned {/'
 	'KILL|only cs_spawned transmitted|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } == h.cs_spawned {/'
 	'KILL|connected clients transmitted|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_connected as c_uint {/'
-	'KILL|cursize read before the loop|s/\Q        MSG_WriteByte(msg, h.msg_disconnect);\E\n\Q    }\E\n\Q\E/        MSG_WriteByte(msg, h.msg_disconnect);\n    }\n    let size0 = unsafe { (*msg).cursize };\n/; s/\Q            unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data) };\E\n\Q\E/            unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), size0, (*msg).data) };\n/'
+	'KILL|cursize read before the loop|s/\Q        MSG_WriteByte(msg, SVC_DISCONNECT);\E\n\Q    }\E\n\Q\E/        MSG_WriteByte(msg, SVC_DISCONNECT);\n    }\n    let size0 = unsafe { (*msg).cursize };\n/; s/\Q            unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data) };\E\n\Q\E/            unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), size0, (*msg).data) };\n/'
 	'KILL|the whole buffer transmitted|s/\QNetchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data);\E/Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).maxsize, (*msg).data);/'
 	# SV_Shutdown
 	'KILL|the fraglog branch clears sv_fraglogfile|s/\Q            \/\/ sv_logfile, not sv_fraglogfile: kept as the C does\E\n\Q            sv_logfile = core::ptr::null_mut();\E\n\Q\E/            sv_fraglogfile = core::ptr::null_mut();\n/'

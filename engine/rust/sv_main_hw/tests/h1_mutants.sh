@@ -65,7 +65,7 @@ mutants=(
 	'KILL|siege team slot dropped|s/\Qcrate::hw_score::write_pair(buf, h.msg_updatesiegeteam, || i, || \E(.*)\);/MSG_WriteByte(buf, h.msg_updatesiegeteam); MSG_WriteByte(buf, $1);/'
 	'KILL|losses swapped|s/\Qh.def_losses, h.att_losses\E/h.att_losses, h.def_losses/'
 	'SCORE:KILL|losses saturate|s/\Qcvt_c(**def_losses)\E/**def_losses as i32/'
-	'KILL|server time dropped|s/            MSG_WriteByte\(buf, h.msg_time\);\n            MSG_WriteFloat\(buf, \*h\.sv_time as f32\);\n//'
+	'KILL|server time dropped|s/            MSG_WriteByte\(buf, SVC_TIME\);\n            MSG_WriteFloat\(buf, \*h\.sv_time as f32\);\n//'
 	'KILL|realtime for sv.time|s/MSG_WriteFloat\(buf, \*h\.sv_time as f32\);/MSG_WriteFloat(buf, realtime as f32);/'
 	'KILL|ping as a long|s/MSG_WriteShort\(buf, SV_CalcPing\(client\)\);/MSG_WriteLong(buf, SV_CalcPing(client));/'
 	'KILL|connected time in float|s/\(realtime - \*client.add\(h.client_connection_started\).cast::<f64>\(\)\) as f32/realtime as f32 - *client.add(h.client_connection_started).cast::<f64>() as f32/'

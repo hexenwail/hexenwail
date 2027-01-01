@@ -67,13 +67,13 @@ typedef struct sv_main_hw_facts_s
 	/* I1: server_static_t's last_heartbeat and heartbeat_sequence */
 	size_t	svs_last_heartbeat, svs_heartbeat_sequence;
 	/* H1: cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
-	 * CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS and the svc numbers
+	 * CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS and the HW scoreboard opcodes
 	 * SV_FullClientUpdate writes (protocol.h macros, so the members cannot
 	 * take their names) */
 	int	cs_spawned, max_clients, update_backup, max_info_string;
 	int	dm_siege, class_paladin, class_demon, max_player_class;
 	int	msg_updatedminfo, msg_updatesiegeinfo, msg_updatesiegeteam;
-	int	msg_updatesiegelosses, msg_time, msg_updateping;
+	int	msg_updatesiegelosses, msg_updateping;
 	int	msg_updateentertime, msg_updateuserinfo;
 	/* H2: Con_Printf's flags (_PRINT_NORMAL), FS_USERDIR for writeip's
 	 * FS_MakePath, and A2C_PRINT, the fifth byte of SV_SendBan's packet */
@@ -85,11 +85,10 @@ typedef struct sv_main_hw_facts_s
 	 * MAX_DATAGRAM, which sizes SVC_Log's buffer */
 	int	cs_connected, print_devel, rd_packet, src_command;
 	int	a2a_ping, a2a_ack, a2a_nack, a2s_echo, max_datagram;
-	/* H4a: cs_free and cs_zombie; svc_disconnect, the byte SV_DropClient
-	 * writes; PRINT_HIGH, the timeout broadcast's level; CVAR_CHANGED, the
-	 * flag SV_CheckVars tests and clears; and MAX_SERVERINFO_STRING, the
-	 * size of svs.info */
-	int	cs_free, cs_zombie, msg_disconnect, print_high;
+	/* H4a: cs_free and cs_zombie; PRINT_HIGH, the timeout broadcast's level;
+	 * CVAR_CHANGED, the flag SV_CheckVars tests and clears; and
+	 * MAX_SERVERINFO_STRING, the size of svs.info */
+	int	cs_free, cs_zombie, print_high;
 	int	cvar_changed, max_serverinfo_string;
 	/* H4b: S2C_CONNECTION, the byte a new client is accepted with; the
 	 * three protocols a client can get (PROTOCOL_VERSION,
@@ -99,11 +98,9 @@ typedef struct sv_main_hw_facts_s
 	int	protocol_version_hexenwail_1, num_spawn_parms, whensaid_count;
 	/* H4c: STATFRAMES, the frames SV_Frame's timing statistics latch over */
 	int	statframes;
-	/* I1: svc_print, the byte SV_FinalMessage starts with;
-	 * S2M_HEARTBEAT and S2M_SHUTDOWN, the bytes
-	 * the masters are told with; and PORT_SERVER, the port SV_InitNet
-	 * opens without -port */
-	int	msg_print, s2m_heartbeat, s2m_shutdown, port_server;
+	/* I1: S2M_HEARTBEAT and S2M_SHUTDOWN, the bytes the masters are told
+	 * with; and PORT_SERVER, the port SV_InitNet opens without -port */
+	int	s2m_heartbeat, s2m_shutdown, port_server;
 	float **def_losses, **att_losses;
 	/* I2: *version and startup constants. */
 	double	engine_version;
