@@ -865,6 +865,19 @@ impl ClientEdictOffset {
     }
 }
 
+/// Transfer the whole spawn block between client_t and the VM. These are
+/// raw words despite the float ABI: gamecode can store a string_t in parm3.
+///
+/// # Safety
+/// Supply disjoint, aligned blocks of NUM_SPAWN_PARMS floats, readable at
+/// `src` and writable at `dst`. Resolve both after the last VM callback.
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) unsafe fn copy_spawn_parms(src: *const f32, dst: *mut f32) {
+    // SAFETY: the caller supplies both complete blocks for this transfer.
+    unsafe { src.copy_to_nonoverlapping(dst, shared_consts::NUM_SPAWN_PARMS) };
+}
+
 /// # Safety
 /// The supplied target offset must select a live, initialized C int.
 #[allow(dead_code)]

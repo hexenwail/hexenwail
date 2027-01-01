@@ -841,7 +841,7 @@ use crate::hw_protocol::{
 use crate::hw_redirect::RD_PACKET;
 use crate::fs_bases::MAKEPATH_USERDIR;
 use crate::shared_consts::{HW_FLOOD_HISTORY, MAX_SCOREBOARDNAME};
-use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, NUM_SPAWN_PARMS, SRC_COMMAND};
+use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, SRC_COMMAND};
 use crate::shared_consts::{HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_SERVERINFO_STRING};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::svc_ops::{
@@ -2665,14 +2665,9 @@ unsafe fn direct_connect() -> VmResult<()> {
     // SAFETY: The VM is initialized. No references survive dispatch; read
     // its freshly produced parameters only on successful return.
     unsafe { execute(**h.set_new_parms, c"SetNewParms".as_ptr()) }?;
-    // SAFETY: The VM and client own disjoint blocks of NUM_SPAWN_PARMS
-    // floats. Read the binding after SetNewParms and preserve every bit:
-    // the progs store a string_t in parm3.
-    unsafe {
-        let parm = *h.parms;
-        let spawn_parms = newcl.add(h.client_spawn_parms).cast::<f32>();
-        parm.copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS);
-    }
+    // SAFETY: reload the VM binding after SetNewParms. The committed
+    // client slot owns a separate, writable spawn block at this offset.
+    unsafe { crate::copy_spawn_parms(*h.parms, crate::ptr_at(newcl, h.client_spawn_parms)) };
 
     let name = newcl.wrapping_add(h.client_name).cast::<c_char>();
     // SAFETY: Re-read the current spectator flag and terminated name after

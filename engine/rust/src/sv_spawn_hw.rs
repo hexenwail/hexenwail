@@ -72,7 +72,7 @@ use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
 use crate::hw_server_state::{SS_ACTIVE, SS_DEAD, SS_LOADING};
 use crate::shared_consts::{
-    HW_MAX_CLIENTS, HW_MAX_SIGNON_BUFFERS, MAX_MAP_LEAFS, MAX_QPATH, NUM_SPAWN_PARMS,
+    HW_MAX_CLIENTS, HW_MAX_SIGNON_BUFFERS, MAX_MAP_LEAFS, MAX_QPATH,
 };
 use crate::sizebuf::SizeBufC;
 use crate::shared_consts::HW_MAX_MODELS as MAX_MODELS;
@@ -420,11 +420,7 @@ unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
             }
             // SAFETY: SetChangeParms may move host_client. Reload both
             // disjoint parameter blocks after it returns and copy raw bits.
-            unsafe {
-                let client = host_client;
-                let parms = at::<f32>(client, f.client_spawn_parms);
-                (*f.g_parm).copy_to_nonoverlapping(parms, NUM_SPAWN_PARMS);
-            }
+            unsafe { crate::copy_spawn_parms(*f.g_parm, at(host_client, f.client_spawn_parms)) };
         }
         // SAFETY: advance the live cursor, leaving it one past the last slot.
         unsafe { host_client = host_client.wrapping_add(f.client_size); }

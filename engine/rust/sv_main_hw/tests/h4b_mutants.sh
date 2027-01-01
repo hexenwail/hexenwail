@@ -117,9 +117,9 @@ mutants=(
 	'EQUIVALENT|floodprot not reset|s/\Q        whensaid.write_bytes(0, HW_FLOOD_HISTORY as usize);\E\n//; s/\Q    *newcl.add(h.client_whensaidhead).cast::<c_int>() = 0;\E\n//; s/\Q    *newcl.add(h.client_lockedtill).cast::<f64>() = 0.0;\E\n//'
 	# the spawn parms
 	'KILL|ClientDisconnect for SetNewParms|s/\Qexecute(**h.set_new_parms,\E/execute(**h.client_disconnect,/'
-	'KILL|parms read before the progs|s/    let parm = \*h\.parms;\n//; s/    unsafe \{ execute\(\*\*h\.set_new_parms/    let parm = unsafe { *h.parms };\n    unsafe { execute(**h.set_new_parms/'
-	'KILL|a parm short|s/\Qparm.copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS);\E/parm.copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS - 1);/'
-	'KILL|the parms shifted|s/\Qparm.copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS);\E/parm.add(1).copy_to_nonoverlapping(spawn_parms, NUM_SPAWN_PARMS);/'
+	'KILL|parms read before the progs|s/\Qcopy_spawn_parms(*h.parms,\E/copy_spawn_parms(parm,/; s/\Q    unsafe { execute(**h.set_new_parms\E/    let parm = unsafe { *h.parms };\n    unsafe { execute(**h.set_new_parms/'
+	'PARMS:KILL|a parm short|s/\Qsrc.copy_to_nonoverlapping(dst, shared_consts::NUM_SPAWN_PARMS)\E/src.copy_to_nonoverlapping(dst, shared_consts::NUM_SPAWN_PARMS - 1)/'
+	'PARMS:KILL|the parms shifted|s/\Qsrc.copy_to_nonoverlapping(dst, shared_consts::NUM_SPAWN_PARMS)\E/src.add(1).copy_to_nonoverlapping(dst, shared_consts::NUM_SPAWN_PARMS)/'
 	# the announcement
 	'KILL|the announcement from the local flag|s/\Qif int_at(newcl, h.client_spectator) != 0 {\E/if spectator != 0 {/'
 	'KILL|a player announced to all|s/\QCON_Printf(PRINT_DEVEL, c"Client %s connected\E/CON_Printf(PRINT_NORMAL, c"Client %s connected/'

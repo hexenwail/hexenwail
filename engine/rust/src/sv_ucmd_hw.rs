@@ -98,7 +98,7 @@ use crate::player_hw::sv_player;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::shared_consts::{
     HW_MAX_CLIENTS, HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_LIGHTSTYLES, HW_MAX_MODELS,
-    HW_MAX_SOUNDS, MAX_CL_STATS, MAX_SCOREBOARDNAME, NUM_SPAWN_PARMS, PATH_MAX,
+    HW_MAX_SOUNDS, MAX_CL_STATS, MAX_SCOREBOARDNAME, PATH_MAX,
 };
 use crate::hw_redirect::RD_CLIENT;
 use crate::vm_callback::{execute, VmResult};
@@ -730,11 +730,7 @@ unsafe fn spawn_spectator() {
 unsafe fn copy_parms() {
     let f = facts();
     // SAFETY: the current client and VM own separate fixed-size blocks.
-    // Copy bits, not numeric values: parm3 can hold a string handle.
-    unsafe {
-        let parms = at::<c_float>(host(), f.spawn_parms);
-        parms.copy_to_nonoverlapping(*f.g_parm, NUM_SPAWN_PARMS);
-    }
+    unsafe { crate::copy_spawn_parms(at(host(), f.spawn_parms), *f.g_parm) };
 }
 
 /// # Safety
