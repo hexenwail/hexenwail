@@ -69,7 +69,7 @@ use crate::edict_h2::{Edict, EntVars};
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::msg_io::{
-    MSG_WriteByte, MSG_WriteChar,
+    MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat,
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Clear, SZ_Init, SizeBufC};
