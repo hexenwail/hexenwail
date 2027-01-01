@@ -10,13 +10,12 @@
 /* wire::Runtime holds addresses, not snapshots of mutable server state. */
 typedef struct {
 	double		*time;
-	float		**globals;
 	size_t		edict_origin;
 	int		start_effect;
 } sv_effect_runtime_t;
 
 #define SV_EFFECT_RUNTIME { \
-	&sv.time, &pr_globals, \
+	&sv.time, \
 	offsetof (edict_t, v.origin), svc_start_effect \
 }
 

@@ -8,13 +8,7 @@
  * sv_effect_hw.rs (#1153).
  */
 #include "quakedef.h"
-#include "sv_effect_target.h"
-#include "sv_effect_pool.inc"
-
-void SV_ParseEffect (sizebuf_t *sb)
-{
-	SvEffect_Finish (SvEffect_Parse (sb));
-}
+#include "sv_effect_adapter.inc"
 
 void SV_UpdateEffects (sizebuf_t *sb)
 {
