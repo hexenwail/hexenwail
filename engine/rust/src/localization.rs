@@ -22,7 +22,7 @@ use crate::Text;
 type GetArg = unsafe extern "C" fn(c_int, *mut c_void) -> Text;
 use crate::print_flags::PRINT_DEVEL;
 use crate::shared_consts::CVAR_ARCHIVE;
-use crate::libc_ffi::{fclose, fread, free, FS_LoadMallocFile, FS_QuakeMode, fseek, ftell, realloc, SDL_free};
+use crate::libc_ffi::{fclose, fread, free, fs_fopen, FS_LoadMallocFile, FS_QuakeMode, fseek, ftell, realloc, SDL_free};
 const FS_QUAKE_NONE: c_int = 0;
 
 extern "C" {
@@ -502,8 +502,6 @@ pub unsafe extern "C" fn UTF8_ToQuake(dst: *mut c_char, maxbytes: usize, src: Te
 // UTF-8 paths opened through Sys_fopen on Windows. The archive layout is
 // the same one checked against miniz.h by the filesystem ABI tests.
 extern "C" {
-    #[cfg_attr(windows, link_name = "Sys_fopen")]
-    fn fopen(path: Text, mode: Text) -> *mut c_void;
     fn mz_zip_reader_init(zip: *mut MzZipArchive, size: u64, flags: c_uint) -> c_int;
     fn mz_zip_reader_extract_file_to_heap(
         zip: *mut MzZipArchive, name: Text, len: *mut usize, flags: c_uint,
@@ -630,7 +628,7 @@ unsafe fn read_kpf(file: Text) -> *mut c_char {
             continue;
         }
         // SAFETY: join terminated the path; mode is a C literal.
-        let f = unsafe { fopen(path.as_ptr(), c"rb".as_ptr()) };
+        let f = unsafe { fs_fopen(path.as_ptr(), c"rb".as_ptr()) };
         if f.is_null() {
             continue;
         }

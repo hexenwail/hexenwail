@@ -42,7 +42,7 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 use crate::shared_consts::MAX_QPATH;
-use crate::libc_ffi::{atoi, fclose, fread, free, fseek, ftell, fwrite, host_parms, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, fread, free, fs_fopen, fseek, ftell, fwrite, host_parms, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
@@ -785,10 +785,6 @@ use crate::strlcpy::q_strlcpy;
 use crate::libc_ffi::q_strlcpy;
 
 extern "C" {
-    // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
-    #[cfg_attr(windows, link_name = "Sys_fopen")]
-    fn fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile;
-
     /// printsys.h: `Sys_Printf(fmt, ...)` is `CON_Printf(_PRINT_TERMONLY, ...)`.
     /// common.h, FUNC_NORETURN: the fatal paths never return.
 
@@ -7295,16 +7291,6 @@ pub unsafe extern "C" fn FS_PrintStartupNotice() {
 //============================================================================
 // the loader group
 //============================================================================
-
-/// `FS_FOpen` -- `Sys_fopen`: on Windows the path is UTF-8 and the CRT wants
-/// UTF-16, which the `fopen` extern above resolves to (quakefs.c:38).
-///
-/// # Safety
-/// Both strings must be readable through their NUL and `mode` a valid fopen mode.
-unsafe fn fs_fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile {
-    // SAFETY: the caller supplies the two CRT strings.
-    unsafe { fopen(path, mode) }
-}
 
 /// `FS_CompareZipNames` -- the `qsort` comparator the pk3 scan sorts names
 /// with.  Reproduced here with the hashinlines because it belongs to the

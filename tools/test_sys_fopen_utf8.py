@@ -11,8 +11,8 @@ a non-ASCII install directory fails, or opens some other file.  This pins:
   - no bare fopen( in engine C outside a named
     list of vendored headers (stb_image_write is pinned by
     test_stbiw_utf8.py; the others' file-open entry points are unused);
-  - outside sys_files.rs the Rust archive's fopen externs link to Sys_fopen
-    on Windows, and nothing else calls _wfopen itself;
+  - the Rust archive routes fs_fopen to Sys_fopen on Windows and to libc
+    elsewhere; only sys_files.rs uses the narrow CRT or _wfopen directly;
   - sys_files.rs's Windows half calls _wfopen / _wopen / _wstat64 on a CP_UTF8
     conversion, the helpers are declared in sys.h, and the file is compiled
     into the Hexen II targets and hwsv;
@@ -39,6 +39,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 HELPER = "engine/rust/src/sys_files.rs"
+ABI = "engine/rust/src/lib.rs"
 WIN_PATH = "engine/rust/src/win_path.rs"
 SYS_H = "engine/h2shared/sys.h"
 CMAKE = "engine/CMakeLists.txt"
@@ -143,25 +144,32 @@ def check(src):
             line = strip_c(text).count("\n", 0, m.start()) + 1
             f.append("%s:%d: bare fopen(, use Sys_fopen" % (path, line))
 
-    # 2. the Rust archive: fopen externs resolve to Sys_fopen on Windows
+    # 2. Keep the narrow CRT available for Sys_fopen's ANSI fallback,
+    # never as the Windows binding for engine paths.
+    abi = strip_rs(src[ABI])
+    for cfg, symbol in (("windows", "Sys_fopen"), ("not(windows)", "fopen")):
+        route = rf"#\[cfg\({re.escape(cfg)}\)\]\s+pub use self::{symbol} as fs_fopen;"
+        abi, matches = re.subn(route, "", abi)
+        if matches != 1:
+            f.append(f"{ABI}: fs_fopen must use {symbol} under cfg({cfg})")
     for path, text in src.items():
         if path == HELPER or not (path.startswith(("engine/rust/src/", "engine/rust/audio/src/")) and path.endswith(".rs")):
             continue
         if "fopen" not in text:
             continue
         t = strip_rs(text)
-        if re.search(r"\bfopen\s*\(", t) and not re.search(r"\bfn fopen\s*\(", t):
-            f.append("%s: bare fopen call without a Windows Sys_fopen binding" % path)
-        for m in re.finditer(r"\bfn fopen\s*\(", t):
-            before = t[:m.start()].rstrip().splitlines()[-1].strip()
-            if before != '#[cfg_attr(windows, link_name = "Sys_fopen")]':
-                f.append("%s: extern fn fopen is not #[cfg_attr(windows, link_name = \"Sys_fopen\")]" % path)
+        if path == ABI:
+            t = re.sub(r"\bpub fn fopen\s*\(", "", abi, count=1)
+        if re.search(r"\bfopen\b", t):
+            f.append("%s: raw CRT fopen bypasses Sys_fopen on Windows" % path)
         if re.search(r"\b_wfopen\b", t):
             f.append("%s: calls _wfopen itself instead of Sys_fopen" % path)
 
     # 3. the helper
     helper = strip_rs(src.get(HELPER, ""))
     win = c_block(helper, "#[cfg(windows)]\nmod platform") or ""
+    if "use crate::libc_ffi::fopen;" not in helper or "|| fopen(path, mode)" not in win:
+        f.append("%s: Sys_fopen must fall back to the narrow CRT, not itself" % HELPER)
     widen = c_block(win, "fn with_path<") or ""
     paths = strip_rs(src.get(WIN_PATH, ""))
     decode = c_block(paths, "fn wide_utf8(") or ""
@@ -256,13 +264,16 @@ MUTANTS = [
      lambda s: sub(s, "engine/rust/src/sv_ccmds_hw.rs", "Sys_fopen(", "fopen(")),
     ("new vendored-looking header calls fopen",
      lambda s: add(s, "engine/h2shared/newlib.h", "static FILE *x(void) { return fopen(\"a\", \"r\"); }\n")),
-    ("cmd.rs fopen links to the ANSI CRT",
-     lambda s: sub(s, "engine/rust/src/cmd.rs", '#[cfg_attr(windows, link_name = "Sys_fopen")]\n', "")),
-    ("quakefs.rs fopen links to the ANSI CRT",
-     lambda s: sub(s, "engine/rust/src/quakefs.rs", '#[cfg_attr(windows, link_name = "Sys_fopen")]\n', "")),
+    ("Windows fs_fopen links to the ANSI CRT",
+     lambda s: sub(s, ABI, "self::Sys_fopen as fs_fopen", "self::fopen as fs_fopen")),
+    ("non-Windows fs_fopen requires an engine symbol",
+     lambda s: sub(s, ABI, "self::fopen as fs_fopen", "self::Sys_fopen as fs_fopen")),
+    ("Sys_fopen recurses on ANSI fallback",
+     lambda s: sub(s, HELPER, "|| fopen(path, mode)", "|| Sys_fopen(path, mode)")),
+    ("cmd.rs imports the ANSI CRT under the shared name",
+     lambda s: sub(s, "engine/rust/src/cmd.rs", "fs_fopen,", "fopen as fs_fopen,")),
     ("quakefs.rs grows its own _wfopen",
-     lambda s: sub(s, "engine/rust/src/quakefs.rs", "unsafe { fopen(path, mode) }",
-                   "unsafe { _wfopen(path, mode) }")),
+     lambda s: sub(s, "engine/rust/src/quakefs.rs", "fs_fopen(", "_wfopen(")),
     ("Sys_fopen calls the ANSI fopen on Windows",
      lambda s: sub(s, HELPER, "_wfopen(wpath, wmode)", "fopen(path, mode)")),
     ("Sys_FileMTime stats the ANSI path on Windows",
