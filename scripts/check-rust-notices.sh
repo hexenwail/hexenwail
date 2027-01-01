@@ -446,6 +446,8 @@ derived_map() {
 	engine/rust/src/host_shutdown.rs      engine/hexen2/server/host.notice
 	engine/rust/src/sv_spawn_edicts.rs    engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_spawn_edicts.rs    engine/rust/sv_spawn_hw/tests/original.c
+	engine/rust/src/sv_spawn_map.rs       engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_spawn_map.rs       engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_spawn_precache.rs  engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_spawn_precache.rs  engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_localmodels.rs     engine/rust/sv_main/sv_main.notice
