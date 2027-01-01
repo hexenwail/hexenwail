@@ -8,11 +8,13 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+// The isolated HW command host needs the snapshot but no movement math.
+#[cfg(feature = "world_trace")]
 use crate::mathlib::{AngleVectors, Vec3};
 
-// pmove.h's movevars_t. Physics-only hosts supply the map snapshot without
-// linking player prediction. The pmove layout replay checks every field.
-#[cfg(any(feature = "pmove", all(feature = "sv_phys", feature = "world_trace_hw")))]
+// pmove.h's movevars_t. Physics and command hosts supply the map snapshot
+// without linking player prediction. The pmove layout replay checks every field.
+#[cfg(any(feature = "pmove", feature = "sv_ucmd_hw", all(feature = "sv_phys", feature = "world_trace_hw")))]
 pub(super) mod hw {
     #[repr(C)]
     pub(crate) struct MoveVars {
@@ -44,6 +46,7 @@ pub(super) mod hw {
 ))]
 use crate::libm_math::sqrt as root;
 
+#[cfg(feature = "world_trace")]
 #[inline]
 fn axes(angles: Vec3, up: Option<&mut Vec3>) -> (Vec3, Vec3) {
     let (mut forward, mut right) = ([0.0; 3], [0.0; 3]);
@@ -53,8 +56,10 @@ fn axes(angles: Vec3, up: Option<&mut Vec3>) -> (Vec3, Vec3) {
     (forward, right)
 }
 
+#[cfg(feature = "world_trace")]
 pub(super) use algorithm::*;
 
+#[cfg(feature = "world_trace")]
 #[forbid(unsafe_code)]
 mod algorithm {
     use super::{axes, Vec3};

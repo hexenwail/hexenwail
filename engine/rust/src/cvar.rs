@@ -443,7 +443,8 @@ pub(crate) mod tick {
 
 // Physics reads the velocity cap live on both servers. H2 also reads live
 // gravity; HW snapshots gravity at map spawn. Detached hosts supply the nodes.
-#[cfg(any(feature = "sv_phys", feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_h2", feature = "sv_user_hw"))]
+#[cfg(any(feature = "sv_phys", feature = "sv_main_init", feature = "sv_main_hw",
+          feature = "sv_user_h2", feature = "sv_user_hw", feature = "sv_ucmd_hw"))]
 pub(crate) mod movement {
     #[cfg(all(feature = "engine_storage", feature = "sv_phys"))]
     pub(crate) use crate::sv_phys::settings::{sv_friction, sv_gravity, sv_maxvelocity, sv_stopspeed};
@@ -464,20 +465,22 @@ pub(crate) mod movement {
     }
 
     // H2 owns its speed and acceleration in sv_user_h2, HW in physics.
-    #[cfg(all(feature = "sv_user_h2", any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_hw")))]
+    #[cfg(all(feature = "sv_user_h2", any(feature = "sv_main_init", feature = "sv_main_hw",
+                                         feature = "sv_user_hw", feature = "sv_ucmd_hw")))]
     pub(crate) use crate::sv_user_h2::{sv_accelerate, sv_maxspeed};
     #[cfg(all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"))]
     pub(crate) use crate::sv_phys::settings::hw::{
         sv_accelerate, sv_airaccelerate, sv_maxspeed, sv_spectatormaxspeed,
         sv_wateraccelerate, sv_waterfriction,
     };
-    #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_hw"))]
     #[cfg(not(any(
         feature = "sv_user_h2",
         all(feature = "engine_storage", feature = "sv_phys", feature = "world_trace_hw"),
     )))]
     extern "C" {
+        #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_hw"))]
         pub(crate) static mut sv_accelerate: super::CvarC;
+        #[cfg(any(feature = "sv_main_init", feature = "sv_main_hw", feature = "sv_user_hw", feature = "sv_ucmd_hw"))]
         pub(crate) static mut sv_maxspeed: super::CvarC;
     }
 
