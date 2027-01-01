@@ -226,7 +226,8 @@ def check_uv_numbers():
     with tempfile.TemporaryDirectory() as tmp:
         lib = Path(tmp) / "texteff.so"
         subprocess.run(["rustc", "--edition=2021", "--crate-type=cdylib", "-O",
-                        ROOT / "engine/rust/src/texteff.rs", "-o", lib], check=True)
+                        "-Cpanic=abort", '--cfg=feature="texteff"',
+                        ROOT / "engine/rust/src/lib.rs", "-o", lib], check=True)
         effects = CDLL(str(lib))
         vec2, vec3 = c_float * 2, c_float * 3
         vec = POINTER(c_float)

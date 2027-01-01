@@ -574,7 +574,7 @@ def check_audio(s, td):
     if not work.exists():
         (work / "platform_audio").mkdir(parents=True)
         shutil.copyfile(src / "lib.rs", work / "lib.rs")
-        for item in ("snd_playback", "snd_playback.rs", "snd_types.rs"):
+        for item in ("host_args.rs", "snd_playback", "snd_playback.rs", "snd_types.rs"):
             (work / item).symlink_to(src / item)
     (work / "platform_audio.rs").write_text(s["sdl"])
     (work / "platform_audio/alsa.rs").write_text(s["alsa"])

@@ -61,6 +61,7 @@ import sys
 import tempfile
 
 from hw_prediction_fixture import MOVE_READER, RESET_MUTANTS, prediction_lib
+from rust_fixture import RUST_PRELUDE
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
@@ -86,7 +87,7 @@ typedef vec_t vec3_t[3];
 #define VectorLength(a)		sqrt ((a)[0] * (a)[0] + (a)[1] * (a)[1] + (a)[2] * (a)[2])
 '''
 
-RUST_BUTTONS = r'''
+RUST_BUTTONS = RUST_PRELUDE + r'''
 mod cvar {
     #[repr(C)] pub struct CvarC { pub integer: i32, pub value: f32 }
 }

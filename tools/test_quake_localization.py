@@ -37,6 +37,8 @@ import sys
 import tempfile
 import zipfile
 
+from rust_fixture import RUST_PRELUDE
+
 ROOT = Path(__file__).resolve().parents[1]
 H2S = ROOT / "engine/h2shared"
 RUST = ROOT / "engine/rust/src"
@@ -352,7 +354,7 @@ def build(cc, td, src, *, server=False, mutant=None):
 #![no_std]
 #![allow(dead_code)]
 use core::ffi::c_char;
-type Text = *const c_char;
+{RUST_PRELUDE}
 #[no_mangle]
 {append}
 #[path = "{RUST / "cvar.rs"}"] mod cvar;

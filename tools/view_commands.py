@@ -6,17 +6,14 @@ import subprocess
 import sys
 import tempfile
 
+from rust_fixture import RUST_PRELUDE
+
 SOURCE = Path(__file__).resolve().parents[1] / "engine/rust/src/host_view.rs"
 
 LAYOUT = r"""
 #![no_std]
 #![allow(non_snake_case)]
-mod cmd {
-    extern "C" {
-        pub fn Cmd_Argc() -> i32;
-        pub fn Cmd_Argv(i: i32) -> *const core::ffi::c_char;
-    }
-}
+use libc_ffi as cmd;
 mod edict_h2 {
     #[repr(C)]
     pub struct Vars { pub classname: i32, pub frame: f32, pub modelindex: f32 }
@@ -51,7 +48,7 @@ def run_commands(prelude, main):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         (root / "commands.rs").write_text(src.read_text())
-        (root / "fixture.rs").write_text(LAYOUT)
+        (root / "fixture.rs").write_text(LAYOUT + RUST_PRELUDE)
         (root / "fixture.c").write_text("\n".join((prelude, BRIDGE, main)))
         subprocess.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", "--crate-type=lib",
                         "--emit=obj", "-O", "-Cpanic=abort", "fixture.rs"], cwd=root, check=True)

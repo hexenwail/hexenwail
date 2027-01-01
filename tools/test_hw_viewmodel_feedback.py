@@ -5,6 +5,8 @@ import os
 import subprocess
 import tempfile
 
+from rust_fixture import RUST_PRELUDE
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -180,8 +182,8 @@ mod cl_storage {
     pub struct Client { pub punch: [f32; 3], pub punch_time: f64, pub time: f64 }
     extern "C" { pub static mut cl: Client; }
 }
-mod host_frame { extern "C" { pub static host_frametime: f64; } }
-''' + f'#[path = "{ROOT}/engine/rust/src/cl_clock.rs"] mod cl_clock;\n'
+use libc_ffi as host_frame;
+''' + RUST_PRELUDE + f'#[path = "{ROOT}/engine/rust/src/cl_clock.rs"] mod cl_clock;\n'
     + f'#[path = "{ROOT}/engine/rust/src/cl_punch.rs"] mod cl_punch;\n')
         obj = Path(tmp) / "punch.o"
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",

@@ -47,6 +47,8 @@ import subprocess
 import sys
 import tempfile
 
+from rust_fixture import RUST_PRELUDE
+
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "engine/rust/src/quakestore.rs"
 QUAKEFS = ROOT / "engine/rust/src/quakefs.rs"
@@ -253,7 +255,7 @@ def build_rust(store_text, td, tag):
     src_store = Path(td) / ("quakestore_%s.rs" % tag)
     src_store.write_text(store_text)
     main = Path(td) / ("main_%s.rs" % tag)
-    main.write_text(RUST_MAIN.replace("@STORE@", str(src_store)))
+    main.write_text(RUST_MAIN.replace("@STORE@", str(src_store)) + RUST_PRELUDE)
     exe = Path(td) / ("store_%s" % tag)
     r = subprocess.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", "-o", str(exe), str(main)],
                        capture_output=True, text=True)

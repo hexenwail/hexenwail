@@ -35,6 +35,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ironwail_inventory as ii  # noqa: E402
+from rust_fixture import RUST_PRELUDE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DRAW = "engine/h2shared/gl_draw.c"
@@ -194,16 +195,14 @@ def check_notice(t, cc, work):
     hv = function(t[CVAR], r"qboolean Cvar_HasValue \(const cvar_t \*var, const char \*value\)")
     if not hv:
         return ["Cvar_HasValue not found in %s" % CVAR]
-    rust = r'''
+    rust = RUST_PRELUDE + r'''
 #[allow(dead_code)]
 #[path = "@CVAR@"] mod cvar;
 use cvar::CvarC;
 use core::ffi::c_char;
+use libc_ffi::CON_Printf;
 extern "C" {
-    fn CON_Printf(flags: u32, format: *const c_char, ...);
     fn Cvar_HasValue(var: *const CvarC, value: *const c_char) -> i32;
-    #[allow(dead_code)]
-    fn strcmp(a: *const c_char, b: *const c_char) -> i32;
 }
 #[no_mangle]
 '''.replace("@CVAR@", str(ROOT / "engine/rust/src/cvar.rs")) + cb.group(0)

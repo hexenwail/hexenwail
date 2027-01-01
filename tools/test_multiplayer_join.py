@@ -10,6 +10,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from rust_fixture import RUST_PRELUDE
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -106,13 +108,14 @@ int main(void) {
 DRAIN = r'''
 #![allow(non_snake_case, non_upper_case_globals)]
 use core::ffi::c_int;
+use libc_ffi::{realtime, CL_Disconnect, Host_TryLoadingStatus, Host_TryPacketDebug, HWCL_Active, SCR_EndLoadingPlaque};
+use libc_ffi as net_dispatch_h2;
 type DemoResult<T> = Result<T, ()>;
 const CONNECTED: i32 = 2;
 #[repr(C)] struct Client { state: i32, demoplayback: i32, demonum: i32, signon: i32, message: i32, netcon: *mut core::ffi::c_void, spawnparms: [c_char; 16] }
 #[repr(C)] struct Fields { last_received: *mut f32 }
 extern "C" {
     static mut cls: Client;
-    static mut realtime: f64;
     static Demo_Fields: Fields;
     fn CL_AdvanceTime();
     fn CL_GetMessage() -> i32;
@@ -133,7 +136,6 @@ mod host_frame { pub(super) use super::realtime; }
 mod cl_muzzle { extern "C" { pub fn acknowledge(ack: i32, enabled: bool, now: f64); } }
 mod host_stats { extern "C" { pub fn sample(); } }
 mod cl_entities { extern "C" { pub fn relink_frame() -> i32; } }
-extern "C" { fn HWCL_Active() -> i32; }
 #[path = "@FRAME@"] mod client_frame;
 #[no_mangle]
 unsafe extern "C" fn frame() -> i32 { client_frame::frame().is_err() as i32 }
@@ -149,21 +151,11 @@ fn status(code: i32) -> VmResult<()> { if code == 0 { Ok(()) } else { Err(()) } 
 mod vm_callback {
     pub fn host_error(_: *const core::ffi::c_char) -> Result<(), ()> { Err(()) }
 }
-mod net_dispatch_h2 {
-    extern "C" { pub fn NET_IsLocalConnection(s: *mut core::ffi::c_void) -> i32; }
-}
 mod msg_io {
     extern "C" { pub fn MSG_WriteByte(msg: *mut i32, value: i32); }
 }
 mod zone { extern "C" { pub fn Cache_Report(); } }
 mod sizebuf { extern "C" { pub fn SZ_Print(msg: *mut i32, text: *const super::c_char); } }
-mod libc_ffi {
-    use core::ffi::{c_char, c_int};
-    extern "C" {
-        pub fn va(format: *const c_char, ...) -> *mut c_char;
-        pub fn Host_TryPacketPrint(text: *const c_char) -> c_int;
-    }
-}
 #[repr(C)] struct SignonState { num_statics: i32 }
 #[repr(C)] struct Info { integer: i32, string: *const c_char }
 unsafe fn command(text: *const c_char) { record_command(text); }
@@ -175,12 +167,8 @@ extern "C" {
     static cl_playerclass: Info;
     static cl_color: Info;
     fn record_command(text: *const c_char);
-    fn SCR_EndLoadingPlaque();
     fn CL_LoadCSProgs();
-    fn Host_TryPacketDebug(text: *const c_char) -> i32;
-    fn Host_TryLoadingStatus(text: *const c_char) -> i32;
     #[link_name = "snprintf"] fn q_snprintf(dst: *mut c_char, n: usize, fmt: *const c_char, ...) -> i32;
-    fn CL_Disconnect();
     #[link_name = "copy_name"] fn q_strlcpy(dst: *mut c_char, src: *const c_char, n: usize);
 }
 unsafe fn disconnect() -> VmResult<()> { invoke(CL_Disconnect) }
@@ -436,6 +424,7 @@ def main():
         source = DRAIN.replace("@CONNECT@", str(ROOT / "engine/rust/src/cl_connect.rs"))
         source = source.replace("@JOIN@", str(ROOT / "engine/rust/src/cl_join.rs"))
         source = source.replace("@FRAME@", str(ROOT / "engine/rust/src/cl_receive.rs"))
+        source += RUST_PRELUDE
         source += function("engine/rust/src/cl_demo.rs", 'unsafe extern "C" fn CL_MessageReceived(') + "\n"
         source += function("engine/rust/src/cl_demo.rs", "unsafe fn drain()")
         commands = "engine/rust/src/host_client_commands.rs"
