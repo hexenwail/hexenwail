@@ -402,13 +402,13 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_v_frame)
 /* Spawn loading pointers. */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_flush_textures)
-/* slice G1: sv_ents_hw.rs's facts table, size_ts, ints and VM binding slots */
+/* slice G1: sv_ents_hw.rs's facts table, size_ts, an int and VM binding slots */
 RUST_ACCESSOR(SvEntsHwFacts_sizeof)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_scale)
 RUST_ACCESSOR(WorldTargetFacts_offsetof_model_numleafs)
-/* slice G2: the last size_t and the last int it added */
+/* slice G2: the client protocol offset and the last size_t it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_ddef_s_name)
-RUST_ACCESSOR(SvEntsHwFacts_offsetof_protocol_hexenwail_1)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_client_protocol)
 /* slice G3: the last size_t it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_max_mana)
 /* slice G4: the last size_t and the last int it added */
@@ -798,7 +798,7 @@ int main (void)
 	OFF(world_target_facts_t, model_numleafs, WorldTargetFacts, model_numleafs);
 	/* slice G2 */
 	OFF(sv_ents_hw_facts_t, ddef_s_name, SvEntsHwFacts, ddef_s_name);
-	OFF(sv_ents_hw_facts_t, protocol_hexenwail_1, SvEntsHwFacts, protocol_hexenwail_1);
+	OFF(sv_ents_hw_facts_t, client_protocol, SvEntsHwFacts, client_protocol);
 	/* slice G3 */
 	OFF(sv_ents_hw_facts_t, v_max_mana, SvEntsHwFacts, v_max_mana);
 	/* slice G4 */

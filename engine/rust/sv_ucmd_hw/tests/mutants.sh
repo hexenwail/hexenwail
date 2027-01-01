@@ -62,6 +62,7 @@ mutants=(
 	'KILL|taunt keeps the name separator|chat_tail.rs:s/self\.len -= 2;/self.len -= 0;/'
 	'KILL|wrong HexenWorld inventory opcode|lib.rs:s/HW_CLC_INV_SELECT: u8 = 7/HW_CLC_INV_SELECT: u8 = 9/'
 	'KILL|literal 255 mistaken for end of packet|s/if cmd == -1 \{/if cmd == -1 || cmd == 255 {/'
+	'KILL|protocol 26 gets classic precache lists|s/protocol < PROTOCOL_VERSION_EXT/protocol <= PROTOCOL_VERSION_EXT/'
 )
 
 pick=()
