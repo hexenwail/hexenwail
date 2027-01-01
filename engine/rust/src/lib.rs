@@ -368,6 +368,9 @@ pub(crate) mod libc_ffi {
     }
     #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
     pub(crate) use crate::host_rules::developer;
+    #[cfg(all(any(feature = "sys_win", feature = "sys_unix"),
+              not(any(feature = "sys_unix_hw", feature = "hwsv_target"))))]
+    pub(crate) use crate::sys_start::isDedicated;
 
     #[cfg(feature = "platform_input")]
     pub(crate) use crate::platform_input::IN_GPRumble;
@@ -601,6 +604,8 @@ pub(crate) mod libc_ffi {
         pub fn anglemod(a: f32) -> f32;
         pub fn getenv(name: *const c_char) -> *mut c_char;
         pub fn AngleVectors(angles: *const crate::Vec3, forward: *mut crate::Vec3, right: *mut crate::Vec3, up: *mut crate::Vec3);
+        #[cfg(any(not(any(feature = "sys_win", feature = "sys_unix")),
+                  feature = "sys_unix_hw", feature = "hwsv_target"))]
         pub static mut isDedicated: c_int;
         pub static mut loading_stage: c_int;
         pub static mut total_loading_size: c_int;

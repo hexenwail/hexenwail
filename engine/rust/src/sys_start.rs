@@ -291,6 +291,9 @@ pub(crate) unsafe fn h2ded_loop(
     now: unsafe extern "C" fn() -> f64,
     sleep: unsafe extern "C" fn(core::ffi::c_ulong),
 ) -> ! {
+    #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+    use crate::host_rules::sys_ticrate;
+    #[cfg(not(all(feature = "engine_storage", feature = "sv_main_init")))]
     extern "C" { static mut sys_ticrate: CvarC; }
     use crate::libc_ffi::Host_Frame;
     // SAFETY: the dedicated host owns initialization and frame recovery.
