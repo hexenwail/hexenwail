@@ -10,7 +10,14 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::{EDICT_NUM, PR_SetEngineString};
+#[cfg(not(feature = "vm_callbacks"))]
+use crate::libc_ffi::ED_LoadFromFile;
 use core::ffi::{c_char, c_float, c_int};
+
+#[cfg(feature = "vm_callbacks")]
+extern "C" {
+    fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
+}
 
 #[forbid(unsafe_code)]
 mod rules {
@@ -79,6 +86,17 @@ pub(super) unsafe fn init_world(
         *solid = SOLID_BSP;
         *movetype = MOVETYPE_PUSH;
     }
+}
+
+/// Spawn the current map's entities while precaching is open. Propagate
+/// cancellation before either server can activate the level.
+///
+/// # Safety
+/// The server thread must own the initialized world edict and VM globals.
+/// The model's entity text must remain readable through all spawn callbacks.
+pub(super) unsafe fn load_entities(data: *const c_char) -> crate::vm_callback::VmResult<()> {
+    // SAFETY: both loaders parse the same map-owned text and may reenter the VM.
+    unsafe { crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, data) }
 }
 
 /// Close precaching before physics. Set the frame duration once, but advance

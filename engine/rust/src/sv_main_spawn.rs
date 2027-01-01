@@ -169,7 +169,7 @@ use crate::sv_main_inv::{SV_GetLevelname, SV_ParseWorldspawnSky};
 extern "C" {
     fn SV_ParseWorldspawnSky();
 }
-use crate::libc_ffi::{CON_Printf, ED_ClearEdict, ED_LoadFromFile, EDICT_NUM, Mod_ForName, PR_LoadProgs, PR_SetEngineString, q_snprintf, q_strncasecmp, strncmp, va};
+use crate::libc_ffi::{CON_Printf, ED_ClearEdict, EDICT_NUM, Mod_ForName, PR_LoadProgs, PR_SetEngineString, q_snprintf, q_strncasecmp, strncmp, va};
 #[cfg(feature = "world_link")]
 use crate::world_link::SV_ClearWorld;
 #[cfg(not(feature = "world_link"))]
@@ -196,8 +196,6 @@ extern "C" {
     #[cfg(not(feature = "sv_main_connect"))]
     fn SV_SendReconnect();
     fn PR_HasField(name: *const c_char) -> c_int;
-    #[cfg(feature = "vm_callbacks")]
-    fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
 }
 use crate::libc_ffi::{COM_SkipPath, Host_LoadStrings};
 #[cfg(not(feature = "engine_storage"))]
@@ -1322,7 +1320,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // entity text; do not proceed to activation if either callback fails.
     unsafe {
         loading_step(5)?;
-        crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, brush::entities(worldmodel()))?;
+        edicts::load_entities(brush::entities(worldmodel()))?;
     }
 
     // SAFETY: the host owns the server state and frame clock through both
