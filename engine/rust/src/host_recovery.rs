@@ -79,7 +79,7 @@ pub unsafe extern "C" fn Host_RecoverError(
     // format consumes one string from the enclosing C recovery frame.
     unsafe {
         FS_LookupBatchReset();
-        CON_Printf(0, c"Host_Error: %s\n".as_ptr(), message);
+        CON_Printf(0, crate::libc_ffi::HOST_ERROR_LINE.as_ptr(), message);
     }
     // SAFETY: re-read the live flag after abort and plaque callbacks.
     if unsafe { *active != 0 } {
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn Host_RecoverError(
     // SAFETY: shutdown can change state; use only its current value.
     if policy::after_shutdown(unsafe { *state == 0 }, None) == Disposition::Fatal {
         // SAFETY: Sys_Error consumes the message and terminates the process.
-        unsafe { Sys_Error(c"Host_Error: %s".as_ptr(), message) };
+        unsafe { Sys_Error(crate::libc_ffi::HOST_ERROR_MESSAGE.as_ptr(), message) };
     }
     // SAFETY: disconnect may reenter QC, but sees no borrowed client fields.
     #[cfg(feature = "engine_storage")]

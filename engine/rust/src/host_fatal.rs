@@ -33,9 +33,9 @@ pub unsafe extern "C" fn Host_DedicatedError(message: *const c_char) -> ! {
         unsafe { Sys_Error(c"Host_Error: recursive error!".as_ptr()) };
     }
     // SAFETY: Host_Error owns the message buffer on its enclosing C frame.
-    unsafe { CON_Printf(0, c"Host_Error: %s\n".as_ptr(), message) };
+    unsafe { CON_Printf(0, crate::libc_ffi::HOST_ERROR_LINE.as_ptr(), message) };
     // SAFETY: first entry on the host thread; no VM borrows span disconnect.
     unsafe { Host_ShutdownServer(0) };
     // SAFETY: the caller's message is still live for the final diagnostic.
-    unsafe { Sys_Error(c"Host_Error: %s".as_ptr(), message) }
+    unsafe { Sys_Error(crate::libc_ffi::HOST_ERROR_MESSAGE.as_ptr(), message) }
 }
