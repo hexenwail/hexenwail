@@ -249,6 +249,9 @@ def source_checks(s):
     for p, text in engine_sources(s):
         for n, line in enumerate(strip_comments(text, p.suffix == ".rs").splitlines(), 1):
             if '"sv_protocol"' in line and line.strip() not in allowed:
+                # An extern's linker symbol is not a runtime cvar name.
+                if p.suffix == ".rs" and re.fullmatch(r'#\[\s*link_name\s*=\s*"sv_protocol"\s*\]', line.strip()):
+                    continue
                 errs.append('%s:%d names "sv_protocol" outside the command and PF_cvar '
                             '(a cvar of that name cannot sit beside the command): %s'
                             % (p.relative_to(ROOT), n, line.strip()))
@@ -328,6 +331,10 @@ MUTANTS = [
     ("a cvar named sv_protocol", "prcmds",
      "static void PF_cvar (void)\n",
      'static cvar_t sv_protocol_var = {"sv_protocol", "2026", CVAR_NONE};\nstatic void PF_cvar (void)\n', 1),
+    ("a second Rust use of the protocol name", "svinit",
+     '    Cmd_AddCommand(c"sv_protocol".as_ptr(), Some(sv_protocol_f));\n',
+     '    Cmd_AddCommand(c"sv_protocol".as_ptr(), Some(sv_protocol_f));\n'
+     '    let link_name = c"sv_protocol";\n', 1),
     ("the command is gone", "svinit",
      '    Cmd_AddCommand(c"sv_protocol".as_ptr(), Some(sv_protocol_f));\n', "", 1),
     ("the command runs another handler", "svinit",
