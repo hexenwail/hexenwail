@@ -6,9 +6,7 @@
  */
 #include "quakedef.h"
 
-/* sv_main.c's and sv_ccmds.c's */
-extern cvar_t allow_download, allow_download_skins, allow_download_models;
-extern cvar_t allow_download_sounds, allow_download_maps;
+/* sv_ccmds.c's */
 extern int fp_messages, fp_persecond, fp_secondsdead;
 extern char fp_msg[];
 
@@ -59,7 +57,7 @@ typedef struct {
 	void		*g_time, *g_self, *g_parm, *g_client_connect, *g_put_client_in_server;
 	void		*g_client_kill, *g_def_losses;
 	func_t		*spectator_connect;
-	const int	*dm_mode, *allow_download, *allow_skins, *allow_models, *allow_sounds, *allow_maps;
+	const int	*dm_mode;
 	const float	*maxspeed;
 	const int	*fp_messages, *fp_persecond, *fp_secondsdead;
 	const char	*fp_msg;
@@ -97,9 +95,7 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	GLOBAL(time), GLOBAL(self), GLOBAL(parm), GLOBAL(ClientConnect), GLOBAL(PutClientInServer),
 	GLOBAL(ClientKill), GLOBAL(defLosses),
 	&SpectatorConnect,
-	&dmMode.integer, &allow_download.integer, &allow_download_skins.integer,
-	&allow_download_models.integer, &allow_download_sounds.integer, &allow_download_maps.integer,
-	&sv_maxspeed.value,
+	&dmMode.integer, &sv_maxspeed.value,
 	&fp_messages, &fp_persecond, &fp_secondsdead, fp_msg, &file_from_pak,
 	sizeof (client_t),
 	CL(state), CL(protocol), CL(spectator), CL(sendinfo), CL(portals), CL(userinfo), CL(localtime),

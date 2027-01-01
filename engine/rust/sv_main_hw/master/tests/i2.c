@@ -1165,10 +1165,7 @@ int main (int argc, char **argv)
 	 || g->sv_wateraccelerate != &sv_wateraccelerate || g->sv_friction != &sv_friction
 	 || g->sv_waterfriction != &sv_waterfriction || g->sv_aim != &sv_aim
 	 || g->sv_debugmovestep != &sv_debugmovestep || g->filterban != &filterban
-	 || g->allow_download != &allow_download || g->allow_download_skins != &allow_download_skins
-	 || g->allow_download_models != &allow_download_models
-	 || g->allow_download_sounds != &allow_download_sounds
-	 || g->allow_download_maps != &allow_download_maps || g->sv_highchars != &sv_highchars
+	 || g->sv_highchars != &sv_highchars
 	 || g->sv_phs != &sv_phs || g->sv_namedistance != &sv_namedistance
 	 || g->sv_ce_scale != &sv_ce_scale || g->sv_ce_max_size != &sv_ce_max_size
 #ifdef VM_CALLBACKS

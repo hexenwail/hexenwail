@@ -76,7 +76,7 @@ use core::ptr;
 
 use crate::c_cast::cvt_c;
 use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
-use crate::cvar::{CvarC, Cvar_RegisterVariable};
+use crate::cvar::{download, CvarC, Cvar_RegisterVariable};
 use crate::msg_io::{
     msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
     MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
@@ -127,11 +127,6 @@ struct TargetFacts {
     g_def_losses: *const *mut c_float,
     spectator_connect: *const c_int,
     dm_mode: *const c_int,
-    allow_download: *const c_int,
-    allow_skins: *const c_int,
-    allow_models: *const c_int,
-    allow_sounds: *const c_int,
-    allow_maps: *const c_int,
     maxspeed: *const c_float,
     fp_messages: *const c_int,
     fp_persecond: *const c_int,
@@ -948,14 +943,14 @@ unsafe fn begin_download_f() {
         q_strlcpy(buffer.as_mut_ptr().cast(), Cmd_Argv(1), f.max_ospath as usize);
         strlen(buffer.as_ptr().cast())
     };
-    // SAFETY: the table points to the server's initialized policy cvars.
+    // SAFETY: The server thread reads its registered cvars by value before any file I/O.
     let allow = unsafe {
         rules::Downloads {
-            enabled: *f.allow_download != 0,
-            skins: *f.allow_skins != 0,
-            models: *f.allow_models != 0,
-            sounds: *f.allow_sounds != 0,
-            maps: *f.allow_maps != 0,
+            enabled: download::allow_download.integer != 0,
+            skins: download::allow_download_skins.integer != 0,
+            models: download::allow_download_models.integer != 0,
+            sounds: download::allow_download_sounds.integer != 0,
+            maps: download::allow_download_maps.integer != 0,
         }
     };
     let Some(is_map) = rules::download(&mut buffer[..len], allow) else {

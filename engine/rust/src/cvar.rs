@@ -263,6 +263,40 @@ pub(crate) mod game {
     }
 }
 
+// HW registers these switches at startup and reads them on each download.
+#[cfg(all(feature = "engine_storage", feature = "sv_main_hw"))]
+pub(crate) mod download {
+    use super::CvarC;
+
+    #[no_mangle]
+    pub static mut allow_download: CvarC = CvarC::new(c"allow_download", c"1", 0);
+    #[no_mangle]
+    pub static mut allow_download_skins: CvarC = CvarC::new(c"allow_download_skins", c"1", 0);
+    #[no_mangle]
+    pub static mut allow_download_models: CvarC = CvarC::new(c"allow_download_models", c"1", 0);
+    #[no_mangle]
+    pub static mut allow_download_sounds: CvarC = CvarC::new(c"allow_download_sounds", c"1", 0);
+    #[no_mangle]
+    pub static mut allow_download_maps: CvarC = CvarC::new(c"allow_download_maps", c"1", 0);
+}
+
+// Detached init and command replays supply their own policy nodes.
+#[cfg(all(
+    any(feature = "sv_main_hw", feature = "sv_ucmd_hw"),
+    not(all(feature = "engine_storage", feature = "sv_main_hw")),
+))]
+pub(crate) mod download {
+    use super::CvarC;
+
+    extern "C" {
+        pub static mut allow_download: CvarC;
+        pub static mut allow_download_skins: CvarC;
+        pub static mut allow_download_models: CvarC;
+        pub static mut allow_download_sounds: CvarC;
+        pub static mut allow_download_maps: CvarC;
+    }
+}
+
 // The client archives the Game Options roll slider. Both dedicated
 // servers register the same defaults without writing them to config.
 #[cfg(any(feature = "sv_user_hw", feature = "sv_ucmd_hw", feature = "h2ded_target",

@@ -57,12 +57,6 @@ cvar_t	sv_highchars = {"sv_highchars", "1", CVAR_NONE};
 cvar_t	sv_phs = {"sv_phs", "1", CVAR_NONE};
 cvar_t	sv_namedistance = {"sv_namedistance", "600", CVAR_NONE};
 
-cvar_t	allow_download = {"allow_download", "1", CVAR_NONE};
-cvar_t	allow_download_skins = {"allow_download_skins", "1", CVAR_NONE};
-cvar_t	allow_download_models = {"allow_download_models", "1", CVAR_NONE};
-cvar_t	allow_download_sounds = {"allow_download_sounds", "1", CVAR_NONE};
-cvar_t	allow_download_maps = {"allow_download_maps", "1", CVAR_NONE};
-
 // Shared game rules live in cvar::game; these limits are specific to HW.
 cvar_t	maxclients = {"maxclients","8", CVAR_SERVERINFO};
 cvar_t	maxspectators = {"maxspectators","8", CVAR_SERVERINFO};
