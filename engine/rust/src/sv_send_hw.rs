@@ -51,7 +51,10 @@ use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong
 use crate::player_hw::host_client;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::sv_clientdata;
-use crate::svc_ops::{HW_SVC_UPDATESTATLONG, SVC_UPDATESTAT};
+use crate::svc_ops::{
+    HW_SVC_CHOKECOUNT, HW_SVC_ENTGRAVITY, HW_SVC_MAXSPEED, HW_SVC_TARGETUPDATE,
+    HW_SVC_UPDATEDMINFO, HW_SVC_UPDATESTATLONG, HW_SVC_UPDATE_PIV, SVC_UPDATESTAT,
+};
 use crate::vm_callback::VmResult;
 use crate::world_trace::trace_point;
 
@@ -113,13 +116,6 @@ struct TargetFacts {
     spawned: c_int,
     nodraw: c_int,
     siege: c_int,
-    choke: c_int,
-    target: c_int,
-    dminfo: c_int,
-    siege_losses: c_int,
-    update_piv: c_int,
-    gravity: c_int,
-    speed: c_int,
     high: c_int,
     normal: c_uint,
 }
@@ -290,7 +286,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
     if unsafe { *choke } != 0 {
         // SAFETY: reload after the opcode write, then consume the counter.
         unsafe {
-            MSG_WriteByte(msg, f.choke);
+            MSG_WriteByte(msg, HW_SVC_CHOKECOUNT);
             MSG_WriteByte(msg, *choke);
             *choke = 0;
         }
@@ -320,7 +316,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
         // SAFETY: msg and ent remain live; only distance is sampled before
         // writing the opcode, the two angles are loaded at their wire slots.
         unsafe {
-            MSG_WriteByte(msg, f.target);
+            MSG_WriteByte(msg, HW_SVC_TARGETUPDATE);
             MSG_WriteByte(msg, cvt_c(*at::<f32>(ent, f.targ_ang)));
             MSG_WriteByte(msg, cvt_c(*at::<f32>(ent, f.targ_pitch)));
             MSG_WriteByte(msg, frame::target_distance(dist));
@@ -557,7 +553,7 @@ unsafe fn write_score_extra(msg: *mut SizeBufC) {
     if unsafe { crate::hw_score::siege(f.siege, f.def_losses) } {
         // SAFETY: siege supplies the pair. Load each after the previous write.
         unsafe {
-            crate::hw_score::write_losses(msg, f.siege_losses, f.def_losses, f.att_losses);
+            crate::hw_score::write_losses(msg, f.def_losses, f.att_losses);
         }
     }
 }
@@ -612,7 +608,7 @@ unsafe fn update_to_reliable_messages() {
             // the callbacks access current host fields, not borrowed state.
             unsafe {
                 sv_clientdata::update_frags(
-                    f.dminfo,
+                    HW_SVC_UPDATEDMINFO,
                     i as c_int,
                     cached,
                     frags,
@@ -628,7 +624,7 @@ unsafe fn update_to_reliable_messages() {
             if check_piv && unsafe { *at::<c_uint>(*hc, f.piv) != *at::<c_uint>(*hc, f.last_piv) } {
                 // SAFETY: reload the host, message and masks after each write.
                 unsafe {
-                    MSG_WriteByte(message(*hc), f.update_piv);
+                    MSG_WriteByte(message(*hc), HW_SVC_UPDATE_PIV);
                     MSG_WriteLong(message(*hc), *at::<c_uint>(*hc, f.piv) as c_int);
                     *at::<c_uint>(*hc, f.last_piv) = *at::<c_uint>(*hc, f.piv);
                 }
@@ -636,7 +632,10 @@ unsafe fn update_to_reliable_messages() {
 
             // SAFETY: this edict stays live for both field lookups.
             let ent = unsafe { edict_of(*hc) };
-            for (field, offset, opcode) in [(c"gravity", f.entgravity, f.gravity), (c"maxspeed", f.maxspeed, f.speed)] {
+            for (field, offset, opcode) in [
+                (c"gravity", f.entgravity, HW_SVC_ENTGRAVITY),
+                (c"maxspeed", f.maxspeed, HW_SVC_MAXSPEED),
+            ] {
                 // SAFETY: the VM gets a live edict and a static field name.
                 let val = unsafe { GetEdictFieldValue(ent, field.as_ptr()) };
                 // SAFETY: a found field is readable until the next engine

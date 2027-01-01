@@ -229,6 +229,16 @@ pub(crate) mod svc_ops {
     pub const HW_SVC_MIDI_NAME: i32 = 65;
     pub const HW_SVC_RAINEFFECT: i32 = 66;
     pub const HW_SVC_SOUND_UPDATE_POS: i32 = 71;
+    pub const HW_SVC_UPDATEUSERINFO: i32 = 40;
+    pub const HW_SVC_CHOKECOUNT: i32 = 44;
+    pub const HW_SVC_MAXSPEED: i32 = 49;
+    pub const HW_SVC_ENTGRAVITY: i32 = 50;
+    pub const HW_SVC_TARGETUPDATE: i32 = 69;
+    pub const HW_SVC_UPDATE_PIV: i32 = 72;
+    pub const HW_SVC_UPDATEDMINFO: i32 = 75;
+    pub const HW_SVC_UPDATESIEGEINFO: i32 = 76;
+    pub const HW_SVC_UPDATESIEGETEAM: i32 = 77;
+    pub const HW_SVC_UPDATESIEGELOSSES: i32 = 78;
 }
 
 // engine/h2shared/entity_alpha.h and engine/hexen2/protocol.h.
@@ -1867,10 +1877,13 @@ mod hw_score {
     /// The message is writable and siege progs bind both loss counters.
     #[cfg(any(feature = "sv_main_hw", feature = "sv_send_hw"))]
     pub(super) unsafe fn write_losses(
-        msg: *mut SizeBufC, opcode: i32, def_losses: *const *mut f32, att_losses: *const *mut f32,
+        msg: *mut SizeBufC, def_losses: *const *mut f32, att_losses: *const *mut f32,
     ) {
         // SAFETY: resolve each live counter after the preceding message write.
-        unsafe { write_pair(msg, opcode, || cvt_c(**def_losses), || cvt_c(**att_losses)) }
+        unsafe {
+            write_pair(msg, crate::svc_ops::HW_SVC_UPDATESIEGELOSSES,
+                || cvt_c(**def_losses), || cvt_c(**att_losses))
+        }
     }
 }
 

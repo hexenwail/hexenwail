@@ -4,7 +4,7 @@
  *
  * hwsv alone compiles this, through engine/rust/sv_main_hw_target.c, with
  * HexenWorld's headers: client_t is hexenworld/server/server.h's, entvars_t
- * hexenworld/shared/progdefs.h's, the svc_* numbers and A2C_PRINT
+ * hexenworld/shared/progdefs.h's, A2C_PRINT
  * hexenworld/shared/protocol.h's and netadr_t hexenworld/shared/net.h's.
  *
  * Field order is the contract with sv_main_hw.rs's SvMainHwFacts, and
@@ -67,13 +67,9 @@ typedef struct sv_main_hw_facts_s
 	/* I1: server_static_t's last_heartbeat and heartbeat_sequence */
 	size_t	svs_last_heartbeat, svs_heartbeat_sequence;
 	/* H1: cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
-	 * CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS and the HW scoreboard opcodes
-	 * SV_FullClientUpdate writes (protocol.h macros, so the members cannot
-	 * take their names) */
+	 * CLASS_PALADIN, CLASS_DEMON and MAX_PLAYER_CLASS */
 	int	cs_spawned, max_clients, update_backup, max_info_string;
 	int	dm_siege, class_paladin, class_demon, max_player_class;
-	int	msg_updatedminfo, msg_updatesiegeinfo, msg_updatesiegeteam;
-	int	msg_updatesiegelosses, msg_updateuserinfo;
 	/* H2: Con_Printf's flags (_PRINT_NORMAL), FS_USERDIR for writeip's
 	 * FS_MakePath, and A2C_PRINT, the fifth byte of SV_SendBan's packet */
 	int	print_normal, fs_userdir, a2c_print;
