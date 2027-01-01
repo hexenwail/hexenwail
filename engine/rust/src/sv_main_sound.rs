@@ -56,7 +56,7 @@ use crate::svc_ops::{
 
 use crate::sound_bits::{h2_index_flags, CHANNEL_MASK, H2, SND_LARGEENTITY, SND_MAX_PACKED_ENTITY};
 
-use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
+use crate::server_client_h2::PRINT_DEVEL;
 
 use crate::libc_ffi::{q_strcasecmp, CON_Printf, NUM_FOR_EDICT};
 
@@ -242,18 +242,11 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
 
     // SAFETY: the map owns MAX_SOUNDS slots and live names up to the first hole.
     let sound = unsafe {
-        crate::sv_precache_index::lookup(sample, (&raw const sv.map.sound_precache).cast(), 1..MAX_SOUNDS as c_int)
+        crate::sv_precache_index::sound(
+            sample, (&raw const sv.map.sound_precache).cast(), 1..MAX_SOUNDS as c_int, || false,
+        )
     };
     let Some(sound_num) = sound else {
-        // SAFETY: the two %s arguments are terminated strings.
-        unsafe {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"%s: %s not precached\n".as_ptr(),
-                c"SV_StartSound".as_ptr(),
-                sample,
-            );
-        }
         return SoundResult::Ok;
     };
 

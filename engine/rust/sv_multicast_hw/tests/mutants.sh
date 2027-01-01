@@ -43,7 +43,9 @@ mutate visibility 's/PVS_R => (false, leaf)/PVS_R => (true, leaf)/'
 mutate specific 's/clients \& bit != 0/clients \& bit == 0/'
 mutate reliability 's/to >= ALL_R/to > ALL_R/'
 mutate attenuation 's/units: 32.0/units: 64.0/' lib
-mutate precache 's/0\.\.MAX_SOUNDS as c_int/0..MAX_SOUNDS as c_int - 1/'
+mutate precache 's/lookup(sample, precache, slots)/lookup(sample, precache, slots.start..slots.end - 1)/' sv_precache_index
+mutate precache-zero 's/0\.\.MAX_SOUNDS as c_int/1..MAX_SOUNDS as c_int/'
+mutate precache-overflow 's/if overflowed()/if !overflowed()/' sv_precache_index
 mutate brush 's/if brush { center }/if brush { origin }/'
 mutate stop-route 's/(SVC_STOPSOUND, ALL_R)/(SVC_STOPSOUND, ALL)/'
 mutate update-route 's/(HW_SVC_SOUND_UPDATE_POS, PHS)/(HW_SVC_SOUND_UPDATE_POS, PVS)/'
