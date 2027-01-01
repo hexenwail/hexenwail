@@ -219,7 +219,7 @@ void *Hunk_AllocName(int n, const char *name)
 	EV("%d %s", n, name);
 #ifdef TEST_BASELINE
 	if (!strcmp(name, "hw_scores")) {
-		static scoreboard_t hw_scores[32];
+		static scoreboard_t hw_scores[MAX_SCOREBOARD_SLOTS];
 		assert(n == sizeof(hw_scores));
 		if (cancel_scores) Host_EndGame("score allocation cancelled");
 		memset(hw_scores, 0, sizeof(hw_scores));

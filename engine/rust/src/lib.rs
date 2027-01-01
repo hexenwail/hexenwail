@@ -763,6 +763,8 @@ pub(crate) mod shared_consts {
     pub const OFS_RETURN: usize = 1;
     pub const OFS_PARM0: usize = 4;
     pub const NUM_SPAWN_PARMS: usize = 16;
+    // game_defs.h: player name storage including NUL, not the player count.
+    pub const MAX_SCOREBOARDNAME: usize = 32;
     pub const H2_MAX_EDICTS: i32 = 32000;
     pub const H2_MAX_CLIENTS: usize = 16;
     pub const HW_MAX_EDICTS: usize = 768;

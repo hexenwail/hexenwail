@@ -212,7 +212,7 @@ unsafe extern "C" fn poll_players(_: *mut c_void) {
         }
         unsafe { MSG_ReadByte(); } // player number
         // MSG_ReadString reuses its scratch buffer for the address.
-        let mut name = [0; 32];
+        let mut name = [0; crate::shared_consts::MAX_SCOREBOARDNAME];
         // SAFETY: consume the terminated scratch string into a bounded local
         // before reading the three scalar fields and the next string.
         unsafe { copy(&raw mut name, MSG_ReadString()); }

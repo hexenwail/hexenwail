@@ -65,7 +65,7 @@ mutants=(
 	'KILL|edict frags kept|s/\Q    *v_float(edict_of(drop), h.v_frags) = 0.0;\E\n//'
 	'KILL|edict frags cleared before the progs|s/\Q        *v_float(edict_of(drop), h.v_frags) = 0.0;\E\n\Q\E//; s/\Q    \/\/ add the disconnect\E\n\Q\E/    unsafe { *v_float(edict_of(drop), h.v_frags) = 0.0 };\n    \/\/ add the disconnect\n/'
 	'KILL|the name kept|s/\Q    *name = 0;\E\n//'
-	'KILL|the whole name cleared|s/\Q    *name = 0;\E/    core::ptr::write_bytes(name, 0, h.name_size);/'
+	'KILL|the whole name cleared|s/\Q    *name = 0;\E/    core::ptr::write_bytes(name, 0, MAX_SCOREBOARDNAME);/'
 	'KILL|userinfo only begun|s/\Qcore::ptr::write_bytes(drop.add(h.client_userinfo), 0, HW_MAX_INFO_STRING);\E/core::ptr::write_bytes(drop.add(h.client_userinfo), 0, 1);/'
 	'KILL|the scoreboard to the client alone|s/\QSV_FullClientUpdate(drop, h.reliable_datagram) };\E/SV_FullClientUpdate(drop, drop.add(h.client_netchan_message).cast()) };/'
 	'KILL|no scoreboard update|s/\Q    unsafe { SV_FullClientUpdate(drop, h.reliable_datagram) };\E\n\Q\E//'

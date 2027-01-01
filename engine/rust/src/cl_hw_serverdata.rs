@@ -19,6 +19,8 @@ use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
 use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_PacketError};
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
+use crate::shared_consts::HW_MAX_CLIENTS;
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -672,10 +674,11 @@ pub struct ConnectInfo {
     colors: c_int,
 }
 
+const CONNECT_NAME_MAX: usize = crate::shared_consts::MAX_SCOREBOARDNAME - 1;
 // Fixed wire bytes, two signed integers, two color nibbles and filtered text.
 const CONNECT_MAX: usize =
     b"\xff\xff\xff\xffconnect  \"\\name\\\\playerclass\\\\topcolor\\\\bottomcolor\\\\spectator\\\\*cap\\A\"\n".len()
-    + 2 * 11 + 2 * 2 + 31 + 47;
+    + 2 * 11 + 2 * 2 + CONNECT_NAME_MAX + 47;
 
 struct ByteWriter<'a> {
     buf: &'a mut [u8],
@@ -726,7 +729,7 @@ fn build_connect(
     out.put(b"\xff\xff\xff\xffconnect ");
     out.number(portals);
     out.put(b" \"\\name\\");
-    out.field(name, 31);
+    out.field(name, CONNECT_NAME_MAX);
     out.put(b"\\playerclass\\");
     out.number(class);
     out.put(b"\\topcolor\\");
@@ -861,9 +864,9 @@ pub struct CommandFields {
     entities: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
     entity_sequence: *mut c_int,
     incoming_sequence: *const c_int,
-    presentation: *mut [crate::cl_parse_h2::Presentation; 32],
-    levels: *mut [c_int; 32],
-    players: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    presentation: *mut [crate::cl_parse_h2::Presentation; HW_MAX_CLIENTS],
+    levels: *mut [c_int; HW_MAX_CLIENTS],
+    players: *mut crate::cl_entities_hw::Players,
     local: *const c_int,
     movement: *mut crate::cl_predict_hw::Flags,
     predictor: *mut crate::cl_predict_hw::Predictor,

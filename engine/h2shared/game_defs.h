@@ -45,6 +45,7 @@
 #define DIST_EPSILON	(0.03125)	// 1/32 collision tolerance
 
 #define	MAX_STYLESTRING		64
+#define	MAX_SCOREBOARDNAME	32	// player name in client_t and scoreboard_t, including NUL
 
 //
 // stats are integers communicated to the client by the server
