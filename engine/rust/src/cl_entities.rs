@@ -323,6 +323,7 @@ mod reset {
         static CL_ResetFields: Reset;
         static mut v_bloodscreen: crate::texteff::Blood;
         fn V_ResetPunchAngle();
+        #[cfg(not(feature = "engine_storage"))]
         fn CL_ClearTEnts();
         fn CL_ClearEffects();
         fn CL_Muzzle_Clear();
@@ -375,8 +376,11 @@ mod reset {
             // SAFETY: each region spans exactly one zeroable level pool.
             unsafe { region.data.write_bytes(0, region.size) };
         }
-        // SAFETY: these synchronous subsystem resets own separate pools;
-        // no references to their contents are live across the calls.
+        #[cfg(feature = "engine_storage")]
+        // SAFETY: no stream draw or demo rewind is active during level reset.
+        unsafe { crate::cl_stream::clear() };
+        #[cfg(not(feature = "engine_storage"))]
+        // SAFETY: the replay observes the reset at the same point in the frame.
         unsafe { CL_ClearTEnts() };
         // SAFETY: effect storage is live and exclusively owned by the client.
         unsafe { CL_ClearEffects() };
