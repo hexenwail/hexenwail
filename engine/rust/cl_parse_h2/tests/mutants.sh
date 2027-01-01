@@ -62,7 +62,7 @@ while IFS='@' read -r name before after module; do
 done <<'MUTANTS'
 wrong-gamecode Quake finale@unsafe { FS_QuakeMode() } != QUAKEMAPS@unsafe { FS_QuakeMode() } == -QUAKEMAPS
 old inventory tail@protocol >= PROTOCOL_UH2_114 && !old@protocol >= PROTOCOL_UH2_114
-page count high bit@count & 127@count & 255
+page count high bit@count & ITEM_COUNT_MASK@count & 255
 page capacity@index + 1..pages.len()@index + 1..pages.len() - 1
 inventory callback order@return Some((artifact_id(i), value));@return Some((16 - artifact_id(i), value));
 model glow@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba.map(|v| v + 1.0);

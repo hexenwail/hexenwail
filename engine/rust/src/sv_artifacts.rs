@@ -7,6 +7,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::inventory_bits::{mask_slots, MASK_BYTES};
 use crate::msg_io::MSG_WriteByte;
 use crate::sizebuf::SizeBufC;
 
@@ -23,28 +24,29 @@ pub(crate) fn presence(mask: i32) -> i32 {
 }
 
 #[forbid(unsafe_code)]
-fn mask_bytes(emit: &mut impl FnMut(i32), mask: i32) {
-    for byte in mask.to_le_bytes() {
-        if byte != 0 {
-            emit(i32::from(byte));
-        }
+fn mask_bytes(emit: &mut impl FnMut(i32), mask: i32, header: i32) {
+    let bytes = mask.to_le_bytes();
+    for i in mask_slots(header) {
+        emit(i32::from(bytes[i]));
     }
 }
 
 #[forbid(unsafe_code)]
 fn masks(msg: &mut impl FnMut(i32), sc1: i32, sc2: i32) {
-    msg(presence(sc1) | (presence(sc2) << 4));
-    mask_bytes(msg, sc1);
-    mask_bytes(msg, sc2);
+    let first = presence(sc1);
+    let second = presence(sc2);
+    msg(first | (second << MASK_BYTES));
+    mask_bytes(msg, sc1, first);
+    mask_bytes(msg, sc2, second);
 }
 
 /// # Safety
 /// `msg` must be a live, exclusively writable engine sizebuf with storage
 /// and overflow policy valid for all the emitted bytes.
 #[cfg(feature = "sv_main_datagram")]
-pub(crate) unsafe fn write_mask_bytes(msg: *mut SizeBufC, mask: i32) {
+pub(crate) unsafe fn write_mask_bytes(msg: *mut SizeBufC, mask: i32, header: i32) {
     // SAFETY: the caller provides the sizebuf for the whole synchronous walk.
-    mask_bytes(&mut |byte| unsafe { MSG_WriteByte(msg, byte) }, mask);
+    mask_bytes(&mut |byte| unsafe { MSG_WriteByte(msg, byte) }, mask, header);
 }
 
 /// # Safety

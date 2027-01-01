@@ -169,17 +169,6 @@ mod delta {
         (sc1, sc2)
     }
 
-    pub(super) fn page_header(changed: c_int, more: bool) -> c_int {
-        inventory::presence(changed) | if more { 16 } else { 0 }
-    }
-
-    pub(super) fn items(changed: c_int, new: c_int) -> impl Iterator<Item = (usize, bool)> {
-        (0..u32::BITS).filter_map(move |i| {
-            let bit = 1u32 << i;
-            (changed as u32 & bit != 0).then_some((i as usize, new as u32 & bit != 0))
-        })
-    }
-
     // A local connection has no other build's buffer to fit inside.
     pub(super) fn wire_limit(link: c_int, remote_limit: Option<c_int>, cap: c_int) -> c_int {
         let wire = link.min(remote_limit.unwrap_or(link));
@@ -460,18 +449,19 @@ unsafe fn write_pages(msg: *mut SizeBufC, mut page: *mut InventoryPage) {
         let (changed, new, more) = unsafe {
             ((*page).changed_items, (*page).new_items, !(*page).next.is_null())
         };
-        let test = delta::page_header(changed, more);
+        let test = inventory::presence(changed) | if more { PAGE_MORE } else { 0 };
         // SAFETY: even an unchanged page sends its test byte.
         unsafe { MSG_WriteByte(msg, test) };
         if test != 0 {
             // SAFETY: mask and item writes all use the same live stream.
-            unsafe { inventory::write_mask_bytes(msg, changed) };
-            for (i, is_new) in delta::items(changed, new) {
+            unsafe { inventory::write_mask_bytes(msg, changed, test) };
+            for i in changed_slots(changed) {
+                let is_new = new & (1 << i) != 0;
                 // SAFETY: the mask has one bit per item slot. Read the ID
                 // only after the count write, with no outstanding page borrow.
                 unsafe {
                     let count = (*page).item_cnt[i];
-                    MSG_WriteByte(msg, count + if is_new { 128 } else { 0 });
+                    MSG_WriteByte(msg, count + if is_new { ITEM_HAS_ID } else { 0 });
                     if is_new {
                         MSG_WriteByte(msg, (*page).item_id[i]);
                     }
