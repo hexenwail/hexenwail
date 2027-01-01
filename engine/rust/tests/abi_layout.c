@@ -437,7 +437,7 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_statframes)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_svs_heartbeat_sequence)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_port_server)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_engine_version)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_ss_dead)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_sv_state)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -827,7 +827,7 @@ int main (void)
 	OFF(sv_main_hw_facts_t, svs_heartbeat_sequence, SvMainHwFacts, svs_heartbeat_sequence);
 	OFF(sv_main_hw_facts_t, port_server, SvMainHwFacts, port_server);
 	OFF(sv_main_hw_facts_t, engine_version, SvMainHwFacts, engine_version);
-	OFF(sv_main_hw_facts_t, ss_dead, SvMainHwFacts, ss_dead);
+	OFF(sv_main_hw_facts_t, sv_state, SvMainHwFacts, sv_state);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

@@ -69,6 +69,6 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	STATFRAMES,
 	S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
 	&sv_globals.defLosses, &sv_globals.attLosses,
-	ENGINE_VERSION, ss_dead
+	ENGINE_VERSION
 };
 

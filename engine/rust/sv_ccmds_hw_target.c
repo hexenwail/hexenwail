@@ -53,7 +53,7 @@ typedef struct {
 	size_t		v_flags, v_movetype, v_items, v_health, v_frags, cvar_string;
 	int		master_port, a2a_ping, max_qpath, max_ospath;
 	int		max_serverinfo, fs_userdir;
-	int		ss_active, dm_siege;
+	int		dm_siege;
 	int		it_shotgun;
 	int		class_paladin, class_cleric, class_necromancer, class_theif, class_demon, class_dwarf;
 	int		st_defender, st_attacker;
@@ -73,7 +73,7 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	offsetof (cvar_t, string),
 	PORT_MASTER, A2A_PING, MAX_QPATH, MAX_OSPATH,
 	MAX_SERVERINFO_STRING, FS_USERDIR,
-	ss_active, DM_SIEGE,
+	DM_SIEGE,
 	IT_SHOTGUN,
 	CLASS_PALADIN, CLASS_CLERIC, CLASS_NECROMANCER, CLASS_THEIF, CLASS_DEMON, CLASS_DWARF,
 	ST_DEFENDER, ST_ATTACKER

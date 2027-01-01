@@ -89,9 +89,8 @@ typedef struct sv_main_hw_facts_s
 	 * with; and PORT_SERVER, the port SV_InitNet opens without -port */
 	int	s2m_heartbeat, s2m_shutdown, port_server;
 	float **def_losses, **att_losses;
-	/* I2: *version and startup constants. */
+	/* I2: engine version used at startup. */
 	double	engine_version;
-	int	ss_dead;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;

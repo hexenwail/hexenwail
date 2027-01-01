@@ -122,6 +122,7 @@ use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED, CS_ZOMBIE};
+use crate::hw_server_state::SS_ACTIVE;
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_MSG_SIZE, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::hw_localinfo::{LOCALINFO, MAX_LOCALINFO_STRING};
 use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
@@ -182,7 +183,6 @@ struct TargetFacts {
     max_ospath: c_int,
     max_serverinfo: c_int,
     fs_userdir: c_int,
-    ss_active: c_int,
     dm_siege: c_int,
     it_shotgun: c_int,
     class_paladin: c_int,
@@ -682,7 +682,7 @@ unsafe fn map() -> VmResult<()> {
         // SAFETY: plain literal; re-read the current server state after printing.
         unsafe { con(c"map <levelname> : continue game on a new level\n") };
         // SAFETY: the target supplies the live server state.
-        if unsafe { *f.state } == f.ss_active {
+        if unsafe { *f.state } == SS_ACTIVE {
             // SAFETY: active map supplies two terminated strings for %s.
             unsafe { CON_Printf(PRINT_NORMAL, c"Current level: %s [ %s ]\n".as_ptr(), SV_GetLevelname(), f.name) };
         }
