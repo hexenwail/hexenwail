@@ -499,7 +499,7 @@ mod live {
         let point = || unsafe { [coord(), coord(), coord()] };
         let vector = || [float(), float(), float()];
         // SAFETY: the negotiated protocol describes the current packet.
-        let (protocol, js) = unsafe { crate::cl_parse_h2::effect_protocol() };
+        let (protocol, js19) = unsafe { crate::cl_parse_h2::wire_protocol() };
         let mut skin = 0.0;
         // SAFETY: a nonnegative byte selects one of 256 slots. Replacement
         // clears its entire numeric union before the kind-specific writes.
@@ -529,7 +529,7 @@ mod live {
                 f.pos = point();
                 // SAFETY: wire_angle reads the negotiated checked format.
                 f.angle = core::array::from_fn(|_| unsafe {
-                    crate::cl_parse_h2::wire_angle(hw == 0 && js != 0)
+                    crate::cl_parse_h2::wire_angle(hw == 0 && js19)
                 });
                 f.movedir = point();
                 f.color = short();
@@ -550,7 +550,7 @@ mod live {
                 smoke.velocity = vector();
                 smoke.framelength = float();
                 // Mission pack smoke carries an extra frame; HW ripple never does.
-                if kind != 75 && hw == 0 && protocol > 18 {
+                if kind != 75 && hw == 0 && protocol > crate::h2_protocol::PROTOCOL_RAVEN_111 {
                     smoke.frame = float();
                 }
             }

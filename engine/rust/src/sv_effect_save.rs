@@ -116,7 +116,7 @@ pub unsafe extern "C" fn SvEffect_Save(fh: *mut File) -> FileResult {
     // SAFETY: the caller owns the writable stream and the live table.
     let (output, table) = unsafe { (Output::new(fh), Table::new()) };
     #[cfg(feature = "sv_effect_h2")]
-    let require_frame = protocol() > facts().raven_111;
+    let require_frame = protocol() > PROTOCOL_RAVEN_111;
     #[cfg(feature = "sv_effect_hw")]
     let require_frame = false;
     codec::write(output, table, require_frame)
