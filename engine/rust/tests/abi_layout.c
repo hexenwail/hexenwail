@@ -394,11 +394,11 @@ RUST_ACCESSOR(WorldTargetFacts_offsetof_fl_set_trace)
 RUST_ACCESSOR(PhysTargetFacts_sizeof)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_v_hoverz)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_v_blocked)
-RUST_ACCESSOR(PhysTargetFacts_offsetof_max_edicts)
+RUST_ACCESSOR(PhysTargetFacts_offsetof_v_oldorigin)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_v_v_angle)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_v_movechain)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_edict_spawnwalk)
-RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
+RUST_ACCESSOR(PhysTargetFacts_offsetof_v_frame)
 /* Spawn loading pointers. */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_flush_textures)
@@ -784,11 +784,11 @@ int main (void)
 	SIZE(phys_target_facts_t, PhysTargetFacts);
 	OFF(phys_target_facts_t, v_hoverz, PhysTargetFacts, v_hoverz);
 	OFF(phys_target_facts_t, v_blocked, PhysTargetFacts, v_blocked);
-	OFF(phys_target_facts_t, max_edicts, PhysTargetFacts, max_edicts);
+	OFF(phys_target_facts_t, v_oldorigin, PhysTargetFacts, v_oldorigin);
 	OFF(phys_target_facts_t, v_v_angle, PhysTargetFacts, v_v_angle);
 	OFF(phys_target_facts_t, v_movechain, PhysTargetFacts, v_movechain);
 	OFF(phys_target_facts_t, edict_spawnwalk, PhysTargetFacts, edict_spawnwalk);
-	OFF(phys_target_facts_t, max_clients, PhysTargetFacts, max_clients);
+	OFF(phys_target_facts_t, v_frame, PhysTargetFacts, v_frame);
 
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
 	OFF(sv_main_spawn_facts_t, flush_textures, SvMainSpawnFacts, flush_textures);

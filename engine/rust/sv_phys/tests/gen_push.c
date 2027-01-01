@@ -1126,7 +1126,6 @@ int main (void)
 	int	iw, k;
 
 	if (Phys_TargetFacts.v_blocked != offsetof (entvars_t, blocked) ||
-	    Phys_TargetFacts.max_edicts != MAX_EDICTS ||
 	    World_TargetFacts.v_classname != offsetof (entvars_t, classname))
 	{
 		fprintf (stderr, "harness bug: the target shims are not this build's\n");

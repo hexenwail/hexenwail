@@ -57,7 +57,9 @@ use crate::sv_phys::Phys_MaxClients;
 use crate::sv_phys_push::{next_edict, physics_pusher};
 use crate::c_cast::cvt_c;
 use crate::movetypes::MOVETYPE_WALK;
-use crate::world_consts::{FL_MONSTER, FL_ONGROUND, SOLID_PHASE};
+#[cfg(feature = "world_trace_hw")]
+use crate::shared_consts::HW_MAX_CLIENTS;
+use crate::world_consts::{FL_MONSTER, FL_MOVECHAIN_ANGLE, FL_ONGROUND, SOLID_PHASE};
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_PointContents;
@@ -478,7 +480,7 @@ unsafe fn run_movechain(ent: *mut u8, first: *mut u8, old: movement::Pose) -> Vm
         let chainmoved = unsafe {
             let origin = v(child, f.v_origin).cast::<Vec3>();
             *origin = movement::translate(delta.origin, *origin);
-            if flags(child) & p.fl_movechain_angle != 0 {
+            if flags(child) & FL_MOVECHAIN_ANGLE != 0 {
                 let angles = v(child, f.v_angles).cast::<Vec3>();
                 *angles = movement::translate(delta.angles, *angles);
             }
@@ -731,7 +733,7 @@ pub(crate) unsafe fn physics_frame_hw() -> VmResult<()> {
     // SAFETY: the server owns the initialized frame context.
     unsafe { prog_start_frame() }?;
     // SAFETY: read the world base after StartFrame; HW client slots are fixed.
-    let (first, max_clients) = unsafe { (World_SvEdicts(), pf().max_clients) };
+    let first = unsafe { World_SvEdicts() };
     // SAFETY: unlike H2, this count must be re-read after every entity.
     let count = || unsafe { Phys_NumEdicts() };
     movement::walk(first, count, |ent, i| {
@@ -742,7 +744,7 @@ pub(crate) unsafe fn physics_frame_hw() -> VmResult<()> {
                 // SAFETY: HW retouches even stationary clients before dispatch.
                 unsafe { link_edict(ent, 1) }?;
             }
-            if i == 0 || i > max_clients {
+            if i == 0 || i > HW_MAX_CLIENTS as c_int {
                 // SAFETY: the slot persists across triggers. Clients instead
                 // move from packets. Consume the post-dispatch missile global.
                 unsafe { run_entity(ent) }?;
