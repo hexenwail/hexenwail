@@ -21,8 +21,6 @@ use crate::Text;
 use crate::libc_ffi::{developer, CON_Printf};
 
 #[no_mangle]
-pub static mut snd_mute_starts: i32 = 0;
-#[no_mangle]
 pub static mut bgmloop: i32 = 1;
 #[no_mangle]
 pub static mut bgm_extmusic: CvarC = CvarC::new(c"bgm_extmusic", c"0", 1);
