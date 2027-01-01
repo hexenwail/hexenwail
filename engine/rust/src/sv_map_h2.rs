@@ -70,6 +70,17 @@ pub static mut current_skill: i32 = 0;
 #[no_mangle]
 pub static mut sv_max_edicts: i32 = MAX_EDICTS;
 
+// Standalone spawn, connect and host replays supply the map's page allocator.
+#[cfg(feature = "sv_main_inv")]
+pub use crate::sv_main_inv::SV_ClientInventoryPage;
+#[cfg(all(
+    not(feature = "sv_main_inv"),
+    any(feature = "sv_main_spawn", feature = "sv_main_connect", feature = "host_spawn_replay")
+))]
+extern "C" {
+    pub(crate) fn SV_ClientInventoryPage(clientnum: i32) -> *mut super::InventoryPage;
+}
+
 #[path = "effect_types.rs"]
 pub(crate) mod effect_types;
 use effect_types::Effect;
