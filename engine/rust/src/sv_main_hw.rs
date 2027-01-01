@@ -834,7 +834,8 @@ use crate::msg_io::{
     MSG_WriteShort, MSG_WriteString,
 };
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
-use crate::hw_redirect::{A2C_PRINT, RD_PACKET};
+use crate::hw_protocol::A2C_PRINT;
+use crate::hw_redirect::RD_PACKET;
 use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, SRC_COMMAND};
 use crate::shared_consts::{HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_SERVERINFO_STRING};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};

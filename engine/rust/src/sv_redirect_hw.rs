@@ -14,7 +14,8 @@ use core::ptr;
 
 use crate::hw_client_state::CS_FREE;
 use crate::hw_server_state::SS_DEAD;
-use crate::hw_redirect::{A2C_PRINT, RD_CLIENT, RD_NONE, RD_PACKET};
+use crate::hw_protocol::A2C_PRINT;
+use crate::hw_redirect::{RD_CLIENT, RD_NONE, RD_PACKET};
 use crate::hw_print_levels::PRINT_HIGH;
 use crate::print_flags::{PRINT_DEVEL as DEVEL, PRINT_TERMONLY as TERM_ONLY};
 use crate::svc_ops::{SVC_PRINT, SVC_STUFFTEXT};

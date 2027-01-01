@@ -12,6 +12,12 @@
 _Static_assert (MAX_CLIENTS == 32 && MAX_PLAYER_CLASS == 6, "Rust HW client and class limits");
 _Static_assert (UPDATE_BACKUP == 64, "Rust HW client frame history");
 _Static_assert (RD_PACKET == 2 && A2C_PRINT == 'n' && src_command == 1, "HW console replies");
+_Static_assert (OLD_PROTOCOL_VERSION == 24 && PROTOCOL_VERSION == 25 && PROTOCOL_VERSION_EXT == 26 &&
+	PROTOCOL_VERSION_HEXENWAIL_1 == 100, "HW wire versions");
+_Static_assert (A2S_ECHO == 'g' && S2C_CONNECTION == 'j' && A2A_PING == 'k' &&
+	A2A_ACK == 'l' && A2A_NACK == 'm', "HW connectionless opcodes");
+_Static_assert (S2M_HEARTBEAT == 'a' && S2M_SHUTDOWN == 'C' && PORT_MASTER == 26900 &&
+	PORT_SERVER == 26950, "HW master protocol");
 _Static_assert (_PRINT_NORMAL == 0 && _PRINT_TERMONLY == 1 && _PRINT_DEVEL == 2, "Rust console print flags");
 _Static_assert (PRINT_HIGH == 2, "Rust HW high print level");
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");

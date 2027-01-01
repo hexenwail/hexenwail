@@ -66,12 +66,35 @@ pub(crate) mod hw_client_state {
     pub const CS_SPAWNED: i32 = 3;
 }
 
-// server.h redirect_t and protocol.h's connectionless print reply.
+// server.h redirect_t.
 #[allow(dead_code)]
 pub(crate) mod hw_redirect {
     pub const RD_NONE: i32 = 0;
     pub const RD_CLIENT: i32 = 1;
     pub const RD_PACKET: i32 = 2;
+}
+
+// HexenWorld protocol.h. Clients can read legacy v24; servers negotiate v25+.
+#[allow(dead_code)]
+pub(crate) mod hw_protocol {
+    pub const OLD_PROTOCOL_VERSION: i32 = 24;
+    pub const PROTOCOL_VERSION: i32 = 25;
+    pub const PROTOCOL_VERSION_EXT: i32 = 26;
+    pub const PROTOCOL_VERSION_HEXENWAIL_1: i32 = 100;
+
+    pub fn supported(version: i32) -> bool {
+        matches!(version, PROTOCOL_VERSION | PROTOCOL_VERSION_EXT | PROTOCOL_VERSION_HEXENWAIL_1)
+    }
+
+    pub const PORT_MASTER: i32 = 26900;
+    pub const PORT_SERVER: i32 = 26950;
+    pub const A2S_ECHO: i32 = b'g' as i32;
+    pub const S2C_CONNECTION: i32 = b'j' as i32;
+    pub const A2A_PING: i32 = b'k' as i32;
+    pub const A2A_ACK: i32 = b'l' as i32;
+    pub const A2A_NACK: i32 = b'm' as i32;
+    pub const S2M_HEARTBEAT: i32 = b'a' as i32;
+    pub const S2M_SHUTDOWN: i32 = b'C' as i32;
     pub const A2C_PRINT: i32 = b'n' as i32;
 }
 // engine/h2shared/server_defs.h: edict movetype values shared across H2 and HW.
