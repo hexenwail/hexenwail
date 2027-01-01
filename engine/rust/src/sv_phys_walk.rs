@@ -54,7 +54,7 @@ use core::ffi::c_int;
 use crate::movement::{basis, dot, water::{self, Probe}, GROUND_NORMAL_Z, STEP_SIZE};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::{
-    fly_move, ma_frametime, push_entity, run_think, vi, Phys_HostFrametime, SV_AddGravity,
+    fly_move, ma_frametime, push_entity, run_think, vi, SV_AddGravity,
     SV_CheckVelocity, SV_FlyExtras,
 };
 #[cfg(not(feature = "world_trace_hw"))]
@@ -71,15 +71,13 @@ use core::ffi::{c_char, c_uint};
 use crate::print_flags::PRINT_DEVEL;
 
 #[cfg(not(feature = "world_trace_hw"))]
+use crate::libc_ffi::{host_frametime, sv_player};
+#[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
-    fn Phys_SvPlayer() -> *mut u8;
     fn Phys_NoStep() -> c_int;
     fn Phys_ClientActive(num: c_int) -> c_int;
     fn Phys_PlayerPreThink() -> c_int;
     fn Phys_PlayerPostThink() -> c_int;
-
-
-
     #[cfg(not(feature = "sv_phys_move"))]
     fn SV_Physics_Toss(ent: *mut u8);
 }
@@ -179,12 +177,12 @@ mod engine {
         pub(super) fn no_step(self) -> bool {
             // SAFETY: the server exposes the current cvar and sv_player.
             // The latter is deliberately not necessarily this player.
-            unsafe { Phys_NoStep() != 0 || flags(Phys_SvPlayer()) & pf().fl_waterjump != 0 }
+            unsafe { Phys_NoStep() != 0 || flags(sv_player) & pf().fl_waterjump != 0 }
         }
 
         pub(super) fn frame_time(self) -> f64 {
             // SAFETY: the server thread owns the current frame.
-            unsafe { Phys_HostFrametime() }
+            unsafe { host_frametime }
         }
 
         pub(super) fn stuck(self) -> bool {
@@ -293,9 +291,9 @@ mod engine {
         pub(super) fn fly(self) -> VmResult<()> {
             // SAFETY: null declines optional wall output; the slot survives
             // callbacks. Resample frame time for hover and friction.
-            unsafe { fly_move(self.0, Phys_HostFrametime() as f32, core::ptr::null_mut())? };
+            unsafe { fly_move(self.0, host_frametime as f32, core::ptr::null_mut())? };
             // SAFETY: same slot, no borrowed state from fly_move.
-            unsafe { SV_FlyExtras(self.0, Phys_HostFrametime() as f32, core::ptr::null_mut()) };
+            unsafe { SV_FlyExtras(self.0, host_frametime as f32, core::ptr::null_mut()) };
             Ok(())
         }
 

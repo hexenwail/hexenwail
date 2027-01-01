@@ -91,8 +91,7 @@ typedef struct {
 #include "sv_main_hw_target.h"
 const world_target_facts_t World_TargetFacts;
 const phys_target_facts_t Phys_TargetFacts;
-double Phys_HostFrametime (void) { return 0; }
-struct edict_s *Phys_SvPlayer (void) { return NULL; }
+struct edict_s *sv_player;
 float Phys_MaxVelocity (void) { return 0; }
 float Phys_Gravity (void) { return 0; }
 int Phys_EdictSize (void) { return 0; }
@@ -108,8 +107,6 @@ int Phys_PlayerPostThink (void) { return 0; }
 float *Phys_ForceRetouch (void) { return NULL; }
 int Phys_StartFrame (void) { return 0; }
 int *Phys_PhysicsWalk (void) { return NULL; }
-double Phys_Realtime (void) { return 0; }
-double *Phys_HostFrametimePtr (void) { return NULL; }
 double *Phys_SvTimePtr (void) { return NULL; }
 int Phys_FreezeNonClients (void) { return 0; }
 float *Phys_FrameTimeGlobal (void) { return NULL; }

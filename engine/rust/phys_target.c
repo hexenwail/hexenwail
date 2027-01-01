@@ -47,16 +47,6 @@ const phys_target_facts_t Phys_TargetFacts =
 #endif
 };
 
-double Phys_HostFrametime (void)
-{
-	return host_frametime;
-}
-
-struct edict_s *Phys_SvPlayer (void)
-{
-	return sv_player;
-}
-
 float Phys_MaxVelocity (void)
 {
 	return sv_maxvelocity.value;
@@ -81,69 +71,42 @@ int Phys_NumEdicts (void)
 	return sv.num_edicts;
 }
 
+#ifndef H2W
 int Phys_MaxClients (void)
 {
-#ifdef H2W
-	return 0;
-#else
 	return svs.maxclients;
-#endif
 }
 
 int Phys_MapChecks (void)
 {
-#ifdef H2W
-	return 0;
-#else
 	return map_checks.integer;
-#endif
 }
 
 float Phys_Elevators (void)
 {
-#ifdef H2W
-	return 0;
-#else
 	return sv_gameplayfix_elevators.value;
-#endif
 }
 
 int Phys_NoStep (void)
 {
-#ifdef H2W
-	return 0;
-#else
 	return sv_nostep.integer;
-#endif
 }
 
 int Phys_ClientActive (int num)
 {
-#ifdef H2W
-	(void) num;
-	return 0;
-#else
 	return svs.clients[num - 1].active;
-#endif
 }
 
 int Phys_PlayerPreThink (void)
 {
-#ifdef H2W
-	return 0;
-#else
 	return *sv_globals.PlayerPreThink;
-#endif
 }
 
 int Phys_PlayerPostThink (void)
 {
-#ifdef H2W
-	return 0;
-#else
 	return *sv_globals.PlayerPostThink;
-#endif
 }
+#endif
 
 float *Phys_ForceRetouch (void)
 {
@@ -155,19 +118,10 @@ int Phys_StartFrame (void)
 	return *sv_globals.StartFrame;
 }
 
+#ifndef H2W
 int *Phys_PhysicsWalk (void)
 {
 	return &sv_physics_walk;
-}
-
-double Phys_Realtime (void)
-{
-	return realtime;
-}
-
-double *Phys_HostFrametimePtr (void)
-{
-	return &host_frametime;
 }
 
 double *Phys_SvTimePtr (void)
@@ -177,30 +131,20 @@ double *Phys_SvTimePtr (void)
 
 int Phys_FreezeNonClients (void)
 {
-#ifdef H2W
-	return 0;
-#else
 	return sv_freezenonclients.integer;
-#endif
 }
+#else
 
 float *Phys_FrameTimeGlobal (void)
 {
-#ifdef H2W
 	return sv_globals.frametime;
-#else
-	return NULL;
-#endif
 }
 
 int *Phys_Newmis (void)
 {
-#ifdef H2W
 	return sv_globals.newmis;
-#else
-	return NULL;
-#endif
 }
+#endif
 
 const char *Phys_WaterSound (void)
 {
@@ -211,20 +155,14 @@ const char *Phys_WaterSound (void)
 	return "misc/hith2o.wav";
 }
 
+#ifdef H2W
 float Phys_MinTic (void)
 {
-#ifdef H2W
 	return sv_mintic.value;
-#else
-	return 0;
-#endif
 }
 
 float Phys_MaxTic (void)
 {
-#ifdef H2W
 	return sv_maxtic.value;
-#else
-	return 0;
-#endif
 }
+#endif

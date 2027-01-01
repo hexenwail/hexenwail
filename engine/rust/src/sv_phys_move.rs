@@ -50,8 +50,10 @@ use crate::mathlib::Vec3;
 
 use crate::sv_phys::{
     fly_move, free, ma_frametime, pf, push_entity, run_think, vi, ClipVelocity,
-    Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity,
+    SV_AddGravity, SV_CheckVelocity,
 };
+#[cfg(not(feature = "world_trace_hw"))]
+use crate::sv_phys::Phys_MaxClients;
 use crate::sv_phys_push::{next_edict, physics_pusher};
 use crate::c_cast::cvt_c;
 use crate::sv_phys::PhysTargetFacts;
@@ -237,17 +239,14 @@ extern "C" {
     fn Phys_ForceRetouch() -> *mut f32;
     fn Phys_StartFrame() -> c_int;
     fn Phys_WaterSound() -> *const c_char;
-
-
     fn SV_StartSound(entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32);
 }
 
-use crate::libc_ffi::{Phys_Gravity, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{host_frametime, Phys_Gravity, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
 #[cfg(feature = "world_trace_hw")]
-use crate::libc_ffi::Phys_FrameTimeGlobal;
+use crate::libc_ffi::{realtime, Phys_FrameTimeGlobal};
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
-    fn Phys_MaxClients() -> c_int;
     fn Phys_FreezeNonClients() -> c_int;
     fn Phys_PhysicsWalk() -> *mut c_int;
     fn Phys_SvTimePtr() -> *mut f64;
@@ -256,8 +255,6 @@ use crate::libc_ffi::Sys_Error;
 
 #[cfg(feature = "world_trace_hw")]
 extern "C" {
-    fn Phys_HostFrametimePtr() -> *mut f64;
-    fn Phys_Realtime() -> f64;
     fn Phys_Newmis() -> *mut c_int;
     fn Phys_MinTic() -> f32;
     fn Phys_MaxTic() -> f32;
@@ -364,7 +361,7 @@ pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
     // SAFETY: the angles, angular velocity and velocity are complete vec3s.
     let delta = unsafe {
         ma_frametime(v(ent, f.v_angles), v(ent, p.v_avelocity));
-        movement::displacement(*velocity.cast(), Phys_HostFrametime())
+        movement::displacement(*velocity.cast(), host_frametime)
     };
     // SAFETY: delta lives through the push; callbacks may invalidate contents.
     let trace = unsafe { push_entity(ent, delta.as_ptr()) }?;
@@ -431,7 +428,7 @@ pub(crate) unsafe fn physics_step(ent: *mut u8) -> VmResult<()> {
         unsafe {
             gravity(ent);
             SV_CheckVelocity(ent);
-            fly_move(ent, Phys_HostFrametime() as f32, core::ptr::null_mut())?;
+            fly_move(ent, host_frametime as f32, core::ptr::null_mut())?;
         }
         // SAFETY: only slot addresses persist through impacts and triggers.
         unsafe { link_edict(ent, 1) }?;
@@ -638,7 +635,7 @@ pub(crate) unsafe fn physics_frame() -> VmResult<()> {
     // SAFETY: recheck after callbacks; frozen entities must not age.
     if unsafe { Phys_FreezeNonClients() } == 0 {
         // SAFETY: the server owns both clocks.
-        unsafe { *Phys_SvTimePtr() += Phys_HostFrametime() };
+        unsafe { *Phys_SvTimePtr() += host_frametime };
     }
     Ok(())
 }
@@ -663,7 +660,7 @@ crate::vm_export!(SV_RunEntity, Phys_TryRunEntity, run_entity(ent: *mut u8));
 #[cfg(feature = "world_trace_hw")]
 pub(crate) unsafe fn run_entity(ent: *mut u8) -> VmResult<()> {
     // SAFETY: the HW target includes lastruntime in every initialized slot.
-    let (last, now) = unsafe { (v(ent, pf().v_lastruntime), Phys_Realtime() as f32) };
+    let (last, now) = unsafe { (v(ent, pf().v_lastruntime), realtime as f32) };
     // SAFETY: compare and stamp before any callback on the server thread.
     if unsafe { *last } == now {
         return Ok(());
@@ -696,7 +693,7 @@ pub(crate) unsafe fn run_newmis() -> VmResult<()> {
     // so an additional spawn during the callback is not lost.
     let ent = unsafe {
         let ent = prog_to_edict(offset);
-        *Phys_HostFrametimePtr() = 0.05;
+        host_frametime = 0.05;
         *newmis = 0;
         ent
     };
@@ -716,17 +713,17 @@ pub(crate) unsafe fn physics_frame_hw() -> VmResult<()> {
     static mut OLD_TIME: f64 = 0.0;
     // SAFETY: OLD_TIME and the server clocks are serialized by the HW host.
     let (now, elapsed, min, max) = unsafe {
-        let now = Phys_Realtime();
+        let now = realtime;
         (now, now - OLD_TIME, Phys_MinTic(), Phys_MaxTic())
     };
     let Some(dt) = movement::tick(elapsed, min, max) else {
         // SAFETY: even a skipped tick publishes the elapsed host time.
-        unsafe { *Phys_HostFrametimePtr() = elapsed };
+        unsafe { host_frametime = elapsed };
         return Ok(());
     };
     // SAFETY: commit both host and VM clocks before StartFrame.
     unsafe {
-        *Phys_HostFrametimePtr() = dt;
+        host_frametime = dt;
         OLD_TIME = now;
         *Phys_FrameTimeGlobal() = dt as f32;
     }

@@ -60,7 +60,9 @@ use crate::mathlib::Vec3;
 #[cfg(feature = "world_trace_hw")]
 use crate::movement::length_f32;
 use crate::movement::rotation;
-use crate::sv_phys::{copy3, free, pf, push_entity, vi, PhysTargetFacts, Phys_HostFrametime};
+use crate::sv_phys::{copy3, free, pf, push_entity, vi, PhysTargetFacts};
+#[cfg(not(feature = "world_trace_hw"))]
+use crate::sv_phys::Phys_MaxClients;
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, World_SvEdicts};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_TestEntityPosition;
@@ -79,15 +81,12 @@ use crate::shared_consts::DIST_EPSILON;
 
 extern "C" {
     fn Phys_EdictSize() -> c_int;
-
-
 }
-use crate::libc_ffi::{abort, CON_Printf, NUM_FOR_EDICT, PR_GetString};
+use crate::libc_ffi::{abort, host_frametime, CON_Printf, NUM_FOR_EDICT, PR_GetString};
 
 use crate::libc_ffi::{Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
-    fn Phys_MaxClients() -> c_int;
     fn Phys_MapChecks() -> c_int;
     fn Phys_Elevators() -> f32;
 }
@@ -214,7 +213,7 @@ mod engine {
 
         pub(super) fn frame_time(self) -> f64 {
             // SAFETY: the server owns the current frame.
-            unsafe { Phys_HostFrametime() }
+            unsafe { host_frametime }
         }
 
         pub(super) fn time(self) -> f32 {
