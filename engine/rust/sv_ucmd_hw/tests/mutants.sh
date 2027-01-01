@@ -67,6 +67,8 @@ mutants=(
 	'KILL|spawn omits the last lightstyle|s/f\.lightstyles, HW_MAX_LIGHTSTYLES\)/f.lightstyles, HW_MAX_LIGHTSTYLES - 1)/'
 	'KILL|spawn leaves the last stat cached|lib.rs:s/MAX_CL_STATS: usize = 32/MAX_CL_STATS: usize = 31/'
 	'KILL|MIDI name framed as stufftext|s/Byte\(HW_SVC_MIDI_NAME\)/Byte(SVC_STUFFTEXT)/'
+	'KILL|cache the signon movevars before overflow|movement.rs:s/\$\(crate::msg_io::MSG_WriteFloat/let saved = (\&raw const movevars).read(); $&/; s/movevars\.\$field/saved.\$field/'
+	'KILL|cache the signon channel before overflow|movement.rs:s/\$\(crate::msg_io::MSG_WriteFloat/let msg = out(); $&/; s/MSG_WriteFloat\(out\(\),/MSG_WriteFloat(msg,/'
 )
 
 pick=()

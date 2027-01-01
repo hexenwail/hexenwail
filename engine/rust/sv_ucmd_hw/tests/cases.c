@@ -128,6 +128,7 @@ struct fixture {
 	unsigned seed;
 	int float_mode;			/* 0 any, 1 finite only, 2 no NaN */
 	int host, cl, max_edicts, move_client, no_gravity, no_maxspeed, drop_zombie;
+	int redirect_movevars;
 	char text[MSGMAX];		/* UCMD's command line */
 	int msglen;			/* CLIENTMSG's packet */
 	byte msg[MSGMAX];
@@ -336,6 +337,15 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 	va_end (args);
 	logf_ ("CON %u %s", flags, text);
 	state ("  after CON");
+	if (fx.redirect_movevars) {
+		/* The overflowing stopspeed was already sampled. Following fields
+		 * must see both the new channel and the changed map settings. */
+		fx.redirect_movevars = 0;
+		movevars.stopspeed = -1;
+		movevars.wateraccelerate = -0.0f;
+		host_client = &svs.clients[(client_index (host_client) + 1) % MAX_CLIENTS];
+		SZ_Init (&host_client->netchan.message, host_client->netchan.message_buf, MAX_MSGLEN);
+	}
 }
 
 void SV_ClientPrintf (client_t *cl, int level, const char *fmt, ...)
@@ -611,6 +621,12 @@ void *Hunk_AllocName (int size, const char *name) { (void) size; (void) name; ab
 const char *SV_GetLevelname (void)
 {
 	logf_ ("SV_GetLevelname\n");
+	sizebuf_t *msg = &host_client->netchan.message;
+	if (obs && fx.kind == UCMD && fx.seed % 7 == 0 && msg->maxsize == MAX_MSGLEN && msg->allowoverflow) {
+		/* Leave room for the empty level name and gravity only. */
+		msg->cursize = MAX_MSGLEN - 1 - 4;
+		fx.redirect_movevars = 1;
+	}
 	return fx.seed % 7 ? "The Ruined Village" : "";
 }
 
