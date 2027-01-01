@@ -50,8 +50,8 @@
 // LAYOUTS
 //
 // The client_t, client_frame_t, edict_t and entvars_t members, the widths of
-// name and userinfo, sizeof (client_t), the svc numbers and the other header
-// constants come from engine/rust/sv_main_hw_target.c, compiled with hwsv's
+// name and userinfo, sizeof (client_t), HW scoreboard opcodes and other
+// header constants come from engine/rust/sv_main_hw_target.c, compiled with hwsv's
 // headers; so do svs.clients, sv.time and the slots for the two loss
 // counts, read at call time.  Info_ValueForKey, Info_SetValueForKey and
 // Info_RemovePrefixedKeys are info_str.rs's, the MSG_Write* functions
@@ -678,7 +678,7 @@
 // Master_Shutdown is private here. The operator commands and this module
 // share the master addresses and file slots. SV_InitNet reads the live host
 // arguments directly. The facts table supplies the heartbeat offsets,
-// svc_print, S2M_HEARTBEAT, S2M_SHUTDOWN and PORT_SERVER. The variadic
+// S2M_HEARTBEAT, S2M_SHUTDOWN and PORT_SERVER. The variadic
 // CON_Printf and q_snprintf stay C.
 // SV_Error, variadic, stays in sv_main.c and calls the two here.
 //
@@ -831,6 +831,7 @@ use crate::msg_io::{
     MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
+use crate::svc_ops::{SVC_DISCONNECT, SVC_PRINT, SVC_TIME};
 use crate::vm_callback::{execute, VmResult};
 
 /// sv_main_hw_target.h's `sv_main_hw_facts_t`.
@@ -918,7 +919,6 @@ pub struct SvMainHwFacts {
     pub msg_updatesiegeinfo: c_int,
     pub msg_updatesiegeteam: c_int,
     pub msg_updatesiegelosses: c_int,
-    pub msg_time: c_int,
     pub msg_updateping: c_int,
     pub msg_updateentertime: c_int,
     pub msg_updateuserinfo: c_int,
@@ -936,7 +936,6 @@ pub struct SvMainHwFacts {
     pub max_datagram: c_int,
     pub cs_free: c_int,
     pub cs_zombie: c_int,
-    pub msg_disconnect: c_int,
     pub print_high: c_int,
     pub cvar_changed: c_int,
     pub max_serverinfo_string: c_int,
@@ -947,7 +946,6 @@ pub struct SvMainHwFacts {
     pub num_spawn_parms: c_int,
     pub whensaid_count: c_int,
     pub statframes: c_int,
-    pub msg_print: c_int,
     pub s2m_heartbeat: c_int,
     pub s2m_shutdown: c_int,
     pub port_server: c_int,
@@ -1442,7 +1440,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
             crate::hw_score::write_losses(buf, h.msg_updatesiegelosses, h.def_losses, h.att_losses);
 
             // send server time upon connection
-            MSG_WriteByte(buf, h.msg_time);
+            MSG_WriteByte(buf, SVC_TIME);
             MSG_WriteFloat(buf, *h.sv_time as f32);
         }
     }
@@ -2231,7 +2229,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
 
     // add the disconnect
     // SAFETY: The live slot owns the initialized netchan message buffer.
-    unsafe { MSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), h.msg_disconnect) };
+    unsafe { MSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), SVC_DISCONNECT) };
 
     // SAFETY: The target state member is initialized for every slot.
     if unsafe { int_at(drop, h.client_state) } == h.cs_spawned {
@@ -3046,10 +3044,10 @@ pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
     // message and disconnect before handing its bytes to any channel.
     unsafe {
         SZ_Clear(msg);
-        MSG_WriteByte(msg, h.msg_print);
+        MSG_WriteByte(msg, SVC_PRINT);
         MSG_WriteByte(msg, h.print_high);
         MSG_WriteString(msg, message);
-        MSG_WriteByte(msg, h.msg_disconnect);
+        MSG_WriteByte(msg, SVC_DISCONNECT);
     }
 
     for cl in client_slots() {

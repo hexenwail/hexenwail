@@ -13,6 +13,7 @@ _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
 _Static_assert (sizeof (server_state_t) == sizeof (int), "Rust HW server state");
+_Static_assert (svc_disconnect == 2 && svc_time == 7 && svc_print == 8, "shared server opcodes");
 
 #define C(member)	offsetof (client_t, member)
 #define V(member)	offsetof (entvars_t, member)
@@ -52,18 +53,18 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
 	svc_updatedminfo, svc_updatesiegeinfo, svc_updatesiegeteam,
-	svc_updatesiegelosses, svc_time, svc_updateping,
+	svc_updatesiegelosses, svc_updateping,
 	svc_updateentertime, svc_updateuserinfo,
 	_PRINT_NORMAL, FS_USERDIR, A2C_PRINT,
 	cs_connected, _PRINT_DEVEL, RD_PACKET, src_command,
 	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM,
-	cs_free, cs_zombie, svc_disconnect, PRINT_HIGH,
+	cs_free, cs_zombie, PRINT_HIGH,
 	CVAR_CHANGED, MAX_SERVERINFO_STRING,
 	S2C_CONNECTION, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
 	PROTOCOL_VERSION_HEXENWAIL_1, NUM_SPAWN_PARMS,
 	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0]),
 	STATFRAMES,
-	svc_print, S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
+	S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
 	&sv_globals.defLosses, &sv_globals.attLosses,
 	ENGINE_VERSION, ss_dead, _PRINT_TERMONLY
 };

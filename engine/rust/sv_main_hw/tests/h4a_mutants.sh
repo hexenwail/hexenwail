@@ -37,9 +37,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mutants=(
 	'CONTROL|a comment changes|s/\Q\/\/ become free in a few seconds\E/\/\/ becomes free soon/'
 	# SV_DropClient: the disconnect
-	'KILL|the disconnect not written|s/\Q    unsafe { MSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), h.msg_disconnect) };\E\n\Q\E//'
-	'KILL|the disconnect to everyone|s/\QMSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), h.msg_disconnect)\E/MSG_WriteByte(h.reliable_datagram, h.msg_disconnect)/'
-	'KILL|the wrong svc|s/\Qcast::<SizeBufC>(), h.msg_disconnect)\E/cast::<SizeBufC>(), h.msg_disconnect + 1)/'
+	'KILL|the disconnect not written|s/\Q    unsafe { MSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), SVC_DISCONNECT) };\E\n\Q\E//'
+	'KILL|the disconnect to everyone|s/\QMSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), SVC_DISCONNECT)\E/MSG_WriteByte(h.reliable_datagram, SVC_DISCONNECT)/'
+	'KILL|the wrong svc|s/\Qcast::<SizeBufC>(), SVC_DISCONNECT)\E/cast::<SizeBufC>(), SVC_DISCONNECT + 1)/'
 	# SV_DropClient: the progs
 	'KILL|connected clients run the progs|s/\Qunsafe { int_at(drop, h.client_state) } == h.cs_spawned\E/unsafe { int_at(drop, h.client_state) } >= h.cs_connected/'
 	'KILL|spectator 1 alone is a spectator|s/\Qunsafe { int_at(drop, h.client_spectator) } == 0\E/unsafe { int_at(drop, h.client_spectator) } != 1/'
