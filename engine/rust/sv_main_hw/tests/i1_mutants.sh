@@ -45,8 +45,8 @@ mutants=(
 	'KILL|the time not kept|s/\Q    unsafe { *last_heartbeat() = realtime };\E\n\Q\E//'
 	'KILL|the time kept before the test|s/\Q    unsafe { *last_heartbeat() = realtime };\E\n\Q\E//; s/\Q    if unsafe { rules::too_early(realtime, *last_heartbeat()) } {\E\n\Q\E/    let rt0 = unsafe { *last_heartbeat() };\n    unsafe { *last_heartbeat() = realtime };\n    if unsafe { rules::too_early(realtime, rt0) } {\n/'
 	# Master_Heartbeat: the count and the text
-	'KILL|only the spawned counted|s/\Qif state == h.cs_connected || state == h.cs_spawned {\E/if state == h.cs_spawned {/'
-	'KILL|odd states counted active|s/\Qif state == h.cs_connected || state == h.cs_spawned {\E/if state as c_uint >= h.cs_connected as c_uint {/'
+	'KILL|only the spawned counted|s/\Qif state == CS_CONNECTED || state == CS_SPAWNED {\E/if state == CS_SPAWNED {/'
+	'KILL|odd states counted active|s/\Qif state == CS_CONNECTED || state == CS_SPAWNED {\E/if state as c_uint >= CS_CONNECTED as c_uint {/'
 	'KILL|the count a slot short|s/(\Qlet mut active: c_int = 0;\E\n\Q    for cl in client_slots()\E)/$1.take(MAX_CLIENTS - 1)/'
 	'KILL|the sequence not counted|s/\Q    *sequence = (*sequence).wrapping_add(1);\E\n//'
 	'KILL|the sequence saturates|s/\Q*sequence = (*sequence).wrapping_add(1);\E/*sequence = (*sequence).saturating_add(1);/'
@@ -68,9 +68,9 @@ mutants=(
 	'KILL|net_message not cleared|s/\Q    SZ_Clear(msg);\E\n//'
 	'KILL|the print at PRINT_LOW|s/\QMSG_WriteByte(msg, PRINT_HIGH);\E/MSG_WriteByte(msg, 0);/'
 	'KILL|no disconnect|s/\Q        MSG_WriteByte(msg, SVC_DISCONNECT);\E\n//'
-	'KILL|the transmit test signed|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } >= h.cs_spawned {/'
-	'KILL|only cs_spawned transmitted|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } == h.cs_spawned {/'
-	'KILL|connected clients transmitted|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {\E/if unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_connected as c_uint {/'
+	'KILL|the transmit test signed|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= CS_SPAWNED as c_uint {\E/if unsafe { int_at(cl, h.client_state) } >= CS_SPAWNED {/'
+	'KILL|only cs_spawned transmitted|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= CS_SPAWNED as c_uint {\E/if unsafe { int_at(cl, h.client_state) } == CS_SPAWNED {/'
+	'KILL|connected clients transmitted|s/\Qif unsafe { int_at(cl, h.client_state) } as c_uint >= CS_SPAWNED as c_uint {\E/if unsafe { int_at(cl, h.client_state) } as c_uint >= CS_CONNECTED as c_uint {/'
 	'KILL|cursize read before the loop|s/\Q        MSG_WriteByte(msg, SVC_DISCONNECT);\E\n\Q    }\E\n\Q\E/        MSG_WriteByte(msg, SVC_DISCONNECT);\n    }\n    let size0 = unsafe { (*msg).cursize };\n/; s/\Q            unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data) };\E\n\Q\E/            unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), size0, (*msg).data) };\n/'
 	'KILL|the whole buffer transmitted|s/\QNetchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data);\E/Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).maxsize, (*msg).data);/'
 	# SV_Shutdown

@@ -417,7 +417,7 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_entalpha_default)
 /* slice H1: sv_main_hw.rs's facts table, size_ts, ints and VM binding slots */
 RUST_ACCESSOR(SvMainHwFacts_sizeof)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
-RUST_ACCESSOR(SvMainHwFacts_offsetof_cs_spawned)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_max_info_string)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_class_demon)
 /* slice H2 */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_fs_userdir)
@@ -807,7 +807,7 @@ int main (void)
 	/* slice H1 */
 	SIZE(sv_main_hw_facts_t, SvMainHwFacts);
 	OFF(sv_main_hw_facts_t, v_next_playerclass, SvMainHwFacts, v_next_playerclass);
-	OFF(sv_main_hw_facts_t, cs_spawned, SvMainHwFacts, cs_spawned);
+	OFF(sv_main_hw_facts_t, max_info_string, SvMainHwFacts, max_info_string);
 	OFF(sv_main_hw_facts_t, class_demon, SvMainHwFacts, class_demon);
 	/* slice H2 */
 	OFF(sv_main_hw_facts_t, fs_userdir, SvMainHwFacts, fs_userdir);

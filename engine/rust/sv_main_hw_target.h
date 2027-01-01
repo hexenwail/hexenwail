@@ -65,21 +65,17 @@ typedef struct sv_main_hw_facts_s
 	size_t	stats_latched_active, stats_latched_idle, stats_latched_packets;
 	/* I1: server_static_t's last_heartbeat and heartbeat_sequence */
 	size_t	svs_last_heartbeat, svs_heartbeat_sequence;
-	/* H1: cs_spawned, MAX_INFO_STRING, DM_SIEGE,
-	 * CLASS_PALADIN and CLASS_DEMON */
-	int	cs_spawned, max_info_string;
+	/* H1: MAX_INFO_STRING, DM_SIEGE, CLASS_PALADIN and CLASS_DEMON */
+	int	max_info_string;
 	int	dm_siege, class_paladin, class_demon;
 	/* H2: FS_USERDIR for writeip's FS_MakePath */
 	int	fs_userdir;
-	/* H3: cs_connected and the one-character
-	 * requests and replies A2A_PING, A2A_ACK, A2A_NACK and A2S_ECHO, as
-	 * the C's char literals read; and MAX_DATAGRAM, which sizes SVC_Log's
-	 * buffer */
-	int	cs_connected;
+	/* H3: one-character requests and replies A2A_PING, A2A_ACK,
+	 * A2A_NACK and A2S_ECHO, as the C's char literals read; and
+	 * MAX_DATAGRAM, which sizes SVC_Log's buffer */
 	int	a2a_ping, a2a_ack, a2a_nack, a2s_echo, max_datagram;
-	/* H4a: cs_free and cs_zombie; CVAR_CHANGED, the flag SV_CheckVars
-	 * tests and clears; and MAX_SERVERINFO_STRING, the size of svs.info */
-	int	cs_free, cs_zombie;
+	/* H4a: CVAR_CHANGED, the flag SV_CheckVars tests and clears;
+	 * and MAX_SERVERINFO_STRING, the size of svs.info */
 	int	cvar_changed, max_serverinfo_string;
 	/* H4b: S2C_CONNECTION, the byte a new client is accepted with; the
 	 * three protocols a client can get (PROTOCOL_VERSION,

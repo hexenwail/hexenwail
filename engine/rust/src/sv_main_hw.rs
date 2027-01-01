@@ -822,6 +822,7 @@ use crate::cvar::{
     download, game, host, hw_game, movement, tick, visibility, CvarC, Cvar_RegisterVariable,
     Cvar_SetCallback, Cvar_SetValueQuick,
 };
+use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED, CS_ZOMBIE};
 use crate::hw_print_levels::PRINT_HIGH;
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
@@ -914,20 +915,16 @@ pub struct SvMainHwFacts {
     pub stats_latched_packets: usize,
     pub svs_last_heartbeat: usize,
     pub svs_heartbeat_sequence: usize,
-    pub cs_spawned: c_int,
     pub max_info_string: c_int,
     pub dm_siege: c_int,
     pub class_paladin: c_int,
     pub class_demon: c_int,
     pub fs_userdir: c_int,
-    pub cs_connected: c_int,
     pub a2a_ping: c_int,
     pub a2a_ack: c_int,
     pub a2a_nack: c_int,
     pub a2s_echo: c_int,
     pub max_datagram: c_int,
-    pub cs_free: c_int,
-    pub cs_zombie: c_int,
     pub cvar_changed: c_int,
     pub max_serverinfo_string: c_int,
     pub s2c_connection: c_int,
@@ -957,7 +954,7 @@ macro_rules! accessor {
 }
 accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
-accessor!(SvMainHwFacts_offsetof_cs_spawned, core::mem::offset_of!(SvMainHwFacts, cs_spawned));
+accessor!(SvMainHwFacts_offsetof_max_info_string, core::mem::offset_of!(SvMainHwFacts, max_info_string));
 accessor!(SvMainHwFacts_offsetof_class_demon, core::mem::offset_of!(SvMainHwFacts, class_demon));
 accessor!(SvMainHwFacts_offsetof_fs_userdir, core::mem::offset_of!(SvMainHwFacts, fs_userdir));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
@@ -1543,7 +1540,7 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
             // local name are terminated.
             unsafe {
                 let state = int_at(client, h.client_state);
-                (state == h.cs_spawned || state == h.cs_connected)
+                (state == CS_SPAWNED || state == CS_CONNECTED)
                     && client != cl
                     && q_strcasecmp(client.add(h.client_name).cast::<c_char>(), nm) == 0
             }
@@ -1902,7 +1899,7 @@ unsafe fn svc_status() {
         // SAFETY: Each slot has a state; only inspect spectator for an active slot.
         let listed = unsafe {
             let state = int_at(cl, h.client_state);
-            (state == h.cs_connected || state == h.cs_spawned) && int_at(cl, h.client_spectator) == 0
+            (state == CS_CONNECTED || state == CS_SPAWNED) && int_at(cl, h.client_spectator) == 0
         };
         if listed {
             // SAFETY: The active slot contains its frame ring and terminated info.
@@ -2218,7 +2215,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
     unsafe { MSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), SVC_DISCONNECT) };
 
     // SAFETY: The target state member is initialized for every slot.
-    if unsafe { int_at(drop, h.client_state) } == h.cs_spawned {
+    if unsafe { int_at(drop, h.client_state) } == CS_SPAWNED {
         // SAFETY: Spawned slots have an initialized spectator flag.
         if unsafe { int_at(drop, h.client_spectator) } == 0 {
             // call the prog function for removing a client
@@ -2283,7 +2280,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
     // SAFETY: The slot is writable. Resolve its current edict again after
     // the callback, and clear exactly the target userinfo extent.
     unsafe {
-        *drop.add(h.client_state).cast::<c_int>() = h.cs_zombie; // become free in a few seconds
+        *drop.add(h.client_state).cast::<c_int>() = CS_ZOMBIE; // become free in a few seconds
         *drop.add(h.client_connection_started).cast::<f64>() = realtime; // for zombie timeout
 
         *drop.add(h.client_old_frags).cast::<c_int>() = 0;
@@ -2321,7 +2318,7 @@ unsafe fn check_timeouts() -> VmResult<()> {
         // SAFETY: Every slot has an initialized state.
         let state = unsafe { int_at(cl, h.client_state) };
         // SAFETY: active slots have an initialized channel timestamp.
-        if (state == h.cs_connected || state == h.cs_spawned)
+        if (state == CS_CONNECTED || state == CS_SPAWNED)
             && unsafe { *cl.add(h.client_netchan_last_received).cast::<f32>() } < droptime
         {
             // SAFETY: The active name is terminated. No references to this
@@ -2329,19 +2326,19 @@ unsafe fn check_timeouts() -> VmResult<()> {
             unsafe {
                 SV_BroadcastPrintf(PRINT_HIGH, c"%s timed out\n".as_ptr(), cl.add(h.client_name).cast::<c_char>());
                 drop_client(cl)?;
-                *cl.add(h.client_state).cast::<c_int>() = h.cs_free; // don't bother with zombie state
+                *cl.add(h.client_state).cast::<c_int>() = CS_FREE; // don't bother with zombie state
             }
         }
         // SAFETY: Re-read the slot and zombie timeout after any callback.
         // Only zombie slots need an initialized connection start.
         let expired = unsafe {
-            int_at(cl, h.client_state) == h.cs_zombie
+            int_at(cl, h.client_state) == CS_ZOMBIE
                 && realtime - *cl.add(h.client_connection_started).cast::<f64>()
                     > (*(&raw const zombietime)).value as f64
         };
         if expired {
             // SAFETY: The expired slot is ours to recycle.
-            unsafe { *cl.add(h.client_state).cast::<c_int>() = h.cs_free }; // can now be reused
+            unsafe { *cl.add(h.client_state).cast::<c_int>() = CS_FREE }; // can now be reused
         }
     }
     Ok(())
@@ -2572,7 +2569,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         // SAFETY: Only a nonfree slot has an initialized remote address.
         // Both it and the saved request address outlive the comparison.
         let reconnect = unsafe {
-            int_at(cl, h.client_state) != h.cs_free
+            int_at(cl, h.client_state) != CS_FREE
                 && NET_CompareAdr(&adr, cl.add(h.client_netchan_remote_address).cast::<NetAdrC>()) != 0
         };
         if reconnect {
@@ -2593,7 +2590,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         // SAFETY: Read only initialized flags from each slot after any drop.
         // Zombies count here, unlike the heartbeat count.
         unsafe {
-            if int_at(cl, h.client_state) != h.cs_free {
+            if int_at(cl, h.client_state) != CS_FREE {
                 if int_at(cl, h.client_spectator) != 0 {
                     spectators += 1;
                 } else {
@@ -2642,7 +2639,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     // find a client slot
     let Some((slot, newcl)) = client_slots().enumerate().find(|&(_, cl)| {
         // SAFETY: Each slot has an initialized state, even when free.
-        unsafe { int_at(cl, h.client_state) == h.cs_free }
+        unsafe { int_at(cl, h.client_state) == CS_FREE }
     }) else {
         // SAFETY: The server console is live; this literal takes no arguments.
         unsafe { CON_Printf(PRINT_NORMAL, c"WARNING: miscounted available clients\n".as_ptr()) };
@@ -2685,7 +2682,7 @@ unsafe fn direct_connect() -> VmResult<()> {
     unsafe {
         Netchan_Setup(newcl.add(h.client_netchan).cast(), &adr);
 
-        *newcl.add(h.client_state).cast::<c_int>() = h.cs_connected;
+        *newcl.add(h.client_state).cast::<c_int>() = CS_CONNECTED;
 
         let datagram = newcl.add(h.client_datagram).cast::<SizeBufC>();
         SZ_Init(datagram, newcl.add(h.client_datagram_buf), h.datagram_buf_size as c_int);
@@ -2802,7 +2799,7 @@ unsafe fn sv_read_packets() -> VmResult<()> {
         // check for packets from connected clients
         for cl in client_slots() {
             // SAFETY: Every slot has an initialized state.
-            if unsafe { int_at(cl, h.client_state) } == h.cs_free {
+            if unsafe { int_at(cl, h.client_state) } == CS_FREE {
                 continue;
             }
             // SAFETY: The occupied channel and current sender have live addresses.
@@ -2820,7 +2817,7 @@ unsafe fn sv_read_packets() -> VmResult<()> {
                     *cl.add(h.client_send_message).cast::<c_int>() = 1; // reply at end of frame
                 }
                 // SAFETY: Read the state only after the channel processed the packet.
-                if unsafe { int_at(cl, h.client_state) } != h.cs_zombie {
+                if unsafe { int_at(cl, h.client_state) } != CS_ZOMBIE {
                     // SAFETY: The accepted packet belongs to this non-zombie
                     // slot; no client borrow survives the VM call.
                     unsafe { execute_client_message(cl) }?;
@@ -2961,7 +2958,7 @@ pub unsafe extern "C" fn Master_Heartbeat() {
     for cl in client_slots() {
         // SAFETY: Every slot has an initialized state.
         let state = unsafe { int_at(cl, h.client_state) };
-        if state == h.cs_connected || state == h.cs_spawned {
+        if state == CS_CONNECTED || state == CS_SPAWNED {
             active += 1;
         }
     }
@@ -3039,7 +3036,7 @@ pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
     for cl in client_slots() {
         // client_state_t has no negative enumerator, so GCC compares it unsigned
         // SAFETY: Every slot has an initialized state.
-        if unsafe { int_at(cl, h.client_state) } as c_uint >= h.cs_spawned as c_uint {
+        if unsafe { int_at(cl, h.client_state) } as c_uint >= CS_SPAWNED as c_uint {
             // SAFETY: Spawned slots own live channels. Re-read the size and
             // data for each send; transport does not retain a borrow.
             unsafe { Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data) };

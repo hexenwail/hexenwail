@@ -71,15 +71,15 @@ mutants=(
 	'KILL|the filter with sv_highchars on|s/\Qif unsafe { hw_game::sv_highchars.integer } == 0 {\E/if unsafe { hw_game::sv_highchars.integer } != 0 {/'
 	'KILL|the copy a byte short|s/\Qui, h.userinfo_size)\E/ui, h.userinfo_size - 1)/'
 	# the reconnect
-	'KILL|free slots compared|s/\Qint_at(cl, h.client_state) != h.cs_free\E\n\Q                && NET_CompareAdr\E/true\n                && NET_CompareAdr/'
+	'KILL|free slots compared|s/\Qint_at(cl, h.client_state) != CS_FREE\E\n\Q                && NET_CompareAdr\E/true\n                && NET_CompareAdr/'
 	'KILL|every match dropped|s/(if reconnect \{.*?drop_client\(cl\)\?;\n\s*\}\n)\s*break;\n/$1/s'
 	'KILL|net_from compared, not the copy|s/\QNET_CompareAdr(&adr,\E/NET_CompareAdr(net_from(),/'
 	'KILL|the reconnect named from net_from|s/(reconnect[^\n]*)NET_AdrToString\(&adr\)/$1NET_AdrToString(net_from())/'
 	'KILL|the reconnect not dropped|s/(reconnect[^\n]*\n)\s*drop_client\(cl\)\?;\n/$1/'
 	# the count
-	'KILL|counted before the drop|s/\Q    \/\/ if there is already a slot for this ip, drop it\E\n\Q\E/    let early = unsafe { let mut n = 0; for cl in client_slots() { if int_at(cl, h.client_state) != h.cs_free && int_at(cl, h.client_spectator) == 0 { n += 1; } } n };\n    \/\/ if there is already a slot for this ip, drop it\n/; s/\Qrules::full(spectator, nclients,\E/rules::full(spectator, early,/'
+	'KILL|counted before the drop|s/\Q    \/\/ if there is already a slot for this ip, drop it\E\n\Q\E/    let early = unsafe { let mut n = 0; for cl in client_slots() { if int_at(cl, h.client_state) != CS_FREE && int_at(cl, h.client_spectator) == 0 { n += 1; } } n };\n    \/\/ if there is already a slot for this ip, drop it\n/; s/\Qrules::full(spectator, nclients,\E/rules::full(spectator, early,/'
 	'KILL|spectators counted as clients|s/\Q                spectators += 1;\E/                nclients += 1;/'
-	'KILL|free slots counted|s/\Qif int_at(cl, h.client_state) != h.cs_free {\E/if true {/'
+	'KILL|free slots counted|s/\Qif int_at(cl, h.client_state) != CS_FREE {\E/if true {/'
 	'KILL|spectator 1 alone a spectator|s/\Qif int_at(cl, h.client_spectator) != 0 {\E/if int_at(cl, h.client_spectator) == 1 {/'
 	# the limits
 	'KILL|maxclients clamped at 32|s/\Q    if unsafe { (*maxclients).integer } > MAX_CLIENTS as c_int {\E\n\Q\E/    if unsafe { (*maxclients).integer } >= MAX_CLIENTS as c_int {\n/'
@@ -107,7 +107,7 @@ mutants=(
 	'KILL|the connection sent to net_from|s/\Qconnect_reply(&adr, h.s2c_connection\E/connect_reply(net_from(), h.s2c_connection/'
 	'KILL|the edict one off|s/\Qlet edictnum = slot as c_int + 1;\E/let edictnum = slot as c_int;/'
 	'KILL|the channel from net_from|s/\QNetchan_Setup(newcl.add(h.client_netchan).cast(), &adr);\E/Netchan_Setup(newcl.add(h.client_netchan).cast(), net_from());/'
-	'KILL|the client spawned|s/\Q*newcl.add(h.client_state).cast::<c_int>() = h.cs_connected;\E/*newcl.add(h.client_state).cast::<c_int>() = h.cs_spawned;/'
+	'KILL|the client spawned|s/\Q*newcl.add(h.client_state).cast::<c_int>() = CS_CONNECTED;\E/*newcl.add(h.client_state).cast::<c_int>() = CS_SPAWNED;/'
 	'KILL|the datagram cannot overflow|s/\Q(*datagram).allowoverflow = 1;\E/(*datagram).allowoverflow = 0;/'
 	'KILL|the datagram a byte short|s/\Qh.datagram_buf_size as c_int);\E/h.datagram_buf_size as c_int - 1);/'
 	'KILL|the spectator flag not stored|s/\Q    *newcl.add(h.client_spectator).cast::<c_int>() = spectator;\E\n//'
