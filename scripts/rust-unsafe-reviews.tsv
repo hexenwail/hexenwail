@@ -165,10 +165,10 @@ engine/rust/src/movement.rs	#2109: Math adapters take numeric values by copy and
 engine/rust/src/pmove.rs	#2165: The client thread owns the MSG cursor and prediction state. The HW server snapshots live cvars at map spawn without holding references across callbacks. #2109: The active movement context owns the player state and bounded collision lists; release temporary borrows before tracing.
 engine/rust/src/pmovetst.rs	#2109: Each test uses the current player hulls and live physical entities; trace outputs must remain writable for the call.
 engine/rust/src/sv_move.rs	#2109: Monster sweeps borrow only local endpoints. Keep the mover live and restore its hull before callbacks that can relink or free entities.
-engine/rust/src/sv_phys.rs	#2109: The server thread owns the frame clock and player. Traces read local endpoints synchronously; retain only raw slot addresses across impact callbacks.
+engine/rust/src/sv_phys.rs	#2109: A physics slot names initialized server-owned storage with matching target offsets. Copy live fields and the clock by value; only the slot address survives impact callbacks.
 engine/rust/src/sv_phys_move.rs	#2109: Only the HW server thread publishes the elapsed or clamped frame and missile override. Use the host edict layout and re-read mutable state after callbacks.
-engine/rust/src/sv_phys_push.rs	#2109: Read the current server frame time by value. Bound saved pusher state to the host edict capacity and avoid exclusive borrows across collision and rollback callbacks.
-engine/rust/src/sv_phys_walk.rs	#2109: The server owns the live clock and sv_player, which can differ from the trial edict. Copy trial state and reacquire fields after client and touch callbacks.
+engine/rust/src/sv_phys_push.rs	#2109: Pusher, candidates and bounded journal entries identify persistent arena slots. Reacquire fields by address, never borrowing an edict or the moved list through callbacks.
+engine/rust/src/sv_phys_walk.rs	#2109: Player and sweep slots stay writable across client callbacks. Resample clock and fields after touches and keep the separate sv_player check for stepping.
 engine/rust/src/sv_pursuit.rs	#2109: Pursuit decisions use the current enemy and actor slots; movement callbacks can change both before the next attempt.
 engine/rust/src/world_area.rs	#2109: The server owns the fixed area tree; rebuilding invalidates all previous node links.
 engine/rust/src/world_hull.rs	#2109: Read bounds through raw pointers because offset writes can alias them. The server serializes scratch box reuse until the trace finishes.
