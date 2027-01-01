@@ -225,15 +225,11 @@ mod save;
 pub(crate) use self::save::FileResult;
 pub use self::save::{SvEffect_Load, SvEffect_Save};
 use self::save::{floats, FileStatus, Saved};
-use self::logic::{expiration, variant_fields};
+use self::logic::variant_fields;
 
 #[forbid(unsafe_code)]
 mod logic {
     use super::*;
-
-    pub(super) fn expiration(now: c_double, seconds: c_double) -> c_float {
-        (now + seconds) as c_float
-    }
 
     pub(super) fn range(e: Effect) -> Result<Option<(Vec3, c_float)>, EffectStatus> {
         let f = facts();

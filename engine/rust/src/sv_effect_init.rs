@@ -115,13 +115,19 @@ pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
 mod parse {
     use super::*;
 
-    /// HW multieffects write the index to the message before clearing the slot.
-    pub(in super::super) fn free_slot(table: Table) -> Option<(c_int, Effect)> {
+    /// HW multieffects publish each index before clearing its slot. A full
+    /// table leaves the message prefix and any earlier allocations intact.
+    pub(in super::super) fn take_slot(table: Table, multi: Option<Message>) -> Option<(c_int, Effect)> {
         let f = &facts().fields;
-        table.iter().find(|&(_, e)| {
+        let (idx, e) = table.iter().find(|&(_, e)| {
             let expire = e.get(f.expire_time);
             e.get(f.kind) == 0 || (expire != 0.0 && expire as c_double <= now())
-        })
+        })?;
+        if let Some(msg) = multi {
+            msg.byte(idx);
+        }
+        e.clear();
+        Some((idx, e))
     }
 
     pub(super) fn start(
@@ -130,8 +136,7 @@ mod parse {
         effect: u8,
         variant: impl FnOnce(Params, Effect, c_int) -> bool,
     ) -> Result<(c_int, Effect), EffectStatus> {
-        let (idx, e) = free_slot(table).ok_or(EffectStatus::Full)?;
-        e.clear();
+        let (idx, e) = take_slot(table, None).ok_or(EffectStatus::Full)?;
         let kind = c_int::from(effect);
         if !fill(p, e, kind, || variant(p, e, kind)) {
             return Err(EffectStatus::BadParse);
@@ -143,7 +148,12 @@ mod parse {
     }
 
     pub(in super::super) fn expire_in(e: Effect, seconds: c_double) {
-        e.set(facts().fields.expire_time, expiration(now(), seconds));
+        let now = now();
+        let deadline = (now + seconds) as c_float;
+        // Only HW prevents a rounded deadline from freeing the slot immediately.
+        #[cfg(feature = "sv_effect_hw")]
+        let deadline = if deadline as c_double <= now { logic::next_up(deadline) } else { deadline };
+        e.set(facts().fields.expire_time, deadline);
     }
 
     pub(in super::super) fn motion(p: Params, e: Effect, origin: Field<Vec3>, velocity: Field<Vec3>) {

@@ -244,23 +244,14 @@ mod save;
 
 pub use self::save::{SvEffect_Load, SvEffect_Save};
 use self::save::{floats, Saved};
-use self::logic::{expiration, variant_fields};
+use self::logic::variant_fields;
 
 #[forbid(unsafe_code)]
 mod logic {
     use super::*;
 
-    pub(super) fn expiration(now: c_double, seconds: c_double) -> c_float {
-        let mut t = (now + seconds) as c_float;
-        // #1156: a float at or below sv.time would free the slot at once.
-        if t as c_double <= now {
-            t = next_up(t);
-        }
-        t
-    }
-
     /// C's nextafterf(x, INFINITY); f32::next_up is newer than the crate's MSRV.
-    fn next_up(x: f32) -> f32 {
+    pub(super) fn next_up(x: f32) -> f32 {
         if x.is_nan() || x == f32::INFINITY {
             return x;
         }
@@ -586,12 +577,9 @@ pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus 
     let velocity = p.vector(2);
     msg.coords(velocity);
     for count in 0..3 {
-        let Some((idx, e)) = init::free_slot(table) else {
+        let Some((idx, e)) = init::take_slot(table, Some(msg)) else {
             return EffectStatus::Full;
         };
-        msg.byte(idx);
-        // #1156: cleared, so nothing of the slot's last effect carries over.
-        e.clear();
         e.set(f.fields.kind, CE_HWRAVENPOWER);
         e.set(f.fields.missile_origin, origin);
         e.set(f.fields.missile_velocity, velocity);
