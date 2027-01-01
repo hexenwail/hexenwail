@@ -24,7 +24,8 @@ mod row {
     // mplane_t starts with normal[3] then dist. Keep C's left association.
     #[inline]
     pub(super) fn distance(org: &[f32; 3], plane: &[f32; 4]) -> f32 {
-        (org[0] * plane[0] + org[1] * plane[1] + org[2] * plane[2]) - plane[3]
+        let [x, y, z, dist] = *plane;
+        crate::vector::plane_distance(*org, [x, y, z], dist)
     }
 
     #[inline]

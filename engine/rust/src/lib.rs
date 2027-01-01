@@ -224,6 +224,12 @@ pub(crate) mod vector {
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     }
 
+    // Single-precision BSP tests only. The server hull trace uses DotProductDBL.
+    #[inline]
+    pub fn plane_distance(point: Vec3, normal: Vec3, dist: f32) -> f32 {
+        dot(point, normal) - dist
+    }
+
     #[inline]
     pub fn squared(v: Vec3) -> f32 {
         dot(v, v)
