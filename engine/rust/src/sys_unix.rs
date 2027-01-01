@@ -9,6 +9,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::fs_unix::{dir::Directory, HW_UnixStat};
 use crate::quakestore::{Path, PATH_MAX};
 #[cfg(feature = "sys_unix_hw")]
 use crate::sys_start::devlog;
@@ -50,11 +51,7 @@ extern "C" {
     static HW_UnixAgain: c_int;
     fn HW_UnixErrno() -> c_int;
     fn HW_UnixMkdir(path: Str) -> c_int;
-    fn HW_UnixStat(path: Str, size: *mut i64, modified: *mut i64) -> c_int;
     fn HW_UnixUtime(path: Str, modified: i64);
-    fn HW_UnixOpenDir(path: Str) -> Handle;
-    fn HW_UnixReadDir(dir: Handle, error: *mut c_int) -> Str;
-    fn HW_UnixCloseDir(dir: Handle);
     fn HW_UnixMatch(pattern: Str, name: Str) -> c_int;
     fn HW_UnixReady() -> c_int;
     fn HW_UnixStdout() -> Handle;
@@ -207,7 +204,7 @@ pub unsafe extern "C" fn Sys_CopyFile(from: Str, to: Str) -> c_int {
 use crate::quakestore::FSFindC as Find;
 
 struct Search {
-    dir: Handle,
+    dir: Directory,
     path: Path,
     pattern: Path,
 }
@@ -228,16 +225,15 @@ pub unsafe extern "C" fn Sys_FindFirstFile(ctx: *mut Find, path: Str, pattern: S
         return null();
     }
     // SAFETY: path is a terminated input.
-    let dir = unsafe { HW_UnixOpenDir(path) };
-    if dir.is_null() {
+    let Some(dir) = Directory::open(unsafe { CStr::from_ptr(path) }) else {
         // SAFETY: ownership has not been transferred to ctx yet.
         unsafe { free(state.cast()); }
         return null();
-    }
+    };
     // SAFETY: both arrays hold PATH_MAX bytes. Publish only after initializing
     // the handle and copying terminated names into private storage.
     unsafe {
-        (*state).dir = dir;
+        (&raw mut (*state).dir).write(dir);
         q_strlcpy((&raw mut (*state).path).cast(), path, PATH_MAX);
         q_strlcpy((&raw mut (*state).pattern).cast(), pattern, PATH_MAX);
         (*ctx).priv_ = state.cast();
@@ -257,12 +253,10 @@ pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
         return null();
     }
     let mut full = MaybeUninit::<Path>::uninit();
-    loop {
-        // SAFETY: this search exclusively owns dir; name lasts to the next read.
-        let name = unsafe { HW_UnixReadDir((*state).dir, null_mut()) };
-        if name.is_null() {
-            return null();
-        }
+    // SAFETY: the initialized directory is owned exclusively by this search.
+    let dir = unsafe { &mut (*state).dir };
+    while let Some(name) = dir.next(None) {
+        let name = name.as_ptr();
         // SAFETY: both the private pattern and the directory name are terminated.
         if unsafe { HW_UnixMatch((&raw const (*state).pattern).cast(), name) } != 0 {
             continue;
@@ -281,6 +275,7 @@ pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
             return result;
         }
     }
+    null()
 }
 
 /// # Safety
@@ -292,7 +287,7 @@ pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
     if !state.is_null() {
         // SAFETY: release the directory and allocation once, then disarm ctx.
         unsafe {
-            HW_UnixCloseDir((*state).dir);
+            (&raw mut (*state).dir).drop_in_place();
             free(state.cast());
             (*ctx).priv_ = null_mut();
         }
@@ -305,17 +300,15 @@ pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
 #[no_mangle]
 pub unsafe extern "C" fn Sys_ListDirectories(path: Str, dirs: *mut [c_char; 64], max: c_int) -> c_int {
     // SAFETY: path is a terminated input.
-    let dir = unsafe { HW_UnixOpenDir(path) };
-    if dir.is_null() {
+    let Some(mut dir) = Directory::open(unsafe { CStr::from_ptr(path) }) else {
         return 0;
-    }
+    };
     let mut count = 0;
-    loop {
-        // SAFETY: name is borrowed until the next read from this private dir.
-        let name = unsafe { HW_UnixReadDir(dir, null_mut()) };
-        if name.is_null() || count >= max {
+    while let Some(name) = dir.next(None) {
+        if count >= max {
             break;
         }
+        let name = name.as_ptr();
         // SAFETY: a non-null result is terminated; stat consumes va's
         // formatted path before the next scratch allocation.
         if unsafe { *name } != b'.' as c_char
@@ -325,8 +318,6 @@ pub unsafe extern "C" fn Sys_ListDirectories(path: Str, dirs: *mut [c_char; 64],
             count += 1;
         }
     }
-    // SAFETY: the opened directory is still owned here.
-    unsafe { HW_UnixCloseDir(dir); }
     count
 }
 

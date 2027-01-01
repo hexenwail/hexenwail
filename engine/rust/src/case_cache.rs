@@ -8,8 +8,9 @@
 // Loose paths, engine thread only. The save worker uses direct file I/O.
 // A cache failure must cost at most another directory walk, never a false miss.
 use super::{free, malloc, q_strlcpy, MAX_OSPATH, MAX_QPATH};
+use crate::fs_unix::dir::Directory;
 use crate::lookup_batch::FS_LookupBatchGeneration;
-use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ffi::{c_char, c_int, CStr};
 use core::mem::size_of;
 use core::ptr::{self, null_mut, NonNull};
 
@@ -21,35 +22,9 @@ type Stamp = [i64; 6]; // device, inode, mtime sec/ns, ctime sec/ns
 extern "C" {
     fn HW_UnixClockSeconds() -> i64;
     fn HW_UnixDirStat(path: *const c_char, stamp: *mut i64) -> c_int;
-    fn HW_UnixOpenDir(path: *const c_char) -> *mut c_void;
-    fn HW_UnixReadDir(dir: *mut c_void, error: *mut c_int) -> *const c_char;
-    fn HW_UnixCloseDir(dir: *mut c_void);
 }
 use crate::libc_ffi::calloc;
 use crate::libc_ffi::realloc;
-
-struct Directory(*mut c_void);
-impl Directory {
-    fn open(path: &CStr) -> Option<Self> {
-        // SAFETY: path is live and terminated for opendir.
-        let dir = unsafe { HW_UnixOpenDir(path.as_ptr()) };
-        (!dir.is_null()).then(|| Self(dir))
-    }
-
-    fn next(&mut self, error: &mut c_int) -> Option<&CStr> {
-        // SAFETY: this exclusive borrow prevents concurrent reads or close.
-        let name = unsafe { HW_UnixReadDir(self.0, error) };
-        // SAFETY: d_name is terminated and valid until the next directory call.
-        (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) })
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        // SAFETY: open transferred a non-null handle, closed here exactly once.
-        unsafe { HW_UnixCloseDir(self.0) }
-    }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -141,7 +116,7 @@ impl Listing {
         let mut dir = Directory::open(path)?;
         let (mut cap, mut used, mut n) = (0usize, 0usize, 0usize);
         let mut error = 0;
-        while let Some(name) = dir.next(&mut error) {
+        while let Some(name) = dir.next(Some(&mut error)) {
             let bytes = name.to_bytes_with_nul();
             let end = used.checked_add(bytes.len())?;
             if end > cap {
@@ -420,7 +395,7 @@ mod cache {
     fn scan(buf: &mut Path, len: &mut usize, component: &[u8]) -> bool {
         let Some(mut dir) = Directory::open(directory_path(buf)) else { return false };
         let mut error = 0;
-        while let Some(name) = dir.next(&mut error) {
+        while let Some(name) = dir.next(Some(&mut error)) {
             if name.to_bytes().eq_ignore_ascii_case(component) {
                 append(buf, len, name.to_bytes());
                 return true;

@@ -397,6 +397,7 @@ derived_map() {
 	engine/rust/src/pr_exec/random.rs     common/pr_comp.h
 	engine/rust/src/quakefs.rs             engine/h2shared/quakefs.c
 	engine/rust/src/case_cache.rs         engine/h2shared/quakefs.c
+	engine/rust/src/fs_unix.rs            engine/h2shared/quakefs.c
 	engine/rust/src/fs_handle.rs           engine/h2shared/quakefs.c
 	engine/rust/src/fs_bases.rs            engine/h2shared/quakefs.h
 	engine/rust/src/lookup_batch.rs       engine/h2shared/quakefs.h
