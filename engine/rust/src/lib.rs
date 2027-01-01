@@ -201,7 +201,7 @@ pub(crate) fn edict_offset(base: *mut u8, edict: *mut u8) -> core::ffi::c_int {
     (edict as isize).wrapping_sub(base as isize) as core::ffi::c_int
 }
 
-// Shared engine limits and cvar flags across H2 and HW modules.
+// Shared engine limits and flags across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod shared_consts {
     pub const Z_MAINZONE: core::ffi::c_int = 1 << 0;
@@ -226,6 +226,8 @@ pub(crate) mod shared_consts {
     pub const MAX_FILES_IN_PACK: usize = 2048;
     pub const MAX_MATCHES: core::ffi::c_int = 128;
     pub const PAK_PATH_LENGTH: usize = 56;
+    pub const GAME_REGISTERED: u32 = 1 << 4;
+    pub const GAME_PORTALS: u32 = 1 << 7;
     pub const CVAR_ARCHIVE: u32 = 1 << 0;
 }
 
