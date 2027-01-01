@@ -8,8 +8,6 @@ engine=$(cd "$here/../../.." && pwd)
 root=$(cd "$engine/.." && pwd)
 OUT=$1
 mkdir -p "$OUT"
-rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
-    "$engine/rust/src/host_kill.rs" -o "$OUT/kill.o"
 
 build() {
     local arm=$1 host=$2
@@ -39,11 +37,11 @@ build() {
         esac
         cargo build --release --offline --manifest-path "$engine/rust/Cargo.toml" \
             --target-dir "$OUT/deps" --features "$target"
-        cc "${flags[@]}" -Wl,--gc-sections "$here/gen_fixtures.c" "$OUT"/{native,common,qsnprint,kill}.o \
+        cc "${flags[@]}" -Wl,--gc-sections "$here/gen_fixtures.c" "$OUT"/{native,common,qsnprint}.o \
             "$OUT/deps/release/libengine_rs.a" -lm -o "$OUT/generate"
         timeout 60 "$OUT/generate" >"$OUT/$arm.txt"
     else
-        ar rcs "$OUT/lib$arm.a" "$OUT"/{native,common,qsnprint,kill}.o
+        ar rcs "$OUT/lib$arm.a" "$OUT"/{native,common,qsnprint}.o
     fi
 }
 build client listen -DGLQUAKE
