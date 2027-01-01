@@ -2800,14 +2800,17 @@ static void DrawTextureChains (entity_t *e)
 	 * buffer upload — this used to be the dominant CPU cost on large
 	 * maps.  Falls back to the imm path when the VBO isn't available
 	 * (e.g. WebGL2 init failure). */
-	if (have_stencil && R_AnySkyChain ())
+	if ((have_stencil || r_skyroom_active) && R_AnySkyChain ())
 	{
 		msurface_t *sky;
 		int	ti;
 		_t0 = (r_speeds.integer >= 2) ? Sys_DoubleTime() : 0;
-		R_SetStencilTest (true);
-		R_SetStencilFunc (GL_ALWAYS, 1, 0xFF);
-		R_SetStencilOp (GL_KEEP, GL_KEEP, GL_REPLACE);
+		if (have_stencil)
+		{
+			R_SetStencilTest (true);
+			R_SetStencilFunc (GL_ALWAYS, 1, 0xFF);
+			R_SetStencilOp (GL_KEEP, GL_KEEP, GL_REPLACE);
+		}
 		R_SetDepthMask (true);	/* ensure depth writes are on */
 		R_SetColorMask (false, false, false, false);
 
@@ -2890,8 +2893,11 @@ static void DrawTextureChains (entity_t *e)
 		/* Leave stencil test ON: any world geometry that draws
 		 * closer than the sky surface resets stencil to 0,
 		 * so the skybox only fills truly visible sky pixels. */
-		R_SetStencilFunc (GL_ALWAYS, 0, 0xFF);
-		R_SetStencilOp (GL_KEEP, GL_KEEP, GL_REPLACE);
+		if (have_stencil)
+		{
+			R_SetStencilFunc (GL_ALWAYS, 0, 0xFF);
+			R_SetStencilOp (GL_KEEP, GL_KEEP, GL_REPLACE);
+		}
 		if (r_speeds.integer >= 2 && e == &r_worldentity)
 			rprof_cpu_chains_skystencil = Sys_DoubleTime() - _t0;
 	}
@@ -2922,6 +2928,11 @@ static void DrawTextureChains (entity_t *e)
 			continue;
 		if (R_ChainIsSky (t))
 		{
+			if (r_skyroom_active)
+			{
+				t->texturechain = NULL;
+				continue;
+			}
 			{
 			double _t0sp = (r_speeds.integer >= 2 && e == &r_worldentity) ? Sys_DoubleTime() : 0;
 			/* r_fastsky takes the flat fill in R_DrawSkyChain on a
@@ -3980,7 +3991,7 @@ void R_DrawWorld (void)
 #ifndef USE_GLES
 	const int pass = RenderVis_WorldPass (R_WorldCullAvailable (), r_gpucull.integer,
 		lm_atlas_enabled, lm_atlas_texture, r_drawworld.integer, mirror,
-		r_waterpass || r_envmap,
+		r_waterpass || r_envmap || r_skyroom_pass,
 		mirrortexturenum, r_mirroralpha.value, gl_cull.integer);
 	const qboolean late_walk = pass == VIS_DISPATCH && lm_gpu_styles && !r_texture_streaming.integer;
 #else

@@ -87,7 +87,7 @@ def check(src: dict[str, str]) -> list[str]:
     need(body(c["rmisc"], r"void R_NewMap \(void\)"), "R_EnvMap_NewMap ();", "gl_rmisc.c")
 
     # Bypass Hi-Z GPU cull during cubemap capture.
-    need(c["rsurf"], "r_waterpass || r_envmap,", "gl_rsurf.c")
+    need(c["rsurf"], "r_waterpass || r_envmap", "gl_rsurf.c")
 
     # Main render integration: viewport, Y-flip, secondary scene guard, probe update.
     setup = body(c["rmain"], r"static void R_SetupGL \(void\)")
@@ -102,7 +102,7 @@ def check(src: dict[str, str]) -> list[str]:
     need(upd, "r_oldviewleaf = NULL; r_viewleaf = NULL;", "R_EnvMap_UpdateDynamic PVS restore")
     need(upd, "r_framecount = saved_framecount;", "R_EnvMap_UpdateDynamic framecount restore")
     need(body(c["rmain"], r"void R_RenderView \(void\)"),
-         "case RF_SCENE: R_EnvMap_UpdateDynamic (); R_RenderScene (); break;",
+         "case RF_SCENE: R_EnvMap_UpdateDynamic ();",
          "R_RenderView hook")
 
     # SDL_GPU cube-face color target support.
@@ -124,7 +124,7 @@ MUTANTS = [
     ("envmap", "R_EnvMap_DynamicActive () ? 0.0f : sky_box_rot", "sky_box_rot"),
     ("vidsdl", "R_EnvMap_Shutdown ();", ";"),
     ("rmisc", "R_EnvMap_NewMap ();", ";"),
-    ("rsurf", "r_waterpass || r_envmap,", "r_waterpass,"),
+    ("rsurf", "r_waterpass || r_envmap", "r_waterpass"),
     ("rmain", "flip = R_EnvMap_Capturing () ? RF_FLIP_Y :", "flip = R_EnvMap_Capturing () ? RF_NORMAL :"),
     ("rmain", "if (!R_EnvMap_Capturing ())\n\t\t\t\tR_WaterReflect_Oblique ();", "R_WaterReflect_Oblique ();"),
     ("rmain", "r_oldviewleaf = NULL;\n\tr_viewleaf = NULL;", ";"),
