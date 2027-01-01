@@ -13,7 +13,7 @@
 use super::{h2_dgram, net_message, net_time, CON_Printf, SZ_Clear, CTL, LENGTH_MASK};
 use crate::server_client_h2::{sv, sv_globals, svs};
 use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa};
-use crate::cvar::CvarC;
+use crate::cvar::Cvar_FindVarAfter;
 use super::driver;
 use crate::net_loop_h2::{QSockAddr, QSocket, Socket};
 use crate::sizebuf::SizeBufC;
@@ -93,12 +93,6 @@ use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, cmd_source};
 use crate::libc_ffi::{cmd_source, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(not(feature = "msg_io"))]
 use crate::libc_ffi::{MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
-#[cfg(feature = "cvar")]
-use crate::cvar::Cvar_FindVarAfter;
-#[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_FindVarAfter(name: *const c_char, flags: u32) -> *mut CvarC;
-}
 #[cfg(feature = "msg_io")]
 use crate::msg_io::{
     MSG_BeginReading, MSG_ReadByte, MSG_ReadLong, MSG_ReadString, MSG_WriteByte, MSG_WriteLong,

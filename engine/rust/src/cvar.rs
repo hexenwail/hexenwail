@@ -175,10 +175,14 @@ pub extern "C" fn CvarC_offsetof_default_string() -> usize {
     core::mem::offset_of!(CvarC, default_string)
 }
 
-// Standalone consumers register the same caller-owned nodes with their host.
+// Standalone consumers use their host's registry with the same cvar_t ABI.
 #[cfg(not(feature = "cvar"))]
 extern "C" {
+    pub fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
+    pub fn Cvar_FindVarAfter(prev_name: *const c_char, with_flags: c_uint) -> *mut CvarC;
     pub fn Cvar_RegisterVariable(variable: *mut CvarC);
+    pub fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
+    pub fn Cvar_SetCallback(var: *mut CvarC, func: CvarCallback);
 }
 
 //============================================================================

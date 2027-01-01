@@ -6,7 +6,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::CvarC;
+use crate::cvar::{CvarC, Cvar_SetQuick};
 use crate::host_string::{
     fs_filesize, q_strcasecmp, CON_Printf, FS_FileExists, FS_LoadMallocFile, Host_Error,
     Host_LoadGameTable, Hunk_AllocName, Lines, PRINT_DEVEL,
@@ -15,11 +15,7 @@ use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
 use core::ptr::{self, null, null_mut};
 use core::slice;
 
-use crate::libc_ffi::free;
-extern "C" {
-    fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
-}
-use crate::libc_ffi::strtol;
+use crate::libc_ffi::{free, strtol};
 
 // Only the map's Host_LoadStrings latches the choice. Local progs may
 // already hold pointers into its table when the client loads the others.

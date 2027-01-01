@@ -4,7 +4,11 @@
 // shipping dispatcher, the test callbacks and the real common/path helpers.
 use std::{env, path::PathBuf, process::Command};
 
+#[path = "../tests/shared_abi.rs"]
+mod shared_abi;
+
 fn main() {
+    shared_abi::generate();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let cc = env::var_os("CC").unwrap_or_else(|| "cc".into());
     println!("cargo:rerun-if-env-changed=CC");

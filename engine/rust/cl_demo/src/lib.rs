@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // Compile the shipping state machine here so the properties can exercise
 // private continuations without exporting test hooks from the engine.
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 include!("../../src/cl_demo.rs");
 
 #[no_mangle]

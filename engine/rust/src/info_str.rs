@@ -52,7 +52,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_uint, CStr};
+use core::ffi::{c_char, c_int, CStr};
 use core::{mem::MaybeUninit, slice};
 
 #[path = "info_pair.rs"]
@@ -71,27 +71,8 @@ use crate::libc_ffi::strcmp;
 
 const BACKSLASH: c_char = b'\\' as c_char;
 
-#[cfg(feature = "cvar")]
 use crate::cvar::Cvar_FindVar;
-#[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
-}
 use crate::libc_ffi::CON_Printf;
-
-//============================================================================
-// cvar_t
-//============================================================================
-
-// `cvar_t` from engine/h2shared/cvar.h -- the HexenWorld server compiles the
-// same header.  Only `integer` is ever read here, so the layout lives with the
-// port that owns the type (cvar.rs); declaring it a second time would be a
-// second thing to keep in step, and the CvarC_* layout accessors that
-// check-rust-abi.sh compares with the real struct are exported from there too.
-// cvar.rs is compiled whenever this module is (see lib.rs), which is what makes
-// the import legal in an info_str-only build, the test crate's included.
-#[cfg(not(feature = "cvar"))]
-use crate::cvar::CvarC;
 
 /// `sv_highchars.integer` from engine/hexenworld/server/sv_main.c, read through
 /// the cvar table instead of the global.

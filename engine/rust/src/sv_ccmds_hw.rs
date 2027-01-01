@@ -222,15 +222,11 @@ use crate::print_flags::PRINT_NORMAL;
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Args, Cmd_Argv};
+use crate::cvar::{Cvar_FindVar, Cvar_SetQuick};
 #[cfg(feature = "cvar")]
-use crate::cvar::{Cvar_FindVar, Cvar_SetQuick, Cvar_VariableValue};
+use crate::cvar::Cvar_VariableValue;
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Args, Cmd_Argv};
-#[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_FindVar(name: *const c_char) -> *mut crate::cvar::CvarC;
-    fn Cvar_SetQuick(var: *mut crate::cvar::CvarC, value: *const c_char);
-}
 #[cfg(not(feature = "cvar"))]
 use crate::libc_ffi::Cvar_VariableValue;
 #[cfg(feature = "info_str")]

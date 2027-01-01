@@ -5,7 +5,7 @@
 // Palette sources shared by the GL and software clients (hexen2/view.c).
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::{CvarC, CVAR_ARCHIVE, CVAR_CHANGED};
+use crate::cvar::{CvarC, Cvar_SetQuick, CVAR_ARCHIVE, CVAR_CHANGED};
 
 #[no_mangle]
 pub static mut gl_cshiftpercent_contents: CvarC =
@@ -70,9 +70,6 @@ pub unsafe extern "C" fn V_InitGamma(gl: i32) {
 /// # Safety
 /// Run on the engine thread with registered gamma controls and live tables.
 unsafe fn update_gamma(gl: i32) -> i32 {
-    extern "C" {
-        fn Cvar_SetQuick(var: *mut CvarC, value: *const core::ffi::c_char);
-    }
     let gl = gl != 0;
     // SAFETY: Snapshot scalar fields only; setting a cvar may reenter.
     let dirty = unsafe {

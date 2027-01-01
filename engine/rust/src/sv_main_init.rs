@@ -82,7 +82,7 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 
 #[cfg(feature = "engine_storage")]
 use crate::host_rules::Host_Callback_Notify;
-use crate::cvar::{CvarC, Cvar_RegisterVariable};
+use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
 
 use crate::fs_bases::MAKEPATH_USERDIR;
 
@@ -212,10 +212,9 @@ use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
-use crate::cvar::{Cvar_SetCallback, Cvar_SetValueROM};
+use crate::cvar::Cvar_SetValueROM;
 #[cfg(not(feature = "cvar"))]
 extern "C" {
-    fn Cvar_SetCallback(var: *mut CvarC, func: Option<unsafe extern "C" fn(*mut CvarC)>);
     fn Cvar_SetValueROM(var_name: *const c_char, value: f32);
 }
 #[cfg(feature = "quakefs")]

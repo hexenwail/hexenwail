@@ -31,7 +31,7 @@
 use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use core::ffi::CStr;
 
-use crate::cvar::{CvarC, Cvar_RegisterVariable};
+use crate::cvar::{CvarC, Cvar_FindVar, Cvar_RegisterVariable, Cvar_SetQuick};
 use crate::hashindex::HashIndexC;
 use crate::quakestore;
 use crate::zone::CacheUserC;
@@ -3967,11 +3967,9 @@ extern "C" {
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cbuf_AddText, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
-use crate::cvar::{Cvar_FindVar, Cvar_SetQuick, Cvar_SetROM, Cvar_VariableString};
+use crate::cvar::{Cvar_SetROM, Cvar_VariableString};
 #[cfg(not(feature = "cvar"))]
 extern "C" {
-    fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
-    fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
     fn Cvar_SetROM(var_name: *const c_char, value: *const c_char);
 }
 #[cfg(not(feature = "cvar"))]

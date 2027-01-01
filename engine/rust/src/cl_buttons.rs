@@ -8,18 +8,11 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::cvar::CvarC;
+use crate::cvar::{CvarC, Cvar_SetQuick};
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
-#[cfg(feature = "cvar")]
-use crate::cvar::Cvar_SetQuick;
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
-#[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
-}
-use core::ffi::c_char;
 
 use crate::libc_ffi::atoi;
 use crate::libc_ffi::{CON_Printf, Key_GetDest};

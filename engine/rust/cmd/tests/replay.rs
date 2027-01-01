@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
 include!("host.rs");
-use crate::{cmd::*, cvar::CvarC, zone::{Hunk_LowMark, Memory_Init}};
+use crate::{cmd::*, cvar::Cvar_FindVarAfter, zone::{Hunk_LowMark, Memory_Init}};
 use std::{cell::{Cell, RefCell}, env, ffi::{c_char, CStr, CString}, process::Command, ptr};
 
 extern "C" {
-    fn Cvar_FindVarAfter(name: *const c_char, flags: u32) -> *const CvarC;
     fn add_var(spec: *const c_char);
     fn set_file(spec: *const c_char);
     fn set_args(spec: *const c_char);
