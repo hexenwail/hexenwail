@@ -417,8 +417,8 @@ fn inventory_pages() {
                     for i in 0..stored {
                         assert_eq!(page, F.pages.add(i as usize));
                         assert_eq!((*page).id, i + 1);
-                        assert_eq!((*page).item[slot], 255 - i);
-                        assert_eq!((*page).count[slot], if replace { i } else { 127 - i });
+                        assert_eq!((*page).item_id[slot], 255 - i);
+                        assert_eq!((*page).item_cnt[slot], if replace { i } else { 127 - i });
                         page = (*page).next;
                     }
                     assert!(page.is_null());

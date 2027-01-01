@@ -25,23 +25,7 @@ pub struct UserCommand {
 }
 use crate::shared_consts::{MAX_SCOREBOARDNAME, NUM_SPAWN_PARMS};
 pub use crate::shared_consts::H2_MAX_CLIENTS as MAX_CLIENTS;
-pub const INVENTORY_SLOTS: usize = u32::BITS as usize;
-pub const INVENTORY_PAGES: i32 = 8;
-pub const MAX_ITEMS: usize = INVENTORY_SLOTS * INVENTORY_PAGES as usize;
-
-#[repr(C)]
-pub struct InventoryPage {
-    pub id: i32,
-    pub client_id: i32,
-    pub changed_items: i32,
-    pub new_items: i32,
-    pub item_id: [i32; INVENTORY_SLOTS],
-    pub item_cnt: [i32; INVENTORY_SLOTS],
-    inv_order: [i32; INVENTORY_SLOTS],
-    item_gettime: [f32; INVENTORY_SLOTS],
-    pub next: *mut InventoryPage,
-}
-
+pub use crate::inventory_h2::{InventoryPage, INVENTORY_PAGES, INVENTORY_SLOTS, MAX_ITEMS};
 
 #[repr(C)]
 pub struct ServerClient {

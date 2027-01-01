@@ -16,6 +16,7 @@ use crate::h2_protocol::{
     is_js19, PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
 };
 use crate::inventory_bits::*;
+use crate::inventory_h2::{InventoryPage, InventoryPool, Item, MAX_ITEMS};
 use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use crate::entity_update::PoseField::{Angle, Origin};
 use crate::lerp_flags::{FINISH, MOVESTEP, RESETANIM, RESETMOVE};
@@ -616,7 +617,7 @@ struct Fields {
     maxclients: *mut i32, gametype: *mut i32, num_entities: *mut i32, num_statics: *mut i32,
     models: *mut Model, world: *mut Model, samples: *mut *mut u8, scores: *mut *mut Score,
     items: *mut *mut Item, num_items: *mut i32,
-    pages: *mut Page, next_page: *mut i32, puzzles: *mut [c_char; 10],
+    pages: *mut InventoryPage, next_page: *mut i32, puzzles: *mut [c_char; 10],
     objectives: *mut u32, objectives2: *mut u32, camera: *mut i32,
     vars: [*mut f32; 46],
     current_frame: *mut u8, last_frame: *mut u8, reference: *mut u8,
@@ -648,14 +649,6 @@ pub(crate) struct Base { pub flags: u8, values: Values }
 pub(crate) struct State { flags: u8, index: i16, values: Values }
 #[repr(C)]
 pub(crate) struct Frame { pub states: [State; STATES], pub count: i32 }
-#[repr(C)]
-struct Item { id: i32, icon: Path }
-#[repr(C)]
-pub(crate) struct Page {
-    id: i32, client: i32, changed: i32, new: i32,
-    item: [i32; 32], count: [i32; 32], order: [i32; 32], time: [f32; 32], next: *mut Page,
-}
-
 use crate::fs_api::{fs_gamedir_nopath, FS_QuakeMode};
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
@@ -885,7 +878,7 @@ mod reader {
 
 #[forbid(unsafe_code)]
 mod bounds {
-    use super::{Frame, State, Page, SizeBufC, NET_MAXMESSAGE, STATES, EDICTS};
+    use super::{Frame, State, InventoryPage, InventoryPool, SizeBufC, NET_MAXMESSAGE, STATES, EDICTS};
 
     pub(super) fn occupied(msg: &SizeBufC) -> Option<usize> {
         let len = usize::try_from(msg.cursize).ok()?;
@@ -956,7 +949,7 @@ mod bounds {
 
     // Follow links only inside this pool. Never dereference a stored C
     // pointer: re-resolve it to a slot, even after a demo restore.
-    pub(super) fn next_page(pool: *mut Page, pages: &mut [Page; 8], index: usize, more: bool,
+    pub(super) fn next_page(pool: *mut InventoryPage, pages: &mut InventoryPool, index: usize, more: bool,
                             serial: &mut i32) -> Option<usize> {
         if more && pages[index].next.is_null() {
             if let Some(next) = (index + 1..pages.len()).find(|&i| pages[i].id == 0) {
@@ -2678,7 +2671,7 @@ impl Packet {
             // until this callback-free decode completes. MSG reads only
             // touch the selected reader and never retain page references.
             let (wire, pool, pages, serial) = unsafe {
-                (reader::Wire::current(), F.pages, &mut *F.pages.cast::<[Page; 8]>(), &mut *F.next_page)
+                (reader::Wire::current(), F.pages, &mut *F.pages.cast::<InventoryPool>(), &mut *F.next_page)
             };
             let mut page = Some(0usize);
             loop {
@@ -2692,9 +2685,9 @@ impl Packet {
                     let count = wire.byte();
                     if count & ITEM_HAS_ID != 0 {
                         let id = wire.byte();
-                        if let Some(p) = page { pages[p].item[i] = id; }
+                        if let Some(p) = page { pages[p].item_id[i] = id; }
                     }
-                    if let Some(p) = page { pages[p].count[i] = count & ITEM_COUNT_MASK; }
+                    if let Some(p) = page { pages[p].item_cnt[i] = count & ITEM_COUNT_MASK; }
                 }
                 page = page.and_then(|p| bounds::next_page(pool, pages, p, more, serial));
                 if !more { break; }
@@ -2832,13 +2825,13 @@ impl Packet {
                 if id == 0 { break; }
                 let icon = wire.string();
                 // SAFETY: The client allocated and cleared exactly 256 item slots.
-                let table = unsafe { core::slice::from_raw_parts_mut(*F.items, 256) };
+                let table = unsafe { core::slice::from_raw_parts_mut(*F.items, MAX_ITEMS) };
                 let Some(item) = table.iter_mut().find(|item| item.id == 0 || item.id == id) else {
                     self.s = c"item defs".as_ptr(); return TooMany;
                 };
                 item.id = id;
                 // SAFETY: The icon is a fresh MSG string, disjoint from the selected path.
-                unsafe { q_strlcpy(item.icon.as_mut_ptr(), icon, 64); }
+                unsafe { q_strlcpy(item.icon.as_mut_ptr(), icon, MAX_QPATH); }
                 // SAFETY: The count field is separate from the item allocation.
                 unsafe { *F.num_items += 1; }
                 items += 1;
@@ -4140,7 +4133,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             // SAFETY: the decoder accepted 1..=16 clients and owns the map hunk.
             Scores => checked!(unsafe { allocate_table(F.scores, *F.maxclients as usize, c"scores") }),
             // SAFETY: extended inventory uses the fixed 256-item table.
-            AllocateItems => checked!(unsafe { allocate_table(F.items, 256, c"ex_items_cl") }),
+            AllocateItems => checked!(unsafe { allocate_table(F.items, MAX_ITEMS, c"ex_items_cl") }),
             // SAFETY: The terminated world path and 40-byte map name are disjoint.
             FileBase => unsafe { set_map_name(packet.s) },
             // SAFETY: Status consumes two scalar counts on the loading thread.
