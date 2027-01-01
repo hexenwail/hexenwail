@@ -411,9 +411,8 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_contents_solid)
 /* slice G2: the last size_t and the last int it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_ddef_s_name)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_u_alpha)
-/* slice G3: the last size_t and the last int it added */
+/* slice G3: the last size_t it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_max_mana)
-RUST_ACCESSOR(SvEntsHwFacts_offsetof_sc2_flags)
 /* slice G4: the last size_t and the last int it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_wpn_sound)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_pf_sound)
@@ -806,7 +805,6 @@ int main (void)
 	OFF(sv_ents_hw_facts_t, u_alpha, SvEntsHwFacts, u_alpha);
 	/* slice G3 */
 	OFF(sv_ents_hw_facts_t, v_max_mana, SvEntsHwFacts, v_max_mana);
-	OFF(sv_ents_hw_facts_t, sc2_flags, SvEntsHwFacts, sc2_flags);
 	/* slice G4 */
 	OFF(sv_ents_hw_facts_t, v_wpn_sound, SvEntsHwFacts, v_wpn_sound);
 	OFF(sv_ents_hw_facts_t, pf_sound, SvEntsHwFacts, pf_sound);
