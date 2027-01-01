@@ -735,13 +735,13 @@ mod ffi {
     // tools/hw_predict_trace.py compares the drawn pose to the raw server
     // view, not the presentation camera's local-player fallback.
     /// # Safety
-    /// The client owns the initialized predictor, result and 32 player slots.
+    /// The client owns the initialized predictor, result and full player table.
     /// No borrows of those buffers may survive the protected console callback.
     #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_TryPredictionTrace(
         predictor: *const Predictor, result: *const Prediction,
-        players: *const crate::cl_entities_hw::Entity, view: c_int,
+        players: *const crate::cl_entities_hw::Players, view: c_int,
         now: f64, outgoing: c_int, solids: c_int,
     ) -> c_int {
         let slot = crate::cl_entities_hw::view_slot(view);
@@ -751,12 +751,12 @@ mod ffi {
         // Finish formatting before the console can reenter the client.
         use crate::packet_error::{trace_text, Fixed};
         let mut text = [0; TRACE_CAPACITY];
-        // SAFETY: view_slot bounded the index to 0..32. No predictor or
-        // entity borrow survives formatting.
+        // SAFETY: view_slot bounded the index to the player table. No
+        // predictor or entity borrow survives formatting.
         unsafe {
             let p = &*predictor;
             let r = &*result;
-            let srv = &(*players.add(slot as usize)).origin;
+            let srv = &(*players)[slot as usize].origin;
             let (path, ran, part, count) = if r.replayed != 0 {
                 ("replay", r.ran, r.part, solids)
             } else {
@@ -776,13 +776,13 @@ mod ffi {
 
     /// # Safety
     /// On the client thread, supply the connection's initialized predictor
-    /// and result as separate exclusive records, disjoint from all 32 immutable
-    /// player slots and the live signon, world and renderer bindings. Run
+    /// and result as separate exclusive records, disjoint from the immutable
+    /// player table and the live signon, world and renderer bindings. Run
     /// PlayerMove only after this call returns, using the same predictor for replay.
     #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredStartFrame(
-        p: &mut Predictor, players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+        p: &mut Predictor, players: &crate::cl_entities_hw::Players,
         view: c_int, local: c_int, enabled: c_int, result: &mut Prediction,
     ) -> FramePlan {
         // Use the raw server view, never the presentation camera fallback.
@@ -882,7 +882,7 @@ mod ffi {
     #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PrepareSingle(
-        players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+        players: &crate::cl_entities_hw::Players,
         view: c_int, slot: c_int, result: &Prediction, local: &Flags, now: f64, teleport_until: f64,
         angles: &Vec3, forward: f32, side: f32, up: f32,
         buttons: c_int, impulse: c_int, light: c_int, seconds: f64,
@@ -924,7 +924,7 @@ mod ffi {
         scratch: &mut [Solid; crate::physent::MAX_PHYSENTS - 1],
         entities: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
         lookup: crate::cl_entities_hw::BrushLookup,
-        players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS], local: c_int,
+        players: &crate::cl_entities_hw::Players, local: c_int,
         mins: &Vec3, maxs: &Vec3, crouch: &Vec3,
         center: &Vec3, reach: f32,
         out: &mut [crate::physent::Physent; crate::physent::MAX_PHYSENTS - 1],

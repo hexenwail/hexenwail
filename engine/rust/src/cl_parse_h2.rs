@@ -24,6 +24,7 @@ use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, MSG_ReadAngle,
     MSG_ReadByte as byte, MSG_ReadChar as signed, MSG_ReadShort as short,
     MSG_ReadLong as long, MSG_ReadFloat as float, MSG_ReadCoord as coord,
     MSG_ReadString as string};
+use crate::shared_consts::HW_MAX_CLIENTS;
 use crate::sizebuf::SizeBufC;
 
 const MODELS: i32 = 2048;
@@ -157,15 +158,15 @@ pub unsafe extern "C" fn CL_HudMana(text: *mut c_char, value: i32, maximum: i32)
 }
 
 /// # Safety
-/// The client thread owns the scoreboard and supplies 32 writable, disjoint
-/// slot indices. Only the returned prefix is initialized.
+/// The client thread owns the scoreboard and supplies HW_MAX_CLIENTS
+/// writable, disjoint slot indices. Only the returned prefix is initialized.
 #[no_mangle]
 pub unsafe extern "C" fn CL_SortFrags(order: *mut i32) -> i32 {
     // SAFETY: no callback can replace the allocation during this scan.
     let (scores, count) = unsafe { (*F.scores, *F.maxclients) };
     if scores.is_null() || count <= 0 { return 0; }
     // SAFETY: signon allocated one initialized score per live slot.
-    let scores = unsafe { core::slice::from_raw_parts(scores, count.min(32) as usize) };
+    let scores = unsafe { core::slice::from_raw_parts(scores, (count as usize).min(HW_MAX_CLIENTS)) };
     let mut used = 0;
     for (slot, score) in scores.iter().enumerate() {
         if score.name[0] == 0 { continue; }
@@ -173,7 +174,7 @@ pub unsafe extern "C" fn CL_SortFrags(order: *mut i32) -> i32 {
         // players so they retain slot order, including at either int limit.
         let ranked = unsafe { core::slice::from_raw_parts(order, used) };
         let pos = ranked.partition_point(|&i| scores[i as usize].frags >= score.frags);
-        // SAFETY: used <= slot < 32. The suffix shift may overlap.
+        // SAFETY: used <= slot < HW_MAX_CLIENTS. The suffix shift may overlap.
         unsafe {
             ptr::copy(order.add(pos), order.add(pos + 1), used - pos);
             order.add(pos).write(slot as i32);
@@ -281,7 +282,7 @@ use crate::cl_hw_serverdata::{next_precache, DownloadList, Transfer};
 #[export_name = "HWCL_TryFinishDownload"]
 unsafe extern "C" fn finish_download(
     file: *mut Transfer, temp: *const c_char, target: *const c_char,
-    players: *mut [Presentation; 32], message: *mut crate::sizebuf::SizeBufC,
+    players: *mut [Presentation; HW_MAX_CLIENTS], message: *mut crate::sizebuf::SizeBufC,
 ) -> i32 {
     use crate::cl_hw_serverdata::{install_download, Install};
     use crate::libc_ffi::Sys_unlink;
@@ -294,7 +295,7 @@ unsafe extern "C" fn finish_download(
     // skin slot retryable, even if a local file won the rename.
     let file = unsafe { &mut *file };
     file.clear_file();
-    if file.list == DownloadList::Skin && (1..=32).contains(&file.cursor) {
+    if file.list == DownloadList::Skin && (1..=HW_MAX_CLIENTS as i32).contains(&file.cursor) {
         unsafe { (*players)[file.cursor as usize - 1].dirty = 1 };
     }
     if matches!(outcome, Install::Exists | Install::RenameError) {
@@ -308,7 +309,7 @@ unsafe extern "C" fn finish_download(
 // and component checks as model and sound downloads, never a truncated name.
 #[cfg(feature = "cl_hw_serverdata")]
 fn next_skin_file(
-    scores: Option<&[Score; 32]>, players: &[Presentation; 32],
+    scores: Option<&[Score; HW_MAX_CLIENTS]>, players: &[Presentation; HW_MAX_CLIENTS],
     file: &mut Transfer, path: &mut [u8; crate::cl_hw_serverdata::DOWNLOAD_PATH_LEN],
 ) -> i32 {
     file.list = DownloadList::Skin;
@@ -338,7 +339,7 @@ fn next_skin_file(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TrySkinDownloads"]
 unsafe extern "C" fn skin_downloads(
-    scores: *const [Score; 32], players: *const [Presentation; 32],
+    scores: *const [Score; HW_MAX_CLIENTS], players: *const [Presentation; HW_MAX_CLIENTS],
     file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC, server: *const i32,
     cleanup: Option<unsafe extern "C" fn()>,
     finish: unsafe extern "C" fn(*mut crate::sizebuf::SizeBufC, i32) -> i32,
@@ -463,7 +464,7 @@ impl Score {
 /// Players and levels must be exclusive and separate from both.
 #[cfg(feature = "cl_hw_serverdata")]
 pub(crate) unsafe fn hw_identity(
-    service: i32, players: *mut [Presentation; 32], levels: *mut [i32; 32],
+    service: i32, players: *mut [Presentation; HW_MAX_CLIENTS], levels: *mut [i32; HW_MAX_CLIENTS],
 ) -> i32 {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
@@ -491,8 +492,8 @@ pub(crate) unsafe fn hw_identity(
         }
         _ => unreachable!(),
     };
-    // SAFETY: player slots 0..31 have entities 1..32. Neither table
-    // remains borrowed when the translation callback runs.
+    // SAFETY: the checked slot maps to a one-based player entity. Neither
+    // table remains borrowed when the translation callback runs.
     unsafe { publish_palette(entity(slot + 1), player, score, slot) }
 }
 
@@ -1860,7 +1861,7 @@ unsafe fn entity(n: i32) -> *mut u8 {
 
 /// # Safety
 /// On the client thread, pass the active local player's one-based server
-/// view (1..=32) with signon, world and renderer entity bindings installed.
+/// view (1..=HW_MAX_CLIENTS) with signon, world and renderer bindings installed.
 /// Use a non-null result only while that map and entity slot remain live.
 pub(crate) unsafe fn prediction_entity(view: i32) -> *mut u8 {
     // SAFETY: The local player index is bounded and renderer bindings are installed.
@@ -1906,7 +1907,7 @@ unsafe extern "C" fn publish_frame(local: i32, result: &crate::cl_predict_hw::Pr
     if result.valid == 0 || local < 0 || crate::cl_entities_hw::view_slot(view) != local {
         return;
     }
-    // SAFETY: view_slot maps this local player to one live entity in 1..=32.
+    // SAFETY: view_slot maps this local player to one live player entity.
     // Reapply both samples so the renderer cannot interpolate back to the server pose.
     unsafe {
         let ent = entity(view);
@@ -1929,7 +1930,7 @@ unsafe fn publish_prediction(ent: *mut u8, result: &crate::cl_predict_hw::Predic
 // Apply the authoritative camera before prediction. A world camera only
 // changes the view entity; it has no player stance, velocity or weapon.
 /// # Safety
-/// On the client thread, keep all 32 player records immutable and separate
+/// On the client thread, keep the full player table immutable and separate
 /// from the writable view, velocity and stats. Pass the zero-based local
 /// number from serverdata. For a player camera, `weapon` must be one exclusive,
 /// initialized view entity in the installed renderer layout, with the model
@@ -1937,7 +1938,7 @@ unsafe fn publish_prediction(ent: *mut u8, result: &crate::cl_predict_hw::Predic
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_ApplyCamera"]
 unsafe extern "C" fn apply_camera(
-    players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    players: &crate::cl_entities_hw::Players,
     view: i32, local: i32, spectator: i32, crouched: i32, dead: i32,
     weapon: *mut u8, viewflags: i32,
 ) {
@@ -3467,7 +3468,7 @@ macro_rules! checked {
 #[cfg(feature = "cl_hw_serverdata")]
 pub(crate) unsafe fn try_server_signon(
     protocol_out: *mut i32, count_out: *mut i32,
-    players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC,
+    players: *mut [Presentation; HW_MAX_CLIENTS], server_view: *mut i32, message: *mut SizeBufC,
 ) -> i32 {
     use crate::cl_hw_serverdata::{ServerData, HWCL_TryReadServerData};
     use crate::libc_ffi::{Host_TryHWCancelDownload, Host_TryHWDisconnect};
@@ -3491,14 +3492,13 @@ pub(crate) unsafe fn try_server_signon(
         checked!(Host_TryHWLevel(data, &mut requested_class));
         (*protocol_out, *count_out)
     };
-    const CLIENTS: usize = 32;
     // SAFETY: only the terminated prefixes of the stack strings are initialized.
     // No presentation or scoreboard borrow spans the checked hunk allocation.
     unsafe {
         q_strlcpy(F.level, (&raw const (*data).levelname).cast(), 40);
         q_strlcpy(F.mod_name, (&raw const (*data).gamedir).cast(), 128);
-        *F.maxclients = CLIENTS as i32;
-        checked!(allocate_table(F.scores, CLIENTS, c"hw_scores"));
+        *F.maxclients = HW_MAX_CLIENTS as i32;
+        checked!(allocate_table(F.scores, HW_MAX_CLIENTS, c"hw_scores"));
     }
     // SAFETY: the decoded slot is seven bits. Only real player slots index
     // the two tables; the initial view still follows the wire slot plus one.
@@ -3759,7 +3759,7 @@ struct EntityCursor {
 // Yield before renderer and console callbacks. C owns the packet tables
 // throughout the pass and consumes each selected record before resuming.
 /// # Safety
-/// On the client thread, supply 32 initialized players, 768 packet entities
+/// On the client thread, supply initialized player and packet entity tables
 /// and the corresponding live renderer baselines. Keep the exclusive cursor
 /// and seen mask separate from each other and those tables. Start with a zeroed
 /// cursor; keep the tables stable through any callbacks that precede use of
@@ -3767,11 +3767,11 @@ struct EntityCursor {
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_NextEntity"]
 unsafe extern "C" fn next_entity(
-    players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    players: &crate::cl_entities_hw::Players,
     entities: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
     cursor: &mut EntityCursor, seen: &mut u32,
 ) -> i32 {
-    const _: () = assert!(crate::cl_entities_hw::PLAYERS == u32::BITS as usize);
+    const _: () = assert!(HW_MAX_CLIENTS == u32::BITS as usize);
     for number in (cursor.number as usize).saturating_add(1)..entities.len() {
         let (state, player) = crate::cl_entities_hw::packet_slot(players, entities, number);
         let active = state.active != 0;
@@ -3803,7 +3803,7 @@ unsafe extern "C" fn next_entity(
 /// On the client thread, supply one exclusive, initialized renderer entity
 /// and a separate writable reset integer. `packet` is null for retirement or
 /// points to one readable packet state. A non-null `player` is the disjoint,
-/// writable presentation for `slot` in 0..32. Keep these records live across
+/// writable presentation for `slot` in 0..HW_MAX_CLIENTS. Keep it live across
 /// checked unlink, translation and link calls. Supply the current world and
 /// model bindings, a null or `maxclients`-sized scoreboard and disjoint software
 /// palette tables when used. Callbacks must return without jumping over Rust

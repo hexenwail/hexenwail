@@ -86,11 +86,12 @@ pub struct Entity {
 }
 
 pub(crate) use crate::cl_parse_h2::HW_MAX_ENTITIES as ENTITIES;
-pub(crate) use crate::shared_consts::HW_MAX_CLIENTS as PLAYERS;
+use crate::shared_consts::HW_MAX_CLIENTS;
+pub(crate) type Players = [Entity; HW_MAX_CLIENTS];
 
 // One-based player numbers shadow the low packet slots, even when inactive.
 pub(crate) fn packet_slot<'a>(
-    players: &'a [Entity; PLAYERS], entities: &'a [Entity; ENTITIES], number: usize,
+    players: &'a Players, entities: &'a [Entity; ENTITIES], number: usize,
 ) -> (&'a Entity, bool) {
     match players.get(number - 1) {
         Some(player) => (player, true),
@@ -100,7 +101,7 @@ pub(crate) fn packet_slot<'a>(
 
 #[export_name = "HWCL_FindOrigin"]
 extern "C" fn find_origin(
-    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES], number: i32,
+    players: &Players, entities: &[Entity; ENTITIES], number: i32,
     local: i32, predicted: Option<&[f32; 3]>, out: &mut core::mem::MaybeUninit<[f32; 3]>,
 ) -> i32 {
     let Some(origin) = packet_origin(players, entities, number, local, predicted) else { return 0 };
@@ -109,7 +110,7 @@ extern "C" fn find_origin(
 }
 
 fn packet_origin(
-    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES], number: i32,
+    players: &Players, entities: &[Entity; ENTITIES], number: i32,
     local: i32, predicted: Option<&[f32; 3]>,
 ) -> Option<[f32; 3]> {
     if !(1..ENTITIES as i32).contains(&number) { return None; }
@@ -124,12 +125,12 @@ fn packet_origin(
 // Even local flashes originate at the active network pose, never prediction.
 /// # Safety
 /// Own the selected MSG reader and error flag on the client thread as for
-/// `MSG_ReadChar`. Keep the 32 players and 768 packet entities initialized
+/// `MSG_ReadChar`. Keep the player and packet entity tables initialized
 /// and unchanged until the origin is copied. With presentation enabled,
 /// the client also owns the renderer and light pools.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ParseMuzzleFlash(
-    players: *const [Entity; PLAYERS], entities: *const [Entity; ENTITIES],
+    players: *const Players, entities: *const [Entity; ENTITIES],
 ) {
     // SAFETY: the client thread exclusively owns this MSG cursor.
     let (number, failed) = unsafe { (short(), msg_badread) };
@@ -150,13 +151,13 @@ pub(crate) type BrushLookup =
 #[cfg(feature = "cl_predict_hw")]
 pub(crate) fn prediction_candidates(
     entities: &[Entity; ENTITIES], lookup: BrushLookup,
-    players: &[Entity; PLAYERS], local: c_int,
+    players: &Players, local: c_int,
     player_mins: &[f32; 3], player_maxs: &[f32; 3], crouch: &[f32; 3],
     mut visit: impl FnMut(&crate::cl_predict_hw::Solid),
 ) {
     let mut solid = crate::cl_predict_hw::Solid::default();
     let (mut mins, mut maxs, mut radius) = ([0.; 3], [0.; 3], 0.);
-    for (slot, entity) in entities.iter().enumerate().skip(PLAYERS + 1) {
+    for (slot, entity) in entities.iter().enumerate().skip(HW_MAX_CLIENTS + 1) {
         if entity.active == 0 {
             continue;
         }
@@ -179,7 +180,7 @@ pub(crate) fn prediction_candidates(
 // Use the raw server view for tracing, prediction and playerinfo. Only
 // the presentation camera may substitute the local player for a bad view.
 pub(crate) fn view_slot(view: c_int) -> c_int {
-    if (1..=PLAYERS as c_int).contains(&view) { view - 1 } else { -1 }
+    if (1..=HW_MAX_CLIENTS as c_int).contains(&view) { view - 1 } else { -1 }
 }
 
 /// A tracked player can be visible without being ours to move.
@@ -189,7 +190,7 @@ pub(crate) fn view_slot(view: c_int) -> c_int {
 /// The returned entity is valid only for the current map.
 #[cfg(feature = "cl_predict_hw")]
 pub(crate) unsafe fn prediction_target(
-    players: &[Entity; PLAYERS], view: c_int, local: c_int,
+    players: &Players, view: c_int, local: c_int,
 ) -> *mut u8 {
     let slot = view_slot(view);
     if slot < 0 || slot != local || players[slot as usize].active == 0 {
@@ -201,7 +202,7 @@ pub(crate) unsafe fn prediction_target(
 
 /// Refresh after every playerinfo without falling back to the local player.
 #[cfg(feature = "cl_predict_hw")]
-unsafe fn publish_player_view(players: &[Entity; PLAYERS], view: c_int) {
+unsafe fn publish_player_view(players: &Players, view: c_int) {
     let Some(player) = players.get(view_slot(view) as usize) else { return; };
     if player.active != 0 {
         // SAFETY: player storage is disjoint from the initialized render pool.
@@ -223,7 +224,7 @@ pub extern "C" fn HWCL_Camera(
     view: c_int, local: c_int, spectator: c_int, crouched: c_int, dead: c_int,
 ) -> Camera {
     let entity = if (1..ENTITIES as c_int).contains(&view) { view } else { local + 1 };
-    if entity > PLAYERS as c_int {
+    if entity > HW_MAX_CLIENTS as c_int {
         return Camera { entity, slot: -1, height: 0 };
     }
     // HW origins are feet. Spectators have no stance payload, and
@@ -346,7 +347,7 @@ fn merge(
 /// The caller owns the active MSG reader and its packet is disjoint from
 /// both output buffers. Scalar reads do not reenter the player decoder.
 pub unsafe fn read_player<'a>(
-    players: &'a mut [Entity; PLAYERS],
+    players: &'a mut Players,
     discard: &'a mut Entity,
 ) -> (c_int, &'a Entity) {
     // SAFETY: the caller owns the selected packet; the returned reference
@@ -356,7 +357,7 @@ pub unsafe fn read_player<'a>(
 
 #[forbid(unsafe_code)]
 fn player<'a>(
-    msg: &mut Reader, players: &'a mut [Entity; PLAYERS], discard: &'a mut Entity,
+    msg: &mut Reader, players: &'a mut Players, discard: &'a mut Entity,
 ) -> (c_int, &'a Entity) {
     let slot = msg.byte();
     let state = players.get_mut(slot as usize).unwrap_or(discard);
@@ -390,7 +391,7 @@ fn player<'a>(
 #[cfg(feature = "cl_predict_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryPlayerInfo(
-    players: *mut [Entity; PLAYERS], local: c_int, flags: *mut crate::cl_predict_hw::Flags,
+    players: *mut Players, local: c_int, flags: *mut crate::cl_predict_hw::Flags,
     pred: *mut crate::cl_predict_hw::Predictor, ack: c_int, oldbuttons: c_int,
     now: f64, teleport_until: f64, snap: f32, view: c_int, trace: c_int, outgoing: c_int,
 ) -> c_int {
@@ -412,7 +413,7 @@ pub unsafe extern "C" fn HWCL_TryPlayerInfo(
 
 #[cfg(feature = "cl_predict_hw")]
 unsafe fn read_sample(
-    players: &mut [Entity; PLAYERS], local: c_int, flags: &mut crate::cl_predict_hw::Flags,
+    players: &mut Players, local: c_int, flags: &mut crate::cl_predict_hw::Flags,
     pred: &mut crate::cl_predict_hw::Predictor, ack: c_int, oldbuttons: c_int,
     now: f64, teleport_until: f64, snap: f32,
 ) -> bool {
