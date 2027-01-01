@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
 mkdir -p "$work/rust/src"
 cd "$work/rust"
-cp "$rust"/src/{brush_types,cl_clock,cl_entities_hw,cl_parse_h2,msg_io,sizebuf}.rs src/
+cp "$rust"/src/{lib,brush_types,cl_clock,cl_colors,cl_entities_hw,cl_parse_h2,msg_io,packet_error,sizebuf}.rs src/
 source_file=src/cl_entities_hw.rs
 cp "$source_file" "$work/orig"
 
@@ -22,13 +22,13 @@ if [[ ${1:-} == -- ]]; then
     shift
     kill_cmd=("$@")
     cp "$rust"/{Cargo.toml,build.rs} .
-    cp "$rust/src/lib.rs" src/
     ln -s "$rust/../hexenworld" ../hexenworld
 else
     kill_cmd=(replay)
-    mkdir cl_entities_hw msg_io
+    mkdir cl_entities_hw msg_io tests
+    cp "$rust/tests/shared_abi.rs" tests/
     cp -R "$rust/cl_entities_hw"/{Cargo.toml,src,tests} cl_entities_hw/
-    cp -R "$rust/msg_io"/{Cargo.toml,src} msg_io/
+    cp -R "$rust/msg_io"/{Cargo.toml,build.rs,src} msg_io/
 fi
 "${kill_cmd[@]}" >"$work/log" 2>&1 || { cat "$work/log" >&2; echo 'Unmutated baseline failed' >&2; exit 2; }
 

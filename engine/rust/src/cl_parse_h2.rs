@@ -811,7 +811,7 @@ unsafe fn render_model(index: i32, player: Option<&Presentation>) -> Model {
     }
 }
 
-use crate::packet_error::{numeric_report, Disposition, Host_PacketError};
+use crate::packet_error::{allocate_table, numeric_report, Disposition, Host_PacketError};
 
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
@@ -3406,22 +3406,6 @@ macro_rules! checked {
         let status = $call;
         if status != 0 { return status; }
     }};
-}
-
-// Signon owns the destination slot. The bounded score and inventory tables
-// fit the host's signed byte count and require only hunk alignment.
-unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32 {
-    extern "C" {
-        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
-    }
-    let bytes = count * core::mem::size_of::<T>();
-    let mut allocation = ptr::null_mut();
-    // SAFETY: the checked host boundary catches allocation failures. No
-    // client borrow spans the call; the hunk clears the entire reservation.
-    checked!(unsafe { Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation) });
-    // SAFETY: only publish the cleared table after a successful allocation.
-    unsafe { *slot = allocation.cast() };
-    0
 }
 
 /// # Safety

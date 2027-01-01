@@ -7,6 +7,24 @@ pub(crate) enum Disposition { Drop = 1, Fatal, EndGame }
 
 extern "C" {
     pub(crate) fn Host_PacketError(kind: Disposition, message: *const core::ffi::c_char) -> i32;
+    fn Host_TryPacketAlloc(bytes: i32, name: *const core::ffi::c_char, out: *mut *mut u8) -> i32;
+}
+
+/// Allocate signon tables and CSQC globals without publishing a failed allocation.
+///
+/// # Safety
+/// The client owns the writable slot across the checked host call. The table
+/// must fit a signed byte count and accept hunk alignment and zero initialization.
+pub(crate) unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &core::ffi::CStr) -> i32 {
+    let bytes = count * core::mem::size_of::<T>();
+    let mut allocation = core::ptr::null_mut();
+    // SAFETY: the host catches allocation failures and writes only the local pointer.
+    let status = unsafe { Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation) };
+    if status == 0 {
+        // SAFETY: success supplies a cleared hunk for the entire table.
+        unsafe { *slot = allocation.cast() };
+    }
+    status
 }
 
 // Build from the terminator back so even INT_MIN needs no scratch copy.
