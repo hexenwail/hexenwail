@@ -12,6 +12,7 @@
 
 use crate::cl_colors::color_components;
 use crate::clientdata_bits::*;
+use crate::inventory_bits::*;
 use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use core::ffi::{c_char, CStr};
 use core::ptr;
@@ -593,7 +594,7 @@ struct Packet {
     entities: i32, bytes: i32,
     bits: i32, num: i32, oldframe: i32, force: i32, removed: i32,
     oldmodel: Model, state: Option<usize>, values: Values,
-    sc1: i32, sc2: i32, sc3: i32, bit: i32,
+    sc1: i32, sc2: i32, sc3: i32, bit: usize,
     models: i32, sounds: i32, index: i32, loading_sounds: i32,
     x: i32, y: i32, z: i32,
     sound: SoundMessage,
@@ -2561,8 +2562,8 @@ unsafe fn inventory_prefix() -> (i32, i32) {
     // SAFETY: Decode both masks before consuming scalar fields.
     let (sc1, sc2) = unsafe { inventory_masks() };
     // SAFETY: The health slot and five attributes are live float fields.
-    if sc1 & 1 != 0 { unsafe { *F.vars[0] = wire.short() as f32; } }
-    for i in 1..=5 {
+    if sc1 & SC1_HEALTH != 0 { unsafe { *F.vars[0] = wire.short() as f32; } }
+    for i in sc_index(SC1_LEVEL)..=sc_index(SC1_DEXTERITY) {
         if sc1 & (1 << i) != 0 { unsafe { *F.vars[i] = wire.byte() as f32; } }
     }
     (sc1, sc2)
@@ -2571,17 +2572,17 @@ unsafe fn inventory_prefix() -> (i32, i32) {
 /// # Safety
 /// Own the MSG reader and QC fields. Start bit at 7 and resume it only
 /// from the previous return value for this inventory.
-unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
+unsafe fn mana_and_artifacts(sc1: i32, bit: &mut usize) -> Option<(i32, i32)> {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
-    while *bit <= 24 {
+    while *bit <= sc_index(SC1_CNT_INVINCIBILITY) {
         let i = *bit;
         *bit += 1;
         if sc1 & (1 << i) == 0 { continue; }
-        let value = if i == 9 { wire.long() } else { wire.byte() };
+        let value = if i == sc_index(SC1_EXPERIENCE) { wire.long() } else { wire.byte() };
         // SAFETY: Bits 7 through 24 all map to writable QC floats.
-        unsafe { *F.vars[i as usize] = value as f32; }
-        if i >= 10 { return Some((i - 9, value)); }
+        unsafe { *F.vars[i] = value as f32; }
+        if i >= sc_index(SC1_CNT_TORCH) { return Some((artifact_id(i), value)); }
     }
     None
 }
@@ -2607,18 +2608,18 @@ unsafe fn read_hw_inventory(
 ) {
     // SAFETY: Read the shared inventory prefix on this thread.
     let (sc1, sc2) = unsafe { inventory_prefix() };
-    let mut bit = 7;
+    let mut bit = sc_index(SC1_BLUEMANA);
     // SAFETY: The local bit index only advances from seven through 24.
     while unsafe { mana_and_artifacts(sc1, &mut bit) }.is_some() {}
     // SAFETY: HW sends no page chain or puzzle storage.
     unsafe { inventory_tail(sc1, sc2, true); }
     // Missing fields must not replace prediction with unrelated view state.
     // SAFETY: The selected QC float slots are live and separate from prediction.
-    if sc1 & (1 << 27) != 0 { *movetype = (unsafe { *F.vars[27] }) as i32; }
-    if sc1 & (1 << 29) != 0 { *hasted = unsafe { *F.vars[29] }; }
+    if sc1 & SC1_MOVETYPE != 0 { *movetype = (unsafe { *F.vars[sc_index(SC1_MOVETYPE)] }) as i32; }
+    if sc1 & SC1_HASTED != 0 { *hasted = unsafe { *F.vars[sc_index(SC1_HASTED)] }; }
     // SC1_TELEPORT_TIME carries no duration. Raven's client holds the
     // movement lock for two seconds unless the next reliable update ends it.
-    if sc1 & (1 << 6) != 0 { *teleport_until = now + 2.0; }
+    if sc1 & SC1_TELEPORT_TIME != 0 { *teleport_until = now + 2.0; }
 }
 
 // H2 resumes here after the last item-count callback. HW has no pages.
@@ -2628,41 +2629,42 @@ unsafe fn read_hw_inventory(
 unsafe fn inventory_tail(sc1: i32, sc2: i32, hw: bool) {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
-    for i in 25..32 {
-        if sc1 & (1 << i) == 0 { continue; }
+    for i in sc_index(SC1_ARTIFACT_ACTIVE)..=sc_index(SC1_RINGS_ACTIVE) {
+        let bit = 1 << i;
+        if sc1 & bit == 0 { continue; }
         // SAFETY: The camera is the only integer field; slot 28 is never dereferenced.
-        if i == 28 { unsafe { *F.camera = wire.byte(); } continue; }
-        let value = match i {
-            29 => wire.float(),
-            25 | 26 | 31 if !hw => wire.float(),
+        if bit == SC1_CAMERAMODE { unsafe { *F.camera = wire.byte(); } continue; }
+        let value = match bit {
+            SC1_HASTED => wire.float(),
+            SC1_ARTIFACT_ACTIVE | SC1_ARTIFACT_LOW | SC1_RINGS_ACTIVE if !hw => wire.float(),
             _ => wire.byte() as f32,
         };
         // SAFETY: All remaining slots in 25..32 point to float fields.
         unsafe { *F.vars[i] = value; }
     }
     // SAFETY: The rings and eight armor/ring fields occupy QC slots 32..=40.
-    if sc2 & 1 != 0 { unsafe { *F.vars[32] = if hw { wire.byte() as f32 } else { wire.float() }; } }
-    for i in 1..=8 {
+    if sc2 & SC2_RINGS_LOW != 0 { unsafe { *F.vars[32] = if hw { wire.byte() as f32 } else { wire.float() }; } }
+    for i in sc_index(SC2_AMULET)..=sc_index(SC2_REGEN_T) {
         if sc2 & (1 << i) != 0 { unsafe { *F.vars[32 + i] = wire.byte() as f32; } }
     }
     // HW defines bits 9 and 10 but sends no values for them.
     if !hw {
-        for i in 9..=10 {
+        for i in sc_index(SC2_HASTE_T)..=sc_index(SC2_TOME_T) {
             // SAFETY: H2 stores these two time fields in slots 41 and 42.
             if sc2 & (1 << i) != 0 { unsafe { *F.vars[32 + i] = wire.float(); } }
         }
     }
-    for i in 11..=18 {
+    for i in sc_index(SC2_PUZZLE1)..=sc_index(SC2_PUZZLE8) {
         if sc2 & (1 << i) == 0 { continue; }
         let puzzle = wire.string();
         // SAFETY: Bits 11..=18 select eight fixed puzzle names; MSG supplies a disjoint C string.
-        if !hw { unsafe { q_strlcpy(F.puzzles.add(i - 11).cast(), puzzle, 10); } }
+        if !hw { unsafe { q_strlcpy(F.puzzles.add(i - sc_index(SC2_PUZZLE1)).cast(), puzzle, 10); } }
     }
     // SAFETY: The last three bits name the final three writable QC slots.
     unsafe {
-        if sc2 & (1 << 19) != 0 { *F.vars[43] = wire.short() as f32; }
-        if sc2 & (1 << 20) != 0 { *F.vars[44] = wire.byte() as f32; }
-        if sc2 & (1 << 21) != 0 { *F.vars[45] = wire.float(); }
+        if sc2 & SC2_MAXHEALTH != 0 { *F.vars[43] = wire.short() as f32; }
+        if sc2 & SC2_MAXMANA != 0 { *F.vars[44] = wire.byte() as f32; }
+        if sc2 & SC2_FLAGS != 0 { *F.vars[45] = wire.float(); }
     }
 }
 
@@ -2695,8 +2697,8 @@ impl Packet {
             // SAFETY: The caller supplies a fresh inventory reader and live QC fields.
             (self.sc1, self.sc2) = unsafe { inventory_prefix() };
             // SAFETY: Slot six points to the H2 weapon float.
-            if self.sc1 & (1 << 6) != 0 { unsafe { *F.vars[6] = byte() as f32; } }
-            self.bit = 7;
+            if self.sc1 & SC1_WEAPON != 0 { unsafe { *F.vars[sc_index(SC1_WEAPON)] = byte() as f32; } }
+            self.bit = sc_index(SC1_BLUEMANA);
         }
         // SAFETY: bit is initialized above and advanced only by this decoder.
         if let Some((id, count)) = unsafe { mana_and_artifacts(self.sc1, &mut self.bit) } {
@@ -2710,8 +2712,8 @@ impl Packet {
         if unsafe { cl_protocol } > RAVEN_111 {
             // SAFETY: The two objective outputs are distinct client-owned words.
             unsafe {
-                if self.sc2 & (1 << 22) != 0 { *F.objectives = long() as u32; }
-                if self.sc2 & (1 << 23) != 0 { *F.objectives2 = long() as u32; }
+                if self.sc2 & SC2_OBJ != 0 { *F.objectives = long() as u32; }
+                if self.sc2 & SC2_OBJ2 != 0 { *F.objectives2 = long() as u32; }
             }
         }
         // SAFETY: Only server info updates the inventory stream format.
@@ -2743,8 +2745,8 @@ impl Packet {
                 if !more { break; }
             }
         }
-        self.x = (self.sc1 & 0x01ff_ffff != 0 || self.sc2 & 0x1e != 0) as i32;
-        self.y = (self.sc1 & 0x01ff_fc00 != 0 || self.sc3 != 0) as i32;
+        self.x = (self.sc1 & SC1_STAT_BAR != 0 || self.sc2 & SC2_STAT_BAR != 0) as i32;
+        self.y = (self.sc1 & SC1_INV != 0 || self.sc3 != 0) as i32;
         InventoryChanged
     }
 }

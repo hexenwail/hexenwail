@@ -657,7 +657,7 @@ int main (int argc, char **argv)
 
 	if (SvEntsHw_TargetFacts.entvars_size != sizeof (entvars_t)
 	 || SvEntsHw_TargetFacts.client_old_v != offsetof (client_t, old_v)
-	 || SvEntsHw_TargetFacts.sc2_flags != SC2_FLAGS
+	 || SvEntsHw_TargetFacts.client_send_all_v != offsetof (client_t, send_all_v)
 	 || sizeof (client_init.send_all_v) != sizeof (int)
 	 || NFIELD > (int) (sizeof (picked) / sizeof (picked[0])))
 	{

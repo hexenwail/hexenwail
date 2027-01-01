@@ -62,7 +62,7 @@ wrong-gamecode Quake finale@unsafe { FS_QuakeMode() } != QUAKEMAPS@unsafe { FS_Q
 old inventory tail@protocol >= UH2 && !old@protocol >= UH2
 page count high bit@count & 127@count & 255
 page capacity@index + 1..pages.len()@index + 1..pages.len() - 1
-inventory callback order@return Some((i - 9, value));@return Some((25 - i, value));
+inventory callback order@return Some((artifact_id(i), value));@return Some((16 - artifact_id(i), value));
 model glow@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba.map(|v| v + 1.0);
 keepalive interval@time - (unsafe { LAST_NOP }) < 5.0@time - (unsafe { LAST_NOP }) < 50.0
 packed sound channel@unpack_channel(key)@unpack_channel(key & !4)

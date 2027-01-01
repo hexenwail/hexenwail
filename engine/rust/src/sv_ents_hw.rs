@@ -83,10 +83,10 @@
 // SV_ModelIndex, PR_GetString, ED_NumFieldDefs and ED_FieldDefAt are the
 // engine's C, called as the C calls them.
 //
-// G3: client_t's old_v and send_all_v, sizeof (entvars_t), the 50 entvars
+// G3: client_t's old_v and send_all_v, sizeof (entvars_t) and the 50 entvars
 // members SV_WriteInventory reads besides movetype and flags (world_hull.rs's
-// facts) and the SC1_ and SC2_ bits come from
-// sv_ents_hw_target.c; sv.time from world_target.c's World_SvTime.
+// facts) come from sv_ents_hw_target.c; sv.time from world_target.c's
+// World_SvTime. The inventory masks are shared with H2 in inventory_bits.
 // g3_harness.c checks entvars_t's size, old_v's offset and send_all_v's
 // width against the headers.
 //
@@ -235,6 +235,7 @@
 
 use core::ffi::{c_char, c_int};
 
+use crate::inventory_bits::*;
 use crate::msg_io::{
     MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort,
     MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
@@ -371,59 +372,6 @@ pub struct SvEntsHwFacts {
     pub u_drawflags: c_int,
     pub u_abslight: c_int,
     pub u_alpha: c_int,
-    // slice G3
-    pub sc1_health: c_int,
-    pub sc1_level: c_int,
-    pub sc1_intelligence: c_int,
-    pub sc1_wisdom: c_int,
-    pub sc1_strength: c_int,
-    pub sc1_dexterity: c_int,
-    pub sc1_teleport_time: c_int,
-    pub sc1_bluemana: c_int,
-    pub sc1_greenmana: c_int,
-    pub sc1_experience: c_int,
-    pub sc1_cnt_torch: c_int,
-    pub sc1_cnt_h_boost: c_int,
-    pub sc1_cnt_sh_boost: c_int,
-    pub sc1_cnt_mana_boost: c_int,
-    pub sc1_cnt_teleport: c_int,
-    pub sc1_cnt_tome: c_int,
-    pub sc1_cnt_summon: c_int,
-    pub sc1_cnt_invisibility: c_int,
-    pub sc1_cnt_glyph: c_int,
-    pub sc1_cnt_haste: c_int,
-    pub sc1_cnt_blast: c_int,
-    pub sc1_cnt_polymorph: c_int,
-    pub sc1_cnt_flight: c_int,
-    pub sc1_cnt_cubeofforce: c_int,
-    pub sc1_cnt_invincibility: c_int,
-    pub sc1_artifact_active: c_int,
-    pub sc1_artifact_low: c_int,
-    pub sc1_movetype: c_int,
-    pub sc1_cameramode: c_int,
-    pub sc1_hasted: c_int,
-    pub sc1_inventory: c_int,
-    pub sc1_rings_active: c_int,
-    pub sc2_rings_low: c_int,
-    pub sc2_amulet: c_int,
-    pub sc2_bracer: c_int,
-    pub sc2_breastplate: c_int,
-    pub sc2_helmet: c_int,
-    pub sc2_flight_t: c_int,
-    pub sc2_water_t: c_int,
-    pub sc2_turning_t: c_int,
-    pub sc2_regen_t: c_int,
-    pub sc2_puzzle1: c_int,
-    pub sc2_puzzle2: c_int,
-    pub sc2_puzzle3: c_int,
-    pub sc2_puzzle4: c_int,
-    pub sc2_puzzle5: c_int,
-    pub sc2_puzzle6: c_int,
-    pub sc2_puzzle7: c_int,
-    pub sc2_puzzle8: c_int,
-    pub sc2_maxhealth: c_int,
-    pub sc2_maxmana: c_int,
-    pub sc2_flags: c_int,
     // slice G4
     pub cs_spawned: c_int,
     pub ef_nodraw: c_int,
@@ -480,7 +428,6 @@ accessor!(SvEntsHwFacts_offsetof_ddef_s_name, core::mem::offset_of!(SvEntsHwFact
 accessor!(SvEntsHwFacts_offsetof_contents_solid, core::mem::offset_of!(SvEntsHwFacts, contents_solid));
 accessor!(SvEntsHwFacts_offsetof_u_alpha, core::mem::offset_of!(SvEntsHwFacts, u_alpha));
 accessor!(SvEntsHwFacts_offsetof_v_max_mana, core::mem::offset_of!(SvEntsHwFacts, v_max_mana));
-accessor!(SvEntsHwFacts_offsetof_sc2_flags, core::mem::offset_of!(SvEntsHwFacts, sc2_flags));
 accessor!(SvEntsHwFacts_offsetof_v_wpn_sound, core::mem::offset_of!(SvEntsHwFacts, v_wpn_sound));
 accessor!(SvEntsHwFacts_offsetof_pf_sound, core::mem::offset_of!(SvEntsHwFacts, pf_sound));
 // The mirrored entity_state_t and packet_entities_t, for g2_harness.c.
@@ -1247,12 +1194,12 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
                 // SAFETY: The shared inventory row supplies the exact type
                 // for the same initialized field in both entvars records.
                 let (current, prior) = unsafe { (*v.add(offset).cast::<$ty>(), *old.add(offset).cast::<$ty>()) };
-                inventory::mark(&mut $mask, h.$bit, current, prior);
+                inventory::mark(&mut $mask, $bit, current, prior);
             }};
-            ($bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+            ($bit:ident, $mask:ident, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
                 diff!($mask, $bit, $offset, $ty);
             };
-            ($bit:ident, $field:ident, $id:literal) => {
+            ($bit:ident, $field:ident) => {
                 diff!(sc1, $bit, $field, f32);
             };
         }
@@ -1260,7 +1207,7 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
         // the float against the double sv.time, compared in double
         // SAFETY: Read the live float and the server's double time in order.
         if unsafe { *v.add(h.v_teleport_time).cast::<f32>() as f64 > World_SvTime() } {
-            sc1 |= h.sc1_teleport_time;
+            sc1 |= SC1_TELEPORT_TIME;
         }
         inventory::mana_experience!(diff, sc1);
         inventory::artifact_counts!(diff);
@@ -1277,16 +1224,16 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
 
         macro_rules! put {
             ($mask:ident, $bit:ident, $offset:ident, $ty:ty, $wire:ident) => {
-                if $mask & h.$bit != 0 {
+                if $mask & $bit != 0 {
                     // SAFETY: This bit selects a typed entvars field. Read
                     // it before the matching write or VM string lookup.
                     unsafe { inventory::write_field!($wire, msg, *v.add(member!($offset)).cast::<$ty>()) };
                 }
             };
-            ($bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+            ($bit:ident, $mask:ident, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
                 put!($mask, $bit, $offset, $ty, $wire);
             };
-            ($bit:ident, $field:ident, $id:literal) => {
+            ($bit:ident, $field:ident) => {
                 put!(sc1, $bit, $field, f32, byte);
             };
         }
