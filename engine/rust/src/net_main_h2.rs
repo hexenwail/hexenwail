@@ -20,6 +20,9 @@ use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
 use crate::libc_ffi::Hunk_AllocName;
 
+#[cfg(feature = "net_dispatch_h2")]
+use crate::net_state_h2::net_numsockets;
+#[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
     static mut net_numsockets: c_int;
 }

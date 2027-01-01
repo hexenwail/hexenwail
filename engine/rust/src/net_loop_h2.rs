@@ -142,6 +142,9 @@ extern "C" {
 }
 
 // net_state_h2 or the replay host owns these lists and discovery records.
+#[cfg(feature = "net_dispatch_h2")]
+pub(crate) use crate::net_state_h2::{net_activeSockets, net_freeSockets};
+#[cfg(not(feature = "net_dispatch_h2"))]
 #[cfg(any(feature = "net_main_h2", feature = "net_dgrm_control"))]
 extern "C" {
     pub(crate) static mut net_activeSockets: *mut QSocket;
@@ -150,6 +153,9 @@ extern "C" {
 
 #[cfg(any(feature = "net_loop_h2", all(feature = "net_dgrm_control", not(feature = "h2ded_target"))))]
 pub(crate) const HOST_CACHE_SIZE: usize = 8;
+#[cfg(all(feature = "net_dispatch_h2", not(feature = "h2ded_target")))]
+pub(crate) use crate::net_state_h2::{hostCacheCount, hostcache};
+#[cfg(not(feature = "net_dispatch_h2"))]
 #[cfg(any(feature = "net_loop_h2", all(feature = "net_dgrm_control", not(feature = "h2ded_target"))))]
 extern "C" {
     pub(crate) static mut hostCacheCount: c_int;

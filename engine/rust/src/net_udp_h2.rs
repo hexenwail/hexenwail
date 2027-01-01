@@ -49,6 +49,9 @@ extern "C" {
     fn H2UDP_ifreq_addr_offset() -> c_int;
 }
 
+#[cfg(feature = "net_dispatch_h2")]
+use crate::net_state_h2::{my_tcpip_address, net_hostport, tcpipAvailable};
+#[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
     static net_hostport: c_int;
     static mut tcpipAvailable: c_int;

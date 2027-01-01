@@ -369,6 +369,15 @@ pub(crate) use crate::libc_ffi as cmd_api;
 pub(crate) mod libc_ffi {
     use core::ffi::{c_char, c_int, c_long, c_void};
 
+    #[cfg(feature = "net_dispatch_h2")]
+    pub(crate) use crate::net_state_h2::{net_activeconnections, net_driverlevel, net_message, net_time};
+    #[cfg(not(feature = "net_dispatch_h2"))]
+    extern "C" {
+        pub static mut net_activeconnections: c_int;
+        pub static mut net_time: f64;
+        pub static mut net_driverlevel: c_int;
+    }
+
     #[cfg(all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw")))]
     pub(crate) use crate::host_state::{host_frametime, host_initialized, host_parms, realtime};
     #[cfg(not(all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw"))))]
@@ -625,9 +634,6 @@ pub(crate) mod libc_ffi {
         pub static mut current_loading_size: c_int;
         pub static mut r_origin: crate::Vec3;
         pub static mut safemode: c_int;
-        pub static mut net_activeconnections: c_int;
-        pub static mut net_time: f64;
-        pub static mut net_driverlevel: c_int;
         #[cfg(not(feature = "cmd"))]
         pub static mut cmd_source: c_int;
         #[cfg(not(any(feature = "playback_client", feature = "silent_client")))]
@@ -641,6 +647,7 @@ pub(crate) mod libc_ffi {
         pub static mut sv_player: *mut u8;
         #[cfg(feature = "cl_entities")]
         pub static mut gl_missile_glows: crate::cvar::CvarC;
+        #[cfg(not(feature = "net_dispatch_h2"))]
         #[cfg(any(feature = "msg_io", feature = "net_loop_h2", feature = "net_dgrm_h2"))]
         pub static mut net_message: crate::sizebuf::SizeBufC;
         pub fn SV_ClearWorld();
