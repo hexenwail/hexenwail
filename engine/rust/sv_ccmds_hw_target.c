@@ -16,6 +16,7 @@ _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, port) == 4, "netad
 _Static_assert (MAX_CLIENTS == 32, "HW client slots");
 _Static_assert (RD_NONE == 0, "HW console redirect");
 _Static_assert (PRINT_HIGH == 2 && PRINT_CHAT == 3, "Rust HW print levels");
+_Static_assert (IT_SHOTGUN == 1, "player_commands.rs: first weapon bit");
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
 _Static_assert (MAX_LOCALINFO_STRING == 32768, "Rust HW localinfo limit");
 _Static_assert (sizeof (((server_static_t *) 0)->stats.latched_active) == sizeof (double) &&
@@ -52,7 +53,6 @@ typedef struct {
 	size_t		incoming_sequence, old_health, old_flags2;
 	size_t		v_flags, v_movetype, v_items, v_health, v_frags, cvar_string;
 	int		max_ospath, fs_userdir;
-	int		it_shotgun;
 	int		st_defender, st_attacker;
 } sv_ccmds_hw_facts_t;
 
@@ -69,6 +69,5 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	V(flags), V(movetype), V(items), V(health), V(frags),
 	offsetof (cvar_t, string),
 	MAX_OSPATH, FS_USERDIR,
-	IT_SHOTGUN,
 	ST_DEFENDER, ST_ATTACKER
 };

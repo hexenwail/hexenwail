@@ -8,8 +8,9 @@
 #![forbid(unsafe_code)]
 
 #[cfg(any(feature = "sv_main_init", feature = "sv_ucmd_hw", not(feature = "sv_ccmds_hw")))]
-pub(crate) fn already_dead(health: f32, deadflag: f32, dead_no: f32) -> bool {
-    health <= 0.0 && deadflag != dead_no
+pub(crate) fn already_dead(health: f32, deadflag: f32) -> bool {
+    const DEAD_NO: f32 = 0.0;
+    health <= 0.0 && deadflag != DEAD_NO
 }
 
 #[cfg(any(feature = "sv_main_init", feature = "sv_ccmds_hw"))]
@@ -39,14 +40,14 @@ pub(crate) mod cheats {
     // HW already read it after selecting the player by userid.
     pub(crate) fn give<'a>(
         key: u8,
-        first_weapon: i32,
         cast: impl FnOnce(f32) -> i32,
         items: impl FnOnce() -> &'a mut f32,
         give_health: impl FnOnce(),
     ) {
+        const IT_SHOTGUN: i32 = 1;
         match key {
             b'2'..=b'9' => {
-                let mask = first_weapon << (key - b'2');
+                let mask = IT_SHOTGUN << (key - b'2');
                 let items = items();
                 *items = (cast(*items) | mask) as f32;
             }

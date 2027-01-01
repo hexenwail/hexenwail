@@ -35,7 +35,7 @@ mutants=(
 	'KILL|level stats by a saturating cast|sv_signon.rs:s/\Qcvt_c(read(global))\E/read(global) as i32/'
 	'KILL|flood window wraps by nine|s/tmp \+= 10;/tmp += 9;/'
 	'KILL|taunt 251 refused|s/speaknum > 255 - PRINT_SOUND/speaknum >= 255 - PRINT_SOUND/'
-	'KILL|kill allowed at zero health|s/if crate::player_commands::already_dead/if health != 0.0 \&\& crate::player_commands::already_dead/'
+	'KILL|kill allowed at zero health|player_commands.rs:s/health <= 0\.0/health < 0.0/'
 	'KILL|rate floor 501|s/clamp\(500, 10000\)/clamp(501, 10000)/'
 	'KILL|current rate by a saturating cast|s{\Qcvt_c_f64(1.0 / interval + 0.5)\E}{(1.0 / interval + 0.5) as i32}'
 	'KILL|models policy on six bytes (#1161)|s{bytes\.starts_with\(b"models/"\)}{bytes.starts_with(b"models")}'
@@ -63,6 +63,7 @@ mutants=(
 	'KILL|wrong HexenWorld inventory opcode|lib.rs:s/HW_CLC_INV_SELECT: u8 = 7/HW_CLC_INV_SELECT: u8 = 9/'
 	'KILL|literal 255 mistaken for end of packet|s/if cmd == -1 \{/if cmd == -1 || cmd == 255 {/'
 	'KILL|protocol 26 gets classic precache lists|s/protocol < PROTOCOL_VERSION_EXT/protocol <= PROTOCOL_VERSION_EXT/'
+	'KILL|kill mistakes a dying player for a live one|player_commands.rs:s/DEAD_NO: f32 = 0\.0/DEAD_NO: f32 = 1.0/'
 )
 
 pick=()

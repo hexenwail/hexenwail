@@ -180,7 +180,6 @@ struct TargetFacts {
     cvar_string: usize,
     max_ospath: c_int,
     fs_userdir: c_int,
-    it_shotgun: c_int,
     st_defender: c_int,
     st_attacker: c_int,
 }
@@ -633,7 +632,6 @@ unsafe extern "C" fn give_f() {
     let (key, v) = unsafe { (*Cmd_Argv(2) as u8, arg_int(3)) };
     cheats::give(
         key,
-        f.it_shotgun,
         cvt_c,
         // SAFETY: borrow the selected items field only for the weapon update.
         || unsafe { &mut *at::<c_float>(player(), f.v_items) },
