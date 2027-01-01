@@ -18,6 +18,11 @@ mod music;
 #[cfg(feature = "playback_client")]
 pub(crate) mod dma_client;
 
+// Demo seeks nest on the client thread, even in mixer-free builds.
+#[cfg(any(feature = "playback_client", feature = "silent_client"))]
+#[no_mangle]
+pub static mut snd_mute_starts: i32 = 0;
+
 // The registry and playback client can be built independently. Both must
 // agree on the null driver's precedence and the host option-value bounds.
 #[cfg(any(test, feature = "platform_audio", feature = "playback_client"))]
