@@ -8,10 +8,9 @@
 
 use crate::mathlib::Vec3;
 use crate::movement::{
-    accelerate, air_target, apply_friction, basis, dot, length, length_f32, model_roll, normalize,
-    set_model_facing, wish_velocity,
+    accelerate, accelerate_along, advance, apply_friction, basis, friction_speed, length,
+    length_f32, model_roll, normalize, set_model_facing, swim_lift, wish_velocity,
 };
-use core::array::from_fn;
 use core::ffi::c_int;
 
 use crate::cvar::CvarC;
@@ -163,7 +162,7 @@ mod motion {
             }
             factor * p.friction
         };
-        let control = if speed < stop { stop } else { speed };
+        let control = friction_speed(speed, stop);
         slow(&mut p.velocity, speed, control, friction, dt);
     }
 
@@ -255,9 +254,9 @@ mod motion {
             return;
         }
         if water {
-            wish[2] += if cmd == [0.0; 3] { -60.0 } else { cmd[2] };
+            wish[2] += swim_lift(cmd == [0.0; 3], false, cmd[2]);
         } else {
-            wish = from_fn(|i| wish[i] + up[i] * cmd[2]);
+            wish = advance(wish, cmd[2], up);
         }
         let speed = length_f32(wish);
         let mut target = cap(&mut wish, speed, max);
@@ -307,9 +306,9 @@ mod motion {
         } else {
             dir = wish;
             let speed = normalize(&mut dir);
-            (air_target(speed), (accel * target) as f64 * dt)
+            (speed, (accel * target) as f64 * dt)
         };
-        accelerate(v, dir, limit - dot(*v, dir), amount as f32);
+        accelerate_along(v, dir, limit, !grounded, amount as f32);
     }
 }
 
