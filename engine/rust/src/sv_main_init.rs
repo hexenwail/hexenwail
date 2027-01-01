@@ -244,18 +244,13 @@ extern "C" {
     static mut sv_idealrollscale: CvarC;
 }
 
-#[cfg(all(feature = "engine_storage", feature = "sv_phys", not(feature = "world_trace_hw")))]
-use crate::sv_phys::settings::{
-    h2::{sv_freezenonclients, sv_gameplayfix_elevators, sv_nostep},
-    sv_flypitch, sv_walkpitch,
-};
-#[cfg(not(all(feature = "engine_storage", feature = "sv_phys", not(feature = "world_trace_hw"))))]
+use crate::cvar::movement::h2::{sv_freezenonclients, sv_gameplayfix_elevators, sv_nostep};
+#[cfg(all(feature = "engine_storage", feature = "sv_phys"))]
+use crate::sv_phys::settings::{sv_flypitch, sv_walkpitch};
+#[cfg(not(all(feature = "engine_storage", feature = "sv_phys")))]
 extern "C" {
     static mut sv_flypitch: CvarC;
-    static mut sv_nostep: CvarC;
     static mut sv_walkpitch: CvarC;
-    static mut sv_gameplayfix_elevators: CvarC;
-    static mut sv_freezenonclients: CvarC;
 }
 
 #[cfg(not(feature = "engine_storage"))]

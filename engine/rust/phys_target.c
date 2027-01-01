@@ -13,9 +13,6 @@
 
 #ifndef H2W
 const int sv_aot_friction = USE_AOT_FRICTION;
-extern	cvar_t	sv_gameplayfix_elevators;
-extern	cvar_t	sv_nostep;
-extern	cvar_t	sv_freezenonclients;
 #endif
 
 #define V(member)	offsetof (entvars_t, member)
@@ -60,21 +57,6 @@ int Phys_MaxClients (void)
 	return svs.maxclients;
 }
 
-int Phys_MapChecks (void)
-{
-	return map_checks.integer;
-}
-
-float Phys_Elevators (void)
-{
-	return sv_gameplayfix_elevators.value;
-}
-
-int Phys_NoStep (void)
-{
-	return sv_nostep.integer;
-}
-
 int Phys_ClientActive (int num)
 {
 	return svs.clients[num - 1].active;
@@ -102,19 +84,9 @@ int Phys_StartFrame (void)
 }
 
 #ifndef H2W
-int *Phys_PhysicsWalk (void)
-{
-	return &sv_physics_walk;
-}
-
 double *Phys_SvTimePtr (void)
 {
 	return &sv.time;
-}
-
-int Phys_FreezeNonClients (void)
-{
-	return sv_freezenonclients.integer;
 }
 #else
 

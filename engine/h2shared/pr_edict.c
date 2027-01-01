@@ -1435,8 +1435,6 @@ void ED_ClearEdict (edict_t *e)
 	e->free = false;
 }
 
-int		sv_physics_walk;	/* see progs.h; set by SV_Physics */
-
 /*
 =================
 ED_Alloc

@@ -86,10 +86,7 @@ use crate::libc_ffi::{abort, CON_Printf, NUM_FOR_EDICT, PR_GetString};
 
 use crate::libc_ffi::{Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
-extern "C" {
-    fn Phys_MapChecks() -> c_int;
-    fn Phys_Elevators() -> f32;
-}
+use crate::cvar::{host::map_checks, movement::h2::sv_gameplayfix_elevators};
 
 /// A moved list: who was moved, and where from.
 struct Moved {
@@ -360,7 +357,7 @@ mod engine {
         #[cfg(not(feature = "world_trace_hw"))]
         pub(super) fn elevators(self) -> f32 {
             // SAFETY: server cvars are initialized for this frame.
-            unsafe { Phys_Elevators() }
+            unsafe { sv_gameplayfix_elevators.value }
         }
 
         #[cfg(not(feature = "world_trace_hw"))]
@@ -373,7 +370,7 @@ mod engine {
         pub(super) fn report_lift(self, rider: Self) {
             let (f, _) = self.layout();
             // SAFETY: the server supplies its current map diagnostics flag.
-            let flags = if unsafe { Phys_MapChecks() } != 0 { 0 } else { 2 };
+            let flags = if unsafe { map_checks.integer } != 0 { 0 } else { 2 };
             // SAFETY: the two class strings are VM strings and both edict
             // numbers are valid for this arena; types match %s and %d.
             unsafe {

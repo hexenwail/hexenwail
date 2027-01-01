@@ -179,7 +179,8 @@ use crate::libc_ffi::SV_ClearWorld;
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
 use crate::libc_ffi::Hunk_AllocName;
-use crate::cvar::host::{developer, hostname};
+use crate::cvar::host::{developer, hostname, map_checks};
+use crate::sv_physics_walk;
 use crate::libc_ffi::{host_frametime, pr_edict_size};
 
 crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
@@ -190,8 +191,6 @@ static mut PRECACHE_DUMMY: [c_char; 8] = [0; 8];
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
-    static mut sv_physics_walk: c_int;
-    static mut map_checks: CvarC;
     static mut max_temp_edicts: CvarC;
     #[cfg(not(feature = "sv_main_connect"))]
     fn SV_SendReconnect();

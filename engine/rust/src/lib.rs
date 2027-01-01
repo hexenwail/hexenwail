@@ -1235,6 +1235,16 @@ pub mod sv_phys_walk;
 #[cfg(feature = "sv_phys_move")]
 pub mod sv_phys_move;
 
+// ED_Alloc stamps new edicts with H2's active walk. HW leaves it zero.
+#[cfg(all(feature = "engine_storage", feature = "sv_phys_move"))]
+#[no_mangle]
+pub static mut sv_physics_walk: core::ffi::c_int = 0;
+#[cfg(not(all(feature = "engine_storage", feature = "sv_phys_move")))]
+#[cfg(any(feature = "sv_main_spawn", all(feature = "sv_phys_move", not(feature = "world_trace_hw"))))]
+extern "C" {
+    static mut sv_physics_walk: core::ffi::c_int;
+}
+
 #[cfg(any(
     feature = "sv_main_sound",
     feature = "sv_multicast_hw",

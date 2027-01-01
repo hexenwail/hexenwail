@@ -50,15 +50,10 @@ int		Phys_StartFrame (void);
 #ifndef H2W
 /* Hexen II has a runtime client limit and a server-side player walk. */
 int		Phys_MaxClients (void);
-int		Phys_MapChecks (void);
-float		Phys_Elevators (void);
-int		Phys_NoStep (void);
 int		Phys_ClientActive (int num);
 int		Phys_PlayerPreThink (void);
 int		Phys_PlayerPostThink (void);
-int		*Phys_PhysicsWalk (void);
 double		*Phys_SvTimePtr (void);
-int		Phys_FreezeNonClients (void);
 #else
 float		*Phys_FrameTimeGlobal (void);
 int		*Phys_Newmis (void);

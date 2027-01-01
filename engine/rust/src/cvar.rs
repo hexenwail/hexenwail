@@ -200,6 +200,13 @@ pub(crate) mod host {
         pub(crate) static mut sys_nostdout: CvarC;
     }
 
+    #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+    pub(crate) use crate::host_rules::map_checks;
+    #[cfg(not(all(feature = "engine_storage", feature = "sv_main_init")))]
+    extern "C" {
+        pub(crate) static mut map_checks: CvarC;
+    }
+
     #[cfg(any(feature = "net_dispatch_h2", all(feature = "engine_storage", feature = "sv_main_hw")))]
     #[no_mangle]
     pub static mut hostname: CvarC = CvarC::new(
@@ -473,6 +480,20 @@ pub(crate) mod movement {
     #[cfg(all(not(feature = "engine_storage"), any(feature = "sv_main_init", feature = "sv_main_hw")))]
     extern "C" {
         pub(crate) static mut sv_debugmovestep: super::CvarC;
+    }
+
+    #[cfg(all(feature = "engine_storage", feature = "sv_phys", not(feature = "world_trace_hw")))]
+    pub(crate) use crate::sv_phys::settings::h2;
+    #[cfg(not(all(feature = "engine_storage", feature = "sv_phys", not(feature = "world_trace_hw"))))]
+    pub(crate) mod h2 {
+        extern "C" {
+            #[cfg(any(feature = "sv_main_init", all(feature = "sv_phys_walk", not(feature = "world_trace_hw"))))]
+            pub(crate) static mut sv_nostep: crate::cvar::CvarC;
+            #[cfg(any(feature = "sv_main_init", all(feature = "sv_phys_push", not(feature = "world_trace_hw"))))]
+            pub(crate) static mut sv_gameplayfix_elevators: crate::cvar::CvarC;
+            #[cfg(any(feature = "sv_main_init", all(feature = "sv_phys_move", not(feature = "world_trace_hw"))))]
+            pub(crate) static mut sv_freezenonclients: crate::cvar::CvarC;
+        }
     }
 
     #[cfg(all(feature = "engine_storage", feature = "sv_phys"))]

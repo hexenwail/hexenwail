@@ -74,8 +74,9 @@ use crate::print_flags::PRINT_DEVEL;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::sv_player;
 #[cfg(not(feature = "world_trace_hw"))]
+use crate::cvar::movement::h2::sv_nostep;
+#[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
-    fn Phys_NoStep() -> c_int;
     fn Phys_ClientActive(num: c_int) -> c_int;
     fn Phys_PlayerPreThink() -> c_int;
     fn Phys_PlayerPostThink() -> c_int;
@@ -150,7 +151,7 @@ mod engine {
         pub(super) fn no_step(self) -> bool {
             // SAFETY: the server exposes the current cvar and sv_player.
             // The latter is deliberately not necessarily this player.
-            unsafe { Phys_NoStep() != 0 || flags(sv_player.cast()) & pf().fl_waterjump != 0 }
+            unsafe { sv_nostep.integer != 0 || flags(sv_player.cast()) & pf().fl_waterjump != 0 }
         }
 
         pub(super) fn stuck(self) -> bool {
