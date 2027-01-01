@@ -26,7 +26,6 @@ pub(super) use crate::sv_effect_pool::{Effect, Table};
 #[repr(C)]
 pub(super) struct Runtime {
     pub(super) time: *const f64,
-    pub(super) globals: *const *mut f32,
     pub(super) edict_origin: usize,
     start_effect: c_int,
 }
@@ -161,7 +160,7 @@ mod encode {
                 CE_QUAKE => origin(f.quake_origin, 700.0),
                 smoke!() | explosion!() | flash!() => origin(f.smoke_origin, 250.0),
                 CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => origin(f.teleporter_origin, 350.0),
-                spinning_missile!() => origin(f.missile_origin, 600.0),
+                missile!() => origin(f.missile_origin, 600.0),
                 _ => return Err(EffectStatus::BadSend),
             })
         }
@@ -199,7 +198,13 @@ mod encode {
                     self.motion(e, f.teleporter_origin, f.teleporter_velocity);
                     self.float(e.get(f.teleporter_skinnum));
                 }
-                spinning_missile!() => self.spinning_missile(e),
+                missile!() => {
+                    self.motion(e, f.missile_origin, f.missile_velocity);
+                    if matches!(kind, spinning_missile!()) {
+                        self.floats(e.get(f.missile_angle));
+                        self.floats(e.get(f.missile_avelocity));
+                    }
+                }
                 _ => match f.point_origin(kind) {
                     Some(origin) => self.coords(e.get(origin)),
                     None => return logic::variant_payload(self, e, kind),
@@ -258,11 +263,5 @@ mod encode {
             }
         }
 
-        fn spinning_missile(self, e: Effect) {
-            let f = &facts().fields;
-            self.motion(e, f.missile_origin, f.missile_velocity);
-            self.floats(e.get(f.missile_angle));
-            self.floats(e.get(f.missile_avelocity));
-        }
     }
 }

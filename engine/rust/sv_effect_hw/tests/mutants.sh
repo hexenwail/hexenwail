@@ -13,7 +13,7 @@ OUT=$(mktemp -d "${WORKDIR:-${TMPDIR:-/tmp}}/effects.XXXXXXXX")
 trap 'rm -rf "$OUT"' EXIT
 crate=$OUT/rust
 mkdir -p "$crate"
-cp -R "$engine/rust"/{Cargo.toml,build.rs,src,sv_effect_hw_target.c,sv_effect_target.h} "$crate/"
+cp -R "$engine/rust"/{Cargo.toml,build.rs,src,sv_effect_hw_target.c,sv_effect_target.h,sv_effect_adapter.inc} "$crate/"
 ln -s "$engine/hexenworld" "$OUT/hexenworld"
 export EFFECT_DRIVER=$OUT/effects EFFECT_SEEDS=${MUTANT_SEEDS:-3000} HARNESS_SKIP_BENCH=1
 compile_driver

@@ -384,11 +384,13 @@ mod codec {
                 visit(Saved::Float(tele_origin.element(1)));
                 visit(Saved::End(tele_origin.element(2), Tail::Body));
             }
-            spinning_missile!() => {
+            missile!() => {
                 floats(visit, f.missile_origin);
                 floats(visit, f.missile_velocity);
-                floats(visit, f.missile_angle);
-                floats(visit, f.missile_avelocity);
+                if matches!(kind, spinning_missile!()) {
+                    floats(visit, f.missile_angle);
+                    floats(visit, f.missile_avelocity);
+                }
             }
             _ => {
                 let Some(origin) = f.point_origin(kind) else {

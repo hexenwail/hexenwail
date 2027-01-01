@@ -213,13 +213,6 @@ const CE_HWDRILLA: c_int = 54;
 const CE_DEATHBUBBLES: c_int = 55;
 const CE_RIPPLE: c_int = 56;
 
-/// The missiles that carry an origin and a velocity.
-macro_rules! missile {
-    () => {
-        CE_BONESHARD | CE_HWRAVENSTAFF | CE_HWMISSILESTAR | CE_HWEIDOLONSTAR | CE_HWRAVENPOWER
-    };
-}
-
 #[path = "sv_effect_wire.rs"]
 mod wire;
 /// SV_seedrand's state, set by SV_setseed (PF_setseed).
@@ -274,7 +267,7 @@ mod logic {
                 }
                 test = owner_origin(owner);
             }
-            CE_HWDRILLA | missile!() => test = e.get(f.fields.missile_origin),
+            CE_HWDRILLA => test = e.get(f.fields.missile_origin),
             kind => match e.common_range(kind)? {
                 Some((origin, _)) => test = origin,
                 None => do_test = false,
@@ -299,7 +292,6 @@ mod logic {
     pub(super) fn variant_payload(msg: Message, e: Effect, kind: c_int) -> EffectStatus {
         let f = facts();
         match kind {
-            missile!() => msg.motion(e, f.fields.missile_origin, f.fields.missile_velocity),
             CE_HWDRILLA => {
                 msg.coords(e.get(f.fields.missile_origin));
                 let angle = e.get(f.fields.missile_angle);
@@ -343,10 +335,6 @@ mod logic {
     pub(super) fn fill(p: Params, e: Effect, kind: c_int, owner: impl FnOnce() -> c_int) -> bool {
         let f = facts();
         match kind {
-            missile!() => {
-                init::motion(p, e, f.fields.missile_origin, f.fields.missile_velocity);
-                init::expire_in(e, 10.0);
-            }
             CE_DEATHBUBBLES => {
                 e.set(f.bubble_offset, p.vector(2));
                 e.set(f.bubble_owner, owner());
@@ -360,8 +348,7 @@ mod logic {
                 init::expire_in(e, 10.0);
             }
             CE_TRIPMINESTILL | CE_TRIPMINE => {
-                e.set(f.chain_origin, p.vector(1));
-                e.set(f.chain_velocity, p.vector(2));
+                init::motion(p, e, f.chain_origin, f.chain_velocity);
                 init::expire_in(e, if kind == CE_TRIPMINESTILL { 70.0 } else { 10.0 });
             }
             CE_SCARABCHAIN => {
@@ -409,10 +396,6 @@ mod logic {
     pub(super) fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
         let f = facts();
         match kind {
-            missile!() => {
-                floats(visit, f.fields.missile_origin);
-                floats(visit, f.fields.missile_velocity);
-            }
             CE_DEATHBUBBLES => {
                 floats(visit, f.bubble_offset);
                 visit(Saved::Int(f.bubble_owner));
