@@ -259,7 +259,6 @@ extern "C" {
 }
 
 extern "C" {
-    static mut sv_aim: CvarC;
     static mut sv_gameplayfix_random: CvarC;
     static mut pr_checkextension: CvarC;
 
@@ -441,7 +440,7 @@ pub unsafe extern "C" fn SV_Init() {
         Cvar_RegisterVariable(&raw mut sv_altnoclip);
         Cvar_RegisterVariable(&raw mut sv_idealpitchscale);
         Cvar_RegisterVariable(&raw mut sv_idealrollscale);
-        Cvar_RegisterVariable(&raw mut sv_aim);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::sv_aim);
         Cvar_RegisterVariable(&raw mut sv_nostep);
         Cvar_RegisterVariable(&raw mut sv_walkpitch);
         Cvar_RegisterVariable(&raw mut sv_gameplayfix_elevators);
