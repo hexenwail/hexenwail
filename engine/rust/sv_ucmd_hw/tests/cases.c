@@ -77,8 +77,12 @@ char		fp_msg[255];
 CVAR(dmMode, "0"); CVAR(sv_maxspeed, "360"); CVAR(allow_download, "1");
 CVAR(allow_download_skins, "1"); CVAR(allow_download_models, "1");
 CVAR(allow_download_sounds, "1"); CVAR(allow_download_maps, "1");
+#ifdef GENERATOR
 CVAR(cl_rollspeed, "200"); CVAR(cl_rollangle, "2.0"); CVAR(sv_spectalk, "1");
 CVAR(sv_allowtaunts, "1");
+#else
+extern cvar_t sv_spectalk, sv_allowtaunts;
+#endif
 
 /* ---- fixture storage ---- */
 enum { NEDICTS = 80, NPROGS = 96, LOGMAX = 1 << 19, MSGMAX = 4096, NFILES = 8 };

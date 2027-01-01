@@ -483,8 +483,8 @@ stray=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_effe
 [ -z "$stray" ] || { echo "FAIL: ${stray#"$engine_build"/} is built; sv_effect.c is sv_effect_hw.rs (#1153)" >&2; exit 1; }
 echo "  hwsv: the effect slots and encoders are sv_effect_hw.rs's alone"
 # #1151: the client commands and message execution are hwsv's archive's
-# (sv_ucmd_hw.rs), and the HexenWorld sv_user.c object, which keeps
-# sv_player, its cvars and the pmove area walk, defines none of them.  The
+# (sv_ucmd_hw.rs), and the HexenWorld sv_user.c object, which keeps only
+# sv_player, defines none of them. The
 # commands were static there and are private to the Rust, so the binary has
 # no symbol of those names either, in their C or their Rust spelling.
 hwucmd_symbols=(SV_ExecuteUserCommand SV_ExecuteClientMessage SV_UserInit)
