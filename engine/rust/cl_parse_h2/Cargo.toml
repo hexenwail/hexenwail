@@ -15,7 +15,8 @@ name = "web"
 path = "tests/web.rs"
 
 [features]
-default = ["sizebuf", "strlcpy"]
+default = ["msg_io", "strlcpy"]
+msg_io = ["sizebuf"]
 sizebuf = []
 strlcpy = []
 

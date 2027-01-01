@@ -24,6 +24,7 @@ for target in WEBSOFT GLQUAKE; do
     awk 'NF == 13 {rows++; if ($1 == "inventory") inv++}
          END {exit !(inv >= 17 && rows >= 150)}' "$src/tests/fixtures/$target.txt"
 done
+tests=("${tests[@]/#/replay_suite::}")
 cargo test --release --offline --manifest-path "$src/Cargo.toml" --target-dir "$work" \
     -- --exact "${tests[@]}" | tee "$work/tests"
 for test in "${tests[@]}"; do
