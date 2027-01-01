@@ -83,7 +83,7 @@ static struct vm_builtin_edicts PR_BuiltinEdicts (void)
 	struct vm_builtin_edicts edicts = { &builtin_fields, sv.edicts, pr_edict_size, sv.num_edicts };
 	return edicts;
 }
-int VM_FindRadius (const struct vm_builtin_edicts *, const float *, float, int);
+int VM_FindRadius (const struct vm_builtin_edicts *, const float *, float);
 int VM_FindEntity (const struct vm_builtin_edicts *, int, int, const char *, int *);
 void VM_DropEnd (const float *, float *);
 int VM_Land (float, int, const float *, float *);
@@ -2664,7 +2664,7 @@ static void PF_findradius (void)
 {
 #ifdef PR_EXEC_LIVE
 	struct vm_builtin_edicts edicts = PR_BuiltinEdicts ();
-	G_INT(OFS_RETURN) = VM_FindRadius (&edicts, G_VECTOR(OFS_PARM0), G_FLOAT(OFS_PARM1), SOLID_NOT);
+	G_INT(OFS_RETURN) = VM_FindRadius (&edicts, G_VECTOR(OFS_PARM0), G_FLOAT(OFS_PARM1));
 #else
 	edict_t	*ent, *chain;
 	float	rad;

@@ -60,7 +60,7 @@ use crate::movement::hw::movevars;
 use crate::mathlib::Vec3;
 use crate::movement::clip_component;
 use crate::movetypes::qc;
-use crate::world_consts::{FL_MONSTER, FL_ONGROUND};
+use crate::world_consts::{FL_MONSTER, FL_ONGROUND, SOLID_BSP, SOLID_NOT};
 use crate::world_hull::{edict_to_prog, facts, flags, v, PROG_WORLD};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_Move;
@@ -124,7 +124,6 @@ pub struct PhysTargetFacts {
     pub v_nextthink: usize,
     pub v_think: usize,
     pub v_hoverz: usize,
-    pub solid_phase: c_int,
     pub v_ltime: usize,
     pub v_avelocity: usize,
     pub v_watertype: usize,
@@ -150,10 +149,6 @@ pub extern "C" fn PhysTargetFacts_sizeof() -> usize {
 #[no_mangle]
 pub extern "C" fn PhysTargetFacts_offsetof_v_hoverz() -> usize {
     core::mem::offset_of!(PhysTargetFacts, v_hoverz)
-}
-#[no_mangle]
-pub extern "C" fn PhysTargetFacts_offsetof_solid_phase() -> usize {
-    core::mem::offset_of!(PhysTargetFacts, solid_phase)
 }
 #[no_mangle]
 pub extern "C" fn PhysTargetFacts_offsetof_v_blocked() -> usize {
@@ -193,8 +188,9 @@ const NAN_PRINT: c_uint = 0;
 mod motion {
     #![forbid(unsafe_code)]
 
-    use super::{c_int, qc, PhysTargetFacts, Trace, Vec3, VmResult};
+    use super::{c_int, qc, Trace, Vec3, VmResult};
     use crate::movement::{dot, length_f32, Slide, GROUND_NORMAL_Z};
+    use crate::world_consts::{SOLID_NOT, SOLID_PHASE, SOLID_TRIGGER};
     use crate::world_hull::WorldTargetFacts;
 
     // mathlib.h's IS_NAN includes infinities.
@@ -340,7 +336,7 @@ mod motion {
     ) -> (Vec3, c_int) {
         let mode = if mt == qc::FLYMISSILE || mt == qc::BOUNCEMISSILE {
             f.move_missile
-        } else if solid == f.solid_trigger as f32 || solid == f.solid_not as f32 {
+        } else if solid == SOLID_TRIGGER || solid == SOLID_NOT {
             f.move_nomonsters // only clip against bmodels
         } else if mt == qc::SWIM {
             f.move_water
@@ -353,10 +349,10 @@ mod motion {
     pub(super) enum Push { Stay, Stop, Phase, Move }
 
     pub(super) fn resolve(
-        p: &PhysTargetFacts, trace: &Trace, mt: f32, solid: f32,
+        trace: &Trace, mt: f32, solid: f32,
         monster: impl FnOnce() -> bool, can_phase: impl FnOnce() -> bool,
     ) -> Push {
-        if solid == p.solid_phase as f32 {
+        if solid == SOLID_PHASE {
             if can_phase() { Push::Phase } else { Push::Move }
         } else if trace.allsolid != 0 && (mt == qc::FLY || mt == qc::SWIM) && monster() {
             Push::Stay
@@ -615,7 +611,7 @@ pub(crate) unsafe fn impact(e1: *mut u8, e2: *mut u8) -> VmResult<()> {
         // remove either entity or replace its touch function.
         let touch = unsafe { *vi(ent, f.v_touch) };
         // SAFETY: solid is a float field in the same persistent slot.
-        if touch != 0 && unsafe { *v(ent, f.v_solid) } != f.solid_not as f32 {
+        if touch != 0 && unsafe { *v(ent, f.v_solid) } != SOLID_NOT {
             // SAFETY: publish this pair's VM offsets without borrowing globals
             // through execution. Cancellation keeps the diagnostic context.
             unsafe {
@@ -718,7 +714,7 @@ pub(crate) unsafe fn fly_move(ent: *mut u8, time: f32, steptrace: *mut Trace) ->
         let tent = trace.ent.cast::<u8>();
         let normal = trace.plane.normal;
         // SAFETY: a non-null trace hit is a slot in this same world.
-        if motion::floor(normal[2]) && unsafe { *v(tent, f.v_solid) } == f.solid_bsp as f32 {
+        if motion::floor(normal[2]) && unsafe { *v(tent, f.v_solid) } == SOLID_BSP {
             // SAFETY: record the hit's offset in the mover before impact.
             unsafe {
                 *v(ent, f.v_flags) = (flags(ent) | FL_ONGROUND) as f32;
@@ -826,9 +822,9 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
     use motion::Push;
 
     // SAFETY: field addresses are from this mover's persistent edict slot.
-    let (f, p, origin, mins, maxs) = unsafe {
+    let (f, origin, mins, maxs) = unsafe {
         let f = facts();
-        (f, pf(), v(ent, f.v_origin), v(ent, f.v_mins), v(ent, f.v_maxs))
+        (f, v(ent, f.v_origin), v(ent, f.v_mins), v(ent, f.v_maxs))
     };
     // SAFETY: both input vectors and the mover's scalar fields are readable.
     let (end, mode) = unsafe {
@@ -839,7 +835,7 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
     let tent = trace.ent.cast::<u8>();
     // SAFETY: re-read solid and movetype from the mover after the move.
     let (mt, solid) = unsafe { (*v(ent, f.v_movetype), *v(ent, f.v_solid)) };
-    let action = motion::resolve(p, &trace, mt, solid,
+    let action = motion::resolve(&trace, mt, solid,
         // SAFETY: the mover is still resident.
         || unsafe { flags(ent) & FL_MONSTER != 0 },
         // SAFETY: only a non-null hit identifies a slot. Phase through

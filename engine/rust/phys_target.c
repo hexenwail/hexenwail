@@ -27,7 +27,6 @@ const int sv_aot_friction = USE_AOT_FRICTION;
 const phys_target_facts_t Phys_TargetFacts =
 {
 	V(velocity), V(nextthink), V(think), V(hoverz),
-	SOLID_PHASE,
 	V(ltime), V(avelocity), V(watertype), V(blocked),
 	MAX_EDICTS,
 	V(oldorigin), V(waterlevel), V(v_angle),

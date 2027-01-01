@@ -14,6 +14,8 @@
 #include "world_target.h"
 
 /* Shared Rust world_consts and movetypes, checked with each target's headers. */
+COMPILE_TIME_ASSERT(world_solid_kinds, SOLID_NOT == 0 && SOLID_TRIGGER == 1 &&
+	SOLID_BBOX == 2 && SOLID_SLIDEBOX == 3 && SOLID_BSP == 4 && SOLID_PHASE == 5);
 COMPILE_TIME_ASSERT(world_entity_flags, FL_FLY == 1 && FL_SWIM == 2 &&
 	FL_MONSTER == 32 && FL_ITEM == 256 && FL_ONGROUND == 512 && FL_PARTIALGROUND == 1024);
 COMPILE_TIME_ASSERT(world_movetype_push, MOVETYPE_PUSH == 7);
@@ -36,8 +38,7 @@ const world_target_facts_t World_TargetFacts =
 	offsetof (qmodel_t, nodes), offsetof (qmodel_t, leafs),
 	V(size), V(owner), V(classname),
 	V(enemy), V(view_ofs), V(groundentity), V(ideal_yaw), V(goalentity),
-	SOLID_BSP, mod_brush,
-	SOLID_TRIGGER, SOLID_NOT, MAX_ENT_LEAFS, AREA_DEPTH, AREA_NODES,
+	mod_brush, MAX_ENT_LEAFS, AREA_DEPTH, AREA_NODES,
 	MOVE_NOMONSTERS, MOVE_MISSILE, MOVE_WATER, MOVE_PHASE,
 #ifdef SOLID_GHOST
 	SOLID_GHOST,

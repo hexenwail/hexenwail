@@ -45,6 +45,7 @@ use crate::mathlib::Vec3;
 use crate::movement::{local_segment, trace_angles};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, AreaNode};
 use crate::world_area::tree::Bounds;
+use crate::world_consts::SOLID_BSP;
 use crate::world_hull::{facts, flags, prog_to_edict, v, WorldTargetFacts, SV_HullForEntity};
 use crate::world_trace::{Hull, Trace, CONTENTS_WATER, SV_HullPointContents, SV_RecursiveHullCheck};
 
@@ -79,7 +80,7 @@ mod collision {
         CONTENTS_CURRENT_DOWN, CONTENTS_WATER,
     };
     use super::edicts::Edict;
-    use crate::world_consts::FL_MONSTER;
+    use crate::world_consts::{FL_MONSTER, SOLID_BSP, SOLID_NOT, SOLID_TRIGGER};
 
     #[inline]
     pub(super) fn contents(cont: c_int) -> c_int {
@@ -181,15 +182,15 @@ mod collision {
         let bsp_only = type_ == f.move_nomonsters || type_ == f.move_phase;
         for touch in contacts {
             let solid = touch.solid();
-            if solid == f.solid_not as f32 || Some(touch) == pass {
+            if solid == SOLID_NOT || Some(touch) == pass {
                 continue;
             }
-            if solid == f.solid_trigger as f32 {
+            if solid == SOLID_TRIGGER {
                 // Gamecode changed solid without relinking. Don't mutate the list.
                 touch.warn(pass);
                 continue;
             }
-            if bsp_only && solid != f.solid_bsp as f32 {
+            if bsp_only && solid != SOLID_BSP {
                 continue;
             }
             if !bounds.overlaps(&touch.bounds()) {
@@ -372,7 +373,7 @@ unsafe fn sv_clip_move_to_entity(
     let hull = unsafe { SV_HullForEntity(ent, mins, maxs, offset.as_mut_ptr(), move_ent) };
     let model_angles = || {
         // SAFETY: read current model fields without borrowing the edict.
-        if unsafe { *v(ent, f.v_solid) } == f.solid_bsp as f32 {
+        if unsafe { *v(ent, f.v_solid) } == SOLID_BSP {
             // SAFETY: brush angles are an initialized target vec3.
             trace_angles(unsafe { *v(ent, f.v_angles).cast::<Vec3>() })
         } else {

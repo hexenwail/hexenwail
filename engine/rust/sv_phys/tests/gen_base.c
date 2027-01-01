@@ -1046,7 +1046,6 @@ int main (void)
 	int	iw, k;
 
 	if (Phys_TargetFacts.v_hoverz != offsetof (entvars_t, hoverz) ||
-	    Phys_TargetFacts.solid_phase != SOLID_PHASE ||
 	    World_TargetFacts.v_classname != offsetof (entvars_t, classname))
 	{
 		fprintf (stderr, "harness bug: the target shims are not this build's\n");

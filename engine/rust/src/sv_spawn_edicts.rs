@@ -12,6 +12,8 @@
 use super::{host_frametime, pr_edict_size, EDICT_NUM, Hunk_AllocName, PR_SetEngineString};
 #[cfg(not(feature = "vm_callbacks"))]
 use crate::libc_ffi::ED_LoadFromFile;
+use crate::movetypes::qc;
+use crate::world_consts::SOLID_BSP;
 use core::ffi::{c_char, c_float, c_int};
 
 #[cfg(feature = "vm_callbacks")]
@@ -83,8 +85,6 @@ pub(super) unsafe fn init_world(
     movetype: *mut c_float,
     model_name: *const c_char,
 ) {
-    const SOLID_BSP: c_float = 4.0;
-    const MOVETYPE_PUSH: c_float = crate::movetypes::MOVETYPE_PUSH as c_float;
     // SAFETY: the world is allocated and must be live before registration.
     unsafe { *free = 0 };
     // SAFETY: the loader owns this string throughout the map.
@@ -94,7 +94,7 @@ pub(super) unsafe fn init_world(
         *model = index;
         *modelindex = 1.0;
         *solid = SOLID_BSP;
-        *movetype = MOVETYPE_PUSH;
+        *movetype = qc::PUSH;
     }
 }
 

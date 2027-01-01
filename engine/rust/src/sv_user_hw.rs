@@ -26,6 +26,7 @@ use crate::pmovetst::player_mins;
 use crate::sv_buttons::Buttons;
 use crate::vm_callback::{execute, VmResult};
 use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, tree::Bounds, AreaNode};
+use crate::world_consts::{SOLID_BBOX, SOLID_BSP, SOLID_SLIDEBOX};
 use crate::world_hull::{brush_model, edict_to_prog, facts, v};
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
@@ -64,8 +65,6 @@ struct TargetFacts {
     fl2_crouched: c_int,
     hull_crouch: c_int,
     fl_onground: c_int,
-    solid_bbox: c_int,
-    solid_slidebox: c_int,
     frame_time: f64,
     player_pre_think: *const *const c_int,
     player_post_think: *const *const c_int,
@@ -254,10 +253,8 @@ unsafe fn add_links_to_pmove(node: *mut AreaNode, bounds: &Bounds, player: c_int
             }
             // SAFETY: the world layout supplies the solid float offset.
             let solid = unsafe { *v(ent, f.v_solid) };
-            let bsp = solid == f.solid_bsp as f32;
-            if !bsp && solid != target().solid_bbox as f32
-                && solid != target().solid_slidebox as f32
-            {
+            let bsp = solid == SOLID_BSP;
+            if !bsp && solid != SOLID_BBOX && solid != SOLID_SLIDEBOX {
                 continue;
             }
             // SAFETY: the linked edict has initialized absolute bounds.
