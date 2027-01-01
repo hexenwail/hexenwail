@@ -30,7 +30,9 @@ if [[ ${1:-} == -- && $# -gt 1 ]]; then
 	shift
 	kill_cmd=("$@")
 elif [[ $# == 0 ]]; then
-	mkdir wad
+	mkdir wad tests
+	cp "$here/../../src/lib.rs" src/
+	cp "$here/../../tests/shared_abi.rs" tests/
 	cp -r "$here"/../{Cargo.toml,build.rs,src,tests} wad/
 	kill_cmd=(replay)
 else

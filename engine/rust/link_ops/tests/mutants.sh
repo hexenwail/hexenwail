@@ -21,8 +21,10 @@ if [[ ${1:-} == -- && $# -ge 2 ]]; then
 	shift
 	kill_cmd=("$@")
 elif (( $# == 0 )); then
-	mkdir -p "$work/link_ops/tests/fixtures"
-	cp -r "$here/../Cargo.toml" "$here/../src" "$work/link_ops/"
+	mkdir -p "$work/link_ops/tests/fixtures" "$work/tests"
+	cp -r "$here/../"{Cargo.toml,build.rs,src} "$work/link_ops/"
+	cp "$here/../../src/lib.rs" "$work/src/"
+	cp "$here/../../tests/shared_abi.rs" "$work/tests/"
 	cp "$here/replay.rs" "$work/link_ops/tests/"
 	cp "$here/fixtures/link_ops.txt" "$work/link_ops/tests/fixtures/"
 	kill_cmd=(replay)

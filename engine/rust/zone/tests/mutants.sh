@@ -31,10 +31,11 @@ if [[ $# -gt 0 ]]; then
     kill_cmd=("$@")
 else
     dest="$work/engine/rust/zone"
-    mkdir -p "$dest/tests"
+    mkdir -p "$dest/tests" "$work/engine/rust/tests"
     cp -R zone/{Cargo.toml,build.rs} "$dest/"
     cp -R zone/tests/{fixtures,replay.rs,host.rs,client.rs,serveronly.rs,native.c} "$dest/tests/"
-    cp src/{host_args,strlcpy}.rs "$work/engine/rust/src/"
+    cp src/{lib,host_args,strlcpy}.rs "$work/engine/rust/src/"
+    cp tests/shared_abi.rs "$work/engine/rust/tests/"
     kill_cmd=(replay)
 fi
 cd "$work/engine/rust"
@@ -79,7 +80,7 @@ keep stale low bytes|(self.low - mark) as usize|0usize
 low mark not restored|MARKS.low = mark;|MARKS.low = mark + 16;
 high mark not restored|MARKS.high = mark;|MARKS.high = mark + 16;
 wrong heap hint|name, kb, kb * 2,|name, kb, kb * 3,
-change high failure flag|const PRINT_NORMAL: c_uint = 0;|const PRINT_NORMAL: c_uint = 2;
+change high failure flag|CON_Printf(PRINT_NORMAL,|CON_Printf(PRINT_DEVEL,
 forget temp|HUNK_TEMPACTIVE = true;|HUNK_TEMPACTIVE = false;
 cache size rounding|size_of::<CacheSystemC>() as c_int + 15) & !15|size_of::<CacheSystemC>() as c_int + 31) & !31
 cache hit loses LRU|cache_unlink_lru(hit);|return data;
