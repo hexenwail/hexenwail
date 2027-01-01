@@ -87,6 +87,13 @@ pub(crate) mod h2_protocol {
     pub const fn is_js19(protocol: i32, enabled: i32) -> bool {
         protocol == PROTOCOL_RAVEN_112 && enabled != 0
     }
+
+    // The byte index gained an overflow bit in 1.12, then a short in 1.14.
+    pub const fn max_sounds(protocol: i32) -> i32 {
+        if protocol <= PROTOCOL_RAVEN_111 { 256 }
+        else if protocol < PROTOCOL_UH2_114 { 512 }
+        else { crate::shared_consts::H2_MAX_SOUNDS as i32 }
+    }
 }
 
 // HexenWorld protocol.h. Clients can read legacy v24; servers negotiate v25+.
@@ -763,6 +770,11 @@ pub(crate) mod shared_consts {
     pub const HW_FLOOD_HISTORY: i32 = 10;
     pub const HW_UPDATE_BACKUP: usize = 64;
     pub const HW_MAX_PLAYER_CLASS: usize = 6;
+    // The integrated HW client uses the H2 precache storage, not the
+    // smaller HW server tables.
+    pub const H2_MAX_MODELS: usize = 2048;
+    pub const H2_MAX_SOUNDS: usize = 1024;
+    pub const H2_MAX_CLIENT_STATES: usize = 8192;
     pub const HW_MAX_MODELS: usize = 512;
     pub const HW_MAX_SOUNDS: usize = 256;
     pub const H2_MAX_LIGHTSTYLES: usize = 256;
@@ -838,6 +850,7 @@ const _: () = {
 
 /// `game_defs.h` client stats, shared by H2 and HW independently of player count.
 pub type ClientStats = [i32; shared_consts::MAX_CL_STATS];
+pub type QPath = [core::ffi::c_char; shared_consts::MAX_QPATH];
 
 /// Three-component single-precision vector (`vec3_t`) shared across H2 and HW.
 pub type Vec3 = [f32; 3];

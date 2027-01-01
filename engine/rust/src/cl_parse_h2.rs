@@ -26,10 +26,10 @@ use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, MSG_ReadAngle,
     MSG_ReadString as string};
 use crate::sizebuf::SizeBufC;
 
-const MODELS: i32 = 2048;
-const SOUNDS: i32 = 1024;
-const EDICTS: i32 = 32000;
-const STATES: usize = 8192 * 2;
+use crate::shared_consts::{H2_MAX_CLIENT_STATES, H2_MAX_EDICTS as EDICTS, H2_MAX_MODELS, H2_MAX_SOUNDS, MAX_QPATH};
+const MODELS: i32 = H2_MAX_MODELS as i32;
+const SOUNDS: i32 = H2_MAX_SOUNDS as i32;
+const STATES: usize = H2_MAX_CLIENT_STATES * 2;
 const SIGNONS: i32 = 4;
 const QHUD_QUAKE: i32 = 1;
 const QUAKEMAPS: i32 = 1;
@@ -92,7 +92,7 @@ use Action::*;
 
 use crate::{ClientStats, Vec3};
 use crate::ModelPtr as Model;
-type Path = [c_char; crate::shared_consts::MAX_QPATH];
+use crate::QPath as Path;
 
 #[repr(C)]
 pub(crate) struct Score {
@@ -1052,8 +1052,8 @@ static mut EXTENDED: bool = false;
 static mut MAP_MUSIC: bool = false;
 static mut LAST_TIME: f64 = 0.0;
 static mut LAST_NOP: f32 = 0.0;
-static mut MODEL_NAMES: [Path; MODELS as usize] = [[0; 64]; MODELS as usize];
-static mut SOUND_NAMES: [Path; SOUNDS as usize] = [[0; 64]; SOUNDS as usize];
+static mut MODEL_NAMES: [Path; H2_MAX_MODELS] = [[0; MAX_QPATH]; H2_MAX_MODELS];
+static mut SOUND_NAMES: [Path; H2_MAX_SOUNDS] = [[0; MAX_QPATH]; H2_MAX_SOUNDS];
 static mut CENTER: [c_char; 1024] = [0; 1024];
 
 /// # Safety
@@ -2820,11 +2820,7 @@ impl Packet {
             PrecacheEntry::Full => { self.s = c"sound precaches".as_ptr(); TooMany }
             PrecacheEntry::End => {
                 // SAFETY: the packet thread owns the protocol used for reporting.
-                self.x = match unsafe { cl_protocol } {
-                    PROTOCOL_RAVEN_111 => 256,
-                    PROTOCOL_RAVEN_112 | PROTOCOL_UQE_113 => 512,
-                    _ => SOUNDS,
-                };
+                self.x = crate::h2_protocol::max_sounds(unsafe { cl_protocol });
                 Report
             }
         }
@@ -3953,7 +3949,7 @@ unsafe fn end_sounds() -> i32 {
 /// rows of MAX_QPATH bytes and stays allocated through loading callbacks.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryLoadSounds"]
-unsafe extern "C" fn hw_load_sounds(names: *const [c_char; 64], count: i32) -> i32 {
+unsafe extern "C" fn hw_load_sounds(names: *const Path, count: i32) -> i32 {
     // SAFETY: HW installs the same backends as H2 but reuses the old slots.
     checked!(unsafe { begin_sounds(true) });
     let mut cursor = 1;
@@ -3991,7 +3987,7 @@ unsafe fn model_status(index: i32, total: i32) -> i32 {
 /// The finalized list has count <= MODELS stable, terminated MAX_QPATH rows.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryLoadModels"]
-unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32) -> i32 {
+unsafe extern "C" fn hw_load_models(names: *const Path, count: i32) -> i32 {
     // SAFETY: Clear stale map handles, including slots beyond the new list.
     unsafe { ptr::write_bytes(F.models, 0, MODELS as usize) };
     let mut cursor = 1;

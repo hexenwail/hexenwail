@@ -34,12 +34,10 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::h2_protocol::{PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
+use crate::h2_protocol::{max_sounds, PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
 use crate::server_client_h2::{map::MAX_SOUNDS, sv, sv_protocol};
 use crate::net_loop_h2::{MAX_DATAGRAM, MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 
-const MAX_SOUNDS_OLD: c_int = 256;
-const MAX_SOUNDS_H2MP: c_int = 512;
 const MAX_DATAGRAM_114: c_int = 2048;
 const MAX_MSGLEN_OLD: c_int = 16384;
 
@@ -76,16 +74,6 @@ mod packet {
     pub(super) fn sound_entity_fits(ent: c_int, large: &mut bool, protocol: c_int) -> bool {
         *large = ent >= SND_MAX_PACKED_ENTITY;
         !*large || protocol >= PROTOCOL_HEXENWAIL_1
-    }
-
-    pub(super) fn max_sounds(protocol: c_int) -> c_int {
-        if protocol <= PROTOCOL_RAVEN_111 {
-            MAX_SOUNDS_OLD
-        } else if protocol < PROTOCOL_UH2_114 {
-            MAX_SOUNDS_H2MP
-        } else {
-            MAX_SOUNDS as c_int
-        }
     }
 
     pub(super) fn max_datagram(protocol: c_int) -> c_int {
@@ -199,7 +187,7 @@ pub(crate) unsafe fn dispatch_sound_control(entity: *mut u8, channel: c_int, kin
 #[no_mangle]
 pub unsafe extern "C" fn SV_MaxSounds() -> c_int {
     // SAFETY: the server owns the protocol selector.
-    packet::max_sounds(unsafe { sv_protocol })
+    max_sounds(unsafe { sv_protocol })
 }
 
 /// SV_MaxDatagram: the largest unreliable message the client can receive,
@@ -275,7 +263,7 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
     if !sound_entity_fits(ent, &mut large, protocol) {
         return SoundResult::Ok;
     }
-    let limit = packet::max_sounds(protocol);
+    let limit = max_sounds(protocol);
     if sound_num >= limit {
         // The protocol changed after precaching.
         // SAFETY: terminated names and C ints match the diagnostic's format.

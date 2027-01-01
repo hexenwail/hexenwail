@@ -9,8 +9,7 @@
 use crate::{edict_h2::Edict, net_loop_h2::NET_MAXMESSAGE, sizebuf::SizeBufC};
 use core::ffi::{c_char, c_void};
 
-pub const MAX_MODELS: usize = 2048;
-pub const MAX_SOUNDS: usize = 1024;
+pub use crate::shared_consts::{H2_MAX_MODELS as MAX_MODELS, H2_MAX_SOUNDS as MAX_SOUNDS};
 pub const MIN_EDICTS: i32 = 256;
 pub use crate::shared_consts::MAX_QPATH;
 pub const SKYBOX_SIZE: usize = 64;
@@ -21,7 +20,7 @@ pub const SIGNON_SIZE: usize = NET_MAXMESSAGE / 2;
 
 /// `MAX_CLIENT_STATES` and `MAX_FRAMES`, protocol.h; the harness checks the
 /// mirrored sizes against the header's.
-pub const MAX_CLIENT_STATES: usize = 8192;
+pub use crate::shared_consts::H2_MAX_CLIENT_STATES as MAX_CLIENT_STATES;
 pub const MAX_FRAMES: usize = 5;
 /// protocol.h's `entity_state2_t`: one entry of a client frame.
 #[repr(C)]
