@@ -52,16 +52,10 @@ use crate::sv_event_wire as wire;
 use wire::{Particle, SoundControl, SoundResult, SV_StopSound};
 use crate::edict_h2::Edict;
 
-// Hexen II protocol.h. Protocol 100 adds separate entity and channel fields.
-const SVC_SOUND: c_int = 6;
-const SVC_STOPSOUND: c_int = 16;
-const SVC_PARTICLE: c_int = 18;
-const SVC_PARTICLE2: c_int = 34;
-const SVC_PARTICLE3: c_int = 38;
-const SVC_PARTICLE4: c_int = 39;
-const SVC_SOUND_UPDATE_POS: c_int = 53;
-const SVC_STOPSOUND_LARGE: c_int = 57;
-const SVC_SOUND_UPDATE_POS_LARGE: c_int = 58;
+use crate::svc_ops::{
+    SVC_PARTICLE, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_SOUND,
+    SVC_SOUND_UPDATE_POS, SVC_SOUND_UPDATE_POS_LARGE, SVC_STOPSOUND, SVC_STOPSOUND_LARGE,
+};
 
 const SND_VOLUME: c_int = 1 << 0;
 const SND_ATTENUATION: c_int = 1 << 1;

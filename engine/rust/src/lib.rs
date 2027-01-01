@@ -181,6 +181,25 @@ pub(crate) mod svc_ops {
     pub const SVC_UPDATEFRAGS: i32 = 14;
     pub const SVC_UPDATECOLORS: i32 = 17;
     pub const SVC_DAMAGE: i32 = 19;
+    pub const SVC_SOUND: i32 = 6;
+    pub const SVC_STOPSOUND: i32 = 16;
+    pub const SVC_PARTICLE: i32 = 18;
+
+    // Hexen II protocol.h. Protocol 100 adds separate entity and channel fields.
+    pub const SVC_PARTICLE2: i32 = 34;
+    pub const SVC_PARTICLE3: i32 = 38;
+    pub const SVC_PARTICLE4: i32 = 39;
+    pub const SVC_SOUND_UPDATE_POS: i32 = 53;
+    pub const SVC_STOPSOUND_LARGE: i32 = 57;
+    pub const SVC_SOUND_UPDATE_POS_LARGE: i32 = 58;
+
+    // HexenWorld shared/protocol.h assigns different event bytes.
+    pub const HW_SVC_PARTICLE2: i32 = 59;
+    pub const HW_SVC_PARTICLE3: i32 = 60;
+    pub const HW_SVC_PARTICLE4: i32 = 61;
+    pub const HW_SVC_RAINEFFECT: i32 = 66;
+    pub const HW_SVC_SOUND_UPDATE_POS: i32 = 71;
+
     pub const SVC_SIGNONNUM: i32 = 25;
     pub const SVC_UPDATECLASS: i32 = 37;
 }
