@@ -1046,13 +1046,12 @@ fn decay(lights: &mut [Light; 128], now: f64, frame: f32) {
     }
 }
 
-const FLASH: i32 = 2;
+use crate::world_consts::{EF_MUZZLEFLASH, EF_NODRAW};
 const BRIGHT: i32 = 4;
 const DIM: i32 = 8;
 const DARK: i32 = 16; // quad in Quake
 const FIELD: i32 = 32; // pent in Quake
 const LIGHT: i32 = 64;
-const NODRAW: i32 = 128;
 const TORCH: i32 = 1;
 const CAST: i32 = 128;
 const NO_LIGHT: i32 = 256;
@@ -1072,8 +1071,8 @@ unsafe fn visuals(
     actor.effects = effects;
     actor.quake = if quake != 0 { effects & (DARK | FIELD) } else { 0 };
     actor.darkfield = effects & !actor.quake & FIELD;
-    actor.alias_flash = (effects & FLASH) | (*ent.flags() & FLASH_HELD);
-    actor.muzzle = if frame.missile != 0 { effects & FLASH } else { 0 };
+    actor.alias_flash = (effects & EF_MUZZLEFLASH) | (*ent.flags() & FLASH_HELD);
+    actor.muzzle = if frame.missile != 0 { effects & EF_MUZZLEFLASH } else { 0 };
     1
 }
 
@@ -1196,7 +1195,7 @@ unsafe fn submit(
         frame.profiles != 0 && frame.dynamic != 0 && frame.extra != 0
             // SAFETY: the same target model has an aligned type field.
             && unsafe { *model.add(frame.model_type).cast::<i32>() } == ALIAS
-            && (actor.index != frame.view || frame.chase != 0) && actor.effects & NODRAW == 0
+            && (actor.index != frame.view || frame.chase != 0) && actor.effects & EF_NODRAW == 0
             && *ent.alpha() != 1 && (p.torch == 0 || frame.torch != 0)
     });
     if actor.effects != 0 || pimp & (CAST | TORCH) != 0 || profile.is_some() {
@@ -1312,7 +1311,7 @@ unsafe fn relink(
 /// The frame exclusively owns the count and initialized visibility slots.
 unsafe fn publish(frame: &Frame, index: i32, mut ent: Entity<'_>) {
     *ent.force() = 0;
-    if (index == frame.view && frame.chase == 0) || *ent.effects() & NODRAW != 0 { return; }
+    if (index == frame.view && frame.chase == 0) || *ent.effects() & EF_NODRAW != 0 { return; }
     if frame.renderer != 0 {
         let model = *ent.model();
         // SAFETY: a surviving model has the target's aligned type field.
