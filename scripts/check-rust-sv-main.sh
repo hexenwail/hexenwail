@@ -4,8 +4,8 @@
 # engine/hexen2/sv_main.c (#469, step 6 of #455).  Slice A: the sound and
 # particle messages and the per-protocol limits (SV_StartParticle..4,
 # SV_StopSound, SV_UpdateSoundPos, SV_StartSound, SV_MaxSounds,
-# SV_MaxDatagram, SV_MaxReliableMessage; sv_main_sound.rs).  Slice B: the
-# entity updates (the fat PVS, SV_EntityUpdateSize, SV_EntityPriority,
+# SV_MaxDatagram, SV_MaxReliableMessage; sv_main_sound.rs and sv_event_wire.rs).
+# Slice B: the entity updates (the fat PVS, SV_EntityUpdateSize, SV_EntityPriority,
 # SV_PrepareClientEntities, SV_CleanupEnts; sv_main_ents.rs).  Slice C: the
 # client data and datagrams (SV_ClearDatagram, SV_WriteClientdataToMessage,
 # SV_SendClientDatagram, SV_UpdateToReliableMessages, SV_SendNop,
@@ -23,8 +23,8 @@
 # once per way the engine compiles sv_main.c.  Slice F: the init and console
 # commands (SV_Init, SV_Protocol_f, Max_Edicts_f, SV_Edicts, Sv_Edicts_f;
 # sv_main_init.rs).  Those are Hexen II's:
-# HexenWorld's server uses sv_multicast_hw.rs for the message functions
-# of the same names; it has no SV_Max*.
+# HexenWorld shares the event entry points but uses sv_multicast_hw.rs
+# for delivery and has no SV_Max*.
 # Slice G is HexenWorld's server entity updates, its sv_ents.c, hwsv only.
 # G1: the fat PVS and the packed missile and raven updates (SV_FatPVS,
 # SV_AddMissileUpdate, SV_EmitPackedEntities, SV_ClearPackedEntities;

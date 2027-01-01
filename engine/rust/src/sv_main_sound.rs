@@ -16,8 +16,8 @@
 // case the event is dropped.  The C originals moved verbatim into
 // engine/rust/sv_main/tests/sv_main_sound_h2.c.
 //
-// Hexen II only. HexenWorld's same-named exports send through SV_Multicast
-// in sv_multicast_hw.rs instead of appending to sv.datagram.
+// sv_event_wire.rs owns the shared particle entry points. Hexen II appends
+// to sv.datagram; HexenWorld dispatches via SV_Multicast in sv_multicast_hw.rs.
 //
 // C SEMANTICS KEPT
 //
@@ -49,7 +49,7 @@ use core::ffi::{c_char, c_int};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 use crate::sv_event_wire as wire;
-use wire::SoundResult;
+use wire::{Particle, SoundResult};
 use crate::edict_h2::Edict;
 
 // Hexen II protocol.h. Protocol 100 adds separate entity and channel fields.
@@ -172,86 +172,28 @@ unsafe fn write_sound_origin(msg: *mut SizeBufC, entity: *mut u8) {
     unsafe { wire::coords(msg, center.as_ptr()) };
 }
 
-/// SV_StartParticle: svc_particle with the direction packed into chars.
-///
 /// # Safety
-/// The server owns the live datagram. `org` and `dir` each supply three floats.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, color: c_int, count: c_int) {
-    // SAFETY: inspect the server thread's datagram before writing.
-    if unsafe { datagram_full(16) } {
-        return;
-    }
-    // SAFETY: the supplied vectors stay readable across the message writes.
-    unsafe {
-        wire::particle(&raw mut sv.map.datagram, SVC_PARTICLE, org, dir, color, count);
-    }
-}
-
-/// SV_StartParticle2: svc_particle2, a box of velocities as floats.
-///
-/// # Safety
-/// The server owns the live datagram. Each vector supplies three floats.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle2(
-    org: *const f32,
-    dmin: *const f32,
-    dmax: *const f32,
-    color: c_int,
-    effect: c_int,
-    count: c_int,
+/// The server thread owns the initialized datagram. `org` covers three
+/// readable floats and `payload` must leave the buffer live across writes.
+pub(crate) unsafe fn dispatch_particle(
+    org: *const f32, kind: Particle, payload: impl FnOnce(*mut SizeBufC),
 ) {
-    // SAFETY: inspect the server thread's datagram before writing.
-    if unsafe { datagram_full(36) } {
-        return;
-    }
-    // SAFETY: the three vectors stay readable across the message writes.
+    // The historical admission margins are larger than the encoded lengths.
+    let (opcode, room) = match kind {
+        Particle::Direction => (SVC_PARTICLE, 16),
+        Particle::Bounds => (SVC_PARTICLE2, 36),
+        Particle::Box => (SVC_PARTICLE3, 15),
+        Particle::Radius => (SVC_PARTICLE4, 13),
+    };
+    // SAFETY: the server owns the datagram throughout. Check admission
+    // before reading any vector components, and keep no borrow across writes.
     unsafe {
-        wire::particle2(&raw mut sv.map.datagram, SVC_PARTICLE2, org, [dmin, dmax], color, effect, count);
-    }
-}
-
-/// SV_StartParticle3: svc_particle3, the box's size in bytes.
-///
-/// # Safety
-/// The server owns the live datagram. `org` and `bx` each supply three floats.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle3(
-    org: *const f32,
-    bx: *const f32,
-    color: c_int,
-    effect: c_int,
-    count: c_int,
-) {
-    // SAFETY: inspect the server thread's datagram before writing.
-    if unsafe { datagram_full(15) } {
-        return;
-    }
-    // SAFETY: both vectors stay readable across the message writes.
-    unsafe {
-        wire::particle3(&raw mut sv.map.datagram, SVC_PARTICLE3, org, bx, color, effect, count);
-    }
-}
-
-/// SV_StartParticle4: svc_particle4, a radius in a byte.
-///
-/// # Safety
-/// The server owns the live datagram. `org` supplies three floats.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle4(
-    org: *const f32,
-    radius: f32,
-    color: c_int,
-    effect: c_int,
-    count: c_int,
-) {
-    // SAFETY: inspect the server thread's datagram before writing.
-    if unsafe { datagram_full(13) } {
-        return;
-    }
-    // SAFETY: the origin stays readable across the message writes.
-    unsafe {
-        wire::particle4(&raw mut sv.map.datagram, SVC_PARTICLE4, org, radius, color, effect, count);
+        if datagram_full(room) {
+            return;
+        }
+        let msg = &raw mut sv.map.datagram;
+        wire::effect_begin(msg, opcode, org);
+        payload(msg);
     }
 }
 

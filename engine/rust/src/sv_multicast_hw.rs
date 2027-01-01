@@ -18,7 +18,7 @@ use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_event_wire as wire;
-use wire::SoundResult;
+use wire::{Particle, SoundResult};
 
 use crate::HW_RECIPIENTS;
 use crate::{ModelPtr, Vec3};
@@ -321,57 +321,23 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
 }
 
 /// # Safety
-/// Meet `SV_Multicast`'s contract and keep both three-float vectors readable.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, color: c_int, count: c_int) {
-    let f = facts();
-    // SAFETY: both vectors and the live stage survive overflow and delivery.
-    unsafe {
-        wire::particle(f.multicast, f.particle, org, dir, color, count);
-        SV_Multicast(org, PVS);
-    }
-}
-
-/// # Safety
-/// Meet `SV_Multicast`'s contract and keep all three-float vectors readable.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle2(
-    org: *const f32, dmin: *const f32, dmax: *const f32, color: c_int, effect: c_int, count: c_int,
+/// Meet `SV_Multicast`'s contract. `payload` must leave the multicast
+/// buffer and the three-float origin live through delivery.
+pub(crate) unsafe fn dispatch_particle(
+    org: *const f32, kind: Particle, payload: impl FnOnce(*mut SizeBufC),
 ) {
     let f = facts();
-    // SAFETY: the origin, bounds and stage survive overflow and delivery.
-    unsafe {
-        wire::particle2(f.multicast, f.particle2, org, [dmin, dmax], color, effect, count);
-        SV_Multicast(org, PVS);
-    }
-}
-
-/// # Safety
-/// Meet `SV_Multicast`'s contract and keep both three-float vectors readable.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle3(
-    org: *const f32, size: *const f32, color: c_int, effect: c_int, count: c_int,
-) {
-    let f = facts();
-    // SAFETY: both vectors and the live stage survive overflow and delivery.
-    unsafe {
-        wire::particle3(f.multicast, f.particle3, org, size, color, effect, count);
-        SV_Multicast(org, PVS);
-    }
-}
-
-/// # Safety
-/// Meet `SV_Multicast`'s contract and keep the three-float origin readable.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StartParticle4(
-    org: *const f32, radius: f32, color: c_int, effect: c_int, count: c_int,
-) {
-    let f = facts();
-    // SAFETY: the origin and live stage survive overflow and delivery.
-    unsafe {
-        wire::particle4(f.multicast, f.particle4, org, radius, color, effect, count);
-        SV_Multicast(org, PVS);
-    }
+    let opcode = match kind {
+        Particle::Direction => f.particle,
+        Particle::Bounds => f.particle2,
+        Particle::Box => f.particle3,
+        Particle::Radius => f.particle4,
+    };
+    // SAFETY: the live stage and origin survive each ordered header write.
+    unsafe { wire::effect_begin(f.multicast, opcode, org) };
+    payload(f.multicast);
+    // SAFETY: the world, recipients and original origin remain live.
+    unsafe { SV_Multicast(org, PVS) };
 }
 
 /// # Safety

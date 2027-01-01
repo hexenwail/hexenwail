@@ -75,9 +75,9 @@ mod fields {
 pub(crate) use fields::{packed_channel, sound_center, validate_sound};
 
 #[cfg(feature = "sv_main_sound")]
-use crate::sv_main_sound::SvMain_TryStartSound as encode_sound;
+use crate::sv_main_sound::{dispatch_particle, SvMain_TryStartSound as encode_sound};
 #[cfg(feature = "sv_multicast_hw")]
-use crate::sv_multicast_hw::SvMulticastHw_TryStartSound as encode_sound;
+use crate::sv_multicast_hw::{dispatch_particle, SvMulticastHw_TryStartSound as encode_sound};
 
 crate::vm_export!(SV_StartSound, SV_TryStartSound, start_sound(
     entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32,
@@ -143,26 +143,30 @@ pub(crate) unsafe fn effect_begin(msg: *mut SizeBufC, opcode: c_int, org: *const
     unsafe { coords(msg, org) };
 }
 
+/// Each host maps these to its own opcodes and writes the header before
+/// invoking the payload writer. Only Hexen II has a datagram admission test.
+pub(crate) enum Particle {
+    Direction,
+    Bounds,
+    Box,
+    Radius,
+}
+
 /// # Safety
-/// `msg` and both vectors must meet `coords`' contract for the entire record.
-pub(crate) unsafe fn particle(
-    msg: *mut SizeBufC,
-    opcode: c_int,
-    org: *const f32,
-    dir: *const f32,
-    color: c_int,
-    count: c_int,
-) {
-    // SAFETY: the caller provides a writable sizebuf and readable origin.
-    unsafe { effect_begin(msg, opcode, org) };
-    for i in 0..3 {
-        // SAFETY: dir covers this component and msg survives each write.
-        unsafe { MSG_WriteChar(msg, fields::velocity(*dir.add(i))) };
-    }
-    // SAFETY: separate writes to the same live sizebuf preserve overflow order.
+/// The server thread owns the event buffers and, for multicast, the loaded
+/// world and client slots. Both three-float vectors stay readable through delivery.
+#[no_mangle]
+pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, color: c_int, count: c_int) {
+    // SAFETY: the host supplies a live buffer; reload each component after
+    // the preceding write in case it triggered an overflow callback.
     unsafe {
-        MSG_WriteByte(msg, count);
-        MSG_WriteByte(msg, color);
+        dispatch_particle(org, Particle::Direction, |msg| {
+            for i in 0..3 {
+                MSG_WriteChar(msg, fields::velocity(*dir.add(i)));
+            }
+            MSG_WriteByte(msg, count);
+            MSG_WriteByte(msg, color);
+        });
     }
 }
 
@@ -178,67 +182,55 @@ unsafe fn particle_end(msg: *mut SizeBufC, color: c_int, effect: c_int, count: c
 }
 
 /// # Safety
-/// `msg`, `org` and each bound must meet `coords`' contract throughout.
-pub(crate) unsafe fn particle2(
-    msg: *mut SizeBufC,
-    opcode: c_int,
-    org: *const f32,
-    bounds: [*const f32; 2],
-    color: c_int,
-    effect: c_int,
-    count: c_int,
+/// Meet `SV_StartParticle`'s server contract and keep the origin and both
+/// three-float bounds readable through delivery.
+#[no_mangle]
+pub unsafe extern "C" fn SV_StartParticle2(
+    org: *const f32, dmin: *const f32, dmax: *const f32, color: c_int, effect: c_int, count: c_int,
 ) {
-    // SAFETY: live sizebuf and origin as required by effect_begin.
-    unsafe { effect_begin(msg, opcode, org) };
-    for bound in bounds {
-        for i in 0..3 {
-            // SAFETY: each bound covers three floats; reload after each write.
-            unsafe { MSG_WriteFloat(msg, *bound.add(i)) };
-        }
-    }
-    // SAFETY: the caller keeps msg writable through the suffix.
-    unsafe { particle_end(msg, color, effect, count) };
-}
-
-/// # Safety
-/// `msg`, `org` and `size` must meet `coords`' contract throughout.
-pub(crate) unsafe fn particle3(
-    msg: *mut SizeBufC,
-    opcode: c_int,
-    org: *const f32,
-    size: *const f32,
-    color: c_int,
-    effect: c_int,
-    count: c_int,
-) {
-    // SAFETY: live sizebuf and origin as required by effect_begin.
-    unsafe { effect_begin(msg, opcode, org) };
-    for i in 0..3 {
-        // SAFETY: size covers this component and msg survives each write.
-        unsafe { MSG_WriteByte(msg, cvt_c(*size.add(i))) };
-    }
-    // SAFETY: the caller keeps msg writable through the suffix.
-    unsafe { particle_end(msg, color, effect, count) };
-}
-
-/// # Safety
-/// `msg` and `org` must meet `coords`' contract throughout.
-pub(crate) unsafe fn particle4(
-    msg: *mut SizeBufC,
-    opcode: c_int,
-    org: *const f32,
-    radius: f32,
-    color: c_int,
-    effect: c_int,
-    count: c_int,
-) {
-    // SAFETY: live sizebuf and origin as required by effect_begin.
-    unsafe { effect_begin(msg, opcode, org) };
-    let radius = cvt_c(radius);
-    // SAFETY: the caller keeps msg writable through the suffix.
+    // SAFETY: the host supplies a live buffer and both bounds survive each write.
     unsafe {
-        MSG_WriteByte(msg, radius);
-        particle_end(msg, color, effect, count);
+        dispatch_particle(org, Particle::Bounds, |msg| {
+            for bound in [dmin, dmax] {
+                for i in 0..3 {
+                    MSG_WriteFloat(msg, *bound.add(i));
+                }
+            }
+            particle_end(msg, color, effect, count);
+        });
+    }
+}
+
+/// # Safety
+/// Meet `SV_StartParticle`'s contract with `size` in place of `dir`.
+#[no_mangle]
+pub unsafe extern "C" fn SV_StartParticle3(
+    org: *const f32, size: *const f32, color: c_int, effect: c_int, count: c_int,
+) {
+    // SAFETY: the host supplies a live buffer and size survives each write.
+    unsafe {
+        dispatch_particle(org, Particle::Box, |msg| {
+            for i in 0..3 {
+                MSG_WriteByte(msg, cvt_c(*size.add(i)));
+            }
+            particle_end(msg, color, effect, count);
+        });
+    }
+}
+
+/// # Safety
+/// Meet `SV_StartParticle`'s server contract and keep the three-float
+/// origin readable through delivery.
+#[no_mangle]
+pub unsafe extern "C" fn SV_StartParticle4(
+    org: *const f32, radius: f32, color: c_int, effect: c_int, count: c_int,
+) {
+    // SAFETY: the host keeps the selected buffer live across all writes.
+    unsafe {
+        dispatch_particle(org, Particle::Radius, |msg| {
+            MSG_WriteByte(msg, cvt_c(radius));
+            particle_end(msg, color, effect, count);
+        });
     }
 }
 
