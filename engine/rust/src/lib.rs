@@ -403,6 +403,9 @@ pub(crate) mod libc_ffi {
         pub fn HWCL_Active() -> c_int;
         pub fn CL_Disconnect();
         pub fn SCR_EndLoadingPlaque();
+        pub fn Host_TryWaitingForServer() -> c_int;
+        pub fn Host_TryHWCancelDownload() -> c_int;
+        pub fn Host_TryHWDisconnect() -> c_int;
         pub fn Host_TryPacketPrint(text: *const c_char) -> c_int;
         pub fn Host_TryLoadModel(name: *const c_char, model: *mut *mut u8) -> c_int;
         pub fn SV_ModelIndex(name: *const c_char) -> c_int;
