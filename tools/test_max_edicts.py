@@ -32,8 +32,8 @@ fits = re.search(r"fn sound_entity_fits\(ent: c_int, large: &mut bool, protocol:
 if not fits or "*large = ent >= SND_MAX_PACKED_ENTITY;" not in fits.group(1) \
         or "!*large || protocol >= PROTOCOL_HEXENWAIL_1" not in fits.group(1):
     errors.append("sv_main_sound.rs: sound_entity_fits must allow large entities on protocol 100 only")
-for fn in ("SvMain_TryStartSound", "SV_StopSound", "SV_UpdateSoundPos"):
-    body = re.search(r'pub unsafe extern "C" fn %s\(.*?\n\}' % fn, rs, re.S)
+for fn in ("SvMain_TryStartSound", "dispatch_sound_control"):
+    body = re.search(r'fn %s\(.*?\n\}' % fn, rs, re.S)
     body = body.group(0) if body else ""
     fit = re.search(r"if !sound_entity_fits\(ent, &mut large, protocol\) \{\n        return(?: SoundResult::Ok)?;", body)
     check = fit.start() if fit else -1

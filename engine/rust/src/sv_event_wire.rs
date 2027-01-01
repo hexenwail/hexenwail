@@ -75,9 +75,13 @@ mod fields {
 pub(crate) use fields::{packed_channel, sound_center, validate_sound};
 
 #[cfg(feature = "sv_main_sound")]
-use crate::sv_main_sound::{dispatch_particle, SvMain_TryStartSound as encode_sound};
+use crate::sv_main_sound::{
+    dispatch_particle, dispatch_sound_control, SvMain_TryStartSound as encode_sound,
+};
 #[cfg(feature = "sv_multicast_hw")]
-use crate::sv_multicast_hw::{dispatch_particle, SvMulticastHw_TryStartSound as encode_sound};
+use crate::sv_multicast_hw::{
+    dispatch_particle, dispatch_sound_control, SvMulticastHw_TryStartSound as encode_sound,
+};
 
 crate::vm_export!(SV_StartSound, SV_TryStartSound, start_sound(
     entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32,
@@ -131,6 +135,61 @@ pub(crate) unsafe fn coords(msg: *mut SizeBufC, v: *const f32) {
     for i in 0..3 {
         // SAFETY: read only this component before the potentially reentrant write.
         unsafe { MSG_WriteCoord(msg, *v.add(i)) };
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SoundControl {
+    Stop,
+    Update,
+}
+
+/// # Safety
+/// The server owns the live edict, message buffers and, for multicast,
+/// the loaded world and client slots through delivery.
+#[no_mangle]
+pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
+    // SAFETY: the selected host receives the caller's live server and edict.
+    unsafe { dispatch_sound_control(entity, channel, SoundControl::Stop) };
+}
+
+/// # Safety
+/// Meet `SV_StopSound`'s contract, including readable edict bounds.
+#[no_mangle]
+pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
+    // SAFETY: the edict remains readable through the host's position write.
+    unsafe { dispatch_sound_control(entity, channel, SoundControl::Update) };
+}
+
+/// # Safety
+/// `msg` must remain writable across both fields of a large channel.
+pub(crate) unsafe fn sound_channel(msg: *mut SizeBufC, ent: c_int, channel: c_int, large: bool) {
+    // SAFETY: each field is written separately to the live sizebuf.
+    unsafe {
+        if large {
+            MSG_WriteShort(msg, ent);
+            MSG_WriteByte(msg, channel);
+        } else {
+            MSG_WriteShort(msg, packed_channel(ent, channel));
+        }
+    }
+}
+
+/// # Safety
+/// The host keeps `msg` writable through the header and position writes.
+/// Hexen II reads the centre after the header; HexenWorld already copied it
+/// alongside the multicast origin.
+pub(crate) unsafe fn sound_control(
+    msg: *mut SizeBufC, kind: SoundControl, opcode: c_int, ent: c_int, channel: c_int,
+    large: bool, position: impl FnOnce(*mut SizeBufC),
+) {
+    // SAFETY: the host retains the buffer even when a field triggers overflow.
+    unsafe {
+        MSG_WriteByte(msg, opcode);
+        sound_channel(msg, ent, channel, large);
+    }
+    if let SoundControl::Update = kind {
+        position(msg);
     }
 }
 

@@ -32,8 +32,9 @@ mutant() {
 run || { tail -18 "$work/log"; exit 2; }
 mutant room 's/cursize > MAX_DATAGRAM/cursize >= MAX_DATAGRAM/'
 mutant packed 's/ent >= SND_MAX_PACKED_ENTITY/ent > SND_MAX_PACKED_ENTITY/'
-mutant stop 's/msg, SVC_STOPSOUND_LARGE/msg, SVC_STOPSOUND/'
-mutant position 's/msg, SVC_SOUND_UPDATE_POS_LARGE/msg, SVC_SOUND_UPDATE_POS/'
+mutant stop 's/=> SVC_STOPSOUND_LARGE/=> SVC_STOPSOUND/'
+mutant position 's/=> SVC_SOUND_UPDATE_POS_LARGE/=> SVC_SOUND_UPDATE_POS/'
+mutant large-channel 's/MSG_WriteByte(msg, channel);/MSG_WriteByte(msg, ent);/' sv_event_wire
 mutant attenuation 's/attenuation, 64.0/attenuation, 63.0/'
 mutant high 's/field_mask |= SND_OVERFLOW2;/field_mask |= SND_OVERFLOW;/'
 mutant low 's/if sound_num >= MAX_SOUNDS_OLD/if sound_num > MAX_SOUNDS_OLD/'

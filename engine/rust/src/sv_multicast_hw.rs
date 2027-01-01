@@ -18,7 +18,7 @@ use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_event_wire as wire;
-use wire::{Particle, SoundResult};
+use wire::{Particle, SoundControl, SoundResult};
 
 use crate::HW_RECIPIENTS;
 use crate::{ModelPtr, Vec3};
@@ -242,40 +242,24 @@ unsafe fn sound_origin(entity: *mut u8, position_update: bool) -> (Vec3, Vec3) {
 
 /// # Safety
 /// Supply a live server edict and the world and buffers required by `SV_Multicast`.
-#[no_mangle]
-pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
+pub(crate) unsafe fn dispatch_sound_control(entity: *mut u8, channel: c_int, kind: SoundControl) {
     let f = facts();
     // SAFETY: the caller's edict remains in the VM array across the lookup.
     let ent = unsafe { NUM_FOR_EDICT(entity) };
-    let channel = wire::packed_channel(ent, channel);
-    // SAFETY: the edict fields remain readable after NUM_FOR_EDICT.
-    let (origin, _) = unsafe { sound_origin(entity, false) };
-    // SAFETY: the stage and map are live and the stack origin spans delivery.
-    unsafe {
-        MSG_WriteByte(f.multicast, f.stop);
-        MSG_WriteShort(f.multicast, channel);
-        SV_Multicast(origin.as_ptr(), ALL_R);
-    }
-}
-
-/// # Safety
-/// Supply a live server edict and the world and buffers required by `SV_Multicast`.
-#[no_mangle]
-pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
-    let f = facts();
-    // SAFETY: the caller's edict is in the server's VM array.
-    let ent = unsafe { NUM_FOR_EDICT(entity) };
-    let channel = wire::packed_channel(ent, channel);
+    let (opcode, to) = match kind {
+        SoundControl::Stop => (f.stop, ALL_R),
+        SoundControl::Update => (f.update, PHS),
+    };
     // Updates transmit the centre even for non-brush entities, but still
     // determine hearability from the ordinary sound origin.
     // SAFETY: the edict fields remain readable after NUM_FOR_EDICT.
-    let (origin, center) = unsafe { sound_origin(entity, true) };
+    let (origin, center) = unsafe { sound_origin(entity, matches!(kind, SoundControl::Update)) };
     // SAFETY: the stage and map are live; both stack vectors span delivery.
     unsafe {
-        MSG_WriteByte(f.multicast, f.update);
-        MSG_WriteShort(f.multicast, channel);
-        wire::coords(f.multicast, center.as_ptr());
-        SV_Multicast(origin.as_ptr(), PHS);
+        wire::sound_control(f.multicast, kind, opcode, ent, channel, false, |msg| {
+            wire::coords(msg, center.as_ptr());
+        });
+        SV_Multicast(origin.as_ptr(), to);
     }
 }
 
