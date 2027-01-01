@@ -586,8 +586,8 @@
 // SV_GetConsoleCommands and SV_CheckVars, which only the frame called, are
 // called in the crate now; they stay exported under their C names (the H2
 // to H4a harnesses call them, and sv_main.c registers the H2 commands
-// beside them).  &realtime and &sv.time, which the frame advances, come
-// through engine/rust/sv_main_hw_target.c, as do svs.stats' members and
+// beside them).  The frame advances the host clock and sv.time. Only
+// sv.time comes through sv_main_hw_target.c, as do svs.stats' members and
 // STATFRAMES in the facts table.
 //
 // What those callees do is not this slice's code: physics and QuakeC,
@@ -765,7 +765,7 @@
 // addresses over in a table of their own (sv_main_hw_init_facts_t), with
 // sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
 // _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
-// host_parms' membase and memsize, &host_hunklevel, &host_initialized and
+// host_parms' membase and memsize, &host_hunklevel and
 // sv.state, read at call time.  The "Exe: " __TIME__ " " __DATE__ "\n"
 // line comes from the same file (SvMainHw_ExeStamp), so it is that file's
 // build stamp where the C printed sv_main.c's; in a nix build every stamp
@@ -1152,7 +1152,6 @@ crate::vm_import!(feature = "sv_send_hw", sv_send_hw::send_client_messages,
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
     fn SvMainHw_Clients() -> *mut u8;
-    fn SvMainHw_Realtime() -> f64;
     fn SvMainHw_SvTime() -> f64;
     fn SvMainHw_DmMode() -> c_int;
     fn SvMainHw_ProgsHaveSiege() -> c_int;
@@ -1186,7 +1185,6 @@ extern "C" {
     fn SvMainHw_Parms() -> *mut u32;
 
     // H4c
-    fn SvMainHw_RealtimeAddr() -> *mut f64;
     fn SvMainHw_SvTimeAddr() -> *mut f64;
 
     // I1
@@ -1202,7 +1200,6 @@ extern "C" {
     fn SvMainHw_MemBase() -> *mut c_void;
     fn SvMainHw_MemSize() -> c_int;
     fn SvMainHw_HostHunkLevel() -> *mut c_int;
-    fn SvMainHw_HostInitialized() -> *mut c_int;
     fn SvMainHw_SvState() -> c_int;
     fn SvMainHw_ExeStamp() -> *const c_char;
     #[cfg(feature = "vm_callbacks")]
@@ -1212,6 +1209,7 @@ extern "C" {
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
 /// spell it so the crate's declarations of the same functions agree.
 use crate::CFile;
+use crate::libc_ffi::{host_initialized, realtime};
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_EndRedirect};
 use crate::libc_ffi::{COM_Init, Mod_Init, PR_Init, SV_DebugMoveStep_Changed};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, ED_ClearEdict, EDICT_NUM, fprintf, PR_GetString, sprintf, SV_Error, Sys_ConsoleInput, Sys_DoubleTime, Sys_Error, Sys_fopen, va};
@@ -1582,7 +1580,7 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
         MSG_WriteByte(buf, i);
         MSG_WriteFloat(
             buf,
-            (SvMainHw_Realtime() - *client.add(h.client_connection_started).cast::<f64>()) as f32,
+            (realtime - *client.add(h.client_connection_started).cast::<f64>()) as f32,
         );
     }
 
@@ -2092,7 +2090,7 @@ unsafe fn svc_status() {
                 let ping = SV_CalcPing(cl);
                 // `(int)(realtime - cl->connection_started)/60': the cast binds
                 // first, so the division is the int's, truncating
-                let since = SvMainHw_Realtime() - *cl.add(h.client_connection_started).cast::<f64>();
+                let since = realtime - *cl.add(h.client_connection_started).cast::<f64>();
                 (userinfo, top, bottom, ping, since)
             };
             // SAFETY: The format takes four ints, two terminated strings and two
@@ -2131,13 +2129,13 @@ pub unsafe extern "C" fn SV_CheckLog() {
 
     // SAFETY: sz is selected from the two live log buffers; elapsed
     // samples the clock only when the high-water test did not fire.
-    let swap = unsafe { rules::swap_log((*sz).cursize, || SvMainHw_Realtime() - *logtime()) };
+    let swap = unsafe { rules::swap_log((*sz).cursize, || realtime - *logtime()) };
     if swap {
         // swap buffers and bump sequence
         // SAFETY: Both masked indices exist. Publish time and sequence and
         // reset the newly selected buffer before printing its number.
         unsafe {
-            *logtime() = SvMainHw_Realtime();
+            *logtime() = realtime;
             *seq = (*seq).wrapping_add(1);
             sz = log_sizebuf(*seq);
             (*sz).cursize = 0;
@@ -2468,7 +2466,7 @@ pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
     // the callback, and clear exactly the target userinfo extent.
     unsafe {
         *drop.add(h.client_state).cast::<c_int>() = h.cs_zombie; // become free in a few seconds
-        *drop.add(h.client_connection_started).cast::<f64>() = SvMainHw_Realtime(); // for zombie timeout
+        *drop.add(h.client_connection_started).cast::<f64>() = realtime; // for zombie timeout
 
         *drop.add(h.client_old_frags).cast::<c_int>() = 0;
         *v_float(edict_of(drop), h.v_frags) = 0.0;
@@ -2499,7 +2497,7 @@ unsafe fn check_timeouts() -> VmResult<()> {
     // `float droptime = realtime - timeout.value': the double difference
     // narrowed to float
     // SAFETY: Snapshot the initialized clock and timeout once before callbacks.
-    let droptime = unsafe { (SvMainHw_Realtime() - (*(&raw const timeout)).value as f64) as f32 };
+    let droptime = unsafe { (realtime - (*(&raw const timeout)).value as f64) as f32 };
 
     // SAFETY: The fixed client array stays allocated throughout the scan.
     let clients = unsafe { SvMainHw_Clients() };
@@ -2524,7 +2522,7 @@ unsafe fn check_timeouts() -> VmResult<()> {
         // Only zombie slots need an initialized connection start.
         let expired = unsafe {
             int_at(cl, h.client_state) == h.cs_zombie
-                && SvMainHw_Realtime() - *cl.add(h.client_connection_started).cast::<f64>()
+                && realtime - *cl.add(h.client_connection_started).cast::<f64>()
                     > (*(&raw const zombietime)).value as f64
         };
         if expired {
@@ -3068,9 +3066,9 @@ unsafe fn frame(time: f32) -> VmResult<()> {
     unsafe { rand() };
 
     // decide the simulation time
-    // SAFETY: The shims return writable server clocks; advance both after rand.
+    // SAFETY: The server thread owns both clocks; advance both after rand.
     unsafe {
-        *SvMainHw_RealtimeAddr() += time as f64;
+        realtime += time as f64;
         *SvMainHw_SvTimeAddr() += time as f64;
     }
 
@@ -3180,12 +3178,12 @@ pub unsafe extern "C" fn Master_Heartbeat() {
     let mut text = [0 as c_char; 32];
 
     // SAFETY: The server owns both initialized timestamps.
-    if unsafe { rules::too_early(SvMainHw_Realtime(), *last_heartbeat()) } {
+    if unsafe { rules::too_early(realtime, *last_heartbeat()) } {
         return; // not time to send yet
     }
 
     // SAFETY: The target heartbeat timestamp is writable on this thread.
-    unsafe { *last_heartbeat() = SvMainHw_Realtime() };
+    unsafe { *last_heartbeat() = realtime };
 
     // count active users
     // SAFETY: The shim returns the fixed target client array.
@@ -3558,7 +3556,7 @@ unsafe fn sv_init_local() {
     // backing arrays. Set overflow policy only after initializing each.
     unsafe {
         *logsequence() = 1;
-        *logtime() = SvMainHw_Realtime();
+        *logtime() = realtime;
         SZ_Init(log_sizebuf(0), log_buf(0) as *mut u8, h.log_buf_size as c_int);
         SZ_Init(log_sizebuf(1), log_buf(1) as *mut u8, h.log_buf_size as c_int);
         (*log_sizebuf(0)).allowoverflow = 1;
@@ -3671,13 +3669,13 @@ unsafe fn init() -> VmResult<()> {
         Pmove_Init();
     }
 
-    // SAFETY: The hunk is initialized and the two target host ints are
+    // SAFETY: The hunk is initialized and both startup fields are
     // writable. Publish the mark before marking startup complete.
     unsafe {
         Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());
         *SvMainHw_HostHunkLevel() = Hunk_LowMark();
 
-        *SvMainHw_HostInitialized() = 1;
+        host_initialized = 1;
     }
     // the C's literal "Exe: " __TIME__ " " __DATE__ "\n", from the target file
     // SAFETY: The stamp is a static format literal with no conversions; the

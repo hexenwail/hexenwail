@@ -42,8 +42,8 @@ mutants=(
 	'KILL|due at exactly HEARTBEAT_SECONDS refused|s/\Qnow - last < HEARTBEAT_SECONDS as f64\E/now - last <= HEARTBEAT_SECONDS as f64/'
 	'KILL|NaN taken for not due|s/\Qnow - last < HEARTBEAT_SECONDS as f64\E/!(now - last >= HEARTBEAT_SECONDS as f64)/'
 	'KILL|the difference reversed|s/\Qnow - last < HEARTBEAT_SECONDS as f64\E/last - now < HEARTBEAT_SECONDS as f64/'
-	'KILL|the time not kept|s/\Q    unsafe { *last_heartbeat() = SvMainHw_Realtime() };\E\n\Q\E//'
-	'KILL|the time kept before the test|s/\Q    unsafe { *last_heartbeat() = SvMainHw_Realtime() };\E\n\Q\E//; s/\Q    if unsafe { rules::too_early(SvMainHw_Realtime(), *last_heartbeat()) } {\E\n\Q\E/    let rt0 = unsafe { *last_heartbeat() };\n    unsafe { *last_heartbeat() = SvMainHw_Realtime() };\n    if unsafe { rules::too_early(SvMainHw_Realtime(), rt0) } {\n/'
+	'KILL|the time not kept|s/\Q    unsafe { *last_heartbeat() = realtime };\E\n\Q\E//'
+	'KILL|the time kept before the test|s/\Q    unsafe { *last_heartbeat() = realtime };\E\n\Q\E//; s/\Q    if unsafe { rules::too_early(realtime, *last_heartbeat()) } {\E\n\Q\E/    let rt0 = unsafe { *last_heartbeat() };\n    unsafe { *last_heartbeat() = realtime };\n    if unsafe { rules::too_early(realtime, rt0) } {\n/'
 	# Master_Heartbeat: the count and the text
 	'KILL|only the spawned counted|s/\Qif state == h.cs_connected || state == h.cs_spawned {\E/if state == h.cs_spawned {/'
 	'KILL|odd states counted active|s/\Qif state == h.cs_connected || state == h.cs_spawned {\E/if state as c_uint >= h.cs_connected as c_uint {/'

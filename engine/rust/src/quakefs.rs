@@ -42,7 +42,7 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 use crate::shared_consts::MAX_QPATH;
-use crate::libc_ffi::{atoi, fclose, fread, free, fs_fopen, fseek, ftell, fwrite, host_parms, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
+use crate::libc_ffi::{atoi, developer, fclose, fread, free, fs_fopen, fseek, ftell, fwrite, host_initialized, host_parms, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
@@ -1074,13 +1074,6 @@ const fn do_userdirs() -> bool {
 use crate::sys_win::{Sys_FileType, Sys_filesize};
 #[cfg(not(feature = "sys_win"))]
 use crate::libc_ffi::{Sys_filesize, Sys_FileType};
-
-extern "C" {
-
-    /// engine/hexen2/host.h:55 -- the `developer` cvar, read as an address so
-    /// nothing here assumes Rust exclusivity over a C-owned global.
-    static mut developer: CvarC;
-}
 
 use lookup::{Scope, Source};
 type LookupSource = Source<*mut PackC, *mut ZipPackC, *const c_char>;
@@ -2159,11 +2152,6 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
 }
 
 use crate::zone::Cache_Flush;
-
-extern "C" {
-    /// engine/hexen2/host.h -- `qboolean host_initialized`.
-    static host_initialized: c_int;
-}
 
 /// `_PRINT_NORMAL` -- what the C's `Con_Printf (fmt, ...)` macro passes.
 use crate::print_flags::PRINT_NORMAL;

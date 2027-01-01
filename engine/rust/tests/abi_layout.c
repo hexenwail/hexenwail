@@ -194,7 +194,6 @@ int SvEntsHw_ProgsHaveSiege (void) { return 0; }
  * sv_main_hw_target.c reads; none is ever used. */
 const sv_main_hw_facts_t SvMainHw_TargetFacts;
 unsigned char *SvMainHw_Clients (void) { return NULL; }
-double SvMainHw_Realtime (void) { return 0; }
 double SvMainHw_SvTime (void) { return 0; }
 int SvMainHw_DmMode (void) { return 0; }
 int SvMainHw_ProgsHaveSiege (void) { return 0; }
@@ -243,14 +242,13 @@ float *SvMainHw_Parms (void) { return NULL; }
 qboolean NET_CompareAdr (const netadr_t *a, const netadr_t *b) { (void) a; (void) b; abort (); }
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { (void) chan; (void) adr; abort (); }
 void Netchan_OutOfBand (const netadr_t *adr, int n, byte *data) { (void) adr; (void) n; (void) data; abort (); }
-/* Slice H4c: &realtime and &sv.time, and what the packet reader and the
+/* Slice H4c: &sv.time, and what the packet reader and the
  * frame call outside the crate: hwsv's NET_GetPacket,
  * Netchan_Process and sv_user.c SV_ExecuteClientMessage
  * (Sys_DoubleTime is stubbed below; SV_Physics, Cbuf_Execute and
  * SV_SendClientMessages are the crate's in this union of features, rand the
  * C library's, and Master_Heartbeat the crate's since slice I1); none is
  * ever used. */
-double *SvMainHw_RealtimeAddr (void) { return NULL; }
 double *SvMainHw_SvTimeAddr (void) { return NULL; }
 int NET_GetPacket (void) { abort (); }
 qboolean Netchan_Process (netchan_t *chan) { (void) chan; abort (); }
@@ -278,7 +276,6 @@ int *SvMainHw_ProtocolAddr (void) { return NULL; }
 void *SvMainHw_MemBase (void) { return NULL; }
 int SvMainHw_MemSize (void) { return 0; }
 int *SvMainHw_HostHunkLevel (void) { return NULL; }
-int *SvMainHw_HostInitialized (void) { return NULL; }
 int SvMainHw_SvState (void) { return 0; }
 const char *SvMainHw_ExeStamp (void) { return NULL; }
 void SV_BroadcastCommand (const char *fmt, ...) { (void) fmt; abort (); }

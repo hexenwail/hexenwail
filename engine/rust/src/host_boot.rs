@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cmd::{Cbuf_Init, Cbuf_InsertText, Cmd_Init, Cmd_StuffCmds_f};
-use crate::host_frame::{host_initialized, host_parms};
+use crate::host_state::{host_initialized, host_parms};
 use crate::server_client_h2::sv;
 #[cfg(not(feature = "h2ded_target"))]
 use client::*;

@@ -105,13 +105,12 @@ typedef struct sv_main_hw_facts_s
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
 
 /* H1: what SV_FullClientUpdate and SV_ExtractFromUserinfo read from the
- * server's own globals, at call time: svs.clients, realtime, sv.time,
+ * server's own globals, at call time: svs.clients, sv.time,
  * dmMode.integer, SV_PROGS_HAVE_SIEGE (whether sv_globals.defLosses is set)
  * as 0 or 1, timelimit.value, fraglimit.value, and the two siege loss
  * counts the progs keep, *sv_globals.defLosses and *sv_globals.attLosses
  * (read only when SV_PROGS_HAVE_SIEGE). */
 unsigned char	*SvMainHw_Clients (void);
-double		SvMainHw_Realtime (void);
 double		SvMainHw_SvTime (void);
 int		SvMainHw_DmMode (void);
 int		SvMainHw_ProgsHaveSiege (void);
@@ -153,8 +152,7 @@ cvar_t		*SvMainHw_MaxSpectators (void);
 int		SvMainHw_SetNewParms (void);
 float		*SvMainHw_Parms (void);
 
-/* H4c: &realtime and &sv.time, which SV_Frame advances. */
-double		*SvMainHw_RealtimeAddr (void);
+/* H4c: &sv.time, which SV_Frame advances. */
 double		*SvMainHw_SvTimeAddr (void);
 
 /* I1: master_adr, the masters Master_Heartbeat and Master_Shutdown send to
@@ -203,8 +201,8 @@ extern const sv_main_hw_init_facts_t	SvMainHw_InitFacts;
 
 /* I2: the server globals SV_Init and SV_InitLocal read and write, at call
  * time: localmodels; &sv_protocol, which -protocol sets;
- * host_parms->membase and host_parms->memsize; &host_hunklevel and
- * &host_initialized; sv.state; and "Exe: " __TIME__ " " __DATE__ "\n", the
+ * host_parms->membase and host_parms->memsize; &host_hunklevel;
+ * sv.state; and "Exe: " __TIME__ " " __DATE__ "\n", the
  * line SV_Init prints as its own format, compiled here: it is this file's
  * build stamp, where the C's was sv_main.c's. */
 char		*SvMainHw_LocalModels (void);
@@ -212,7 +210,6 @@ int		*SvMainHw_ProtocolAddr (void);
 void		*SvMainHw_MemBase (void);
 int		SvMainHw_MemSize (void);
 int		*SvMainHw_HostHunkLevel (void);
-int		*SvMainHw_HostInitialized (void);
 int		SvMainHw_SvState (void);
 const char	*SvMainHw_ExeStamp (void);
 

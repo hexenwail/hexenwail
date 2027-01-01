@@ -1509,7 +1509,7 @@ int main (int argc, char **argv)
 	 || h->client_netchan_remote_address != offsetof (client_t, netchan.remote_address)
 	 || h->client_size != sizeof (client_t) || h->max_clients != MAX_CLIENTS
 	 || h->cs_free != cs_free || h->cs_zombie != cs_zombie
-	 || SvMainHw_RealtimeAddr () != &realtime || SvMainHw_SvTimeAddr () != &sv.time
+	 || SvMainHw_SvTimeAddr () != &sv.time
 	 || SvMainHw_Svs () != (unsigned char *) &svs || SvMainHw_NetMessage () != &net_message
 	 || SvMainHw_NetFrom () != (unsigned char *) &net_from)
 	{

@@ -354,6 +354,21 @@ pub(crate) use crate::libc_ffi as fs_api;
 pub(crate) mod libc_ffi {
     use core::ffi::{c_char, c_int, c_long, c_void};
 
+    #[cfg(all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw")))]
+    pub(crate) use crate::host_state::{host_frametime, host_initialized, host_parms, realtime};
+    #[cfg(not(all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw"))))]
+    extern "C" {
+        pub static mut host_initialized: c_int;
+        pub static mut host_frametime: f64;
+        pub static mut realtime: f64;
+        #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
+                  feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
+                  all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
+        pub static mut host_parms: *mut crate::host_args::QuakeParmsC;
+    }
+    #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+    pub(crate) use crate::host_rules::developer;
+
     #[cfg(feature = "platform_input")]
     pub(crate) use crate::platform_input::IN_GPRumble;
 
@@ -584,8 +599,6 @@ pub(crate) mod libc_ffi {
         pub fn anglemod(a: f32) -> f32;
         pub fn getenv(name: *const c_char) -> *mut c_char;
         pub fn AngleVectors(angles: *const crate::Vec3, forward: *mut crate::Vec3, right: *mut crate::Vec3, up: *mut crate::Vec3);
-        pub static mut host_frametime: f64;
-        pub static mut realtime: f64;
         pub static mut isDedicated: c_int;
         pub static mut loading_stage: c_int;
         pub static mut total_loading_size: c_int;
@@ -606,7 +619,8 @@ pub(crate) mod libc_ffi {
         pub static mut sv_player: *mut u8;
         #[cfg(feature = "cl_entities")]
         pub static mut gl_missile_glows: crate::cvar::CvarC;
-        #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "playback_client", feature = "snd_mix"))]
+        #[cfg(not(all(feature = "engine_storage", feature = "sv_main_init")))]
+        #[cfg(any(feature = "cvar", feature = "quakefs", feature = "sv_main_spawn", feature = "playback_client", feature = "snd_mix"))]
         pub static mut developer: crate::cvar::CvarC;
         #[cfg(any(feature = "cvar", feature = "sv_main_spawn", feature = "host_spawn_replay",
                   all(feature = "host_save", feature = "sv_main_inv")))]
@@ -618,11 +632,6 @@ pub(crate) mod libc_ffi {
         pub static mut hostname: crate::cvar::CvarC;
         #[cfg(any(feature = "msg_io", feature = "net_loop_h2", feature = "net_dgrm_h2"))]
         pub static mut net_message: crate::sizebuf::SizeBufC;
-        #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
-                  all(feature = "engine_storage", feature = "host_tick"),
-                  feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
-                  all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
-        pub static mut host_parms: *mut crate::host_args::QuakeParmsC;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;
@@ -732,6 +741,22 @@ pub(crate) unsafe fn read_config_cvars(vars: &[Text]) {
     unsafe { cfgfile::CFG_ReadCvars(vars.as_ptr(), vars.len() as i32) }
 }
 // END shared replay ABI
+
+// engine/h2shared/host_state.h. Each executable has one host thread and
+// one clock pair. Detached replays supply these same globals from C.
+#[cfg(all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw")))]
+mod host_state {
+    use core::ffi::c_int;
+
+    #[no_mangle]
+    pub static mut host_parms: *mut crate::host_args::QuakeParmsC = core::ptr::null_mut();
+    #[no_mangle]
+    pub static mut host_initialized: c_int = 0;
+    #[no_mangle]
+    pub static mut realtime: f64 = 0.0;
+    #[no_mangle]
+    pub static mut host_frametime: f64 = 0.0;
+}
 
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
@@ -1536,7 +1561,7 @@ pub mod quakefs;
 pub mod quakestore;
 
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
-          all(feature = "engine_storage", feature = "host_tick"),
+          all(feature = "engine_storage", any(feature = "host_tick", feature = "sv_main_hw")),
           feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
           all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
 pub mod host_args;

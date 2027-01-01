@@ -12,14 +12,7 @@ use crate::server_client_h2::{svs, PRINT_NORMAL};
 use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
 use core::ffi::{c_char, c_int};
 
-#[no_mangle]
-pub static mut host_parms: *mut crate::host_args::QuakeParmsC = core::ptr::null_mut();
-#[no_mangle]
-pub static mut host_initialized: c_int = 0;
-#[no_mangle]
-pub static mut realtime: f64 = 0.0;
-#[no_mangle]
-pub static mut host_frametime: f64 = 0.0;
+use crate::host_state::{host_frametime, realtime};
 
 #[no_mangle]
 pub static mut serverprofile: CvarC = CvarC::new(c"serverprofile", c"0", 0);

@@ -13,7 +13,7 @@ use crate::{
     cl_storage::{cl, cl_entities, ClientState, RenderEntity},
     client_static::cls,
     cvar::{CvarC, CVAR_ARCHIVE},
-    host_frame::host_frametime,
+    host_state::host_frametime,
     texteff::Blood,
 };
 

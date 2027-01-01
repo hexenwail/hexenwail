@@ -590,7 +590,7 @@ echo "  HexenWorld's sv_ents.c: no object in the build, none of its private func
 # nor SV_DropClient or SVC_DirectConnect; and must define as global data
 # sv_protocol (SV_Init sets it, SVC_DirectConnect reads it), master_adr,
 # sv_logfile and sv_fraglogfile (the Rust slice I1 reads them), and
-# host_hunklevel, host_initialized and the cvars sv_main_hw_target.c's I2
+# host_hunklevel, and the cvars sv_main_hw_target.c's I2
 # table hands SV_InitLocal (uninitialised ones are common symbols under
 # -fcommon).
 objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_main.c.o' -o -name 'sv_main.c.obj' \) | sort)
@@ -635,7 +635,7 @@ grep -qE " [BD] sv_protocol\$" <<<"$syms" || {
 	echo "FAIL: ${objects#"$engine_build"/} does not define sv_protocol as global data, which the Rust SV_Init sets and SVC_DirectConnect reads" >&2
 	exit 1
 }
-for sym in master_adr sv_logfile sv_fraglogfile host_hunklevel host_initialized \
+for sym in master_adr sv_logfile sv_fraglogfile host_hunklevel \
 	developer sv_mintic sv_maxtic sv_highchars sv_phs sv_namedistance \
 	allow_download allow_download_skins allow_download_models allow_download_sounds \
 	allow_download_maps fraglimit timelimit teamplay samelevel maxclients maxspectators \
@@ -647,7 +647,7 @@ for sym in master_adr sv_logfile sv_fraglogfile host_hunklevel host_initialized 
 		exit 1
 	}
 done
-echo "  HexenWorld's sv_main.c object: none of the slice H1 to I2 functions or storage; it references SV_FinalMessage and SV_Shutdown and nothing the moved init registered or called, nor what only the moved frame called, neither SV_DropClient nor SVC_DirectConnect, and defines sv_protocol, master_adr, sv_logfile, sv_fraglogfile, host_hunklevel, host_initialized and its cvars"
+echo "  HexenWorld's sv_main.c object: none of the slice H1 to I2 functions or storage; it references SV_FinalMessage and SV_Shutdown and nothing the moved init registered or called, nor what only the moved frame called, neither SV_DropClient nor SVC_DirectConnect, and defines sv_protocol, master_adr, sv_logfile, sv_fraglogfile, host_hunklevel, and its cvars"
 stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'sv_main_init_*.c.o' -o -name 'c_ref_init.c.o' -o -name 'init_harness.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' -o -name 'sv_ents_hw_g[0-9]*.c.o' -o -name 'c_ref_g[0-9]*.c.o' -o -name 'g[0-9]_harness.c.o' -o -name 'sv_main_hw_h[0-9]*.c.o' -o -name 'c_ref_h[0-9]*.c.o' -o -name 'h[0-9]*_harness.c.o' -o -name 'sv_main_hw_i[0-9]*.c.o' -o -name 'c_ref_i[0-9]*.c.o' -o -name 'i[0-9]*_harness.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2
