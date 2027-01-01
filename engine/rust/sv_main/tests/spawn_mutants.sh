@@ -73,7 +73,7 @@ mutants=(
 	'devel line names another function|s~\Qc"SV_SpawnServer".as_ptr()\E~c"SV_SpawnServe".as_ptr()~'
 	'physics walk reset to 1|s~\Qsv_physics_walk = 0;\E~sv_physics_walk = 1;~'
 	'changelevel_issued test inverted|s~\Qsvs.changelevel_issued } != 0 {\E~svs.changelevel_issued } == 0 {~'
-	'SaveGamestate(false)|s~\QSaveGamestate(1);\E~SaveGamestate(0);~'
+	'SaveGamestate(false)|s~\Qsave_level(1)?;\E~save_level(0)?;~'
 	'reconnect test inverted|s~\Qif unsafe { sv.active } != 0 {\E~if unsafe { sv.active } == 0 {~'
 	'flush_textures on the wrong build|s~\Qif !f.flush_textures.is_null() {\E~if f.flush_textures.is_null() {~'
 	'flush_textures compares 63 chars|s~\Q(&raw mut sv.name).cast::<c_char>(), 64)\E~(&raw mut sv.name).cast::<c_char>(), 63)~'
