@@ -22,7 +22,8 @@
 #     carries, and the port keeps it).
 set -euo pipefail
 
-# kind|name|perl -0 substitution. KILL and WALK (shared traversal) must mismatch,
+# kind|name|perl -0 substitution. PACKED: selects the shared codec in lib.rs.
+# KILL and WALK (shared traversal) must mismatch,
 # EQUIVALENT (must survive; proof above) or CONTROL (must survive).
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
@@ -58,16 +59,16 @@ mutants=(
 	'EQUIVALENT|list full at >= 32|s/if \*count == list\.len\(\) as c_int \{/if *count >= list.len() as c_int {/'
 	'KILL|list full at 31|s/if \*count == list\.len\(\) as c_int \{/if *count == list.len() as c_int - 1 {/'
 	'KILL|ravens tested before missiles|s/(        if modelindex == missile as f32 \{\n[^\n]*\n        \}\n)(        if modelindex == raven as f32 \{\n[^\n]*\n        \}\n)/$2$1/'
-	'KILL|model index compared as an int|s~\Qif modelindex == missile as f32\E~if cvt_c(modelindex) == missile~'
+	'KILL|model index compared as an int|s~\Qif modelindex == missile as f32\E~if super::cvt_c(modelindex) == missile~'
 	'KILL|raven2 not taken|s/return Some\(PackedModel::Raven2\);/return None;/'
 	'KILL|raven2s filed as ravens|s~\Q(&raw mut RAVEN2S, &raw mut NUMRAVEN2S)\E~(\&raw mut RAVENS, \&raw mut NUMRAVENS)~'
 	# the packing
-	'KILL|origin offset 4095|s~\Qcvt_c(o[0] + 4096.0)\E~cvt_c(o[0] + 4095.0)~'
-	'KILL|z at full resolution|s~\Qcvt_c(o[2] + 4096.0) >> 1\E~cvt_c(o[2] + 4096.0)~'
-	'KILL|y nibble shifted 3|s/\(\(x >> 8\) \| \(y << 4\)\)/((x >> 8) | (y << 3))/'
-	'KILL|x high bits shifted 7|s/\(\(x >> 8\) \| \(y << 4\)\)/((x >> 7) | (y << 4))/'
-	'KILL|y high byte shifted 3|s/\(y >> 4\) as u8,/(y >> 3) as u8,/'
-	'KILL|top nibble shifted 3|s/\(top << 4\)/(top << 3)/'
+	'PACKED:KILL|origin offset 4095|s~\Qcvt_c(v + BIAS as f32)\E~cvt_c(v + 4095.0)~'
+	'PACKED:KILL|z at full resolution|s~\Qcvt_c(v + BIAS as f32) >> UNIT_SHIFT);\E~$&\n                let z = cvt_c(origin[2] + BIAS as f32);~'
+	'PACKED:KILL|y nibble shifted 3|s~\Q(y << NIBBLE)\E~(y << 3)~'
+	'PACKED:KILL|x high bits shifted 7|s~\Q((x >> 8) | (y << NIBBLE))\E~((x >> 7) | (y << NIBBLE))~'
+	'PACKED:KILL|y high byte shifted 3|s~\Q(y >> NIBBLE) as u8\E~(y >> 3) as u8~'
+	'PACKED:KILL|top nibble shifted 3|s~\Q(top << NIBBLE)\E~(top << 3)~'
 	# the missiles
 	'KILL|missile count one short|s/MSG_WriteByte\(msg, n\);/MSG_WriteByte(msg, n - 1);/'
 	'KILL|missiles under svc_nails|s/MSG_WriteByte\(msg, HW_SVC_PACKMISSILE\);/MSG_WriteByte(msg, HW_SVC_NAILS);/'
@@ -79,15 +80,17 @@ mutants=(
 	'KILL|ravens skipped when only raven2s|s/if nr == 0 && nr2 == 0 \{/if nr == 0 {/'
 	'KILL|raven count not written|s~\Qunsafe { MSG_WriteByte(msg, n) };\E~if !first { unsafe { MSG_WriteByte(msg, n) }; }~'
 	'KILL|raven2 count not written|s~\Qunsafe { MSG_WriteByte(msg, n) };\E~if first { unsafe { MSG_WriteByte(msg, n) }; }~'
-	'KILL|raven pitch from the yaw|s~\Q16.0 * angles[0]\E~16.0 * angles[if frame.is_some() { 1 } else { 0 }]~'
-	'KILL|raven pitch as the engine flags read it|s~\Q16.0 * angles[0] / 360.0\E~if frame.is_some() { angles[0] * (16.0f32 / 360.0) } else { 16.0 * angles[0] / 360.0 }~'
-	'EQUIVALENT|raven frame 4 bits|s~\Qcvt_c(frame) & 7\E~cvt_c(frame) \& 15~'
-	'KILL|raven frame 2 bits|s~\Qcvt_c(frame) & 7\E~cvt_c(frame) \& 3~'
-	'KILL|raven yaw 16 steps|s~\Q32.0 * angles[1]\E~16.0 * angles[1]~'
-	'KILL|raven frame shifted 4|s/\(yaw \| \(frame << 5\)\)/(yaw | (frame << 4))/'
-	'KILL|raven2 pitch 3 bits|s~\Qangles[0] / 360.0) & 15\E~angles[0] / 360.0) \& if frame.is_some() { 15 } else { 7 }~'
-	'KILL|raven2 yaw 255 steps|s~\Q256.0 * angles[1]\E~255.0 * angles[1]~'
+	'PACKED:KILL|raven pitch from the yaw|s~\QPITCH_STEPS as f32 * angles[0]\E~PITCH_STEPS as f32 * angles[if frame.is_some() { 1 } else { 0 }]~'
+	'PACKED:KILL|raven pitch as the engine flags read it|s~\QPITCH_STEPS as f32 * angles[0] / 360.0\E~if frame.is_some() { angles[0] * (PITCH_STEPS as f32 / 360.0) } else { $& }~'
+	'PACKED:EQUIVALENT|raven frame 4 bits|s~\Qcvt_c(frame) & 7\E~cvt_c(frame) \& 15~'
+	'PACKED:KILL|raven frame 2 bits|s~\Qcvt_c(frame) & 7\E~cvt_c(frame) \& 3~'
+	'PACKED:KILL|raven yaw 16 steps|s~\Qsteps as f32 * angles[1]\E~(if frame.is_some() { 16.0 } else { steps as f32 }) * angles[1]~'
+	'PACKED:KILL|raven frame shifted 4|s~\Q(frame << FRAME_SHIFT)\E~(frame << 4)~'
+	'PACKED:KILL|raven2 pitch 3 bits|s~\Qangles[0] / 360.0) & (PITCH_STEPS - 1)\E~angles[0] / 360.0) \& if frame.is_some() { 15 } else { 7 }~'
+	'PACKED:KILL|raven2 yaw 255 steps|s~\Qsteps as f32 * angles[1]\E~(if frame.is_some() { steps as f32 } else { 255.0 }) * angles[1]~'
 	'KILL|ravens before missiles|s/emit_missile_update\(msg\)(.*?)emit_raven_update\(msg\)/emit_raven_update(msg)$1emit_missile_update(msg)/s'
+	'PACKED:KILL|mask X spill into Y|s~\Q((x >> 8) | (y << NIBBLE))\E~(((x >> 8) \& 15) | (y << NIBBLE))~'
+	'PACKED:KILL|mask Z spill into kind or pitch|s~\Q((z >> 8) | (top << NIBBLE))\E~(((z >> 8) \& 15) | (top << NIBBLE))~'
 )
 
 # shellcheck source=engine/rust/sv_ents_hw/tests/mutants.sh
