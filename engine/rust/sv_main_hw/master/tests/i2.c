@@ -80,7 +80,7 @@ void SV_ListIP_f (void);
 void SV_WriteIP_f (void);
 size_t SvMainHwFacts_sizeof (void);
 size_t SvMainHwFacts_offsetof_engine_version (void);
-size_t SvMainHwFacts_offsetof_ss_dead (void);
+size_t SvMainHwFacts_offsetof_sv_state (void);
 
 /* --- the engine's storage --------------------------------------------------- */
 
@@ -1137,11 +1137,11 @@ int main (int argc, char **argv)
 	for (j = 0; j < NKNOWN; j++)
 		known_strings[j] = (char *) known_cvars[j]->string;
 
-	if (h->engine_version != ENGINE_VERSION || h->ss_dead != ss_dead
+	if (h->engine_version != ENGINE_VERSION
 #ifdef VM_CALLBACKS
 	 || SvMainHwFacts_sizeof () != sizeof (sv_main_hw_facts_t)
 	 || SvMainHwFacts_offsetof_engine_version () != offsetof (sv_main_hw_facts_t, engine_version)
-	 || SvMainHwFacts_offsetof_ss_dead () != offsetof (sv_main_hw_facts_t, ss_dead)
+	 || SvMainHwFacts_offsetof_sv_state () != offsetof (sv_main_hw_facts_t, sv_state)
 #endif
 	 || h->svs_info != offsetof (server_static_t, info) || h->svs_logsequence != offsetof (server_static_t, logsequence)
 	 || h->svs_logtime != offsetof (server_static_t, logtime) || h->svs_log != offsetof (server_static_t, log)

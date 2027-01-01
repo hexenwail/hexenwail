@@ -37,6 +37,14 @@ pub(crate) mod hw_print_levels {
     pub const PRINT_SOUND: i32 = 4;
 }
 
+// HexenWorld has a separate dead state; H2 numbers loading and active
+// from zero instead (sv_main_spawn).
+#[allow(dead_code)]
+pub(crate) mod hw_server_state {
+    pub const SS_DEAD: i32 = 0;
+    pub const SS_LOADING: i32 = 1;
+    pub const SS_ACTIVE: i32 = 2;
+}
 // HexenWorld server.h client_state_t. A zombie retains its slot but
 // no longer has an active connection.
 #[allow(dead_code)]

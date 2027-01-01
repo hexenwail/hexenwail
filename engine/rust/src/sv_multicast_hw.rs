@@ -15,6 +15,7 @@ use core::ffi::{c_char, c_int, c_uint};
 
 use crate::cvar::visibility::sv_phs;
 use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
+use crate::hw_client_state::CS_SPAWNED;
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
@@ -51,7 +52,6 @@ struct TargetFacts {
     mins: usize,
     maxs: usize,
     solid: usize,
-    spawned: c_int,
     max_sounds: c_int,
 }
 
@@ -126,7 +126,7 @@ unsafe fn distribute(reliable: bool, mut include: impl FnMut(*mut u8, c_uint) ->
         let bit = 1 << i;
         // SAFETY: the target supplies the state offset in each of the 32 slots.
         let state = unsafe { *client.add(f.state).cast::<c_int>() };
-        if state == f.spawned && include(client, bit) {
+        if state == CS_SPAWNED && include(client, bit) {
             // SAFETY: only the server thread updates the mask. Publish the
             // bit before copying from the live, disjoint staging buffer.
             unsafe {

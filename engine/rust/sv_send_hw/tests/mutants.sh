@@ -29,15 +29,15 @@ mutants=(
 	'sv_send_hw|leave client datagram staged|s/\Qunsafe { SZ_Clear(datagram) };\E//'
 	'sv_send_hw|delay PIV boundary|s/\Qtime - next >= 1.0\E/time - next > 1.0/'
 	'sv_send_hw|lose reciprocal visibility|s/\Qf.piv) |= 1 << i\E/f.piv) |= 1 << j/'
-	'sv_send_hw|omit connected reliable recipients|s/\Qstate(cl) } >= f.connected as c_uint\E/state(cl) } > f.connected as c_uint/'
-	'sv_send_hw|stage datagrams before spawn|s/\Qif unsafe { state(cl) } == f.spawned as c_uint {\E/if true {/'
+	'sv_send_hw|omit connected reliable recipients|s/\Qstate(cl) } >= CS_CONNECTED as c_uint\E/state(cl) } > CS_CONNECTED as c_uint/'
+	'sv_send_hw|stage datagrams before spawn|s/\Qif unsafe { state(cl) } == CS_SPAWNED as c_uint {\E/if true {/'
 	'sv_send_hw|truncate fractional scores before comparison|s/\Qlet frags = || unsafe { *at::<f32>(edict_of(*hc), f.frags) };\E/let frags = || unsafe { cvt_c(*at::<f32>(edict_of(*hc), f.frags)) as f32 };/'
 	'sv_send_hw|wrong siege losses|s/\Qf.def_losses, f.att_losses\E/f.def_losses, f.def_losses/'
 	'sv_cleanup|leave weapon sounds|s/\Qunsafe { *ptr_at::<f32>(ent, offset) = 0.0 };\E//'
 	'sv_cleanup|leave muzzle flashes|s/EF_MUZZLEFLASH: i32 = 2/EF_MUZZLEFLASH: i32 = 0/'
 	'sv_send_hw|leave disconnect choked|s/\Qf.cleartime) = 0.0\E/f.cleartime) = 42.0/'
 	'sv_send_hw|saturating choke|s/\Q(*choke).wrapping_add(1)\E/(*choke).saturating_add(1)/'
-	'sv_send_hw|send-all skips zombies|s/\Qif unsafe { state(c) } != 0 {\E/if unsafe { state(c) } > 1 {/'
+	'sv_send_hw|send-all skips zombies|s/\Qif unsafe { state(c) } != CS_FREE as c_uint {\E/if unsafe { state(c) } > 1 {/'
 )
 export OUT="$work/out"
 # shellcheck source=engine/rust/sv_send_hw/tests/driver.sh

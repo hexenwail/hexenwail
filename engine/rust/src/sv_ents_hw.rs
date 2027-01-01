@@ -90,7 +90,7 @@
 //
 // G4: the client_t members the two functions read (state, spectator,
 // lastcmd, localtime, edict, spec_track, netchan.incoming_sequence) and its
-// size, the entvars members not already listed, cs_spawned, EF_NODRAW,
+// size, the entvars members not already listed, EF_NODRAW,
 // DM_SIEGE, CLASS_DWARF, HULL_CROUCH and ENTALPHA_DEFAULT come from
 // sv_ents_hw_target.c, along with the addresses of svs.clients, sv.num_edicts
 // and the defLosses binding slot. The VM supplies pr_edict_size directly.
@@ -345,7 +345,6 @@ pub struct SvEntsHwFacts {
     // slice G2
     pub protocol_hexenwail_1: c_int,
     // slice G4
-    pub cs_spawned: c_int,
     pub ef_nodraw: c_int,
     pub dm_siege: c_int,
     pub class_dwarf: c_int,
@@ -397,6 +396,7 @@ use crate::sv_spawn_hw::SV_ModelIndex;
 #[cfg(not(all(feature = "sv_spawn_hw", not(all(feature = "pr_exec_live", feature = "vm_callbacks")))))]
 use crate::libc_ffi::SV_ModelIndex;
 
+use crate::hw_client_state::CS_SPAWNED;
 use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_PLAYER_CLASS as PLAYER_MODELS};
 #[cfg(feature = "sv_send_hw")]
 use crate::sv_send_hw::{sv_magicmissmodel, sv_playermodel, sv_ravenmodel, sv_raven2model};
@@ -1299,7 +1299,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
     for j in 0..HW_MAX_CLIENTS as c_int {
         let cl = crate::hw_client_at(h.clients, h.client_size, j as usize);
         // SAFETY: j selects a complete slot. Read fields beyond state only if spawned.
-        if unsafe { *cl.add(h.client_state).cast::<c_int>() } != h.cs_spawned {
+        if unsafe { *cl.add(h.client_state).cast::<c_int>() } != CS_SPAWNED {
             continue;
         }
 

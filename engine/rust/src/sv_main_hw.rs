@@ -754,7 +754,7 @@
 // engine reaches the callback only through the pointer SV_InitLocal hands
 // Cvar_SetCallback, and the harness calls it the same way. All cvars bind
 // directly. The shared target facts in sv_main_hw_target.c include
-// ENGINE_VERSION and ss_dead. The target exposes
+// ENGINE_VERSION. The target exposes
 // sv.state, read at call time.  The "Exe: " __TIME__ " " __DATE__ "\n"
 // line comes from the same file, so it is that file's
 // build stamp where the C printed sv_main.c's; in a nix build every stamp
@@ -823,6 +823,7 @@ use crate::cvar::{
     Cvar_SetCallback, Cvar_SetValueQuick,
 };
 use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED, CS_ZOMBIE};
+use crate::hw_server_state::SS_DEAD;
 use crate::hw_print_levels::PRINT_HIGH;
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
@@ -940,7 +941,6 @@ pub struct SvMainHwFacts {
     pub def_losses: *const *mut f32,
     pub att_losses: *const *mut f32,
     pub engine_version: f64,
-    pub ss_dead: c_int,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -969,7 +969,7 @@ accessor!(SvMainHwFacts_offsetof_svs_heartbeat_sequence, core::mem::offset_of!(S
 accessor!(SvMainHwFacts_offsetof_port_server, core::mem::offset_of!(SvMainHwFacts, port_server));
 
 accessor!(SvMainHwFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwFacts, engine_version));
-accessor!(SvMainHwFacts_offsetof_ss_dead, core::mem::offset_of!(SvMainHwFacts, ss_dead));
+accessor!(SvMainHwFacts_offsetof_sv_state, core::mem::offset_of!(SvMainHwFacts, sv_state));
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{
@@ -3437,14 +3437,14 @@ unsafe fn init() -> VmResult<()> {
     }
 
     // SAFETY: Inspect the current server state after command execution.
-    if unsafe { *h.sv_state } == h.ss_dead {
+    if unsafe { *h.sv_state } == SS_DEAD {
         // no map specified on the command line: spawn demo1.map
         // SAFETY: The VM and command registry are live and the map command
         // has static storage.
         unsafe { execute_string(c"map demo1".as_ptr(), SRC_COMMAND) }?;
     }
     // SAFETY: Map startup can change the state; read it again after dispatch.
-    if unsafe { *h.sv_state } == h.ss_dead {
+    if unsafe { *h.sv_state } == SS_DEAD {
         crate::vm_callback::spawn_error!(c"Couldn't spawn a server".as_ptr());
     }
     Ok(())

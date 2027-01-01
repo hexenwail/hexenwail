@@ -39,7 +39,7 @@ const struct {
 	size_t message, cleartime, piv, last_piv;
 	size_t origin, angles, effects, mins, maxs, hull, frags, weaponmodel, level, deadflag;
 	size_t fixangle, wpn_sound, targ_ang, targ_pitch, targ_dist, dmg_take, dmg_save, dmg_inflictor;
-	int max_models, stat_weapon, connected, spawned, nodraw, siege;
+	int max_models, stat_weapon, nodraw, siege;
 } SvSendHw_TargetFacts = {
 	svs.clients, &sv.edicts, &sv.num_edicts, sv.model_precache,
 	&sv.time, &sv.next_PIV_time, &sv_globals.defLosses, &sv_globals.attLosses,
@@ -49,5 +49,5 @@ const struct {
 	C(netchan.message), C(netchan.cleartime), C(PIV), C(LastPIV),
 	V(origin), V(angles), V(effects), V(mins), V(maxs), V(hull), V(frags), V(weaponmodel), V(level), V(deadflag),
 	V(fixangle), V(wpn_sound), V(targAng), V(targPitch), V(targDist), V(dmg_take), V(dmg_save), V(dmg_inflictor),
-	MAX_MODELS, STAT_WEAPON, cs_connected, cs_spawned, EF_NODRAW, DM_SIEGE
+	MAX_MODELS, STAT_WEAPON, EF_NODRAW, DM_SIEGE
 };

@@ -114,11 +114,11 @@ mutants=(
 	'KILL|server.cfg without its newline|s/\QCbuf_InsertText(c"exec server.cfg\n".as_ptr());\E/Cbuf_InsertText(c"exec server.cfg".as_ptr());/'
 	'KILL|server.cfg not run before the command line|s/\Q        Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n\Q        execute_buffer()?;\E\n\Q\E/        Cbuf_InsertText(c"exec server.cfg\\n".as_ptr());\n/'
 	'KILL|the command line before server.cfg|s/\Q        Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n\Q\E/        Cmd_StuffCmds_f();\n        Cbuf_InsertText(c"exec server.cfg\\n".as_ptr());\n/; s/\Q        Cmd_StuffCmds_f(); \/\/ process command line arguments\E\n\Q\E//'
-	'KILL|the fallback on a live map|s/\Q    if unsafe { *h.sv_state } == h.ss_dead {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n\Q\E/    if unsafe { *h.sv_state } != h.ss_dead {\n        \/\/ no map specified on the command line: spawn demo1.map\n/'
-	'KILL|the map state read once|s/\Q    if unsafe { *h.sv_state } == h.ss_dead {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n/    let st0 = unsafe { *h.sv_state };\n    if st0 == h.ss_dead {\n        \/\/ no map specified on the command line: spawn demo1.map\n/; s/\Q    if unsafe { *h.sv_state } == h.ss_dead {\E\n(?=        crate::vm_callback::spawn_error!)/    if st0 == h.ss_dead {\n/'
+	'KILL|the fallback on a live map|s/\Q    if unsafe { *h.sv_state } == SS_DEAD {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n\Q\E/    if unsafe { *h.sv_state } != SS_DEAD {\n        \/\/ no map specified on the command line: spawn demo1.map\n/'
+	'KILL|the map state read once|s/\Q    if unsafe { *h.sv_state } == SS_DEAD {\E\n\Q        \/\/ no map specified on the command line: spawn demo1.map\E\n/    let st0 = unsafe { *h.sv_state };\n    if st0 == SS_DEAD {\n        \/\/ no map specified on the command line: spawn demo1.map\n/; s/\Q    if unsafe { *h.sv_state } == SS_DEAD {\E\n(?=        crate::vm_callback::spawn_error!)/    if st0 == SS_DEAD {\n/'
 	'KILL|the fallback from a client|s/\Qexecute_string(c"map demo1".as_ptr(), SRC_COMMAND)\E/execute_string(c"map demo1".as_ptr(), 0)/'
 	'KILL|the fallback map demo2|s/\Qc"map demo1".as_ptr()\E/c"map demo2".as_ptr()/'
-	'KILL|no SV_Error without a map|s/\Q    if unsafe { *h.sv_state } == h.ss_dead {\E\n        crate::vm_callback::spawn_error!.*\n    }\n//'
+	'KILL|no SV_Error without a map|s/\Q    if unsafe { *h.sv_state } == SS_DEAD {\E\n        crate::vm_callback::spawn_error!.*\n    }\n//'
 )
 
 # shellcheck source=engine/rust/sv_main_hw/master/tests/mutants.sh
