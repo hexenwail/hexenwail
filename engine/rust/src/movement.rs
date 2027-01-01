@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Common arithmetic from sv_user.c, sv_phys.c, world.c and HexenWorld's
+// Shared movement state and arithmetic from sv_user.c, sv_phys.c, world.c and HexenWorld's
 // pmove.c / pmovetst.c. Command timing and collision side effects stay with
 // their callers: prediction is not a server running on a smaller world.
 // Copyright (C) 1996-1997  Id Software, Inc.
@@ -9,6 +9,32 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::mathlib::{AngleVectors, Vec3};
+
+// pmove.h's movevars_t. Physics-only hosts supply the map snapshot without
+// linking player prediction. The pmove layout replay checks every field.
+#[cfg(any(feature = "pmove", all(feature = "sv_phys", feature = "world_trace_hw")))]
+pub(super) mod hw {
+    #[repr(C)]
+    pub(crate) struct MoveVars {
+        pub gravity: f32,
+        pub stopspeed: f32,
+        pub maxspeed: f32,
+        pub spectatormaxspeed: f32,
+        pub accelerate: f32,
+        pub airaccelerate: f32,
+        pub wateraccelerate: f32,
+        pub friction: f32,
+        pub waterfriction: f32,
+        pub entgravity: f32,
+    }
+
+    #[cfg(all(feature = "pmove", feature = "engine_storage"))]
+    pub(crate) use crate::pmove::storage::movevars;
+    #[cfg(not(all(feature = "pmove", feature = "engine_storage")))]
+    extern "C" {
+        pub(crate) static mut movevars: MoveVars;
+    }
+}
 
 #[cfg(any(
     feature = "sv_user_h2",

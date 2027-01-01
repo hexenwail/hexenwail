@@ -1151,7 +1151,7 @@ int main (int argc, char **argv)
 	 || g->sys_nostdout != &sys_nostdout || g->rcon_password != &rcon_password
 	 || g->password != &password || g->spectator_password != &spectator_password
 	 || g->timeout != &timeout || g->zombietime != &zombietime
-	 || g->sv_maxvelocity != &sv_maxvelocity || g->sv_aim != &sv_aim
+	 || g->sv_aim != &sv_aim
 	 || g->sv_debugmovestep != &sv_debugmovestep || g->filterban != &filterban
 #ifdef VM_CALLBACKS
 	 || SvMainHwInitFacts_sizeof () != sizeof (sv_main_hw_init_facts_t)

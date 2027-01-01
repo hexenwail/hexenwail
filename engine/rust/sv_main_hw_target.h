@@ -172,7 +172,7 @@ typedef struct sv_main_hw_init_facts_s
 	int		max_models, ss_dead, print_termonly;
 	struct cvar_s	*sys_nostdout, *rcon_password, *password;
 	struct cvar_s	*spectator_password;
-	struct cvar_s	*timeout, *zombietime, *sv_maxvelocity;
+	struct cvar_s	*timeout, *zombietime;
 	struct cvar_s	*sv_aim, *sv_debugmovestep, *filterban;
 } sv_main_hw_init_facts_t;
 

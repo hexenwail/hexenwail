@@ -92,8 +92,6 @@ typedef struct {
 const world_target_facts_t World_TargetFacts;
 const phys_target_facts_t Phys_TargetFacts;
 struct edict_s *sv_player;
-float Phys_MaxVelocity (void) { return 0; }
-float Phys_Gravity (void) { return 0; }
 int Phys_EdictSize (void) { return 0; }
 int Phys_NumEdicts (void) { return 0; }
 int Phys_MaxClients (void) { return 0; }

@@ -49,7 +49,7 @@ use core::ffi::{c_char, c_int};
 use crate::mathlib::Vec3;
 
 use crate::sv_phys::{
-    fly_move, free, ma_frametime, pf, push_entity, run_think, vi, ClipVelocity,
+    fly_move, free, ma_frametime, pf, push_entity, run_think, vi, world_gravity, ClipVelocity,
     SV_AddGravity, SV_CheckVelocity,
 };
 #[cfg(not(feature = "world_trace_hw"))]
@@ -242,7 +242,7 @@ extern "C" {
     fn SV_StartSound(entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32);
 }
 
-use crate::libc_ffi::{host_frametime, Phys_Gravity, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime};
+use crate::libc_ffi::{host_frametime, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvTime};
 #[cfg(feature = "world_trace_hw")]
 use crate::libc_ffi::{realtime, Phys_FrameTimeGlobal};
 #[cfg(not(feature = "world_trace_hw"))]
@@ -422,7 +422,7 @@ pub(crate) unsafe fn physics_step(ent: *mut u8) -> VmResult<()> {
     if movement::freefall(f, unsafe { flags(ent) }) {
         // SAFETY: take the speed threshold before gravity and any callbacks.
         let hitsound = unsafe {
-            movement::hard_landing(*v(ent, pf().v_velocity).add(2), Phys_Gravity())
+            movement::hard_landing(*v(ent, pf().v_velocity).add(2), world_gravity())
         };
         // SAFETY: pass the mover and no steptrace output to the active world.
         unsafe {
