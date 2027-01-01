@@ -57,6 +57,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import bspx_tool  # noqa: E402
+from rust_fixture import RUST_PRELUDE  # noqa: E402
 
 BSPX = "engine/rust/src/bspx.rs"
 BSPXH = "engine/h2shared/bspx.h"
@@ -91,7 +92,7 @@ def brush_lighting_api(header):
 
 def build_readers(td, texts):
     """Compile the actual readers, including any Rust mutant, once per change."""
-    parts = []
+    parts = [RUST_PRELUDE]
     if BRUSH in texts:
         parts.append("pub mod brush_types {\n%s\n}\n" % read("engine/rust/src/brush_types.rs"))
     for rel in (BSPX, TEXTURE, BRUSH):

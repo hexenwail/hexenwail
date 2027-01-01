@@ -2,6 +2,10 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //! Compare the production colour grid with the engine's brush reader (#531).
 #![allow(dead_code)]
+// The engine's no_std scalar wrappers have the same signatures as std's
+// f64 operations used by the brush reader (sqrt, floor and ceil).
+use std::primitive::f64 as libm_math;
+
 #[path = "../../../engine/rust/src/brush_types.rs"]
 mod brush_types;
 #[path = "../../../engine/rust/src/bspx.rs"]
