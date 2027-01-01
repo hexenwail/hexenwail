@@ -20,7 +20,7 @@ use crate::server_client_h2::{host_client, is_js19, sv, sv_protocol, sv_protocol
 
 use crate::player_h2::{cl_rollangle, cl_rollspeed, sv_player};
 
-const FL2_CROUCHED: c_int = 4096;
+use crate::world_consts::FL2_CROUCHED;
 
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::NET_GetMessage;

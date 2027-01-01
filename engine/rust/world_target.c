@@ -14,6 +14,12 @@
 #include "world_target.h"
 
 /* Shared Rust world_consts and movetypes, checked with each target's headers. */
+COMPILE_TIME_ASSERT(world_player_classes, CLASS_PALADIN == 1 && CLASS_CLERIC == 2 &&
+	CLASS_NECROMANCER == 3 && CLASS_THIEF == 4 && CLASS_DEMON == 5);
+COMPILE_TIME_ASSERT(world_crouch, HULL_CROUCH == 4 && FL2_CROUCHED == 4096);
+#ifdef H2W
+COMPILE_TIME_ASSERT(world_siege, CLASS_DWARF == 6 && DM_SIEGE == 3);
+#endif
 COMPILE_TIME_ASSERT(world_solid_kinds, SOLID_NOT == 0 && SOLID_TRIGGER == 1 &&
 	SOLID_BBOX == 2 && SOLID_SLIDEBOX == 3 && SOLID_BSP == 4 && SOLID_PHASE == 5);
 COMPILE_TIME_ASSERT(world_entity_flags, FL_FLY == 1 && FL_SWIM == 2 &&
