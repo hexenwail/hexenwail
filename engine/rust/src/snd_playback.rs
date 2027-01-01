@@ -16,7 +16,7 @@ use core::{ffi::c_char, ptr, slice};
 
 mod music;
 #[cfg(feature = "playback_client")]
-mod dma_client;
+pub(crate) mod dma_client;
 
 // The registry and playback client can be built independently. Both must
 // agree on the null driver's precedence and the host option-value bounds.

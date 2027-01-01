@@ -471,14 +471,18 @@ use adapter::paint_channels;
 #[deny(unsafe_op_in_unsafe_fn)]
 mod engine {
     use super::*;
+    use crate::snd_types::dma::{paintedtime, s_rawend, shm};
+    #[cfg(feature = "playback_client")]
+    use crate::snd_playback::dma_client::{
+        s_rawsamples, sfxvolume, snd_channels, snd_waterfx, total_channels,
+    };
+    #[cfg(not(feature = "playback_client"))]
     use crate::cvar::CvarC;
 
+    #[cfg(not(feature = "playback_client"))]
     extern "C" {
-        static mut shm: *mut Dma;
         static mut snd_channels: [Channel; MAX_CHANNELS];
         static mut s_rawsamples: [SamplePair; MAX_RAW_SAMPLES];
-        static mut paintedtime: i32;
-        static mut s_rawend: i32;
         static mut total_channels: i32;
         static mut sfxvolume: CvarC;
         static mut snd_waterfx: CvarC;

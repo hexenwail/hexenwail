@@ -13,7 +13,7 @@ use super::{
 use engine_rs::{
     quakefs::{FSHandleC, FS_GetBasedir, FS_GetUserbase, FS_fread, FS_fseek, FS_ftell},
     quakestore::PATH_MAX,
-    snd_types::Dma,
+    snd_types::dma::shm,
     sys_files::Sys_NativePath,
     zone::{Z_Free, Z_Malloc},
 };
@@ -29,7 +29,6 @@ const SND_DIAGNOSTIC: u32 = SND_INFO | 2;
 type Song = *mut c_void;
 type Input = *mut c_void;
 extern "C" {
-    static shm: *const Dma;
     fn COM_CheckParm(arg: *const c_char) -> i32;
     fn COM_SkipPath(path: *const c_char) -> *const c_char;
     fn getenv(name: *const c_char) -> *const c_char;

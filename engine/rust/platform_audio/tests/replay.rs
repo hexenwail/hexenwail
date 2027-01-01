@@ -10,7 +10,8 @@ mod engine {
     pub mod snd_playback;
     pub mod snd_types;
 }
-use engine::{platform_audio::*, snd_playback, snd_types};
+pub use engine::snd_types;
+use engine::{platform_audio::*, snd_playback};
 use snd_types::Dma;
 use std::sync::Mutex;
 

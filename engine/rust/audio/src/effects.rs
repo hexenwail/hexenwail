@@ -10,7 +10,7 @@ use super::CON_Printf;
 use engine_rs::{
     cvar::CvarC,
     quakefs::{fs_filesize, FS_LoadStackFile, FS_OpenPakFileFromPathID},
-    snd_types::{Cache, Dma, Effect, Sfx},
+    snd_types::{dma::shm, Cache, Effect, Sfx},
     zone::{Cache_Alloc, Cache_Check, Hunk_TempAlloc},
 };
 use std::{
@@ -20,7 +20,6 @@ use std::{
 };
 
 extern "C" {
-    static shm: *const Dma;
     static loadas8bit: CvarC;
     static snd_resample: CvarC;
     static snd_filterquality: CvarC;

@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::snd_playback::switch;
+use crate::snd_types::dma::paintedtime;
 use core::ffi::{c_long, c_ulong};
 
 type Frames = c_ulong;
@@ -28,11 +29,16 @@ const S16_FORMAT: i32 = if cfg!(target_endian = "little") { 2 } else { 3 };
 const RTLD_GLOBAL: i32 = if cfg!(any(target_arch = "mips", target_arch = "mips64")) { 4 } else { 0x100 };
 const RTLD_NOW: i32 = 2;
 
+#[cfg(feature = "playback_client")]
+use crate::snd_playback::dma_client::{soundtime, tryrates};
+#[cfg(not(feature = "playback_client"))]
 extern "C" {
     static MAX_TRYRATES: i32;
     static tryrates: i32;
-    static mut paintedtime: i32;
     static mut soundtime: i32;
+}
+
+extern "C" {
     fn dlopen(name: Text, flags: i32) -> Handle;
     fn dlerror() -> Text;
     fn dlsym(handle: Handle, symbol: Text) -> Handle;
@@ -181,6 +187,9 @@ impl Device {
         if set(&mut rate) < 0 {
             // SAFETY: The console is live and the literal takes no arguments.
             unsafe { print!(c"Problems setting sample rate, trying alternatives..\n"); }
+            #[cfg(feature = "playback_client")]
+            let rates = &tryrates;
+            #[cfg(not(feature = "playback_client"))]
             // SAFETY: The C symbol names the first entry of the engine's
             // immutable, contiguous MAX_TRYRATES-element int array.
             let rates = unsafe { core::slice::from_raw_parts(&raw const tryrates, MAX_TRYRATES as usize) };
