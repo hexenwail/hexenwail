@@ -194,6 +194,8 @@ hwmaster_private_rs=(master_shutdown)
 # private to sv_main_hw.rs.
 hwinit_private=(SV_InitLocal SV_Callback_Serverinfo)
 hwinit_private_rs=(sv_init_local sv_callback_serverinfo)
+hwdownload_cvars=(allow_download allow_download_skins allow_download_models
+	allow_download_sounds allow_download_maps)
 
 for port in "${parts[@]}"; do
 	variant=h2
@@ -406,9 +408,9 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
-	# slice H4a: the four cvars likewise; SV_DropClient once in every binary
+	# The H4a and download cvars likewise; SV_DropClient once in every binary
 	# (the listen host propagates checked failure through its C entry point)
-	for sym in "${hwdrop_cvars[@]}"; do
+	for sym in "${hwdrop_cvars[@]}" "${hwdownload_cvars[@]}"; do
 		n=$(grep -cE " [BbDd] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
@@ -580,10 +582,10 @@ echo "  HexenWorld's sv_ents.c: no object in the build, none of its private func
 # Slices H1 to I2: hwsv's own sv_main.c object (the one under
 # hexenworld/server; it defines SV_Error, which is how it is told apart) must
 # define none of the moved functions, nor StringToFilter, the filter list, or
-# the filterban, rcon_password and H4a cvars (static there before, so local
-# symbols are looked for too); since slice I2 it registers nothing, so it
-# must reference none of the four H2 commands, filterban, rcon_password, the
-# H4a cvars or SV_InitNet, and nothing SV_Init called; it must still
+# filterban, rcon_password, the H4a cvars or download switches (look for
+# local symbols too); since slice I2 it registers nothing, so it must not
+# reference those cvars, the four H2 commands, SV_InitNet or anything SV_Init
+# called; it must still
 # reference SV_FinalMessage and SV_Shutdown (SV_Error calls them); must not
 # reference what only the moved SV_ReadPackets and SV_Frame called
 # (SV_SendBan, SV_FilterPacket, the H3 two, the H4a three, Master_Heartbeat),
@@ -609,9 +611,9 @@ for sym in "${hwuserinfo_symbols[@]}" "${hwfilter_symbols[@]}" StringToFilter \
 	filterban ipfilters numipfilters "${hwconnless_symbols[@]}" "${hwconnless_private[@]}" \
 	rcon_password "${hwdrop_symbols[@]}" SV_DropClient "${hwdrop_cvars[@]}" SVC_DirectConnect \
 	"${hwframe_symbols[@]}" "${hwframe_private[@]}" "${hwmaster_symbols[@]}" "${hwmaster_private[@]}" \
-	SV_Init "${hwinit_private[@]}"; do
+	SV_Init "${hwinit_private[@]}" "${hwdownload_cvars[@]}"; do
 	if grep -qE " [A-Za-z] $sym\$" <<<"$defined"; then
-		echo "FAIL: ${objects#"$engine_build"/} still defines $sym, which is sv_main_hw.rs's" >&2
+		echo "FAIL: ${objects#"$engine_build"/} still defines $sym, which belongs to Rust" >&2
 		exit 1
 	fi
 done
@@ -624,6 +626,7 @@ done
 for sym in SV_SendBan SV_FilterPacket "${hwconnless_symbols[@]}" "${hwdrop_symbols[@]}" \
 	SV_DropClient SVC_DirectConnect Master_Heartbeat \
 	SV_AddIP_f SV_RemoveIP_f SV_ListIP_f SV_WriteIP_f filterban rcon_password "${hwdrop_cvars[@]}" \
+	"${hwdownload_cvars[@]}" \
 	SV_InitNet SV_BroadcastCommand Cvar_RegisterVariable Cvar_SetCallback Cmd_AddCommand \
 	Memory_Init HuffInit Pmove_Init Cbuf_InsertText Cmd_StuffCmds_f Info_SetValueForStarKey; do
 	if grep -qE " U $sym\$" <<<"$syms"; then
@@ -637,8 +640,7 @@ grep -qE " [BD] sv_protocol\$" <<<"$syms" || {
 }
 for sym in master_adr sv_logfile sv_fraglogfile host_hunklevel \
 	sv_mintic sv_maxtic sv_highchars sv_phs sv_namedistance \
-	allow_download allow_download_skins allow_download_models allow_download_sounds \
-	allow_download_maps maxclients maxspectators \
+	maxclients maxspectators \
 	damageScale shyRespawn spartanPrint meleeDamScale \
 	manaScale tomeMode tomeRespawn w2Respawn altRespawn fixedLevel autoItems dmMode \
 	easyFourth patternRunner spawn sv_ce_scale sv_ce_max_size; do

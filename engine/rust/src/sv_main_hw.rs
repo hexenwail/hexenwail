@@ -756,8 +756,8 @@
 // SV_Init keeps its host.h prototype and C name.  SV_InitLocal and
 // SV_Callback_Serverinfo were static in sv_main.c and are private here: the
 // engine reaches the callback only through the pointer SV_InitLocal hands
-// Cvar_SetCallback, and the harness calls it the same way. The shared game
-// rules live in cvar::game. The target supplies the remaining addresses
+// Cvar_SetCallback, and the harness calls it the same way. Game rules and
+// download switches bind directly. The target supplies the remaining addresses
 // through sv_main_hw_init_facts_t in engine/rust/sv_main_hw_target.c, with
 // sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
 // _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
@@ -825,7 +825,7 @@
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
-use crate::cvar::{game, host, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
+use crate::cvar::{download, game, host, CvarC, Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueQuick};
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
     Info_ValueForKey,
@@ -1020,11 +1020,6 @@ pub struct SvMainHwInitFacts {
     pub sv_aim: *mut CvarC,
     pub sv_debugmovestep: *mut CvarC,
     pub filterban: *mut CvarC,
-    pub allow_download: *mut CvarC,
-    pub allow_download_skins: *mut CvarC,
-    pub allow_download_models: *mut CvarC,
-    pub allow_download_sounds: *mut CvarC,
-    pub allow_download_maps: *mut CvarC,
     pub sv_highchars: *mut CvarC,
     pub sv_phs: *mut CvarC,
     pub sv_namedistance: *mut CvarC,
@@ -3488,18 +3483,18 @@ unsafe fn sv_init_local() {
 
     for var in [
         g.filterban,
-        g.allow_download,
-        g.allow_download_skins,
-        g.allow_download_models,
-        g.allow_download_sounds,
-        g.allow_download_maps,
+        &raw mut download::allow_download,
+        &raw mut download::allow_download_skins,
+        &raw mut download::allow_download_models,
+        &raw mut download::allow_download_sounds,
+        &raw mut download::allow_download_maps,
         g.sv_highchars,
         g.sv_phs,
         g.sv_namedistance,
         g.sv_ce_scale,
         g.sv_ce_max_size,
     ] {
-        // SAFETY: These remaining target cvars also have static storage.
+        // SAFETY: Each policy and target cvar has distinct static storage.
         unsafe { Cvar_RegisterVariable(var) };
     }
 

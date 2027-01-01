@@ -557,6 +557,12 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" "$hwents"
     done
     check_count "$binary" Master_Shutdown 0
+    # Only hwsv registers and enforces the download policy.
+    for sym in allow_download allow_download_skins allow_download_models \
+        allow_download_sounds allow_download_maps; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
     # Slice I2: SV_Init is counted with slice F's above; SV_InitLocal and
     # SV_Callback_Serverinfo, static in hwsv's sv_main.c before, are private
     # to the Rust in every binary.  SvMainHw_InitFacts is
