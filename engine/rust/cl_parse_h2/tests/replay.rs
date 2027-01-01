@@ -2,38 +2,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // Keep properties in the parser's module: inspect the actual continuations
 // without making any more of the shipping API public.
-#[allow(dead_code)]
-pub(crate) mod print_flags {
-    pub const PRINT_NORMAL: u32 = 0;
-    pub const PRINT_TERMONLY: u32 = 1;
-    pub const PRINT_DEVEL: u32 = 2;
-    pub const PRINT_SAFE: u32 = 4;
-    pub const PRINT_NONOTIFY: u32 = 8;
-}
-#[allow(dead_code)]
-pub(crate) const fn align_up(x: usize, align: usize) -> usize {
-    (x + align - 1) & !(align - 1)
-}
-#[allow(dead_code)]
-pub type Vec3 = [f32; 3];
-#[allow(dead_code)]
-pub type Text = *const core::ffi::c_char;
-#[allow(dead_code)]
-#[inline]
-pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
-    extern "C" { fn rand() -> core::ffi::c_int; }
-    unsafe { rand() }
-}
-#[allow(dead_code)]
-pub(crate) mod libc_ffi {
-    use core::ffi::{c_char, c_int, c_void};
-    extern "C" {
-        pub fn strlen(s: *const c_char) -> usize;
-        pub fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
-        pub fn memset(dst: *mut c_void, val: c_int, n: usize) -> *mut c_void;
-        pub fn Sys_Error(fmt: *const c_char, ...) -> !;
-    }
-}
+include!(concat!(env!("OUT_DIR"), "/shared_abi.rs"));
 #[path = "../../src/packet_error.rs"]
 mod packet_error;
 #[path = "../../src/cl_clock.rs"]
