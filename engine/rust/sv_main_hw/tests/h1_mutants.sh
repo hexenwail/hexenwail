@@ -55,7 +55,7 @@ mutants=(
 	'PING:KILL|rounded not truncated|s/\* 1000\.0/* 1000.0 + 0.5/'
 	# SV_FullClientUpdate
 	'KILL|slot off by one|s/\/ h.client_size as isize\) as c_int;/\/ h.client_size as isize) as c_int + 1;/'
-	'KILL|dminfo byte dropped|s/    MSG_WriteByte\(buf, HW_SVC_UPDATEDMINFO\);\n//'
+	'KILL|dminfo byte dropped|s/\Qwrite_prefix(|| buf, HW_SVC_UPDATEDMINFO, || i);\E/MSG_WriteByte(buf, i);/'
 	'KILL|frags as a byte|s/MSG_WriteShort\(buf, int_at\(client, h.client_old_frags\)\);/MSG_WriteByte(buf, int_at(client, h.client_old_frags));/'
 	'SCORE:KILL|class shifted by 4|s/wrapping_shl\(5\)/wrapping_shl(4)/'
 	'SCORE:KILL|level masked to 15|s/\Q(cvt_c(level) & 31)\E/(cvt_c(level) & 15)/'

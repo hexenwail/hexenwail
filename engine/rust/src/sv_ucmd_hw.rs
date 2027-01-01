@@ -1083,8 +1083,7 @@ unsafe fn pings_f() {
     // SAFETY: calculate ping only for a spawned client, then reload out.
     unsafe {
         for_each_spawned(|j, cl| {
-            MSG_WriteByte(out(), HW_SVC_UPDATEPING);
-            MSG_WriteByte(out(), j);
+            crate::sv_stats::write_prefix(|| out(), HW_SVC_UPDATEPING, || j);
             let ping = SV_CalcPing(cl);
             MSG_WriteShort(out(), ping);
         });

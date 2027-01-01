@@ -79,8 +79,7 @@ pub(crate) unsafe fn update_frags(
     for msg in recipients {
         // SAFETY: this recipient owns a live message through the record.
         unsafe {
-            MSG_WriteByte(msg, opcode);
-            MSG_WriteByte(msg, slot);
+            crate::sv_stats::write_prefix(|| msg, opcode, || slot);
             MSG_WriteShort(msg, cvt_c(frags()));
         }
         write_extra(msg);

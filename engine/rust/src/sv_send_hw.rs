@@ -343,11 +343,7 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
         if changed {
             if (0..=255).contains(&stat) {
                 // SAFETY: the reliable sizebuf stays live through these writes.
-                unsafe {
-                    MSG_WriteByte(msg, SVC_UPDATESTAT);
-                    MSG_WriteByte(msg, i as c_int);
-                    MSG_WriteByte(msg, stat);
-                }
+                unsafe { crate::hw_score::write_pair(msg, SVC_UPDATESTAT, || i as c_int, || stat) };
             } else {
                 // SAFETY: the same buffer remains writable for a long stat.
                 unsafe { crate::sv_stats::write_long(|| msg, HW_SVC_UPDATESTATLONG, i as c_int, || stat) };

@@ -2670,11 +2670,13 @@ pub mod cdaudio;
 ))]
 mod sv_signon;
 #[cfg(any(
-    feature = "sv_quakestats",
+    feature = "sv_main_init",
+    feature = "sv_main_datagram",
+    feature = "sv_main_hw",
+    feature = "pr_exec_live",
     feature = "sv_send_hw",
     feature = "sv_ucmd_hw",
-    feature = "host_spawn_replay",
-    all(feature = "engine_storage", feature = "sv_main_init")
+    feature = "host_spawn_replay"
 ))]
 mod sv_stats;
 #[cfg(feature = "sv_quakestats")]
@@ -2820,8 +2822,7 @@ mod hw_score {
     ) {
         // SAFETY: each write uses the same live sizebuf, not a cached data pointer.
         unsafe {
-            MSG_WriteByte(msg, opcode);
-            MSG_WriteByte(msg, first());
+            crate::sv_stats::write_prefix(|| msg, opcode, first);
             MSG_WriteByte(msg, second());
         }
     }
