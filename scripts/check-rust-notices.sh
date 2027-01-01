@@ -445,7 +445,7 @@ derived_map() {
 	engine/rust/src/sv_settings_h2.rs     engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_map_h2.rs            engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_map_h2.rs            engine/hexen2/server.h
-	engine/rust/src/effect_types.rs         engine/hexen2/effects.h
+	engine/rust/src/effect_types.rs         engine/h2shared/effect_types.h
 	engine/rust/src/sv_model_h2.rs          engine/h2shared/model.h
 	engine/rust/src/sv_model_h2.rs          engine/h2shared/sv_model.h
 	engine/rust/src/sv_model_h2.rs          engine/h2shared/gl_model.h
