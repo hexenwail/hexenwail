@@ -13750,9 +13750,9 @@ static const menuslider_t	disp_sliders[] =
 {
 	{ DISP_GAMMA,		"gamma",	1.0f, 0.3f,	0.3f, 1.0f,	0.05f, NULL },
 	{ DISP_CONTRAST,	"contrast",	1.0f, 2.0f,	1.0f, 2.0f,	0.05f, NULL },
-	/* every renderer draws this row since #769, so mouse and touch drag it
-	 * too.  DISP_CONSCALE (GL only) steps through VID_ChangeConsize, not a
-	 * cvar, so it is keys only and has no entry here. */
+#ifdef GLQUAKE
+	{ DISP_CONSCALE,	"vid_config_consize", 1.0f, 3.0f,	1.0f, 3.0f,	0.05f, NULL },
+#endif
 	{ DISP_MENUFADEALPHA,	"scr_menubgalpha", 0.0f, 1.0f,	0.0f, 1.0f,	0.1f, NULL },
 };
 
@@ -13877,6 +13877,17 @@ static void M_Slider_SetFromPointer (const menuslider_t *sl, int slider_x, qbool
 	v = MenuPointer_SliderValue (
 		MenuPointer_SliderFraction (M_PointerCanvasX (), slider_x),
 		sl->v0, sl->v1, sl->vmin, sl->vmax, sl->step);
+#ifdef GLQUAKE
+	if (m_state == m_display && sl->item == DISP_CONSCALE)
+	{
+		/* Like VID_ChangeConsize, store a width, not a multiplier.
+		 * Round the 320x200 floor up to a valid eight-pixel width so
+		 * dragging to the right cannot reset a wide window to 1x. */
+		int minwidth = (200 * glwidth + glheight - 1) / glheight;
+		minwidth = q_max (320, (minwidth + 7) & ~7);
+		v = CLAMP (minwidth, (int)(glwidth / v) & ~7, glwidth);
+	}
+#endif
 	cur = Cvar_VariableValue (sl->cvar);
 	d = v > cur ? v - cur : cur - v;
 	if (d >= sl->step * 0.01f)
