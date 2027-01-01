@@ -24,7 +24,6 @@ _Static_assert (sizeof (((client_t *) 0)->whensaid[0]) == sizeof (double) &&
 _Static_assert (sizeof (((client_t *) 0)->whensaid) == 10 * sizeof (double), "flood history");
 _Static_assert (sizeof (((dprograms_t *) 0)->entityfields) == sizeof (int), "entityfields");
 _Static_assert (sizeof (((struct EffectT *) 0)->type) == sizeof (int), "effect type");
-_Static_assert (sizeof (movevars_t) == 10 * sizeof (float), "ten movevars");
 _Static_assert (sizeof (((server_t *) 0)->cd_track) == 1, "cd track byte");
 _Static_assert (sizeof (((client_t *) 0)->name) == 32, "sv_ucmd_hw.rs: client name size");
 _Static_assert (MAX_OSPATH <= 4096, "sv_ucmd_hw.rs: download name buffer");
@@ -49,7 +48,6 @@ typedef struct {
 	int		*num_edicts;
 	byte		*effects;
 	size_t		effect_size;
-	const float	*movevars;
 	dprograms_t	**progs;
 	size_t		entityfields;
 	/* each &sv_globals.x: PR_LoadProgs repoints them per map */
@@ -57,7 +55,6 @@ typedef struct {
 	void		*g_time, *g_self, *g_parm, *g_client_connect, *g_put_client_in_server;
 	void		*g_client_kill, *g_def_losses;
 	func_t		*spectator_connect;
-	const float	*maxspeed;
 	const int	*fp_messages, *fp_persecond, *fp_secondsdead;
 	const char	*fp_msg;
 	const int	*file_from_pak;
@@ -89,12 +86,11 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	&sv.num_signon_buffers, sv.signon_buffer_size, sv.signon_buffers[0], sizeof (sv.signon_buffers[0]),
 	sv.midi_name, &sv.cd_track, &sv.num_edicts,
 	(byte *) &sv.Effects[0].type, sizeof (sv.Effects[0]),
-	&movevars.gravity, &progs, offsetof (dprograms_t, entityfields),
+	&progs, offsetof (dprograms_t, entityfields),
 	GLOBAL(total_secrets), GLOBAL(total_monsters), GLOBAL(found_secrets), GLOBAL(killed_monsters),
 	GLOBAL(time), GLOBAL(self), GLOBAL(parm), GLOBAL(ClientConnect), GLOBAL(PutClientInServer),
 	GLOBAL(ClientKill), GLOBAL(defLosses),
 	&SpectatorConnect,
-	&sv_maxspeed.value,
 	&fp_messages, &fp_persecond, &fp_secondsdead, fp_msg, &file_from_pak,
 	sizeof (client_t),
 	CL(state), CL(protocol), CL(spectator), CL(sendinfo), CL(portals), CL(userinfo), CL(localtime),

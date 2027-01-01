@@ -75,8 +75,10 @@ use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use core::ptr;
 
 use crate::c_cast::cvt_c;
+use crate::cvar::movement::sv_maxspeed;
 use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
 use crate::cvar::{download, CvarC, Cvar_RegisterVariable};
+use crate::movement::hw::movevars;
 use crate::msg_io::{
     msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
     MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
@@ -111,7 +113,6 @@ struct TargetFacts {
     num_edicts: *const c_int,
     effects: *const u8,
     effect_size: usize,
-    movevars: *const c_float,
     progs: *const *const u8,
     entityfields: usize,
     g_total_secrets: *const *mut c_float,
@@ -126,7 +127,6 @@ struct TargetFacts {
     g_client_kill: *const *mut c_int,
     g_def_losses: *const *mut c_float,
     spectator_connect: *const c_int,
-    maxspeed: *const c_float,
     fp_messages: *const c_int,
     fp_persecond: *const c_int,
     fp_secondsdead: *const c_int,
@@ -546,15 +546,23 @@ unsafe fn new_f() {
         (NUM_FOR_EDICT(edict_of(host())), is_spectator(host()))
     };
     let number = rules::player_number(edict, spectator);
-    // SAFETY: the levelname and music fields are engine strings; the C target
-    // pins ten consecutive movevars. Consume va's buffer before another va.
+    // SAFETY: level and music strings are live, and the server thread owns
+    // movevars. Write its current values in wire order, not the live cvars.
+    // Consume va's buffer before another va.
     unsafe {
         MSG_WriteByte(out(), number);
         let levelname = SV_GetLevelname();
         MSG_WriteString(out(), levelname);
-        for i in 0..10 {
-            MSG_WriteFloat(out(), *f.movevars.add(i));
-        }
+        MSG_WriteFloat(out(), movevars.gravity);
+        MSG_WriteFloat(out(), movevars.stopspeed);
+        MSG_WriteFloat(out(), movevars.maxspeed);
+        MSG_WriteFloat(out(), movevars.spectatormaxspeed);
+        MSG_WriteFloat(out(), movevars.accelerate);
+        MSG_WriteFloat(out(), movevars.airaccelerate);
+        MSG_WriteFloat(out(), movevars.wateraccelerate);
+        MSG_WriteFloat(out(), movevars.friction);
+        MSG_WriteFloat(out(), movevars.waterfriction);
+        MSG_WriteFloat(out(), movevars.entgravity);
         MSG_WriteByte(out(), f.svc_cdtrack);
         MSG_WriteByte(out(), *f.cd_track as c_int);
         MSG_WriteByte(out(), f.svc_midi_name);
@@ -707,16 +715,17 @@ unsafe fn spawn_f() {
     }
 
     // SAFETY: optional field lookups return null or a writable QC float.
+    // Read the registered speed by value on the server thread at each use.
     unsafe {
         *at::<c_float>(host(), f.entgravity) = 1.0;
         let val = GetEdictFieldValue(ent, c"gravity".as_ptr());
         if !val.is_null() {
             *val = 1.0;
         }
-        *at::<c_float>(host(), f.cl_maxspeed) = *f.maxspeed;
+        *at::<c_float>(host(), f.cl_maxspeed) = sv_maxspeed.value;
         let val = GetEdictFieldValue(ent, c"maxspeed".as_ptr());
         if !val.is_null() {
-            *val = *f.maxspeed;
+            *val = sv_maxspeed.value;
         }
     }
 
