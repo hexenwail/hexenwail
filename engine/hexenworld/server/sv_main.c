@@ -23,14 +23,6 @@
 #include "quakedef.h"
 #include "huffman.h"
 
-/* The shared progs code (h2shared/pr_edict.c) allocates edicts against a
- * RUNTIME limit now, not the compile-time MAX_EDICTS it used to -- Hexen II
- * grew a max_edicts cvar and ED_Alloc follows it.  HexenWorld has no such
- * cvar, so give it the same variable pinned to its own ceiling; that keeps
- * the shared file free of #ifdefs and leaves the obvious place to hang a
- * cvar on if HexenWorld ever wants one. */
-int		sv_max_edicts = MAX_EDICTS;
-
 netadr_t	master_adr[MAX_MASTERS];	// address of group servers
 
 client_t	*host_client;			// current client
