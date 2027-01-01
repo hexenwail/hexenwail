@@ -85,6 +85,7 @@ use crate::svc_ops::{
     HW_SVC_DOWNLOAD, HW_SVC_MIDI_NAME, HW_SVC_MODELLIST, HW_SVC_SERVERDATA,
     HW_SVC_SOUNDLIST, HW_SVC_UPDATEPING, SVC_CDTRACK, SVC_STUFFTEXT,
 };
+use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
 use crate::hw_flood::{FP_MESSAGES, FP_MSG, FP_PERSECOND, FP_SECONDSDEAD};
 use crate::hw_print_levels::{PRINT_CHAT, PRINT_HIGH};
 use crate::movement::hw::movevars;
@@ -192,8 +193,6 @@ struct TargetFacts {
     v_deadflag: usize,
     v_skin: usize,
     v_inventory: usize,
-    cs_connected: c_int,
-    cs_spawned: c_int,
     protocol_ext: c_int,
     max_sounds: c_int,
     max_models: c_int,
@@ -263,7 +262,7 @@ extern "C" {
 use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
 server_facts!(SvUcmdHw_TargetFacts, SvUcmdHw_RustLayout,
-    g_time, client_size, cs_connected, dead_no);
+    g_time, client_size, protocol_ext, dead_no);
 
 mod rules {
     #![forbid(unsafe_code)]
@@ -449,7 +448,7 @@ unsafe fn same_level(func: &CStr) -> bool {
 unsafe fn connecting(kind: &CStr, func: &CStr) -> bool {
     let f = facts();
     // SAFETY: state is an int in the current host client.
-    if unsafe { int_of(host(), f.state_off) } != f.cs_connected {
+    if unsafe { int_of(host(), f.state_off) } != CS_CONNECTED {
         // SAFETY: the sole %s receives the command's terminated name.
         unsafe { CON_Printf(PRINT_NORMAL, c"%s not valid -- already spawned\n".as_ptr(), kind.as_ptr()) };
         return false;
@@ -468,10 +467,10 @@ unsafe fn new_f() {
     // SAFETY: these client fields are writable on the server thread.
     unsafe {
         let hc = host();
-        if int_of(hc, f.state_off) == f.cs_spawned {
+        if int_of(hc, f.state_off) == CS_SPAWNED {
             return;
         }
-        *at::<c_int>(hc, f.state_off) = f.cs_connected;
+        *at::<c_int>(hc, f.state_off) = CS_CONNECTED;
         *at::<c_double>(hc, f.connection_started) = realtime;
         *at::<c_int>(hc, f.sendinfo) = 1;
     }
@@ -766,7 +765,7 @@ unsafe fn run_qc(func: *const *mut c_int, name: &CStr) -> VmResult<()> {
 unsafe fn begin_f() -> VmResult<()> {
     let f = facts();
     // SAFETY: mark the live client spawned *before* even a failed level check.
-    unsafe { *at::<c_int>(host(), f.state_off) = f.cs_spawned; }
+    unsafe { *at::<c_int>(host(), f.state_off) = CS_SPAWNED; }
     // SAFETY: begin uses the active command's level argument.
     if !unsafe { same_level(c"SV_Begin_f") } {
         return Ok(());
@@ -1149,7 +1148,7 @@ unsafe fn ptrack_f() {
         let i = unsafe { arg_int(1) };
         if i >= 0 && i < HW_MAX_CLIENTS as c_int
             // SAFETY: both bounds precede indexing the target client array.
-            && unsafe { int_of(client(i), f.state_off) == f.cs_spawned && !is_spectator(client(i)) }
+            && unsafe { int_of(client(i), f.state_off) == CS_SPAWNED && !is_spectator(client(i)) }
         {
             i + 1 // tracking numbers are one-based
         } else {
@@ -1352,7 +1351,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                     MSG_ReadUsercmd(newcmd.as_mut_ptr(), 1);
                 }
                 // SAFETY: the original client slot is still live after decoding.
-                if unsafe { int_of(cl, f.state_off) } != f.cs_spawned {
+                if unsafe { int_of(cl, f.state_off) } != CS_SPAWNED {
                     continue;
                 }
                 // SAFETY: all three decoded commands live through synchronous replay.
