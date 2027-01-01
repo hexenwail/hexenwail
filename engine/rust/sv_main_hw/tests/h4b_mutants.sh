@@ -114,7 +114,7 @@ mutants=(
 	'EQUIVALENT|spectator stored after the userinfo|s/\Q        *newcl.add(h.client_spectator).cast::<c_int>() = spectator;\E\n\Q\E//; s/\Q    unsafe { SV_ExtractFromUserinfo(newcl) };\E\n\Q\E/    unsafe { SV_ExtractFromUserinfo(newcl) };\n    unsafe { *newcl.add(h.client_spectator).cast::<c_int>() = spectator };\n/'
 	'KILL|the edict not cleared|s/\Q    ED_ClearEdict(ent);\E\n//'
 	'KILL|the userinfo not parsed|s/\Q    unsafe { SV_ExtractFromUserinfo(newcl) };\E\n\Q\E//'
-	'EQUIVALENT|floodprot not reset|s/\Q    while i < h.whensaid_count {\E/    while i < 0 {/; s/\Q    *newcl.add(h.client_whensaidhead).cast::<c_int>() = 0;\E\n//; s/\Q    *newcl.add(h.client_lockedtill).cast::<f64>() = 0.0;\E\n//'
+	'EQUIVALENT|floodprot not reset|s/\Q        whensaid.write_bytes(0, HW_FLOOD_HISTORY as usize);\E\n//; s/\Q    *newcl.add(h.client_whensaidhead).cast::<c_int>() = 0;\E\n//; s/\Q    *newcl.add(h.client_lockedtill).cast::<f64>() = 0.0;\E\n//'
 	# the spawn parms
 	'KILL|ClientDisconnect for SetNewParms|s/\Qexecute(**h.set_new_parms,\E/execute(**h.client_disconnect,/'
 	'KILL|parms read before the progs|s/    let parm = \*h\.parms;\n//; s/    unsafe \{ execute\(\*\*h\.set_new_parms/    let parm = unsafe { *h.parms };\n    unsafe { execute(**h.set_new_parms/'

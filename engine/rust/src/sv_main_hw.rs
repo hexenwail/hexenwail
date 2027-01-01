@@ -584,8 +584,7 @@
 // called in the crate now; they stay exported under their C names (the H2
 // to H4a harnesses call them, and sv_main.c registers the H2 commands
 // beside them).  The frame advances the host clock and sv.time. Only
-// sv.time comes through sv_main_hw_target.c, as do svs.stats' members and
-// STATFRAMES in the facts table.
+// sv.time and the svs.stats member offsets come through sv_main_hw_target.c.
 //
 // What those callees do is not this slice's code: physics and QuakeC,
 // the client's messages, the replies, the heartbeat, the console.  The
@@ -820,7 +819,7 @@ use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::cvar::{
     download, game, host, hw_game, movement, tick, visibility, CvarC, Cvar_RegisterVariable,
-    Cvar_SetCallback, Cvar_SetValueQuick,
+    Cvar_SetCallback, Cvar_SetValueQuick, CVAR_CHANGED,
 };
 use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED, CS_ZOMBIE};
 use crate::hw_server_state::SS_DEAD;
@@ -839,6 +838,8 @@ use crate::hw_protocol::{
     PROTOCOL_VERSION_HEXENWAIL_1, S2C_CONNECTION, S2M_HEARTBEAT, S2M_SHUTDOWN,
 };
 use crate::hw_redirect::RD_PACKET;
+use crate::fs_bases::MAKEPATH_USERDIR;
+use crate::shared_consts::HW_FLOOD_HISTORY;
 use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_UPDATE_BACKUP, NUM_SPAWN_PARMS, SRC_COMMAND};
 use crate::shared_consts::{HW_MAX_DATAGRAM, HW_MAX_INFO_STRING, HW_MAX_SERVERINFO_STRING};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
@@ -920,10 +921,6 @@ pub struct SvMainHwFacts {
     pub stats_latched_packets: usize,
     pub svs_last_heartbeat: usize,
     pub svs_heartbeat_sequence: usize,
-    pub fs_userdir: c_int,
-    pub cvar_changed: c_int,
-    pub whensaid_count: c_int,
-    pub statframes: c_int,
     pub def_losses: *const *mut f32,
     pub att_losses: *const *mut f32,
     pub engine_version: f64,
@@ -942,15 +939,15 @@ accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
 accessor!(SvMainHwFacts_offsetof_client_userinfo, core::mem::offset_of!(SvMainHwFacts, client_userinfo));
 accessor!(SvMainHwFacts_offsetof_def_losses, core::mem::offset_of!(SvMainHwFacts, def_losses));
-accessor!(SvMainHwFacts_offsetof_fs_userdir, core::mem::offset_of!(SvMainHwFacts, fs_userdir));
+accessor!(SvMainHwFacts_offsetof_client_userid, core::mem::offset_of!(SvMainHwFacts, client_userid));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
 accessor!(SvMainHwFacts_offsetof_svs_log_buf, core::mem::offset_of!(SvMainHwFacts, svs_log_buf));
 accessor!(SvMainHwFacts_offsetof_v_puzzle_inv1, core::mem::offset_of!(SvMainHwFacts, v_puzzle_inv1));
 accessor!(SvMainHwFacts_offsetof_svs_info, core::mem::offset_of!(SvMainHwFacts, svs_info));
 accessor!(SvMainHwFacts_offsetof_client_spawn_parms, core::mem::offset_of!(SvMainHwFacts, client_spawn_parms));
-accessor!(SvMainHwFacts_offsetof_whensaid_count, core::mem::offset_of!(SvMainHwFacts, whensaid_count));
+accessor!(SvMainHwFacts_offsetof_client_whensaid, core::mem::offset_of!(SvMainHwFacts, client_whensaid));
 accessor!(SvMainHwFacts_offsetof_stats_latched_packets, core::mem::offset_of!(SvMainHwFacts, stats_latched_packets));
-accessor!(SvMainHwFacts_offsetof_statframes, core::mem::offset_of!(SvMainHwFacts, statframes));
+accessor!(SvMainHwFacts_offsetof_stats_count, core::mem::offset_of!(SvMainHwFacts, stats_count));
 accessor!(SvMainHwFacts_offsetof_svs_heartbeat_sequence, core::mem::offset_of!(SvMainHwFacts, svs_heartbeat_sequence));
 accessor!(SvMainHwFacts_offsetof_svs_last_heartbeat, core::mem::offset_of!(SvMainHwFacts, svs_last_heartbeat));
 
@@ -1002,7 +999,7 @@ extern "C" {
     fn Netchan_Process(chan: *mut u8) -> c_int;
     fn Netchan_Init();
 }
-use crate::hw_server::{sv_fraglogfile, sv_logfile, MASTERS, MAX_MASTERS};
+use crate::hw_server::{sv_fraglogfile, sv_logfile, MASTERS, MAX_MASTERS, STATFRAMES};
 use crate::hw_transport::{FROM, MESSAGE};
 use crate::hw_transport::{NET_AdrToString, NET_CompareAdr, NET_GetPacket, NET_Init, NET_SendPacket, NET_Shutdown};
 #[cfg(feature = "pmove")]
@@ -1741,7 +1738,7 @@ pub unsafe extern "C" fn SV_WriteIP_f() {
     // SAFETY: FS_MakePath returns a terminated path valid through the synchronous
     // print and open; both take the same spelling. Sys_fopen may fail.
     let (name, fp) = unsafe {
-        let name = FS_MakePath(f().fs_userdir, core::ptr::null_mut(), c"listip.cfg".as_ptr());
+        let name = FS_MakePath(MAKEPATH_USERDIR, core::ptr::null_mut(), c"listip.cfg".as_ptr());
         CON_Printf(PRINT_NORMAL, c"Writing %s.\n".as_ptr(), name);
 
         let fp = Sys_fopen(name, c"wb".as_ptr());
@@ -2350,18 +2347,16 @@ pub unsafe extern "C" fn SV_CheckVars() {
     let h = f();
     let pw = &raw mut PASSWORD;
     let spw = &raw mut SPECTATOR_PASSWORD;
-    let changed = h.cvar_changed as c_uint;
-
     // SAFETY: Both flag words belong to the registered server cvars.
-    if unsafe { ((*pw).flags | (*spw).flags) & changed } == 0 {
+    if unsafe { ((*pw).flags | (*spw).flags) & CVAR_CHANGED } == 0 {
         return;
     }
 
     // SAFETY: the server owns both flags. Borrow the terminated values
     // only during the pure decision, never across a print or setter.
     let v = unsafe {
-        (*pw).flags &= !changed;
-        (*spw).flags &= !changed;
+        (*pw).flags &= !CVAR_CHANGED;
+        (*spw).flags &= !CVAR_CHANGED;
         rules::needpass(CStr::from_ptr((*pw).string).to_bytes(), CStr::from_ptr((*spw).string).to_bytes())
     };
 
@@ -2681,15 +2676,11 @@ unsafe fn direct_connect() -> VmResult<()> {
     unsafe { SV_ExtractFromUserinfo(newcl) };
 
     // JACK: Init the floodprot stuff.
-    // SAFETY: whensaid_count and the associated scalar offsets come from
-    // the target layout of the committed writable slot.
+    // SAFETY: the committed slot owns the header-checked history and
+    // cursor. Reset them after userinfo callbacks, before SetNewParms.
     unsafe {
         let whensaid = newcl.add(h.client_whensaid).cast::<f64>();
-        let mut i: c_int = 0;
-        while i < h.whensaid_count {
-            *whensaid.add(i as usize) = 0.0;
-            i += 1;
-        }
+        whensaid.write_bytes(0, HW_FLOOD_HISTORY as usize);
         *newcl.add(h.client_whensaidhead).cast::<c_int>() = 0;
         *newcl.add(h.client_lockedtill).cast::<f64>() = 0.0;
     }
@@ -2877,7 +2868,7 @@ unsafe fn frame(time: f32) -> VmResult<()> {
         *count = (*count).wrapping_add(1);
         *count
     };
-    if count == h.statframes {
+    if count == STATFRAMES {
         // SAFETY: Latch and reset the target statistic fields on the server
         // thread. The two time fields are doubles and the counts are ints.
         unsafe {

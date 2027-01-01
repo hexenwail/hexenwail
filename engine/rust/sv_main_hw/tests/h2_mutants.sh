@@ -69,7 +69,7 @@ mutants=(
 	'KILL|list bytes reversed|s/\Q            let b = (*list.add(i as usize)).compare.to_ne_bytes();\E\n\Q\E/            let b = (*list.add(i as usize)).compare.to_be_bytes();\n/'
 	'KILL|list width 2|s/c"%3i.%3i.%3i.%3i\\n"/c"%2i.%2i.%2i.%2i\\n"/'
 	# writeip
-	'KILL|wrong directory|s/FS_MakePath\(f\(\).fs_userdir,/FS_MakePath(f().fs_userdir + 1,/'
+	'KILL|wrong directory|s/FS_MakePath\(MAKEPATH_USERDIR,/FS_MakePath(MAKEPATH_USERDIR + 1,/'
 	'KILL|text mode|s/Sys_fopen\(name, c"wb".as_ptr\(\)\)/Sys_fopen(name, c"w".as_ptr())/'
 	'KILL|open failure silent|s/\Q        unsafe { CON_Printf(PRINT_NORMAL, c"Couldn'"'"'t open %s\n".as_ptr(), name) };\E\n\Q\E//'
 	'KILL|masks written|s/\Q            let b = (*list.add(i as usize)).compare.to_ne_bytes();\E\n\Q            fprintf(\E\n\Q\E/            let b = (*list.add(i as usize)).mask.to_ne_bytes();\n            fprintf(\n/'

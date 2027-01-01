@@ -736,6 +736,7 @@ pub(crate) mod shared_consts {
     pub const H2_MAX_CLIENTS: usize = 16;
     pub const HW_MAX_EDICTS: usize = 768;
     pub const HW_MAX_CLIENTS: usize = 32;
+    pub const HW_FLOOD_HISTORY: i32 = 10;
     pub const HW_UPDATE_BACKUP: usize = 64;
     pub const HW_MAX_PLAYER_CLASS: usize = 6;
     pub const HW_MAX_MODELS: usize = 512;
@@ -2219,7 +2220,8 @@ extern "C" {
     fn abort() -> !;
 }
 
-#[cfg(any(feature = "host_save", feature = "cmd", feature = "quakefs", feature = "sv_main_init"))]
+#[cfg(any(feature = "host_save", feature = "cmd", feature = "quakefs", feature = "sv_main_init",
+          feature = "sv_main_hw", feature = "sv_ccmds_hw"))]
 pub mod fs_bases;
 
 #[cfg(feature = "quakefs")]
@@ -2311,6 +2313,7 @@ mod hw_score {
 mod hw_server {
     use crate::{CFile, NetAdrC};
     pub const MAX_MASTERS: usize = 8;
+    pub const STATFRAMES: i32 = 100;
 
     #[cfg(feature = "engine_storage")]
     pub static mut MASTERS: [NetAdrC; MAX_MASTERS] = [NetAdrC { ip: [0; 4], port: 0, pad: 0 }; MAX_MASTERS];

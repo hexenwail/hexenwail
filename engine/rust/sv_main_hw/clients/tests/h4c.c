@@ -1504,7 +1504,6 @@ int main (int argc, char **argv)
 	 || h->stats_latched_active != offsetof (svstats_t, latched_active)
 	 || h->stats_latched_idle != offsetof (svstats_t, latched_idle)
 	 || h->stats_latched_packets != offsetof (svstats_t, latched_packets)
-	 || h->statframes != STATFRAMES || STATFRAMES != 100
 	 || h->client_netchan != offsetof (client_t, netchan)
 	 || h->client_netchan_remote_address != offsetof (client_t, netchan.remote_address)
 	 || h->client_size != sizeof (client_t)

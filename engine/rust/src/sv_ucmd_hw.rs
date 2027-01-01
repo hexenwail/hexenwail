@@ -262,6 +262,7 @@ mod rules {
 
     use crate::c_cast::cvt_c_f64;
     use crate::hw_print_levels::PRINT_SOUND;
+    use crate::shared_consts::HW_FLOOD_HISTORY;
 
     pub(super) enum Command {
         New, Models, Sounds, Prespawn, Spawn, Begin, Drop, Pings, Rate, Kill,
@@ -358,10 +359,10 @@ mod rules {
     pub(super) fn history(head: i32, messages: i32) -> (i32, i32) {
         let mut tmp = head.wrapping_sub(messages).wrapping_add(1);
         if tmp < 0 {
-            tmp += 10;
+            tmp += HW_FLOOD_HISTORY;
         }
         let next = head.wrapping_add(1);
-        (tmp, if next > 9 { 0 } else { next })
+        (tmp, if next >= HW_FLOOD_HISTORY { 0 } else { next })
     }
 
     pub(super) fn flooding(said: f64, now: f64, window: i32) -> bool {
