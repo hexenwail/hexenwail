@@ -149,6 +149,7 @@ use self::init::{EffectStatus, Params};
 use self::kinds::*;
 use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
+use crate::svc_ops::SVC_START_EFFECT as START_EFFECT;
 use crate::cvar::game::{sv_ce_max_size, sv_ce_scale};
 use crate::sizebuf::SizeBufC;
 

@@ -74,7 +74,7 @@ const struct {
 	size_t		xbow_origin, xbow_angle, xbow_vel, xbow_activebolts, xbow_turnedbolts;
 	size_t		xbow_bolts, xbow_randseed;
 	size_t		bubble_offset, bubble_owner, bubble_count;
-	int		multieffect, pvs_r, all_r;
+	int		pvs_r, all_r;
 } SvEffectHw_TargetFacts = {
 	SV_EFFECT_RUNTIME, &sv.multicast, &sv.num_edicts, &sv.edicts,
 	SV_EFFECT_FIELDS, EF(client_list),
@@ -84,5 +84,5 @@ const struct {
 	EF(ef.Xbow.origin), EF(ef.Xbow.angle), EF(ef.Xbow.vel), EF(ef.Xbow.activebolts),
 	EF(ef.Xbow.turnedbolts), EF(ef.Xbow.bolts), EF(ef.Xbow.randseed),
 	EF(ef.Bubble.offset), EF(ef.Bubble.owner), EF(ef.Bubble.count),
-	svc_multieffect, MULTICAST_PVS_R, MULTICAST_ALL_R
+	MULTICAST_PVS_R, MULTICAST_ALL_R
 };

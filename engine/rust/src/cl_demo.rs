@@ -933,7 +933,7 @@ unsafe fn stop() {
     unsafe {
         intro_playing = 0;
         crate::sizebuf::SZ_Clear(&raw mut net_message);
-        crate::msg_io::MSG_WriteByte(&raw mut net_message, 2); // svc_disconnect
+        crate::msg_io::MSG_WriteByte(&raw mut net_message, crate::svc_ops::SVC_DISCONNECT);
         write_packet();
     }
     // SAFETY: recording owns this open FILE; invalidate it before reporting.

@@ -30,7 +30,7 @@ pub extern "C" fn VM_HWClass(class: f32, siege_mode: i32, siege_fields: i32) -> 
 pub unsafe extern "C" fn VM_WriteClass(msg: *mut SizeBufC, slot: i32, class: i32, level: f32) {
     let packed = hw_score::class_level(class, level);
     // SAFETY: the caller owns the live datagram and supplies both fields by value.
-    unsafe { hw_score::write_pair(msg, 74, || slot, || packed) }; // svc_updatepclass
+    unsafe { hw_score::write_pair(msg, crate::svc_ops::HW_SVC_UPDATEPCLASS, || slot, || packed) };
 }
 
 /// # Safety
@@ -38,7 +38,7 @@ pub unsafe extern "C" fn VM_WriteClass(msg: *mut SizeBufC, slot: i32, class: i32
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteSiegeTeam(msg: *mut SizeBufC, slot: i32, team: i32) {
     // SAFETY: the caller owns the live datagram and supplies both fields by value.
-    unsafe { hw_score::write_pair(msg, 77, || slot, || team) }; // svc_updatesiegeteam
+    unsafe { hw_score::write_pair(msg, crate::svc_ops::HW_SVC_UPDATESIEGETEAM, || slot, || team) };
 }
 
 /// # Safety
@@ -62,8 +62,7 @@ pub unsafe extern "C" fn VM_UpdateSiegeInfo(
     let (time, frags) = unsafe { (VM_Ceil(time), VM_Ceil(frags)) };
     let (time, frags) = (cvt_c(time), cvt_c(frags));
     for i in 0..count {
-        // SAFETY: the bounded index and host stride select a client record.
-        let client = unsafe { clients.add(i * stride) };
+        let client = crate::hw_client_at(clients, stride, i);
         // SAFETY: C passes offsetof(client_t, state) and checks its width.
         if unsafe { *client.add(state).cast::<i32>() } < connected {
             continue;
@@ -72,7 +71,7 @@ pub unsafe extern "C" fn VM_UpdateSiegeInfo(
         // Keep only raw addresses between writes, including on rollover.
         unsafe {
             let msg = client.add(message).cast::<SizeBufC>();
-            hw_score::write_pair(msg, 76, || time, || frags); // svc_updatesiegeinfo
+            hw_score::write_pair(msg, crate::svc_ops::HW_SVC_UPDATESIEGEINFO, || time, || frags);
         }
     }
 }
@@ -142,7 +141,7 @@ pub unsafe extern "C" fn VM_TurnEffect(
     }
     // SAFETY: append to the live multicast; input vectors remain readable.
     unsafe {
-        MSG_WriteByte(msg, 62); // svc_turn_effect
+        MSG_WriteByte(msg, crate::svc_ops::HW_SVC_TURN_EFFECT);
         MSG_WriteByte(msg, index);
         MSG_WriteFloat(msg, time);
         coords(msg, position);
@@ -189,7 +188,7 @@ pub unsafe extern "C" fn VM_UpdateEffect(
 ) -> i32 {
     // SAFETY: the multicast is writable even for unknown effect types.
     unsafe {
-        MSG_WriteByte(msg, 63); // svc_update_effect
+        MSG_WriteByte(msg, crate::svc_ops::HW_SVC_UPDATE_EFFECT);
         MSG_WriteByte(msg, index);
         MSG_WriteByte(msg, kind);
     }

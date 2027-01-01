@@ -34,6 +34,9 @@ const RAVEN_112: i32 = 19;
 const UH2: i32 = 21;
 const HEXENWAIL: i32 = 100;
 
+#[cfg(any(feature = "cl_entities_hw", feature = "cl_hw_serverdata"))]
+use crate::svc_ops::*;
+
 mod svc {
     pub(super) use crate::svc_ops::{
         SVC_NOP as NOP, SVC_UPDATESTAT as UPDATE_STAT, SVC_TIME as TIME, SVC_PRINT as PRINT,
@@ -48,18 +51,18 @@ mod svc {
         SVC_PARTICLE as PARTICLE, SVC_PARTICLE2 as PARTICLE2, SVC_PARTICLE3 as PARTICLE3,
         SVC_PARTICLE4 as PARTICLE4, SVC_SOUND_UPDATE_POS as UPDATE_SOUND,
         SVC_STOPSOUND_LARGE as STOP_LARGE, SVC_SOUND_UPDATE_POS_LARGE as UPDATE_LARGE,
+        SVC_VERSION as VERSION, SVC_SPAWNSTATIC as SPAWN_STATIC,
+        SVC_RAINEFFECT as RAIN_EFFECT, SVC_TEMP_ENTITY as TEMP_ENTITY,
+        SVC_CENTERPRINT as CENTER_PRINT, SVC_KILLEDMONSTER as KILLED_MONSTER,
+        SVC_FOUNDSECRET as FOUND_SECRET, SVC_SPAWNSTATICSOUND as SPAWN_STATIC_SOUND,
+        SVC_INTERMISSION as INTERMISSION, SVC_FINALE as FINALE,
+        SVC_SELLSCREEN as SELL_SCREEN, SVC_SET_VIEW_FLAGS as SET_VIEW_FLAGS,
+        SVC_CLEAR_VIEW_FLAGS as CLEAR_VIEW_FLAGS, SVC_START_EFFECT as START_EFFECT,
+        SVC_END_EFFECT as END_EFFECT, SVC_PLAQUE as PLAQUE,
+        SVC_PARTICLE_EXPLOSION as EXPLOSION, SVC_SET_VIEW_TINT as SET_VIEW_TINT,
+        SVC_SETANGLE_INTERPOLATE as INTERPOLATE, SVC_UPDATE_KINGOFHILL as KING_OF_HILL,
+        SVC_TOGGLE_STATBAR as TOGGLE_STATBAR, SVC_FOG as FOG,
     };
-    pub const VERSION: i32 = 4; pub const SPAWN_STATIC: i32 = 20;
-    pub const RAIN_EFFECT: i32 = 21; pub const TEMP_ENTITY: i32 = 23;
-    pub const CENTER_PRINT: i32 = 26;
-    pub const KILLED_MONSTER: i32 = 27; pub const FOUND_SECRET: i32 = 28; pub const SPAWN_STATIC_SOUND: i32 = 29;
-    pub const INTERMISSION: i32 = 30; pub const FINALE: i32 = 31;
-    pub const SELL_SCREEN: i32 = 33;
-    pub const SET_VIEW_FLAGS: i32 = 40; pub const CLEAR_VIEW_FLAGS: i32 = 41;
-    pub const START_EFFECT: i32 = 42; pub const END_EFFECT: i32 = 43; pub const PLAQUE: i32 = 44;
-    pub const EXPLOSION: i32 = 45; pub const SET_VIEW_TINT: i32 = 46;
-    pub const INTERPOLATE: i32 = 50; pub const KING_OF_HILL: i32 = 51;
-    pub const TOGGLE_STATBAR: i32 = 52; pub const FOG: i32 = 56;
 }
 
 #[repr(u8)]
@@ -469,7 +472,7 @@ pub(crate) unsafe fn hw_identity(
     // SAFETY: The caller supplies the live scoreboard.
     let score = unsafe { score_slot(slot) };
     let (player, score) = match service {
-        40 => { // HW_SVC_UPDATEUSERINFO
+        HW_SVC_UPDATEUSERINFO => {
             wire.long(); // userid
             let info = wire.string();
             let (Some(p), Some(score)) = (player, score) else { return 0; };
@@ -477,7 +480,7 @@ pub(crate) unsafe fn hw_identity(
             unsafe { p.userinfo(&mut *score, info); }
             (p as *mut Presentation, score)
         }
-        74 => { // HW_SVC_UPDATEPCLASS
+        HW_SVC_UPDATEPCLASS => {
             let packed = wire.byte();
             let (Some(p), Some(score)) = (player, score) else { return 0; };
             p.set_class((packed >> 5) & 7);
@@ -1332,18 +1335,18 @@ pub(crate) unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap)
         let particle = match command {
             svc::DAMAGE => return try_damage(),
             svc::SPAWN_STATIC => return hw_static(),
-            svc::PRINT | 68 | 70 => return hw_print(command),
+            svc::PRINT | HW_SVC_INDEXED_PRINT | HW_SVC_NAME_PRINT => return hw_print(command),
             // HW finale is a centerprint without a print level, not H2's finale.
             svc::CENTER_PRINT | svc::FINALE => return display(svc::CENTER_PRINT, true),
-            51 => return display(svc::PLAQUE, true),
-            svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND | 73 => return hw_sound(command),
-            crate::svc_ops::HW_SVC_SOUND_UPDATE_POS => return hw_sound(svc::UPDATE_SOUND),
+            HW_SVC_PLAQUE => return display(svc::PLAQUE, true),
+            svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND | HW_SVC_PLAYER_SOUND => return hw_sound(command),
+            HW_SVC_SOUND_UPDATE_POS => return hw_sound(svc::UPDATE_SOUND),
             svc::PARTICLE => svc::PARTICLE,
-            52 => svc::EXPLOSION,
-            crate::svc_ops::HW_SVC_PARTICLE2 => svc::PARTICLE2,
-            crate::svc_ops::HW_SVC_PARTICLE3 => svc::PARTICLE3,
-            crate::svc_ops::HW_SVC_PARTICLE4 => svc::PARTICLE4,
-            crate::svc_ops::HW_SVC_RAINEFFECT => svc::RAIN_EFFECT,
+            HW_SVC_PARTICLE_EXPLOSION => svc::EXPLOSION,
+            HW_SVC_PARTICLE2 => svc::PARTICLE2,
+            HW_SVC_PARTICLE3 => svc::PARTICLE3,
+            HW_SVC_PARTICLE4 => svc::PARTICLE4,
+            HW_SVC_RAINEFFECT => svc::RAIN_EFFECT,
             _ => return unknown_hw_service(command),
         };
         particles(particle, Some(map))
@@ -1536,8 +1539,7 @@ impl SoundMessage {
 /// synchronous mixer callbacks installed.
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn hw_sound(cmd: i32) -> i32 {
-    const PLAYER_SOUND: i32 = 73;
-    if cmd == PLAYER_SOUND {
+    if cmd == HW_SVC_PLAYER_SOUND {
         // An unseen player can still be heard. Unlike svc_sound, the slot
         // precedes the origin and a signed sample short ends the record.
         // SAFETY: The caller owns the selected MSG reader on this thread.
@@ -1613,13 +1615,13 @@ unsafe fn hw_print(service: i32) -> i32 {
     let level = wire.byte();
     let (text, index) = match service {
         svc::PRINT => (wire.string() as *const c_char, -1),
-        68 => { // HW_SVC_INDEXED_PRINT
+        HW_SVC_INDEXED_PRINT => {
             // SAFETY: The active host string count belongs to the client thread.
             let id = string_index(&wire, unsafe { host_string_count });
             if id < 0 { return 0; }
             (ptr::null(), id)
         }
-        70 => { // HW_SVC_NAME_PRINT
+        HW_SVC_NAME_PRINT => {
             // SAFETY: Resolve the live scoreboard before projecting a terminated name.
             let Some(score) = (unsafe { score_slot(wire.byte()) }) else { return 0; };
             (unsafe { (&raw const (*score).name).cast() }, -1)
@@ -1719,18 +1721,18 @@ pub(crate) unsafe fn latch_fixangle() -> i32 {
 pub(super) unsafe fn hw_view(service: i32, entity: &mut i32, flags: &mut i32) -> bool {
     let cmd = match service {
         svc::SET_VIEW | svc::SET_ANGLE => service,
-        34 | 35 => {
+        HW_SVC_SMALLKICK | HW_SVC_BIGKICK => {
             // HW small/big kicks carry no payload and are not fixangles.
             // SAFETY: the client owns disjoint fields and history; no callbacks run here.
             let (history, punch, changed, now) = unsafe {
                 (&mut *(&raw mut v_punchangles), &mut *F.punch, &mut *F.punchtime, *F.time)
             };
-            crate::cl_clock::set_pitch(history, punch, changed, now, if service == 34 { -2.0 } else { -4.0 });
+            crate::cl_clock::set_pitch(history, punch, changed, now, if service == HW_SVC_SMALLKICK { -2.0 } else { -4.0 });
             return false;
         }
-        53 => svc::SET_VIEW_TINT,
-        56 => svc::SET_VIEW_FLAGS,
-        57 => svc::CLEAR_VIEW_FLAGS,
+        HW_SVC_SET_VIEW_TINT => svc::SET_VIEW_TINT,
+        HW_SVC_SET_VIEW_FLAGS => svc::SET_VIEW_FLAGS,
+        HW_SVC_CLEAR_VIEW_FLAGS => svc::CLEAR_VIEW_FLAGS,
         _ => unreachable!(),
     };
     // SAFETY: Forward the validated opcode and its corresponding output.
@@ -3050,17 +3052,16 @@ unsafe fn read_frags(score: Option<*mut Score>) {
 /// Only scoreboard records depend on the allocated player slots.
 #[cfg(feature = "cl_hw_serverdata")]
 pub(super) unsafe fn hw_hud(service: i32, stats: &mut [i32; 32]) {
-    use crate::svc_ops::HW_SVC_UPDATESTATLONG as UPDATE_STAT_LONG;
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let slot = wire.byte();
     match service {
-        svc::UPDATE_STAT | UPDATE_STAT_LONG => {
+        svc::UPDATE_STAT | HW_SVC_UPDATESTATLONG => {
             read_stat(&wire, stats, slot, service == svc::UPDATE_STAT);
         }
         // SAFETY: Resolve the checked slot immediately before the non-reentrant read.
         svc::UPDATE_FRAGS => unsafe { read_frags(score_slot(slot)) },
-        crate::svc_ops::HW_SVC_UPDATEENTERTIME => {
+        HW_SVC_UPDATEENTERTIME => {
             let time = wire.float();
             // SAFETY: Only a checked live score is updated; no callback intervenes.
             unsafe { if let Some(score) = score_slot(slot) { (*score).enter_time = time; } }
@@ -3079,18 +3080,18 @@ pub(super) unsafe fn hw_skip_presentation(service: i32) -> bool {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     match service {
-        27 | 28 | 33 => {} // killedmonster, foundsecret, sellscreen
-        30 => {
+        svc::KILLED_MONSTER | svc::FOUND_SECRET | svc::SELL_SCREEN => {}
+        svc::INTERMISSION => {
             // HW intermission carries a camera pose, not H2's episode
             // number. Angles are always bytes, independent of H2 protocol.
             wire.coords();
             for _ in 0..3 { wire.angle_byte(); }
         }
-        crate::svc_ops::HW_SVC_UPDATEPING => { wire.byte(); wire.short(); }          // updateping: slot, ping
-        69 => { wire.byte(); wire.byte(); wire.byte(); }   // targetupdate: angle, pitch, distance
-        75 => { wire.byte(); wire.short(); wire.byte(); }  // updatedminfo
-        76..=82 => { wire.byte(); wire.byte(); }      // siege info/team/losses, key and doc flags
-        83 => { wire.byte(); }                   // playerskipped
+        HW_SVC_UPDATEPING => { wire.byte(); wire.short(); }
+        HW_SVC_TARGETUPDATE => { wire.byte(); wire.byte(); wire.byte(); }
+        HW_SVC_UPDATEDMINFO => { wire.byte(); wire.short(); wire.byte(); }
+        HW_SVC_UPDATESIEGEINFO..=HW_SVC_NODOC => { wire.byte(); wire.byte(); }
+        HW_SVC_PLAYERSKIPPED => { wire.byte(); }
         _ => return false,
     }
     true

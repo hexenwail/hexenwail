@@ -11,13 +11,18 @@
 typedef struct {
 	double		*time;
 	size_t		edict_origin;
-	int		start_effect;
 } sv_effect_runtime_t;
 
 #define SV_EFFECT_RUNTIME { \
 	&sv.time, \
-	offsetof (edict_t, v.origin), svc_start_effect \
+	offsetof (edict_t, v.origin) \
 }
+
+#ifdef H2W
+_Static_assert (svc_start_effect == 54 && svc_multieffect == 64, "HW effect services");
+#else
+_Static_assert (svc_start_effect == 42, "H2 effect service");
+#endif
 
 _Static_assert (sizeof (((struct EffectT *) 0)->expire_time) == sizeof (float), "effect expiry");
 _Static_assert (sizeof (vec3_t) == 3 * sizeof (float), "vectors");

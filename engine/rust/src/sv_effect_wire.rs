@@ -27,7 +27,6 @@ pub(super) use crate::sv_effect_pool::{Effect, Table};
 pub(super) struct Runtime {
     pub(super) time: *const f64,
     pub(super) edict_origin: usize,
-    start_effect: c_int,
 }
 
 /// Only the target's const offsetof table supplies fields. The marker retains
@@ -182,7 +181,7 @@ mod encode {
         pub(in super::super) fn encode(self, idx: c_int, e: Effect) -> EffectStatus {
             let f = &facts().fields;
             let kind = e.kind();
-            self.byte(facts().runtime.start_effect);
+            self.byte(START_EFFECT);
             self.byte(idx);
             self.byte(kind);
 

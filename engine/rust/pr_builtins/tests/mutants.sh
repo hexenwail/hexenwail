@@ -21,7 +21,7 @@ late precache|loading == 0 && ignore == 0|loading == 0 && ignore != 0
 precache policy|number == 3 && oem|number == 2 && oem
 protocol visibility|printcmds == 0|printcmds != 0
 print suppression|level < high|level > high
-indexed opcode|MSG_WriteByte(buf, 68)|MSG_WriteByte(buf, 67)
+indexed opcode|MSG_WriteByte(buf, crate::svc_ops::HW_SVC_INDEXED_PRINT)|MSG_WriteByte(buf, 67)
 print filter|style < level|style + 1 < level
 format substitution|*substituted == 0|*substituted == 1
 style clamp|clamp(0, 25)|clamp(0, 24)

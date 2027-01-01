@@ -148,6 +148,7 @@ use self::init::{EffectStatus, Params};
 use self::kinds::*;
 use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
+use crate::svc_ops::HW_SVC_START_EFFECT as START_EFFECT;
 use crate::cvar::game::sv_ce_scale;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 
@@ -177,7 +178,6 @@ struct TargetFacts {
     bubble_offset: Field<Vec3>,
     bubble_owner: Field<c_int>,
     bubble_count: Field<c_int>,
-    multieffect: c_int,
     pvs_r: c_int,
     all_r: c_int,
 }
@@ -547,7 +547,7 @@ pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus 
     }
     // SAFETY: the caller supplies this message's writable buffer.
     let msg = unsafe { Message::new(sb) };
-    msg.byte(f.multieffect);
+    msg.byte(crate::svc_ops::HW_SVC_MULTIEFFECT);
     msg.byte(effect as c_int);
     let origin = p.vector(1);
     msg.coords(origin);

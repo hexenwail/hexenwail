@@ -3964,7 +3964,7 @@ struct vm_write_dest {
 	int action; /* reserve length for a direct buffer; otherwise a host action */
 };
 extern struct vm_write_dest VM_WriteDest (float, sizebuf_t *, sizebuf_t *, sizebuf_t *, int);
-extern void VM_WriteByte (sizebuf_t *, float, int (*)(int), int (*)(void), int);
+extern void VM_WriteByte (sizebuf_t *, float, int (*)(int), int (*)(void));
 extern void VM_WriteChar (sizebuf_t *, float);
 extern void VM_WriteShort (sizebuf_t *, float);
 extern void VM_WriteLong (sizebuf_t *, float);
@@ -4020,9 +4020,9 @@ static void PF_WriteByte (void)
 {
 	sizebuf_t *buf = WriteDest ();
 #ifdef H2W
-	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), NULL, NULL, svc_temp_entity);
+	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), NULL, NULL);
 #else
-	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), QuakeTEnt_ToWire, PR_QuakeTempEntity, svc_temp_entity);
+	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), QuakeTEnt_ToWire, PR_QuakeTempEntity);
 #endif
 }
 

@@ -95,8 +95,8 @@ pub unsafe extern "C" fn HWCL_ReadMoveVar(service: c_int) {
     // SAFETY: the caller grants exclusive access to the cursor and movevars.
     unsafe {
         match service {
-            49 => movevars.maxspeed = MSG_ReadFloat(),
-            50 => movevars.entgravity = MSG_ReadFloat(),
+            crate::svc_ops::HW_SVC_MAXSPEED => movevars.maxspeed = MSG_ReadFloat(),
+            crate::svc_ops::HW_SVC_ENTGRAVITY => movevars.entgravity = MSG_ReadFloat(),
             _ => unreachable!(),
         }
     }
