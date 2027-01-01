@@ -62,7 +62,7 @@ typedef struct {
 	void		*g_spartan_print, *g_melee_scale, *g_mana_scale, *g_tome_mode, *g_tome_respawn;
 	void		*g_w2_respawn, *g_alt_respawn, *g_fixed_level, *g_auto_items, *g_dm_mode;
 	void		*g_easy_fourth, *g_pattern_runner, *g_max_players;
-	int		max_models, max_signon, max_clients, spawn_parms, max_leafs, max_edicts;
+	int		max_models, max_signon, max_clients, spawn_parms, max_leafs;
 	int		connected, spawned, dead, loading, active;
 	int		spawnbaseline, normal, developer;
 	double		frame_time;
@@ -95,7 +95,7 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	GLOBAL(tomeRespawn), GLOBAL(w2Respawn), GLOBAL(altRespawn), GLOBAL(fixedLevel),
 	GLOBAL(autoItems), GLOBAL(dmMode), GLOBAL(easyFourth), GLOBAL(patternRunner),
 	GLOBAL(max_players),
-	MAX_MODELS, MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS, MAX_EDICTS,
+	MAX_MODELS, MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS,
 	cs_connected, cs_spawned, ss_dead, ss_loading, ss_active,
 	svc_spawnbaseline, _PRINT_NORMAL, _PRINT_DEVEL,
 	HX_FRAME_TIME

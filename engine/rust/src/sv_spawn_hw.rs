@@ -87,6 +87,13 @@ mod edicts;
 #[path = "sv_spawn_precache.rs"]
 mod precache;
 
+// HW has no max_edicts cvar. Shared progs use this writable C bound, but
+// spawn always allocates the full fixed arena, even in a smaller replay host.
+const MAX_EDICTS: c_int = crate::shared_consts::HW_MAX_EDICTS as c_int;
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut sv_max_edicts: c_int = MAX_EDICTS;
+
 #[repr(C)]
 struct SpawnBuffer {
     buf: *mut SizeBufC,
@@ -197,7 +204,6 @@ struct TargetFacts {
     max_clients: c_int,
     spawn_parms: c_int,
     max_leafs: c_int,
-    max_edicts: c_int,
     connected: c_int,
     spawned: c_int,
     dead: c_int,
@@ -672,7 +678,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // SAFETY: the loaded VM supplies edict size, and the hunk returns
     // initialized storage for the target's edict array.
     unsafe {
-        *f.edicts = Hunk_AllocName(f.max_edicts.wrapping_mul(pr_edict_size), c"edicts".as_ptr()).cast();
+        *f.edicts = Hunk_AllocName(MAX_EDICTS.wrapping_mul(pr_edict_size), c"edicts".as_ptr()).cast();
     }
 
     // SAFETY: the reserved client slots are within that array. Client offsets
