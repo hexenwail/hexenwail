@@ -111,7 +111,6 @@ struct TargetFacts {
     dmg_take: usize,
     dmg_save: usize,
     dmg_inflictor: usize,
-    max_models: c_int,
     stat_weapon: c_int,
 }
 
@@ -152,7 +151,10 @@ use crate::hw_print_levels::PRINT_HIGH;
 use crate::print_flags::PRINT_NORMAL;
 
 use crate::hw_client_state::{CS_CONNECTED, CS_FREE, CS_SPAWNED};
-use crate::shared_consts::{HW_MAX_CLIENTS as MAX_CLIENTS, HW_MAX_PLAYER_CLASS};
+use crate::shared_consts::{
+    HW_MAX_CLIENTS as MAX_CLIENTS, HW_MAX_DATAGRAM as MAX_DATAGRAM,
+    HW_MAX_MODELS as MAX_MODELS, HW_MAX_PLAYER_CLASS,
+};
 
 // Server-thread storage shared directly with sv_ents_hw. Map setup resets
 // only the five named classes; the sixth (dwarf) stays at its initial zero.
@@ -166,7 +168,6 @@ pub(crate) static mut sv_ravenmodel: c_int = 0;
 pub(crate) static mut sv_raven2model: c_int = 0;
 
 const MAX_CL_STATS: usize = 32;
-const MAX_DATAGRAM: c_int = 1400;
 const MODEL_NAMES: [&core::ffi::CStr; 8] = [
     c"models/paladin.mdl",
     c"models/crusader.mdl",
@@ -234,7 +235,7 @@ fn message(cl: *mut u8) -> *mut SizeBufC {
 
 /// # Safety
 /// Run on the server thread with writable model slots and a map precache
-/// initialized up to its first null entry or the target's model limit.
+/// initialized up to its first null entry or MAX_MODELS.
 #[no_mangle]
 pub unsafe extern "C" fn SV_FindModelNumbers() {
     let f = facts();
@@ -254,9 +255,9 @@ pub unsafe extern "C" fn SV_FindModelNumbers() {
         // projectile globals, all writable during map setup.
         unsafe { *slot = -1; }
     }
-    for i in 0..f.max_models {
-        // SAFETY: max_models is the precache's declared capacity.
-        let name = unsafe { *f.models.add(i as usize) };
+    for i in 0..MAX_MODELS {
+        // SAFETY: the target checks MAX_MODELS against the map's precache capacity.
+        let name = unsafe { *f.models.add(i) };
         if name.is_null() {
             break;
         }
@@ -264,7 +265,7 @@ pub unsafe extern "C" fn SV_FindModelNumbers() {
             // SAFETY: both names are terminated and live during comparison.
             if unsafe { strcmp(name, model.as_ptr()) } == 0 {
                 // SAFETY: the slot comes from the same writable table above.
-                unsafe { *slot = i };
+                unsafe { *slot = i as c_int };
             }
         }
     }

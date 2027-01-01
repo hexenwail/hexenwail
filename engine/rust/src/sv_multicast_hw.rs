@@ -18,6 +18,7 @@ use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::hw_client_state::CS_SPAWNED;
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
+use crate::shared_consts::HW_MAX_SOUNDS as MAX_SOUNDS;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sound_bits::{packed_channel, CHANNEL_MASK, HW};
 use crate::sv_event_wire as wire;
@@ -52,7 +53,6 @@ struct TargetFacts {
     mins: usize,
     maxs: usize,
     solid: usize,
-    max_sounds: c_int,
 }
 
 server_facts!(SvMulticastHw_TargetFacts);
@@ -253,8 +253,8 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     if let Err(status) = wire::validate_sound(channel, volume, attenuation, CHANNEL_MASK | PHS_OVERRIDE_R) {
         return status;
     }
-    // SAFETY: the target supplies max_sounds slots and live names up to the first hole.
-    let sound = unsafe { crate::sv_precache_index::lookup(sample, f.sounds, 0..f.max_sounds) };
+    // SAFETY: the target checks MAX_SOUNDS; names are live up to the first hole.
+    let sound = unsafe { crate::sv_precache_index::lookup(sample, f.sounds, 0..MAX_SOUNDS as c_int) };
     let Some(sound) = sound else {
         // Campaign maps that exhausted the precache warned at map load.
         // SAFETY: live overflow flag and two terminated strings for the format.

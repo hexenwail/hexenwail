@@ -15,7 +15,9 @@ _Static_assert (RD_PACKET == 2 && A2C_PRINT == 'n' && src_command == 1, "HW cons
 _Static_assert (_PRINT_NORMAL == 0 && _PRINT_TERMONLY == 1 && _PRINT_DEVEL == 2, "Rust console print flags");
 _Static_assert (PRINT_HIGH == 2, "Rust HW high print level");
 _Static_assert (MAX_MASTERS == 8, "Rust HW master address count");
-_Static_assert (MAX_MODELS == 512, "Rust HW inline model count");
+_Static_assert (MAX_MODELS == 512 && MAX_SOUNDS == 256, "Rust HW precache limits");
+_Static_assert (MAX_DATAGRAM == 1400, "Rust HW datagram limit");
+_Static_assert (MAX_INFO_STRING == 196 && MAX_SERVERINFO_STRING == 512, "Rust HW info limits");
 _Static_assert (sizeof (netadr_t) == 8 && offsetof (netadr_t, ip) == 0 && offsetof (netadr_t, port) == 4, "Rust NetAdrC");
 _Static_assert (sizeof (server_state_t) == sizeof (int), "Rust HW server state");
 _Static_assert (svc_disconnect == 2 && svc_time == 7 && svc_print == 8, "shared server opcodes");

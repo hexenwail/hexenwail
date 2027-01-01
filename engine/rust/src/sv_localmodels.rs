@@ -33,7 +33,7 @@ pub(crate) fn init<const N: usize>(names: &mut [LocalModel; N]) {
 pub(crate) mod hw {
     use super::LocalModel;
 
-    pub(crate) const MAX_MODELS: usize = 512;
+    use crate::shared_consts::HW_MAX_MODELS as MAX_MODELS;
     type LocalModels = [LocalModel; MAX_MODELS];
 
     // SV_Init fills these once; each map publishes the same stable addresses.
