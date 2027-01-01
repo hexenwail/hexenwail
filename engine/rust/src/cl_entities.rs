@@ -21,6 +21,7 @@ use crate::lerp_flags::{FINISH, FLASH_HELD, MOVESTEP, RESETANIM, RESETMOVE};
 use crate::libc_ffi::Glow;
 
 // Match the engine pools and the standalone C replay (cl_entities.h).
+use crate::shared_consts::{H2_MAX_LIGHTSTYLES, MAX_DLIGHTS};
 #[cfg(feature = "engine_storage")]
 use crate::server_client_h2::map::MAX_EDICTS;
 #[cfg(feature = "engine_storage")]
@@ -648,15 +649,15 @@ pub(crate) unsafe fn active_lights(now: f64) -> i32 {
 pub struct Profile { color: Vec3, radius: i32, jitter: u32, torch: i32 }
 #[repr(C)]
 pub struct Pool {
-    state: *mut State, lights: *mut [Light; 128], styles: *const [Style; 256],
-    eye: *const Vec3, time: f64,
+    state: *mut State, lights: *mut [Light; MAX_DLIGHTS],
+    styles: *const [Style; H2_MAX_LIGHTSTYLES], eye: *const Vec3, time: f64,
 }
 
 use crate::c_rand as rand;
 
 struct Lights<'a> {
-    state: &'a mut State, lights: &'a mut [Light; 128], styles: &'a [Style; 256],
-    eye: Vec3, now: f64,
+    state: &'a mut State, lights: &'a mut [Light; MAX_DLIGHTS],
+    styles: &'a [Style; H2_MAX_LIGHTSTYLES], eye: Vec3, now: f64,
 }
 
 impl Pool {
@@ -739,8 +740,8 @@ mod presentation {
     #[cfg(not(feature = "engine_storage"))]
     extern "C" {
         static cl_entity_layout: Entities;
-        static mut cl_dlights: [Light; 128];
-        static cl_lightstyle: [Style; 256];
+        static mut cl_dlights: [Light; MAX_DLIGHTS];
+        static cl_lightstyle: [Style; H2_MAX_LIGHTSTYLES];
         static mut cl_entities: u8;
         #[link_name = "CL_ReplayFrame"]
         static INPUTS: Inputs;
@@ -978,7 +979,7 @@ impl Lights<'_> {
     fn cast(&mut self, key: i32, org: Vec3, gs: &Glow) {
         let style = gs[8] as i32;
         let mut intensity = 1.0;
-        if (1..256).contains(&style) {
+        if (1..self.styles.len() as i32).contains(&style) {
             let ls = &self.styles[style as usize];
             if (1..=ls.map.len() as i32).contains(&ls.len) {
                 let i = ((self.now * 10.0) as i32).rem_euclid(ls.len) as usize;
@@ -1030,7 +1031,7 @@ unsafe fn alloc_light(
 }
 
 #[forbid(unsafe_code)]
-fn decay(lights: &mut [Light; 128], now: f64, frame: f32) {
+fn decay(lights: &mut [Light; MAX_DLIGHTS], now: f64, frame: f32) {
     for dl in lights {
         if f64::from(dl.die) < now || dl.decay == 0.0 || dl.radius == 0.0 { continue; }
         if dl.radius > 0.0 {
