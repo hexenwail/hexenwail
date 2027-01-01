@@ -80,9 +80,6 @@ use crate::c_cast::cvt_c;
 use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::server_client_h2::write_angle;
 
-#[path = "sv_model_index.rs"]
-mod model_index;
-
 #[path = "sv_baseline.rs"]
 mod baseline;
 
@@ -773,7 +770,7 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
 pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
     // SAFETY: The map supplies MAX_MODELS slots and lookup stops at null.
     let index = unsafe {
-        model_index::lookup(name, (&raw const sv.map.model_precache).cast(), MAX_MODELS as c_int)
+        crate::sv_precache_index::model(name, (&raw const sv.map.model_precache).cast(), MAX_MODELS as c_int)
     };
     if let Some(i) = index {
         i

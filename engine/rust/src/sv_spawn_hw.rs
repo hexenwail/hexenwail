@@ -75,9 +75,6 @@ use crate::vm_callback::{spawn_error, VmResult};
 #[path = "sv_levelname.rs"]
 mod levelname;
 
-#[path = "sv_model_index.rs"]
-mod model_index;
-
 #[path = "sv_baseline.rs"]
 mod baseline;
 use crate::sv_appearance::{light_byte, percent_byte};
@@ -268,7 +265,7 @@ extern "C" {
     fn Host_LoadHWStrings() -> c_int;
     fn Mod_ClearAll();
 }
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_GetString, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_LoadProgs, PR_SetEngineString, q_snprintf, strcmp};
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_GetString, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_LoadProgs, PR_SetEngineString, q_snprintf};
 server_facts!(SvSpawnHw_TargetFacts, SvSpawnHw_RustLayout,
     datagram, g_self, max_signon, frame_time);
 
@@ -281,7 +278,7 @@ crate::vm_export!(SV_ModelIndex, SV_TryModelIndex, model_index(name: *const c_ch
 pub(crate) unsafe fn model_index(name: *const c_char) -> VmResult<c_int> {
     let f = facts();
     // SAFETY: the target checks MAX_MODELS against the map's precache capacity.
-    if let Some(index) = unsafe { model_index::lookup(name, f.model_precache, MAX_MODELS as c_int) } {
+    if let Some(index) = unsafe { crate::sv_precache_index::model(name, f.model_precache, MAX_MODELS as c_int) } {
         return Ok(index);
     }
     spawn_error!(c"%s: model %s not precached".as_ptr(), c"SV_ModelIndex".as_ptr(), name);

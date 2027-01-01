@@ -14,7 +14,7 @@
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::cvar::visibility::sv_phs;
-use crate::libc_ffi::{strcmp, CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
+use crate::libc_ffi::{CON_Printf, Mod_PointInLeaf, NUM_FOR_EDICT, SV_Error};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_event_wire as wire;
@@ -280,24 +280,6 @@ pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
 }
 
 /// # Safety
-/// `sample` and all non-null entries of the live precache must be C strings.
-unsafe fn precached(sample: *const c_char) -> Option<c_int> {
-    let f = facts();
-    for i in 0..f.max_sounds {
-        // SAFETY: max_sounds is the target's precache capacity.
-        let name = unsafe { *f.sounds.add(i as usize) };
-        if name.is_null() {
-            break;
-        }
-        // SAFETY: both strings are non-null and terminated.
-        if unsafe { strcmp(sample, name) } == 0 {
-            return Some(i);
-        }
-    }
-    None
-}
-
-/// # Safety
 /// Supply a live edict, a NUL-terminated sample, initialized sound precache
 /// and cvars, and the world and buffers required by `SV_Multicast`.
 #[cfg_attr(not(feature = "engine_storage"), no_mangle)]
@@ -309,8 +291,9 @@ pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     if let Err(status) = wire::validate_sound(channel, volume, attenuation, 15) {
         return status;
     }
-    // SAFETY: sample and any populated precache entry remain readable.
-    let Some(sound) = (unsafe { precached(sample) }) else {
+    // SAFETY: the target supplies max_sounds slots and live names up to the first hole.
+    let sound = unsafe { crate::sv_precache_index::lookup(sample, f.sounds, 0..f.max_sounds) };
+    let Some(sound) = sound else {
         // Campaign maps that exhausted the precache warned at map load.
         // SAFETY: live overflow flag and two terminated strings for the format.
         let flags = if unsafe { *f.overflow } != 0 { f.developer } else { f.normal };
