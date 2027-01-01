@@ -55,7 +55,7 @@ mutants=(
 	'KILL|status siege losses floored as float|s/floor_int\(\*\*f\.g_def_losses as c_double\)/cvt_c(**f.g_def_losses)/'
 	'KILL|status drop rate in integers|s/100\.0 \* drops as f64 \/ sequence as f64/100.0 * (drops \/ sequence.max(1)) as f64/'
 	'KILL|status pads to 15|s/16usize\.wrapping_sub/15usize.wrapping_sub/'
-	'KILL|status necromancer is n|s/c"N"/c"n"/'
+	'KILL|status necromancer is n|s/CLASS_NECROMANCER => c"N"/CLASS_NECROMANCER => c"n"/'
 	'KILL|status siege key is bit 18|s/flags2 & 524288/flags2 \& 262144/'
 	'KILL|status siege clock runs past 0:00 (#1180)|s/\)\.max\(0\);/);/'
 	'KILL|status siege seconds unpadded (#1180)|s/c"%02i\\n"/c"%2i\\n"/'
@@ -83,6 +83,7 @@ mutants=(
 	'KILL|restart reloads the map (#1149)|s/fn restart_f\(\) \{\}/fn restart_f() { unsafe { map_f() } }/'
 	'KILL|restart registered under another name (#1149)|s/c"restart"\.as_ptr\(\)/c"restart_hw".as_ptr()/'
 	'KILL|operator chat sent as a high priority message|s/\QSV_ClientPrintf(cl, PRINT_CHAT,\E/SV_ClientPrintf(cl, PRINT_HIGH,/'
+	'KILL|status gives the demoness the dwarf label|s/CLASS_DEMON => c"S"/CLASS_DEMON => c"D"/'
 )
 
 pick=()

@@ -55,7 +55,6 @@ typedef struct {
 	int		max_serverinfo, fs_userdir;
 	int		dm_siege;
 	int		it_shotgun;
-	int		class_paladin, class_cleric, class_necromancer, class_theif, class_demon, class_dwarf;
 	int		st_defender, st_attacker;
 } sv_ccmds_hw_facts_t;
 
@@ -75,6 +74,5 @@ const sv_ccmds_hw_facts_t SvCcmdsHw_TargetFacts = {
 	MAX_SERVERINFO_STRING, FS_USERDIR,
 	DM_SIEGE,
 	IT_SHOTGUN,
-	CLASS_PALADIN, CLASS_CLERIC, CLASS_NECROMANCER, CLASS_THEIF, CLASS_DEMON, CLASS_DWARF,
 	ST_DEFENDER, ST_ATTACKER
 };

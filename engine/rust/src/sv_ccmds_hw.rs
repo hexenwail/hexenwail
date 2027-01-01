@@ -185,12 +185,6 @@ struct TargetFacts {
     fs_userdir: c_int,
     dm_siege: c_int,
     it_shotgun: c_int,
-    class_paladin: c_int,
-    class_cleric: c_int,
-    class_necromancer: c_int,
-    class_theif: c_int,
-    class_demon: c_int,
-    class_dwarf: c_int,
     st_defender: c_int,
     st_attacker: c_int,
 }
@@ -277,6 +271,9 @@ mod rules {
     #![forbid(unsafe_code)]
 
     use super::{cvt_c, floor_int, CStr, TargetFacts, STATFRAMES};
+    use crate::player_class::{
+        CLASS_CLERIC, CLASS_DEMON, CLASS_DWARF, CLASS_NECROMANCER, CLASS_PALADIN, CLASS_THIEF,
+    };
 
     pub(super) enum Master {
         None,
@@ -337,21 +334,15 @@ mod rules {
         100.0 * drops as f64 / sequence as f64
     }
 
-    pub(super) fn class_label(class: i32, f: &TargetFacts) -> &'static CStr {
-        if class == f.class_paladin {
-            c"P"
-        } else if class == f.class_cleric {
-            c"C"
-        } else if class == f.class_necromancer {
-            c"N"
-        } else if class == f.class_theif {
-            c"A"
-        } else if class == f.class_demon {
-            c"S"
-        } else if class == f.class_dwarf {
-            c"D"
-        } else {
-            c"?"
+    pub(super) fn class_label(class: i32) -> &'static CStr {
+        match class {
+            CLASS_PALADIN => c"P",
+            CLASS_CLERIC => c"C",
+            CLASS_NECROMANCER => c"N",
+            CLASS_THIEF => c"A",
+            CLASS_DEMON => c"S",
+            CLASS_DWARF => c"D",
+            _ => c"?",
         }
     }
 
@@ -974,7 +965,7 @@ unsafe fn status_siege(cl: *mut u8) {
     // from the current slot after each preceding print, not a copied client.
     unsafe {
         con(c" ");
-        con(rules::class_label(int_of(cl, f.playerclass), f));
+        con(rules::class_label(int_of(cl, f.playerclass)));
         con(rules::team_label(int_of(cl, f.siege_team), f));
     }
     // SAFETY: old_v.flags2 is a float in the same live slot.
