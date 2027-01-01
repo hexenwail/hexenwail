@@ -10,6 +10,9 @@ use core::ffi::{c_char, c_int};
 
 use crate::cl_colors::color_components;
 use crate::fs_api::{fs_gamedir_nopath, FS_GetBasedir, FS_GetUserbase};
+use crate::hw_protocol::{
+    self, A2C_PRINT, OLD_PROTOCOL_VERSION, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT, S2C_CONNECTION,
+};
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
@@ -1108,9 +1111,6 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
 pub unsafe extern "C" fn HWCL_TryReply(
     connecting: c_int, accept_channel: unsafe extern "C" fn(), remember: unsafe extern "C" fn(),
 ) -> c_int {
-    const S2C_CONNECTION: c_int = b'j' as c_int;
-    use crate::hw_redirect::A2C_PRINT;
-
     // SAFETY: HWCL_ProcessPacket selected the reader at the checked marker.
     let reply = unsafe { MSG_ReadLong(); MSG_ReadByte() };
     match reply {
@@ -1412,7 +1412,8 @@ pub unsafe extern "C" fn HWCL_TryPrecacheList(
     let dirty = if models { models_dirty } else { core::ptr::null_mut() };
     // SAFETY: the selected capacity and count belong to the same table.
     let end = unsafe {
-        read_precache_list(list.names, list.limit, protocol >= 26, *list.count, dirty, server, message)
+        read_precache_list(list.names, list.limit, protocol >= PROTOCOL_VERSION_EXT,
+            *list.count, dirty, server, message)
     };
     if end < 0 {
         let text = if models { c"HexenWorld model list offset out of range.\n" }
@@ -1481,7 +1482,7 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     // SAFETY: signon owns the cursor and the protocol output.
     let version = unsafe { MSG_ReadLong() };
     unsafe { *protocol = version };
-    if !matches!(version, 24 | 25 | 26 | 100) {
+    if version != OLD_PROTOCOL_VERSION && !hw_protocol::supported(version) {
         let mut line = [0; 80];
         let mut out = ByteWriter { buf: &mut line, len: 0 };
         out.put(b"HexenWorld server returned unsupported protocol ");
@@ -1540,7 +1541,7 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     unsafe { read_name(&raw mut (*data).levelname) };
     // Even on badread the original finishes the state reset / partial reads.
     // SAFETY: signon owns both the active reader and the prediction settings.
-    unsafe { crate::pmove::read_movevars(version >= 25) };
+    unsafe { crate::pmove::read_movevars(version >= PROTOCOL_VERSION) };
     // SAFETY: this is the same reader's error flag after all ordered reads.
     if unsafe { msg_badread != 0 } {
         return 0;
