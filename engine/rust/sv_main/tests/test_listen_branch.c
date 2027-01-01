@@ -139,10 +139,11 @@ struct edict_s *World_SvEdicts (void) { return NULL; }
 int main (void)
 {
 	int fails = 0;
+	const int live_source = 7; /* sentinel distinct from both cmd_source_t values */
 
 	/* dedicated: the stufftext goes out, no local command */
 	isDedicated = 1;
-	cmd_source = 1;
+	cmd_source = src_command;
 	SV_SendReconnect ();
 	if (sta_calls != 1 || sta_blocktime != 5.0 || ces_calls != 0) {
 		printf ("FAIL dedicated: sendtoall=%d (%.1f) cmd=%d\n",
@@ -151,16 +152,16 @@ int main (void)
 	}
 
 	/* listen server: the local client is re-armed synchronously,
-	 * with the live cmd_source, as the C's src_command global */
+	 * with the live cmd_source, not a hardcoded console command */
 	isDedicated = 0;
-	cmd_source = 7;
+	cmd_source = live_source;
 	SV_SendReconnect ();
 	if (sta_calls != 2) {
 		printf ("FAIL listen: sendtoall=%d\n", sta_calls);
 		fails++;
 	}
 	if (ces_calls != 1 || strcmp (ces_text, "reconnect\n") != 0 ||
-	    ces_src != 7) {
+	    ces_src != live_source) {
 		printf ("FAIL listen: cmd=%d text='%s' src=%d\n",
 			ces_calls, ces_text, ces_src);
 		fails++;

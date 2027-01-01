@@ -276,6 +276,9 @@ pub(crate) mod shared_consts {
     pub const SCALE_TYPE_XYONLY: i32 = 8;
     pub const DRF_TRANSLUCENT: i32 = 128;
     pub const MAX_FILES_IN_PACK: usize = 2048;
+    // cmd.h: cmd_source_t travels as an int across the ABI.
+    pub const SRC_CLIENT: core::ffi::c_int = 0;
+    pub const SRC_COMMAND: core::ffi::c_int = 1;
     pub const MAX_MATCHES: core::ffi::c_int = 128;
     pub const PAK_PATH_LENGTH: usize = 56;
     pub const GAME_REGISTERED: u32 = 1 << 4;
@@ -351,6 +354,15 @@ pub(crate) use crate::quakefs as fs_api;
 #[cfg(not(feature = "quakefs"))]
 #[allow(unused_imports)]
 pub(crate) use crate::libc_ffi as fs_api;
+
+// Read the source and arguments from the same dispatcher. Isolated
+// replays without the Rust command registry use their C host's state.
+#[cfg(feature = "cmd")]
+#[allow(unused_imports)]
+pub(crate) use crate::cmd as cmd_api;
+#[cfg(not(feature = "cmd"))]
+#[allow(unused_imports)]
+pub(crate) use crate::libc_ffi as cmd_api;
 
 /// Common libc C ABI declarations shared across H2 and HW modules.
 #[allow(dead_code)]
@@ -618,6 +630,7 @@ pub(crate) mod libc_ffi {
         pub static mut net_activeconnections: c_int;
         pub static mut net_time: f64;
         pub static mut net_driverlevel: c_int;
+        #[cfg(not(feature = "cmd"))]
         pub static mut cmd_source: c_int;
         #[cfg(not(any(feature = "playback_client", feature = "silent_client")))]
         pub static mut snd_mute_starts: c_int;

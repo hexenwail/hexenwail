@@ -53,8 +53,7 @@
 //     isDedicated true, so it is dead there exactly where the C's #if
 //     removed it, and the SERVERONLY differential fixture never takes
 //     it.  The command goes through the Rust cmd port's
-//     Cmd_ExecuteString with the live cmd_source, as the C's
-//     `src_command` global.
+//     Cmd_ExecuteString with the live cmd_source.
 //
 // DEPARTURES FROM THE C
 //
@@ -165,10 +164,9 @@ pub(crate) const ENGINE_VERSION: f64 = include!(concat!(env!("OUT_DIR"), "/engin
 
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
-#[cfg(feature = "cmd")]
-use crate::cmd::cmd_source;
-#[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::cmd_source;
+use crate::cmd_api::cmd_source;
+#[cfg(feature = "engine_storage")]
+use crate::shared_consts::SRC_COMMAND;
 use crate::net_loop_h2::NET_SendToAll;
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::{
@@ -903,7 +901,7 @@ unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_PreSpawn_f() {
-    use crate::cmd::{Cmd_Argv, SRC_COMMAND};
+    use crate::cmd_api::Cmd_Argv;
     use crate::server_client_h2::host_client;
     // SAFETY: Only remote commands have a current host_client.
     if unsafe { cmd_source } == SRC_COMMAND {
@@ -939,7 +937,7 @@ pub unsafe extern "C" fn Host_Begin_f() {
         fn PR_RestoreTorchSound();
     }
     // SAFETY: The dispatcher owns the command source.
-    if unsafe { cmd_source } == crate::cmd::SRC_COMMAND {
+    if unsafe { cmd_source } == SRC_COMMAND {
         // SAFETY: Literal diagnostic without arguments.
         unsafe { CON_Printf(PRINT_NORMAL, c"begin is not valid from the console\n".as_ptr()) };
         return;
