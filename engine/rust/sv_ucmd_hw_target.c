@@ -29,6 +29,7 @@ _Static_assert (sizeof (sv.model_precache) == MAX_MODELS * sizeof (sv.model_prec
 		sizeof (sv.sound_precache) == MAX_SOUNDS * sizeof (sv.sound_precache[0]), "HW precache capacities");
 _Static_assert (MAX_OSPATH <= 4096, "sv_ucmd_hw.rs: download name buffer");
 _Static_assert (PRINT_HIGH == 2 && PRINT_CHAT == 3 && PRINT_SOUND == 4, "Rust HW print levels");
+_Static_assert (DEAD_NO == 0, "player_commands.rs: live player deadflag");
 _Static_assert (svc_serverdata == 11 && svc_cdtrack == 32 && svc_midi_name == 65 &&
                 svc_stufftext == 9 && svc_soundlist == 46 && svc_modellist == 45 &&
                 svc_download == 41 && svc_updateping == 36, "HW signon and command opcodes");
@@ -73,7 +74,7 @@ typedef struct {
 	size_t		v_has_portals, v_origin, v_view_ofs, v_classname, v_health, v_deadflag;
 	size_t		v_skin, v_inventory;
 	int		max_lightstyles, spawn_parms_count;
-	int		max_ospath, dead_no;
+	int		max_ospath;
 } sv_ucmd_hw_facts_t;
 
 const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
@@ -104,5 +105,5 @@ const sv_ucmd_hw_facts_t SvUcmdHw_TargetFacts = {
 	V(has_portals), V(origin), V(view_ofs), V(classname), V(health), V(deadflag),
 	V(skin), V(inventory),
 	MAX_LIGHTSTYLES, NUM_SPAWN_PARMS,
-	MAX_OSPATH, DEAD_NO
+	MAX_OSPATH
 };

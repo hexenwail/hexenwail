@@ -28,7 +28,7 @@ pub unsafe extern "C" fn Host_Kill_f() {
     // SAFETY: the current client has a live player edict in this map.
     let dead = unsafe {
         let player = sv_player.cast::<Edict>();
-        already_dead((*player).v.health, (*player).v.deadflag, 0.0)
+        already_dead((*player).v.health, (*player).v.deadflag)
     };
     if dead {
         // SAFETY: the current client owns the reply stream; no format arguments.

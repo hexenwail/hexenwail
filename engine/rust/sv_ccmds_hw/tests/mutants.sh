@@ -39,7 +39,7 @@ mutants=(
 	'KILL|god ORs instead of toggling|player_commands.rs:s/cast\(\*flags\) \^ mask/cast(*flags) | mask/'
 	'KILL|noclip off sets movetype 0|player_commands.rs:s/else \{ WALK \}/else { 0.0 }/'
 	'KILL|noclip on the fast-math side of NaN|player_commands.rs:s/\*movetype != NOCLIP;/*movetype != NOCLIP \&\& !(*movetype).is_nan();/'
-	'KILL|give 2 is IT_SHOTGUN << 1|player_commands.rs:s/first_weapon << \(key - b.2.\)/first_weapon << (key - b'"'"'1'"'"')/'
+	'KILL|give 2 is IT_SHOTGUN << 1|player_commands.rs:s/IT_SHOTGUN << \(key - b.2.\)/IT_SHOTGUN << (key - b'"'"'1'"'"')/'
 	'KILL|give h ignored|player_commands.rs:s/b.h. => give_health/b'"'"'H'"'"' => give_health/'
 	'KILL|give by a saturating cast|player_commands.rs:s/cast\(\*items\)/(*items as i32)/'
 	'KILL|map always without a start spot|s/let startspot = if unsafe \{ Cmd_Argc\(\) \} == 2/let startspot = if unsafe { Cmd_Argc() } >= 2/'
