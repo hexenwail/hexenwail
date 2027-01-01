@@ -1150,13 +1150,8 @@ int main (int argc, char **argv)
 	 || g->max_models != MAX_MODELS || g->ss_dead != ss_dead || g->print_termonly != _PRINT_TERMONLY
 	 || g->sys_nostdout != &sys_nostdout || g->rcon_password != &rcon_password
 	 || g->password != &password || g->spectator_password != &spectator_password
-	 || g->sv_maxspeed != &sv_maxspeed
 	 || g->timeout != &timeout || g->zombietime != &zombietime
-	 || g->sv_maxvelocity != &sv_maxvelocity || g->sv_gravity != &sv_gravity
-	 || g->sv_stopspeed != &sv_stopspeed || g->sv_spectatormaxspeed != &sv_spectatormaxspeed
-	 || g->sv_accelerate != &sv_accelerate || g->sv_airaccelerate != &sv_airaccelerate
-	 || g->sv_wateraccelerate != &sv_wateraccelerate || g->sv_friction != &sv_friction
-	 || g->sv_waterfriction != &sv_waterfriction || g->sv_aim != &sv_aim
+	 || g->sv_maxvelocity != &sv_maxvelocity || g->sv_aim != &sv_aim
 	 || g->sv_debugmovestep != &sv_debugmovestep || g->filterban != &filterban
 #ifdef VM_CALLBACKS
 	 || SvMainHwInitFacts_sizeof () != sizeof (sv_main_hw_init_facts_t)

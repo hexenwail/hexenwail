@@ -89,10 +89,7 @@ char **SvMainHw_Argv (void)		{ return com_argv; }
 /* I2: remaining external cvars registered by SV_InitLocal. */
 extern cvar_t	timeout, zombietime, password, spectator_password;
 extern cvar_t	rcon_password, filterban;
-extern cvar_t	sv_maxvelocity, sv_gravity, sv_aim, sv_stopspeed;
-extern cvar_t	sv_spectatormaxspeed, sv_accelerate, sv_airaccelerate;
-extern cvar_t	sv_wateraccelerate, sv_friction, sv_waterfriction;
-extern cvar_t	sv_debugmovestep;
+extern cvar_t	sv_maxvelocity, sv_aim, sv_debugmovestep;
 extern int	host_hunklevel;
 
 const sv_main_hw_init_facts_t SvMainHw_InitFacts =
@@ -102,11 +99,8 @@ const sv_main_hw_init_facts_t SvMainHw_InitFacts =
 	MAX_MODELS, ss_dead, _PRINT_TERMONLY,
 	&sys_nostdout, &rcon_password, &password,
 	&spectator_password,
-	&sv_maxspeed,
-	&timeout, &zombietime, &sv_maxvelocity, &sv_gravity,
-	&sv_stopspeed, &sv_spectatormaxspeed, &sv_accelerate,
-	&sv_airaccelerate, &sv_wateraccelerate, &sv_friction,
-	&sv_waterfriction, &sv_aim, &sv_debugmovestep, &filterban
+	&timeout, &zombietime, &sv_maxvelocity,
+	&sv_aim, &sv_debugmovestep, &filterban
 };
 
 char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }
