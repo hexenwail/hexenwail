@@ -367,6 +367,18 @@ static void flight (void)
 	CHECK (!pmove.cmd.buttons && !pmove.oldbuttons && !pmove.numtouch);
 }
 
+static void stair_under_overhang (void)
+{
+	/* The slide passes under the overhang at x=2 and stops against the
+	 * stair at y=5. Stepping reaches its top but travels less in XY. */
+	scene ("stair under overhang");
+	box (26, 0, 64, 8, 32, 32);
+	box (0, 29, 0, 32, 8, 16);
+	VectorSet (start.velocity, 200, 200, 0);
+	step ((pm_usercmd_t){ .msec = 50 });
+	CHECK (pmove.origin[0] > 6 && pmove.origin[1] < 5 && onground == 0);
+}
+
 /* A signal, a normal return, and a different diagnostic must all fail. */
 static void bad_hull (void)
 {
@@ -447,6 +459,7 @@ int main (int argc, char **argv)
 	collision ();
 	water ();
 	flight ();
+	stair_under_overhang ();
 	bad_hull ();
 	return 0;
 }

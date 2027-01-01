@@ -361,7 +361,7 @@ mod prediction {
             let distance_squared = |p: Vec3| {
                 let x = p[0] - start[0];
                 let y = p[1] - start[1];
-                x * x + y * y
+                crate::vector::planar_squared(x, y)
             };
             let up = if trapped(&hit) { *self.origin } else { hit.endpos };
             if (hit.plane.normal[2] as f64) < GROUND_NORMAL_Z || distance_squared(down) > distance_squared(up) {

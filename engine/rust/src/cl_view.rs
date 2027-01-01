@@ -450,7 +450,7 @@ fn calc_bob(state: &ClientState, amount: f32, period: f32, up: f32) -> f32 {
     let wave = sine(angle);
     // Jump velocity must not amplify the walking cycle.
     let [x, y, _] = state.velocity;
-    let bob = f64::from(crate::cl_stream::fast_sqrt(x * x + y * y) * amount);
+    let bob = f64::from(crate::cl_stream::fast_sqrt(crate::vector::planar_squared(x, y)) * amount);
     ((bob * 0.3 + bob * 0.7 * f64::from(wave)) as f32).clamp(-7.0, 4.0)
 }
 

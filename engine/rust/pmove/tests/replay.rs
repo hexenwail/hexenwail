@@ -9,7 +9,7 @@ use std::fmt::Write;
 #[test]
 fn frozen() {
     native::replay(include_str!("fixtures/records.txt"), &[
-        ("init", 1), ("cmd", 676), ("walk", 1), ("swim", 1), ("fatal", 1),
+        ("init", 1), ("cmd", 677), ("walk", 1), ("swim", 1), ("fatal", 1),
     ]);
 }
 

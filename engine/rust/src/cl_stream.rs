@@ -573,13 +573,17 @@ mod tests {
     use super::*;
     #[test]
     fn effect_angle_precision() {
+        use crate::orientation::{angles, horizontal_root, whole};
         let mut stream = Orientation::default();
         assert_eq!(stream.angles([0.0; 3]), [270.0, 0.0, 0.0]);
         // H2's fast root of 25 is 5.125, not the 5 used by HW impacts.
         assert_eq!(stream.angles([3.0, 4.0, 5.0]), [44.0, 53.0, 0.0]);
+        assert_eq!(angles([3.0, 4.0, 5.0], horizontal_root, whole), [45.0, 53.0, 0.0]);
+        // Widening the products before the sum would round this pitch up to 45.
+        assert_eq!(angles([4.5, 10.8, 11.7], horizontal_root, whole), [44.0, 67.0, 0.0]);
         let v = [100.0, -1.0, 0.0];
         assert_eq!(stream.angles(v), [0.0; 3]);
-        let projectile = crate::orientation::angles(v, fast_sqrt, |a| a as f32);
+        let projectile = angles(v, fast_sqrt, |a| a as f32);
         assert!((projectile[1] - 359.42706).abs() < 0.0001);
     }
 

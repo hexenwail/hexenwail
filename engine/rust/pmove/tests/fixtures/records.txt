@@ -677,4 +677,5 @@ cmd 673 82eb5b23c4751d0e
 cmd 674 ffcbfcf43f54c5d2
 cmd 675 e9dc87cc54746d6f
 cmd 676 b1eb728fd056b76f
+cmd 677 d1748275642226b2
 fatal 42 PM_PointContents: bad node number
