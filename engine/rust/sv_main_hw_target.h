@@ -67,22 +67,12 @@ typedef struct sv_main_hw_facts_s
 	size_t	svs_last_heartbeat, svs_heartbeat_sequence;
 	/* H2: FS_USERDIR for writeip's FS_MakePath */
 	int	fs_userdir;
-	/* H3: one-character requests and replies A2A_PING, A2A_ACK,
-	 * A2A_NACK and A2S_ECHO */
-	int	a2a_ping, a2a_ack, a2a_nack, a2s_echo;
 	/* H4a: CVAR_CHANGED, the flag SV_CheckVars tests and clears */
 	int	cvar_changed;
-	/* H4b: S2C_CONNECTION, the byte a new client is accepted with; the
-	 * three protocols a client can get (PROTOCOL_VERSION,
-	 * PROTOCOL_VERSION_EXT and PROTOCOL_VERSION_HEXENWAIL_1);
-	 * NUM_SPAWN_PARMS; and the length of client_t's whensaid */
-	int	s2c_connection, protocol_version, protocol_version_ext;
-	int	protocol_version_hexenwail_1, num_spawn_parms, whensaid_count;
+	/* H4b: NUM_SPAWN_PARMS and the length of client_t's whensaid */
+	int	num_spawn_parms, whensaid_count;
 	/* H4c: STATFRAMES, the frames SV_Frame's timing statistics latch over */
 	int	statframes;
-	/* I1: S2M_HEARTBEAT and S2M_SHUTDOWN, the bytes the masters are told
-	 * with; and PORT_SERVER, the port SV_InitNet opens without -port */
-	int	s2m_heartbeat, s2m_shutdown, port_server;
 	float **def_losses, **att_losses;
 	/* I2: engine version used at startup. */
 	double	engine_version;

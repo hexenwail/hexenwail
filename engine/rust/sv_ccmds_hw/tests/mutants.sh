@@ -25,13 +25,13 @@ ln -s "$crate/../hexenworld" "$work/hexenworld"
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
 	'CONTROL|a comment changes|s/make a master server current\./make a master server current, once./'
-	'KILL|master port left in host order|s/\(f\.port_master as u16\)\.to_be\(\)/(f.port_master as u16)/'
+	'KILL|master port left in host order|s/\(PORT_MASTER as u16\)\.to_be\(\)/(PORT_MASTER as u16)/'
 	'KILL|setmaster sets the heartbeat clock to -9999|s/\*f\.last_heartbeat = -99999\.0/*f.last_heartbeat = -9999.0/'
 	'KILL|setmaster writes past master_adr again (#1179 undone)|s/if i > max && !none \{/if false \&\& i > max \&\& !none {/'
 	'KILL|setmaster keeps only seven masters (#1179 off by one)|s/if i > max && !none \{/if i >= max \&\& !none {/'
 	'KILL|setmaster past MAX_MASTERS ignores "none" (#1179)|s/if i > max && !none \{/if i > max {/'
 	'KILL|setmaster miscounts the ignored addresses (#1179)|s/Cmd_Argc\(\) - i\)/Cmd_Argc() - i - 1)/'
-	'KILL|setmaster pings with A2A_ACK|s/f\.a2a_ping as c_char/b'"'"'l'"'"' as c_char/'
+	'KILL|setmaster pings with A2A_ACK|s/A2A_PING as c_char/b'"'"'l'"'"' as c_char/'
 	'KILL|logfile never flushed|s/unsafe \{ fflush\(sv_logfile\) \};//'
 	'KILL|fraglogfile gives up after 999|s/while i < 1000 \{/while i < 999 {/'
 	'KILL|fraglogfile keeps the closed file on failure|s/(Can.t open any logfiles\.\\n"\);)\n            sv_fraglogfile = ptr::null_mut\(\);/$1/'

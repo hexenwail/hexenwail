@@ -88,9 +88,9 @@ mutants=(
 	'ARGS:KILL|-protocol taken when last|s/\Qi < argc.wrapping_sub(1)\E/i < argc/'
 	'KILL|argc read before COM_CheckParm|s/\Q    let i = unsafe { COM_CheckParm(\E/    let argc0 = unsafe { (*host_parms).argc };\n    let i = unsafe { COM_CheckParm(/; s/\Qunsafe { option_value(i) }\E/(if i != 0 \&\& i < argc0.wrapping_sub(1) { Some(unsafe { atoi(*(*host_parms).argv.add(i as usize + 1)) }) } else { None })/'
 	'ARGS:KILL|the protocol read from -protocol itself|s/\Q(*host_parms).argv.add(i as usize + 1)\E/(*host_parms).argv.add(i as usize)/'
-	'KILL|the protocol stored only when accepted|s/\Q        unsafe { PROTOCOL_OVERRIDE = p };\E\n//; s/\Q        if rules::supported(h, p) {\E/        if rules::supported(h, p) {\n            unsafe { PROTOCOL_OVERRIDE = p };/'
-	'KILL|100 refused|s/\Qp == h.protocol_version_hexenwail_1 || p == h.protocol_version_ext\E/p == h.protocol_version_ext/'
-	'KILL|the accepted values out of order in the error|s/\Q                    p,\E\n\Q                    h.protocol_version,\E\n\Q                    h.protocol_version_ext,\E\n\Q\E/                    p,\n                    h.protocol_version_ext,\n                    h.protocol_version,\n/'
+	'KILL|the protocol stored only when accepted|s/\Q        unsafe { PROTOCOL_OVERRIDE = p };\E\n//; s/\Q        if hw_protocol::supported(p) {\E/        if hw_protocol::supported(p) {\n            unsafe { PROTOCOL_OVERRIDE = p };/'
+	'KILL|100 refused|s/\Qif hw_protocol::supported(p) {\E/if p != PROTOCOL_VERSION_HEXENWAIL_1 \&\& hw_protocol::supported(p) {/'
+	'KILL|the accepted values out of order in the error|s/\Q                    p,\E\n\Q                    PROTOCOL_VERSION,\E\n\Q                    PROTOCOL_VERSION_EXT,\E\n\Q\E/                    p,\n                    PROTOCOL_VERSION_EXT,\n                    PROTOCOL_VERSION,\n/'
 	'KILL|the protocol line to the console|s/\Q            unsafe { CON_Printf(PRINT_TERMONLY, c"Server using protocol %i\n".as_ptr(), p) };\E\n\Q\E/            unsafe { CON_Printf(PRINT_NORMAL, c"Server using protocol %i\\n".as_ptr(), p) };\n/'
 	# SV_Init: the subsystems
 	'KILL|membase read before -protocol|s/\Q        Memory_Init((*host_parms).membase, (*host_parms).memsize);\E\n\Q\E/        Memory_Init(mb0, (*host_parms).memsize);\n/; s/\Q    unsafe { CON_Printf(PRINT_TERMONLY, c"Host_Init\n".as_ptr()) };\E\n\Q\E/    let mb0 = unsafe { (*host_parms).membase };\n    unsafe { CON_Printf(PRINT_TERMONLY, c"Host_Init\\n".as_ptr()) };\n/'

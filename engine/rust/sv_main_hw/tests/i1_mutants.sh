@@ -60,8 +60,8 @@ mutants=(
 	'KILL|master address not printed|s/\Q            CON_Printf(PRINT_NORMAL, c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));\E\n//'
 	'KILL|select masters by ip|s/\Qif unsafe { (*adr).port } == 0\E/if unsafe { (*adr).ip[0] } == 0/'
 	# Master_Shutdown
-	'KILL|the shutdown sends 4 bytes|s/(\Qlet mut text = [h.s2m_shutdown as c_char,\E.*?), 0\];/$1, 0, 0];/'
-	'KILL|the shutdown says heartbeat|s/\Q[h.s2m_shutdown as c_char,\E/[h.s2m_heartbeat as c_char,/'
+	'KILL|the shutdown sends 4 bytes|s/(\Qlet mut text = [S2M_SHUTDOWN as c_char,\E.*?), 0\];/$1, 0, 0];/'
+	'KILL|the shutdown says heartbeat|s/\Q[S2M_SHUTDOWN as c_char,\E/[S2M_HEARTBEAT as c_char,/'
 	'KILL|the masters not told|s/\Q    unsafe { master_shutdown() };\E\n\Q\E//'
 	'KILL|the masters told after the logs|s/\Q    unsafe { master_shutdown() };\E\n\Q\E//; s/\Q    unsafe { NET_Shutdown() };\E\n\Q\E/    unsafe { master_shutdown() };\n    unsafe { NET_Shutdown() };\n/'
 	# SV_FinalMessage
@@ -83,7 +83,7 @@ mutants=(
 	'KILL|the network left up|s/\Q    unsafe { NET_Shutdown() };\E\n\Q\E//'
 	'KILL|the network down before the logs|s/\Q    unsafe { NET_Shutdown() };\E\n\Q\E//; s/\Q    unsafe { master_shutdown() };\E\n\Q\E/    unsafe { master_shutdown() };\n    unsafe { NET_Shutdown() };\n/'
 	# SV_InitNet
-	'KILL|another default port|s/\Q    let mut port = h.port_server;\E/    let mut port = h.port_server + 1;/'
+	'KILL|another default port|s/\Q    let mut port = PORT_SERVER;\E/    let mut port = PORT_SERVER + 1;/'
 	'ARGS:KILL|-port taken only before two more words|s/\Qi < argc.wrapping_sub(1)\E/i < argc.wrapping_sub(2)/'
 	'KILL|argc read before COM_CheckParm|s/\Q    let p = unsafe { COM_CheckParm(\E/    let argc0 = unsafe { (*host_parms).argc };\n    let p = unsafe { COM_CheckParm(/; s/\Qunsafe { option_value(p) }\E/(if p != 0 \&\& p < argc0.wrapping_sub(1) { Some(unsafe { atoi(*(*host_parms).argv.add(p as usize + 1)) }) } else { None })/'
 	'ARGS:KILL|the port read from -port itself|s/\Q(*host_parms).argv.add(i as usize + 1)\E/(*host_parms).argv.add(i as usize)/'

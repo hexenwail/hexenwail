@@ -69,13 +69,10 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (server_static_t, last_heartbeat),
 	offsetof (server_static_t, heartbeat_sequence),
 	FS_USERDIR,
-	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO,
 	CVAR_CHANGED,
-	S2C_CONNECTION, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
-	PROTOCOL_VERSION_HEXENWAIL_1, NUM_SPAWN_PARMS,
+	NUM_SPAWN_PARMS,
 	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0]),
 	STATFRAMES,
-	S2M_HEARTBEAT, S2M_SHUTDOWN, PORT_SERVER,
 	&sv_globals.defLosses, &sv_globals.attLosses,
 	ENGINE_VERSION
 };

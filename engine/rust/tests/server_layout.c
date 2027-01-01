@@ -24,7 +24,7 @@ LAYOUT (sv_spawn_hw_facts_t, SvSpawnHw_RustLayout, datagram, g_self, spawn_parms
 LAYOUT (sv_ucmd_hw_facts_t, SvUcmdHw_RustLayout, g_time, client_size, protocol_ext, dead_no);
 #elif defined(SV_CCMDS_HW_LAYOUT)
 #include "../sv_ccmds_hw_target.c"
-LAYOUT (sv_ccmds_hw_facts_t, SvCcmdsHw_RustLayout, g_time, client_size, master_port, st_attacker);
+LAYOUT (sv_ccmds_hw_facts_t, SvCcmdsHw_RustLayout, g_time, client_size, max_ospath, st_attacker);
 #else
 #error Select a server replay adapter
 #endif

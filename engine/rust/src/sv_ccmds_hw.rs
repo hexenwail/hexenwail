@@ -117,6 +117,7 @@
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use crate::shared_consts::{HW_MAX_CLIENTS, HW_MAX_SERVERINFO_STRING, MAX_QPATH};
+use crate::hw_protocol::{A2A_PING, PORT_MASTER};
 use crate::hw_redirect::RD_NONE;
 use core::ptr;
 
@@ -177,8 +178,6 @@ struct TargetFacts {
     v_health: usize,
     v_frags: usize,
     cvar_string: usize,
-    port_master: c_int,
-    a2a_ping: c_int,
     max_ospath: c_int,
     fs_userdir: c_int,
     it_shotgun: c_int,
@@ -246,7 +245,7 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::spawn_server,
     SV_SpawnServer, SV_TrySpawnServer, (server: *const c_char, startspot: *const c_char));
 
 server_facts!(SvCcmdsHw_TargetFacts, SvCcmdsHw_RustLayout,
-    g_time, client_size, port_master, st_attacker);
+    g_time, client_size, max_ospath, st_attacker);
 use crate::libc_ffi::hw_print::{SV_BroadcastCommand, SV_BroadcastPrintf, SV_ClientPrintf};
 use crate::libc_ffi::{COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
 
@@ -421,7 +420,7 @@ unsafe extern "C" fn setmaster_f() {
         // SAFETY: the parser initialized this slot; no call sees the borrow.
         let port = unsafe { &mut (*adr).port };
         if *port == 0 {
-            *port = (f.port_master as u16).to_be();
+            *port = (PORT_MASTER as u16).to_be();
         }
 
         // SAFETY: release the port borrow before formatting the initialized
@@ -430,7 +429,7 @@ unsafe extern "C" fn setmaster_f() {
             CON_Printf(PRINT_NORMAL, c"Master server at %s\n".as_ptr(), NET_AdrToString(adr));
             con(c"Sending a ping.\n");
         }
-        let mut data = [f.a2a_ping as c_char, 0];
+        let mut data = [A2A_PING as c_char, 0];
         // SAFETY: synchronous send from two local bytes to the live master slot.
         unsafe { NET_SendPacket(2, data.as_mut_ptr().cast(), adr) };
         i += 1;
