@@ -459,9 +459,6 @@ pub struct Trace<E = *mut core::ffi::c_void> {
 /// host must only read the vectors and must not retain them after the call.
 #[cfg(any(feature = "sv_user_h2", feature = "sv_send_hw", feature = "sv_move"))]
 pub(crate) unsafe fn trace_point(start: &Vec3, end: &Vec3, kind: c_int, pass: *mut u8) -> Trace {
-    #[cfg(feature = "mathlib")]
-    use crate::vec3_origin;
-    #[cfg(not(feature = "mathlib"))]
     use crate::libc_ffi::vec3_origin;
 
     #[cfg(feature = "world_move")]
