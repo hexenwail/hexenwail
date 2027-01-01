@@ -34,14 +34,7 @@ extern "C" {
 const SVC_DISCONNECT: u8 = 2;
 use crate::svc_ops::{SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
 
-#[cfg(feature = "msg_io")]
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort, MSG_WriteString};
-#[cfg(not(feature = "msg_io"))]
-extern "C" {
-    fn MSG_WriteByte(msg: *mut SizeBufC, value: c_int);
-    fn MSG_WriteShort(msg: *mut SizeBufC, value: c_int);
-    fn MSG_WriteString(msg: *mut SizeBufC, value: *const c_char);
-}
 
 mod disconnect {
     #![forbid(unsafe_code)]

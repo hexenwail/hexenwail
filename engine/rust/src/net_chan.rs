@@ -54,13 +54,7 @@ pub(crate) mod imp {
     /// `OLD_AVG` from net.h: the rolling-average weight.
     const OLD_AVG: f64 = 0.99;
 
-    #[cfg(feature = "msg_io")]
     use crate::msg_io::{MSG_BeginReadingFrom, MSG_ReadLong, MSG_WriteLong};
-    #[cfg(not(feature = "msg_io"))]
-    extern "C" {
-        fn MSG_BeginReadingFrom(buf: *mut SizeBufC);
-        fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
-    }
     #[cfg(feature = "net_udp_hw")]
     use crate::net_udp_hw::{HWNET_AdrToString, HWNET_CompareAdr, HWNET_SendPacket, FROM, MESSAGE};
     #[cfg(not(feature = "net_udp_hw"))]
@@ -74,8 +68,6 @@ pub(crate) mod imp {
         static mut MESSAGE: SizeBufC;
     }
     use crate::libc_ffi::{realtime, CON_Printf};
-    #[cfg(not(feature = "msg_io"))]
-    use crate::libc_ffi::MSG_ReadLong;
 
     pub use crate::NetAdrC;
 
