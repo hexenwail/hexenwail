@@ -205,6 +205,7 @@ const OSPATH_BUF: usize = 4096;
 const SAY_SIZE: usize = 1024;
 /// STATFRAMES, pinned by sv_ccmds_hw_target.c.
 const STATFRAMES: c_int = 100;
+use crate::chat_tail::{open, Ending, Message};
 use crate::print_flags::PRINT_NORMAL;
 
 #[cfg(feature = "cmd")]
@@ -996,7 +997,7 @@ unsafe fn status_siege(cl: *mut u8) {
 /// The server thread owns command text, siege bindings and client queues.
 unsafe extern "C" fn consay_f() {
     let f = facts();
-    let mut text: [c_char; SAY_SIZE] = [0; SAY_SIZE];
+    let mut text = [0; SAY_SIZE];
 
     // SAFETY: the command frame is live.
     if unsafe { Cmd_Argc() } < 2 {
@@ -1005,18 +1006,16 @@ unsafe extern "C" fn consay_f() {
 
     // SAFETY: use the current map's siege bindings.
     let prefix = if unsafe { progs_have_siege() } { c"GOD SAYS: " } else { c"ServerAdmin: " };
-    // SAFETY: prefix and terminated command tail do not alias the local,
-    // nonempty text buffer. Finish the append before any client callback.
-    unsafe {
-        q_strlcpy(text.as_mut_ptr(), prefix.as_ptr(), SAY_SIZE);
-        let (tail, quoted) = crate::chat_tail::open(Cmd_Args());
-        crate::chat_tail::append(&mut text, tail, quoted);
-    }
+    let message = Message::new(&mut text, &[prefix.to_bytes()]);
+    // SAFETY: argc >= 2 supplies a terminated tail. Consume it before any
+    // client callback can replace the command.
+    let tail = open(unsafe { CStr::from_ptr(Cmd_Args()) });
+    message.finish(tail, Ending::Operator);
 
     // SAFETY: each spawned slot is live for its print; text is terminated.
     unsafe {
         for_each_spawned(|_, cl| {
-            SV_ClientPrintf(cl, f.print_chat, c"%s\n".as_ptr(), text.as_ptr());
+            SV_ClientPrintf(cl, f.print_chat, c"%s\n".as_ptr(), text.as_ptr().cast::<c_char>());
         });
     }
 }
