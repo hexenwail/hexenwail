@@ -429,8 +429,9 @@ derived_map() {
 	engine/rust/src/sv_edict_fields.rs    engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/sv_artifacts.rs       engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_artifacts.rs       engine/rust/sv_ents_hw/tests/sv_ents_hw_g3.c
-	engine/rust/src/sv_model_index.rs     engine/rust/sv_main/sv_main.notice
-	engine/rust/src/sv_model_index.rs     engine/rust/sv_spawn_hw/tests/original.c
+	engine/rust/src/sv_precache_index.rs  engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_precache_index.rs  engine/rust/sv_spawn_hw/tests/original.c
+	engine/rust/src/sv_precache_index.rs  engine/rust/sv_multicast_hw/tests/original.c
 	engine/rust/src/sv_baseline.rs        engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_baseline.rs        engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_appearance.rs      engine/rust/sv_main/sv_main.notice
