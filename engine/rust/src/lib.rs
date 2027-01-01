@@ -166,6 +166,27 @@ pub(crate) mod libm_math {
     }
 }
 
+// Client-to-server opcodes. Only the bytes in message_opcodes.h are common;
+// in particular, 5 and 6 select different payloads in the two protocols.
+#[allow(dead_code)]
+pub(crate) mod clc_ops {
+    pub const CLC_BAD: u8 = 0;
+    pub const CLC_NOP: u8 = 1;
+    pub const CLC_MOVE: u8 = 3;
+    pub const CLC_STRINGCMD: u8 = 4;
+
+    // Hexen II protocol.h
+    pub const CLC_DISCONNECT: u8 = 2;
+    pub const CLC_INV_SELECT: u8 = 5;
+    pub const CLC_FRAME: u8 = 6;
+
+    // HexenWorld protocol.h
+    pub const HW_CLC_DELTA: u8 = 5;
+    pub const HW_CLC_TMOVE: u8 = 6;
+    pub const HW_CLC_INV_SELECT: u8 = 7;
+    pub const HW_CLC_GET_EFFECT: u8 = 8;
+}
+
 // Server-to-client opcodes used by both writers and readers. The common
 // wire values live in engine/h2shared/message_opcodes.h; others are protocol-specific.
 #[allow(dead_code)]

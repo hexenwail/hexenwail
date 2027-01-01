@@ -358,9 +358,6 @@ pub unsafe extern "C" fn MSG_WriteString(sb: *mut SizeBufC, s: *const c_char) {
     unsafe { SZ_Write(sb, src.cast(), len) };
 }
 
-#[cfg(not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target")))]
-pub(crate) const CLC_STRINGCMD: u8 = 4;
-
 /// Both client protocols frame a reliable command as clc_stringcmd and
 /// one NUL-terminated string. Keep the reservations separate: overflow
 /// on the text must restart the buffer exactly as the two writes did.
@@ -373,7 +370,7 @@ pub(crate) const CLC_STRINGCMD: u8 = 4;
 pub unsafe extern "C" fn MSG_WriteStringCmd(sb: *mut SizeBufC, command: *const c_char) {
     // SAFETY: the caller supplies the live buffer and disjoint command.
     unsafe {
-        MSG_WriteByte(sb, CLC_STRINGCMD.into());
+        MSG_WriteByte(sb, crate::clc_ops::CLC_STRINGCMD.into());
         MSG_WriteString(sb, command);
     }
 }

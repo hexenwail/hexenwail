@@ -11,8 +11,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // hwsv only. A clc_move runs sv_user_hw.rs's replay directly when it is
-// linked. Server opcodes come from svc_ops; the C adapter supplies layouts,
-// globals and client command numbers. The C is frozen in
+// linked. Wire opcodes come from clc_ops and svc_ops; the C adapter supplies
+// layouts, globals and target constants. The C is frozen in
 // engine/rust/sv_ucmd_hw/tests/original.c, which supplies the command
 // and message records for the replay.
 //
@@ -74,6 +74,10 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use core::ptr;
 
+use crate::clc_ops::{
+    CLC_MOVE, CLC_NOP, CLC_STRINGCMD, HW_CLC_DELTA, HW_CLC_GET_EFFECT, HW_CLC_INV_SELECT,
+    HW_CLC_TMOVE,
+};
 use crate::cvar::movement::sv_maxspeed;
 use crate::cvar::roll::{cl_rollangle, cl_rollspeed};
 use crate::cvar::{download, CvarC, Cvar_RegisterVariable};
@@ -203,13 +207,6 @@ struct TargetFacts {
     print_chat: c_int,
     print_sound: c_int,
     rd_client: c_int,
-    clc_nop: c_int,
-    clc_move: c_int,
-    clc_stringcmd: c_int,
-    clc_delta: c_int,
-    clc_tmove: c_int,
-    clc_inv_select: c_int,
-    clc_get_effect: c_int,
 }
 
 /// client_t's name[32], pinned by sv_ucmd_hw_target.c.
@@ -269,12 +266,11 @@ extern "C" {
 use crate::libc_ffi::hw_print::{SV_BroadcastPrintf, SV_ClientPrintf, SV_EndRedirect};
 use crate::libc_ffi::{abort, CON_Printf, EDICT_NUM, GetEdictFieldValue, NUM_FOR_EDICT, PR_GetString, PR_SetEngineString, va};
 server_facts!(SvUcmdHw_TargetFacts, SvUcmdHw_RustLayout,
-    g_time, client_size, cs_connected, clc_get_effect);
+    g_time, client_size, cs_connected, rd_client);
 
 mod rules {
     #![forbid(unsafe_code)]
 
-    use super::TargetFacts;
     use crate::c_cast::cvt_c_f64;
 
     pub(super) enum Command {
@@ -303,24 +299,6 @@ mod rules {
             b"nextdl" => Command::NextDownload,
             b"ptrack" => Command::Track,
             _ => Command::Unknown,
-        }
-    }
-
-    pub(super) enum Message {
-        End, Nop, Delta, Move, StringCmd, Teleport, Inventory, Effect, Unknown,
-    }
-
-    pub(super) fn message(c: i32, f: &TargetFacts) -> Message {
-        match c {
-            -1 => Message::End,
-            _ if c == f.clc_nop => Message::Nop,
-            _ if c == f.clc_delta => Message::Delta,
-            _ if c == f.clc_move => Message::Move,
-            _ if c == f.clc_stringcmd => Message::StringCmd,
-            _ if c == f.clc_tmove => Message::Teleport,
-            _ if c == f.clc_inv_select => Message::Inventory,
-            _ if c == f.clc_get_effect => Message::Effect,
-            _ => Message::Unknown,
         }
     }
 
@@ -1312,7 +1290,6 @@ crate::vm_export!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, execute_c
 /// edict and message buffer. The server thread owns the level and packet
 /// reader. Its client slots remain allocated even when a command drops one.
 pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
-    use rules::Message;
     let f = facts();
     let this = c"SV_ExecuteClientMessage".as_ptr();
     let frames = cl.wrapping_add(f.frames);
@@ -1351,15 +1328,19 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
             return unsafe { drop_client(cl) };
         }
 
-        // SAFETY: MSG_ReadByte checks the current packet and returns -1 at end.
-        match rules::message(unsafe { MSG_ReadByte() }, f) {
-            Message::End => return Ok(()),
-            Message::Nop => (),
-            Message::Delta => {
+        // SAFETY: MSG_ReadByte checks the current packet. Only -1 ends it;
+        // a literal 0xff is an unknown command, unlike H2's signed read.
+        let cmd = unsafe { MSG_ReadByte() };
+        if cmd == -1 {
+            return Ok(());
+        }
+        match cmd as u8 {
+            CLC_NOP => (),
+            HW_CLC_DELTA => {
                 // SAFETY: store the next byte in the originating client's int.
                 unsafe { *at::<c_int>(cl, f.delta_sequence) = MSG_ReadByte() };
             }
-            Message::Move => {
+            CLC_MOVE => {
                 let mut oldest = core::mem::MaybeUninit::<UsercmdC>::uninit();
                 let mut oldcmd = core::mem::MaybeUninit::<UsercmdC>::uninit();
                 let mut newcmd = core::mem::MaybeUninit::<UsercmdC>::uninit();
@@ -1377,11 +1358,11 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                 // SAFETY: all three decoded commands live through synchronous replay.
                 unsafe { replay_commands(cl, oldest.as_ptr(), oldcmd.as_ptr(), newcmd.as_ptr())? };
             }
-            Message::StringCmd => {
+            CLC_STRINGCMD => {
                 // SAFETY: tokenize the reader's terminated string before reusing it.
                 unsafe { execute_user_command(MSG_ReadString())? };
             }
-            Message::Teleport => {
+            HW_CLC_TMOVE => {
                 // SAFETY: consume all coordinates even for non-spectators.
                 let origin = unsafe { [MSG_ReadCoord(), MSG_ReadCoord(), MSG_ReadCoord()] };
                 // SAFETY: consult the live host after any preceding user command.
@@ -1395,14 +1376,14 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                     }
                 }
             }
-            Message::Inventory => {
+            HW_CLC_INV_SELECT => {
                 // SAFETY: the originating client supplies the target edict.
                 unsafe {
                     let item = MSG_ReadByte();
                     *at::<c_float>(edict_of(cl), f.v_inventory) = item as c_float;
                 }
             }
-            Message::Effect => {
+            HW_CLC_GET_EFFECT => {
                 // SAFETY: read a single packet byte; -1 is not an effect index.
                 let c = unsafe { MSG_ReadByte() };
                 // SAFETY: this server thread owns the pool until the next callback.
@@ -1415,7 +1396,7 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                     }
                 }
             }
-            Message::Unknown => {
+            _ => {
                 // SAFETY: the diagnostic takes a literal and cl is a live slot.
                 unsafe { CON_Printf(PRINT_NORMAL, c"%s: unknown command char\n".as_ptr(), this) };
                 // SAFETY: do not consume more bytes after this disconnect.
