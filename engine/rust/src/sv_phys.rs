@@ -630,10 +630,10 @@ pub(crate) unsafe fn fly_move(ent: *mut u8, time: f32, steptrace: *mut Trace) ->
     let primal = unsafe { *velocity };
     motion::fly(time, primal, |slide, current| {
         // SAFETY: each bump starts in the same allocated slot, with live bounds.
-        let mut end = slide.endpoint(unsafe { *origin }, current);
+        let end = slide.endpoint(unsafe { *origin }, current);
         // SAFETY: the world and mover are current; end is local to this trace.
         let trace = unsafe {
-            SV_Move(origin.cast(), v(ent, f.v_mins), v(ent, f.v_maxs), end.as_mut_ptr(), 0, ent)
+            SV_Move(origin.cast(), v(ent, f.v_mins), v(ent, f.v_maxs), end.as_ptr(), 0, ent)
         };
         if trace.allsolid != 0 {
             return Ok(Bump::Trapped);
@@ -758,11 +758,11 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
         (f, pf(), v(ent, f.v_origin), v(ent, f.v_mins), v(ent, f.v_maxs))
     };
     // SAFETY: both input vectors and the mover's scalar fields are readable.
-    let (mut end, mode) = unsafe {
+    let (end, mode) = unsafe {
         motion::push(f, p, *origin.cast(), *push.cast(), *v(ent, f.v_movetype), *v(ent, f.v_solid))
     };
     // SAFETY: bounds and start are in the active world, end is local.
-    let mut trace = unsafe { SV_Move(origin, mins, maxs, end.as_mut_ptr(), mode, ent) };
+    let mut trace = unsafe { SV_Move(origin, mins, maxs, end.as_ptr(), mode, ent) };
     let tent = trace.ent.cast::<u8>();
     // SAFETY: re-read solid and movetype from the mover after the move.
     let (mt, solid) = unsafe { (*v(ent, f.v_movetype), *v(ent, f.v_solid)) };
@@ -791,7 +791,7 @@ pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Tra
                 // SAFETY: the first trace hit a monster or player. Retrace
                 // through it, but run touch at the first impact position.
                 unsafe {
-                    trace = SV_Move(origin, mins, maxs, end.as_mut_ptr(), f.move_phase, ent);
+                    trace = SV_Move(origin, mins, maxs, end.as_ptr(), f.move_phase, ent);
                     *origin.cast::<Vec3>() = impact_pos;
                     impact(ent, tent)?;
                 }

@@ -62,11 +62,11 @@ use crate::libc_ffi::GetEdictFieldValue;
 #[repr(C)]
 struct MoveClip {
     bounds: Bounds,
-    mins: *mut f32,
-    maxs: *mut f32,
+    mins: *const f32,
+    maxs: *const f32,
     monster: Bounds,
-    start: *mut f32,
-    end: *mut f32,
+    start: *const f32,
+    end: *const f32,
     trace: Trace,
     type_: c_int,
     passedict: *mut u8,
@@ -356,10 +356,10 @@ pub unsafe extern "C" fn SV_TestEntityPosition(ent: *mut u8) -> *mut u8 {
 /// satisfy `SV_HullForEntity` for this target. No simultaneous hull queries.
 unsafe fn sv_clip_move_to_entity(
     ent: *mut u8,
-    start: *mut f32,
-    mins: *mut f32,
-    maxs: *mut f32,
-    end: *mut f32,
+    start: *const f32,
+    mins: *const f32,
+    maxs: *const f32,
+    end: *const f32,
     move_ent: *mut u8,
     type_: c_int,
 ) -> Trace {
@@ -456,7 +456,7 @@ unsafe fn sv_clip_to_links(root: *mut AreaNode, clip: &mut MoveClip) {
             f, clip.type_, pass, &clip.bounds, &mut clip.trace, contacts,
             |touch, monster| {
                 let (mins, maxs) = if monster {
-                    (clip.monster.min.as_mut_ptr(), clip.monster.max.as_mut_ptr())
+                    (clip.monster.min.as_ptr(), clip.monster.max.as_ptr())
                 } else {
                     (clip.mins, clip.maxs)
                 };
@@ -489,10 +489,10 @@ unsafe fn sv_clip_to_links(root: *mut AreaNode, clip: &mut MoveClip) {
 /// valid. The edict arena, links and vectors must stay live until return.
 #[no_mangle]
 pub unsafe extern "C" fn SV_Move(
-    start: *mut f32,
-    mins: *mut f32,
-    maxs: *mut f32,
-    end: *mut f32,
+    start: *const f32,
+    mins: *const f32,
+    maxs: *const f32,
+    end: *const f32,
     type_: c_int,
     passedict: *mut u8,
 ) -> Trace {

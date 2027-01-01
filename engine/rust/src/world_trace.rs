@@ -451,6 +451,35 @@ pub struct Trace<E = *mut core::ffi::c_void> {
     pub ent: E,
 }
 
+/// Trace a point using the server's shared zero bounds.
+///
+/// # Safety
+/// The simulation thread must own the live collision world and scratch hull.
+/// `pass` must be a live mover with valid hull selection. The engine or replay
+/// host must only read the vectors and must not retain them after the call.
+#[cfg(any(feature = "sv_user_h2", feature = "sv_send_hw", feature = "sv_move"))]
+pub(crate) unsafe fn trace_point(start: &Vec3, end: &Vec3, kind: c_int, pass: *mut u8) -> Trace {
+    #[cfg(feature = "mathlib")]
+    use crate::vec3_origin;
+    #[cfg(not(feature = "mathlib"))]
+    use crate::libc_ffi::vec3_origin;
+
+    #[cfg(feature = "world_move")]
+    use crate::world_move::SV_Move;
+    #[cfg(not(feature = "world_move"))]
+    extern "C" {
+        fn SV_Move(
+            start: *const f32, mins: *const f32, maxs: *const f32, end: *const f32,
+            kind: c_int, pass: *mut u8,
+        ) -> Trace;
+    }
+
+    let zero = (&raw const vec3_origin).cast::<f32>();
+    // SAFETY: the caller provides the world and mover. Both bounds alias
+    // the same read-only input; no reference to engine storage is needed.
+    unsafe { SV_Move(start.as_ptr(), zero, zero, end.as_ptr(), kind, pass) }
+}
+
 #[cfg(any(feature = "world_move", feature = "pmovetst"))]
 impl<E> Trace<E> {
     // A hull starts solid until the walk finds open space. The caller seeds

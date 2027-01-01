@@ -75,7 +75,7 @@ use crate::movement::STEP_SIZE;
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, World_SvEdicts};
 use crate::world_link::{link_edict, VmResult};
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
-use crate::world_trace::{solid_corners, Trace, CONTENTS_EMPTY};
+use crate::world_trace::{solid_corners, trace_point, Trace, CONTENTS_EMPTY};
 
 #[cfg(not(feature = "world_trace_hw"))]
 #[path = "sv_pursuit.rs"]
@@ -115,9 +115,6 @@ extern "C" {
     fn PF_changeyaw();
 }
 use crate::c_rand as rand;
-
-/// `vec3_origin`: always zero, and only ever read through these calls.
-static ZERO: [f32; 3] = [0.0; 3];
 
 type Point = [f32; 3];
 
@@ -225,28 +222,25 @@ mod server {
             unsafe { solid_corners(world_hull(0), mins, maxs) }
         }
 
-        pub(super) fn trace_down(self, mut start: Point, mut stop: Point) -> Trace {
+        pub(super) fn trace_down(self, start: Point, stop: Point) -> Trace {
             // SAFETY: The slot is live. Temporarily request point-hull
             // selection; SV_Move does not link or run touch callbacks.
             let hull = unsafe { v(self.0, self.layout().v_hull) };
             let saved = unsafe { hull.replace(0.0) };
-            // SAFETY: All vectors are live and SV_Move reads bounds only.
-            let trace = unsafe {
-                SV_Move(start.as_mut_ptr(), ZERO.as_ptr().cast_mut(), ZERO.as_ptr().cast_mut(),
-                        stop.as_mut_ptr(), 1, self.0)
-            };
+            // SAFETY: the world and mover are live; both endpoints are local.
+            let trace = unsafe { trace_point(&start, &stop, 1, self.0) };
             // SAFETY: Restore the same slot before any diagnostic or link.
             unsafe { *hull = saved };
             trace
         }
 
-        pub(super) fn sweep(self, mut start: Point, mut end: Point) -> Trace {
+        pub(super) fn sweep(self, start: Point, end: Point) -> Trace {
             let f = self.layout();
             // SAFETY: The slot supplies the two bounds. The endpoints are
             // stack vectors, and the non-linking trace retains no pointers.
             unsafe {
-                SV_Move(start.as_mut_ptr(), v(self.0, f.v_mins), v(self.0, f.v_maxs),
-                        end.as_mut_ptr(), 0, self.0)
+                SV_Move(start.as_ptr(), v(self.0, f.v_mins), v(self.0, f.v_maxs),
+                        end.as_ptr(), 0, self.0)
             }
         }
 

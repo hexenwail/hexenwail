@@ -50,6 +50,7 @@ use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::sv_clientdata;
 use crate::vm_callback::VmResult;
+use crate::world_trace::trace_point;
 
 use crate::Vec3;
 
@@ -133,25 +134,6 @@ struct TargetFacts {
     normal: c_uint,
 }
 
-#[cfg(not(feature = "world_move"))]
-/// `trace_t`, hexenworld/server/world.h; only `ent` is read.
-#[repr(C)]
-struct Trace {
-    allsolid: c_int,
-    startsolid: c_int,
-    inopen: c_int,
-    inwater: c_int,
-    fraction: f32,
-    endpos: Vec3,
-    normal: Vec3,
-    dist: f32,
-    ent: *mut u8,
-}
-
-#[cfg(all(feature = "mathlib", not(target_family = "wasm")))]
-use crate::vec3_origin;
-#[cfg(not(all(feature = "mathlib", not(target_family = "wasm"))))]
-use crate::libc_ffi::vec3_origin;
 #[cfg(all(feature = "net_chan", any(unix, windows)))]
 use crate::net_chan::imp::{
     HWNetchan_Transmit as Netchan_Transmit,
@@ -176,14 +158,6 @@ extern "C" {
 use crate::sv_main_hw::SV_FullClientUpdate;
 #[cfg(not(feature = "sv_main_hw"))]
 use crate::libc_ffi::SV_FullClientUpdate;
-#[cfg(feature = "world_move")]
-use crate::world_move::SV_Move;
-#[cfg(not(feature = "world_move"))]
-extern "C" {
-    fn SV_Move(
-        start: *const f32, mins: *const f32, maxs: *const f32, end: *const f32, kind: c_int, passedict: *mut u8,
-    ) -> Trace;
-}
 
 crate::vm_import!(feature = "sv_main_hw", sv_main_hw::drop_client,
     SV_DropClient, SV_TryDropClient, (drop: *mut u8));
@@ -557,12 +531,9 @@ unsafe fn update_piv() {
                 let mut org2 = to;
                 org2[2] += 24.0;
 
-                let origin = (&raw mut vec3_origin).cast::<f32>();
-                // SAFETY: both stack points and the shared zero bounds are
-                // valid for a synchronous trace through the loaded world.
-                let trace = unsafe {
-                    SV_Move(org1.as_mut_ptr(), origin, origin, org2.as_mut_ptr(), 0, edict_of(*hc))
-                };
+                // SAFETY: the current host has a live edict in the loaded
+                // world. Only local endpoints are borrowed across the trace.
+                let trace = unsafe { trace_point(&org1, &org2, 0, edict_of(*hc)) };
                 // SAFETY: the partner slot and its edict survive SV_Move.
                 let partner = unsafe { edict_of(other) };
                 if trace.ent == partner.cast() {

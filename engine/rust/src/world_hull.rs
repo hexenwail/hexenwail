@@ -327,8 +327,8 @@ mod selection {
 #[no_mangle]
 pub unsafe extern "C" fn SV_HullForEntity(
     ent: *mut u8,
-    mins: *mut f32,
-    maxs: *mut f32,
+    mins: *const f32,
+    maxs: *const f32,
     offset: *mut f32,
     move_ent: *mut u8,
 ) -> *mut Hull {
