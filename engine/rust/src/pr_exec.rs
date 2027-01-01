@@ -9,7 +9,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::c_char;
+use core::ffi::{c_char, c_int};
 #[cfg(not(feature = "pr_exec_live"))]
 use core::slice;
 
@@ -23,11 +23,13 @@ mod random;
 extern "C" {
     // The frame driver and CSQC switch operate on the same active VM.
     pub(super) static mut pr_xfunction: *mut Function;
-    pub(super) static mut pr_xstatement: i32;
-    pub(super) static mut pr_argc: i32;
+    pub(super) static mut pr_xstatement: c_int;
+    pub(super) static mut pr_argc: c_int;
     #[cfg(any(feature = "pr_exec_live", feature = "pr_client"))]
     pub(super) static mut pr_trace: i32;
+}
 
+extern "C" {
     #[cfg(feature = "pr_exec_coverage")]
     fn VM_Observed(op: u16);
     #[cfg_attr(feature = "pr_exec_live", link_name = "VM_TryString")]
