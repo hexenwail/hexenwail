@@ -1649,7 +1649,7 @@ mod live {
                 advance(&mut pos, 1.0, b.offset);
                 // SAFETY: a loaded world returns a live BSP leaf; consume
                 // its contents before any particle callback.
-                if unsafe { (*Mod_PointInLeaf(&pos, cl.world)).contents } != -3 {
+                if unsafe { (*Mod_PointInLeaf(&pos, cl.world)).contents } != crate::world_consts::CONTENTS_WATER {
                     return false;
                 }
                 // SAFETY: the client serializes libc RNG calls.
