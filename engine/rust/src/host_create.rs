@@ -171,7 +171,7 @@ pub unsafe extern "C" fn Host_Create_f() {
     unsafe { spawn::place(&mut *ent, class, r_origin, vpn) };
     // SAFETY: self is a VM byte offset into the active map's edict arena.
     unsafe {
-        *sv_globals.self_entity = (ent as usize).wrapping_sub(sv.map.edicts as usize) as i32;
+        *sv_globals.self_entity = crate::edict_offset(sv.map.edicts.cast(), ent.cast());
         ignore_precache = 1;
     }
     // SAFETY: this program owns the index and name. Even cancellation returns

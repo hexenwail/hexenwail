@@ -227,7 +227,7 @@ pub unsafe extern "C" fn Host_Class_f() {
     unsafe {
         (*host_client).playerclass = class;
         (*edict).v.playerclass = class;
-        *sv_globals.self_entity = (edict as usize).wrapping_sub(sv.map.edicts as usize) as i32;
+        *sv_globals.self_entity = crate::edict_offset(sv.map.edicts.cast(), edict.cast());
     }
     // SAFETY: the weapon callback has its self argument and no borrowed
     // player state. Reacquire the stream only after a successful return.
