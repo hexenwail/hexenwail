@@ -243,6 +243,8 @@ pub(crate) mod game {
     #[no_mangle]
     pub static mut randomclass: CvarC = CvarC::new(c"randomclass", c"0", MODE_FLAGS);
     #[no_mangle]
+    pub static mut sv_aim: CvarC = CvarC::new(c"sv_aim", c"0.93", 0);
+    #[no_mangle]
     pub static mut sv_ce_scale: CvarC = CvarC::new(c"sv_ce_scale", if HW { c"1" } else { c"0" }, CVAR_ARCHIVE);
     #[no_mangle]
     pub static mut sv_ce_max_size: CvarC = CvarC::new(c"sv_ce_max_size", c"0", CVAR_ARCHIVE);
@@ -264,6 +266,7 @@ pub(crate) mod game {
         pub static mut coop: CvarC;
         pub static mut deathmatch: CvarC;
         pub static mut randomclass: CvarC;
+        pub static mut sv_aim: CvarC;
         pub static mut sv_ce_scale: CvarC;
         pub static mut sv_ce_max_size: CvarC;
     }
