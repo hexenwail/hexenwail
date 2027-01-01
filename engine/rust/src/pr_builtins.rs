@@ -312,6 +312,7 @@ pub unsafe extern "C" fn VM_Land(
 mod aim {
     #![forbid(unsafe_code)]
     use super::{Aim, Vec3};
+    use crate::sv_center::{center_axis, center_axis_f64};
     use crate::vector::{dot, length_f32};
     use core::array;
 
@@ -323,15 +324,10 @@ mod aim {
         v.map(|x| x * scale)
     }
 
-    // The box sum is float; the half and subtraction are double.
-    fn center(origin: f32, lo: f32, hi: f32) -> f64 {
-        origin as f64 + (lo + hi) as f64 * 0.5
-    }
-
     pub(super) fn in_radius(point: Vec3, (org, lo, hi): (Vec3, Vec3, Vec3), limit: f32) -> bool {
         let mut sum = 0.0;
         for j in 0..3 {
-            let d = (point[j] as f64 - center(org[j], lo[j], hi[j])) as f32;
+            let d = (point[j] as f64 - center_axis_f64(org[j], lo[j], hi[j])) as f32;
             sum += d * d;
             if sum > limit { return false; }
         }
@@ -346,7 +342,7 @@ mod aim {
     pub(super) fn candidate(
         a: &mut Aim, i: i32, (org, lo, hi): (Vec3, Vec3, Vec3), forward: Vec3,
     ) -> bool {
-        let end: Vec3 = array::from_fn(|j| center(org[j], lo[j], hi[j]) as f32);
+        let end: Vec3 = array::from_fn(|j| center_axis(org[j], lo[j], hi[j]));
         let dir = direction(array::from_fn(|j| end[j] - a.start[j]));
         let score = dot(dir, forward);
         if score < a.best_score { return false; }

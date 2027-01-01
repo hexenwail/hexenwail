@@ -17,6 +17,9 @@ pub mod cvar;
 #[path = "../../src/orientation.rs"]
 mod orientation;
 #[cfg(feature = "world_trace_hw")]
+#[path = "../../src/sv_center.rs"]
+mod sv_center;
+#[cfg(feature = "world_trace_hw")]
 #[path = "../../src/pr_builtins.rs"]
 mod pr_builtins;
 #[cfg(feature = "world_trace_hw")]

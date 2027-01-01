@@ -294,8 +294,7 @@ mod walk {
         water::depth(|probe| {
             let z = match probe {
                 Probe::Feet => origin[2] + mins + 1.0,
-                // Sum in float before the double midpoint.
-                Probe::Waist => (origin[2] as f64 + (mins + maxs) as f64 * 0.5) as f32,
+                Probe::Waist => crate::sv_center::center_axis(origin[2], mins, maxs),
                 Probe::Eyes => origin[2] + eyes,
             };
             contents([origin[0], origin[1], z])

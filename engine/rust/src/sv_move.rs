@@ -437,7 +437,7 @@ mod steps {
             stop[2] -= 2.0 * STEP_SIZE;
             actor.trace_down(start, stop)
         };
-        let center = |i: usize| ((mins[i] + maxs[i]) as f64 * 0.5) as f32;
+        let center = |i: usize| crate::sv_center::midpoint(mins[i], maxs[i]) as f32;
         let start = [center(0), center(1), mins[2]];
         let trace = down(start);
         if trace.fraction == 1.0 {
