@@ -50,8 +50,8 @@ def check_wiring(glquake: str, vidsdl: str, dds: str, imgcheck: str) -> list[str
 
     req("qboolean\tgl_have_astc = false;" in vidsdl,
         "gl_vidsdl.c must define gl_have_astc = false")
-    req("gl_have_s3tc = gl_have_rgtc = gl_have_bptc = gl_have_astc = false;" in vidsdl,
-        "gl_vidsdl.c -gpu init must reset gl_have_astc to false")
+    req("gl_have_astc = RG_SupportsCompressed (GL_COMPRESSED_RGBA_ASTC_4x4_KHR)" in vidsdl,
+        "gl_vidsdl.c -gpu init must probe gl_have_astc via RG_SupportsCompressed")
 
     gl_init = extract_fn(vidsdl, "static void GL_Init (void)")
     req('SDL_GL_ExtensionSupported("GL_KHR_texture_compression_astc_ldr")' in gl_init,
@@ -114,9 +114,9 @@ def run_mutants(glquake: str, vidsdl: str, dds: str, imgcheck: str) -> None:
          lambda s: s.replace("extern\tqboolean\tgl_have_astc;", "")),
         ("drop gl_astc.h include", "glquake",
          lambda s: s.replace('#include "gl_astc.h"', "")),
-        ("drop gl_have_astc -gpu reset", "vidsdl",
-         lambda s: s.replace("gl_have_s3tc = gl_have_rgtc = gl_have_bptc = gl_have_astc = false;",
-                             "gl_have_s3tc = gl_have_rgtc = gl_have_bptc = false;")),
+        ("drop gl_have_astc -gpu probe", "vidsdl",
+         lambda s: s.replace("gl_have_astc = RG_SupportsCompressed (GL_COMPRESSED_RGBA_ASTC_4x4_KHR)",
+                             "gl_have_astc = false && RG_SupportsCompressed (GL_COMPRESSED_RGBA_ASTC_4x4_KHR)")),
         ("drop KHR ASTC extension probe", "vidsdl",
          lambda s: s.replace('SDL_GL_ExtensionSupported("GL_KHR_texture_compression_astc_ldr")', "false")),
         ("drop OES ASTC extension probe", "vidsdl",

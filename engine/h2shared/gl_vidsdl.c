@@ -1727,7 +1727,17 @@ static void GL_Init_NullGL (void)
 	gl_max_samples = RG_MaxSamples ();
 	Con_Diagf (GL, "Maximum MSAA samples: %d\n", gl_max_samples);
 	R_TexBind_Init();
-	gl_have_s3tc = gl_have_rgtc = gl_have_bptc = gl_have_astc = false;
+	gl_have_s3tc = RG_SupportsCompressed (GL_COMPRESSED_RGBA_S3TC_DXT1_EXT) &&
+		       RG_SupportsCompressed (GL_COMPRESSED_RGBA_S3TC_DXT3_EXT) &&
+		       RG_SupportsCompressed (GL_COMPRESSED_RGBA_S3TC_DXT5_EXT);
+	gl_have_rgtc = RG_SupportsCompressed (GL_COMPRESSED_RED_RGTC1) &&
+		       RG_SupportsCompressed (GL_COMPRESSED_RG_RGTC2);
+	gl_have_bptc = RG_SupportsCompressed (GL_COMPRESSED_RGBA_BPTC_UNORM) &&
+		       RG_SupportsCompressed (GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM);
+	gl_have_astc = RG_SupportsCompressed (GL_COMPRESSED_RGBA_ASTC_4x4_KHR) &&
+		       RG_SupportsCompressed (GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR) &&
+		       RG_SupportsCompressed (GL_COMPRESSED_RGBA_ASTC_12x12_KHR) &&
+		       RG_SupportsCompressed (GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR);
 
 	/* Nothing behind GL, so no capability is real: GL_InitRendererCaps
 	 * would probe stubs.  Each phase of #340 turns its own on as it routes
@@ -1769,7 +1779,18 @@ static void GL_Init_NullGL (void)
 	gl_max_anisotropy = RG_MaxAnisotropy ();
 	Con_Diagf (GL, "Maximum anisotropy: %gx\n", (double) gl_max_anisotropy);
 	Con_Diagf (GL, "Renderer profile: %s\n", gl_renderer_caps.profile_name);
-	Con_Diagf (GL, "Texture compression: unavailable\n");
+	{
+		char compbuf[64] = "";
+		if (gl_have_s3tc)
+			q_strlcat (compbuf, "S3TC", sizeof(compbuf));
+		if (gl_have_rgtc)
+			q_strlcat (compbuf, compbuf[0] ? ", RGTC" : "RGTC", sizeof(compbuf));
+		if (gl_have_bptc)
+			q_strlcat (compbuf, compbuf[0] ? ", BPTC" : "BPTC", sizeof(compbuf));
+		if (gl_have_astc)
+			q_strlcat (compbuf, compbuf[0] ? ", ASTC" : "ASTC", sizeof(compbuf));
+		Con_Diagf (GL, "Texture compression: %s\n", compbuf[0] ? compbuf : "none");
+	}
 
 	R_PipelineResetState ();
 	R_Uniforms_Init();

@@ -126,7 +126,8 @@ void R_TexCompressedImage2D (GLenum target, GLuint tex, GLint level, GLenum inte
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
 	{
-		RG_NoteUnhandled ("R_TexCompressedImage2D (no block formats yet)");
+		RG_TexCompressedImage2D (target, tex, level, internalformat,
+					 width, height, imagesize, data);
 		return;
 	}
 #endif
