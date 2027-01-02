@@ -32,11 +32,13 @@ Three parts, each against the code as written:
             a deluxemap and the face has a direction (so a map without one
             draws as it did); the opaque world stage and every non-OIT world
             stage read it, the OIT twins (16 of 16 SDL_GPU samplers already)
-            do not; u_deluxe is WorldFrag's lmstyles.z, set only while the
-            atlas, the lightmap atlas and r_deluxemapping are all on, with
-            the atlas bound at DELUXEMAP_TMU, a unit of its own below
-            RT_MAX_TEXTURE_UNITS; the atlas is built with the lightmap atlas
-            and dropped with it; the loader runs right after the lighting.
+            do not; u_deluxe is WorldFrag's lmstyles.z, set while r_deluxemapping
+            is on and either the atlas or per-page deluxemaps are live, with
+            the active direction texture bound at DELUXEMAP_TMU (per-page binds
+            switching at all three per-page lightmap bind sites), a unit of its
+            own below RT_MAX_TEXTURE_UNITS; deluxemaps are built after the
+            atlas/per-page decision in GL_BuildLightmaps and dropped on
+            R_FreeWorldVBO; the loader runs right after the lighting.
 
 Then every mutant in MUTANTS must fail one of them.
 
@@ -609,6 +611,419 @@ def check_atlas(cc, td, texts):
 
 
 # ---------------------------------------------------------------------------
+# pages: LM_BuildDeluxemap, LM_DeleteDeluxemap, LM_BindSurfaceMaps,
+#        R_LightStyles_FrameSetup (both atlas and per-page gl_lmatlas 0 paths)
+
+PAGES_SHIM = r"""
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef unsigned char byte;
+typedef int qboolean;
+typedef unsigned int GLuint;
+typedef unsigned int GLenum;
+#define true 1
+#define false 0
+#define MAXLIGHTMAPS 4
+#define MAX_LIGHTMAPS 8
+#define MAX_MODELS 8
+#define LM_GUTTER 2
+#define BLOCK_WIDTH 16
+#define BLOCK_HEIGHT 16
+#define LM_ATLAS_COLS 2
+#define LM_ATLAS_WIDTH (LM_ATLAS_COLS * BLOCK_WIDTH)
+#define SURF_DRAWTILED 0x20
+#define DELUXEMAP_TMU 20
+#define LMSTYLE_TMU 10
+#define GL_TEXTURE_2D 0x0DE1
+#define GL_LINEAR 0x2601
+#define GL_CLAMP_TO_EDGE 0x812F
+#define GL_RGBA 0x1908
+#define GL_RGBA8 0x8058
+#define GL_RGBA16F 0x881A
+#define GL_UNSIGNED_BYTE 0x1401
+#define GL_NO_ERROR 0
+#define GL_OUT_OF_MEMORY 0x0505
+#define mod_brush 0
+#define mod_alias 1
+@MSURFLM@
+typedef struct {
+	int flags;
+	int extents[2];
+	int light_s, light_t;
+	int lightmaptexturenum;
+	byte styles[MAXLIGHTMAPS];
+	byte *samples;
+	const msurflm_t *lm;
+} msurface_t;
+@MACROS@
+typedef struct {
+	char name[64];
+	int type;
+	int numsurfaces;
+	msurface_t *surfaces;
+	byte *lightdata;
+	byte *deluxdata;
+} qmodel_t;
+static struct { qmodel_t *worldmodel; qmodel_t *model_precache[MAX_MODELS]; } cl;
+static struct { int integer; } r_deluxemapping = {1}, gl_overbright = {1};
+static GLuint lightmap_textures[MAX_LIGHTMAPS] = {101, 102, 103, 104, 105, 106, 107, 108};
+static GLuint lm_atlas_texture;
+static int lm_atlas_height;
+static int lm_pages_used;
+static qboolean lm_gpu_styles;
+static GLuint lm_style_layers[3];
+static GLuint lm_deluxe_texture;
+static GLuint lm_deluxe_pages_tex[MAX_LIGHTMAPS];
+static int lm_deluxe_pages;
+/* Simulate HDR lightmaps active so any accidental HDR internalformat leaks immediately */
+static GLenum lightmap_internalformat = GL_RGBA16F;
+static int lightmap_bytes = 8;
+
+/* Mock GL state */
+#define MAX_MOCK_TEX 64
+typedef struct {
+	int live;
+	GLenum internalfmt;
+	GLenum filter_min, filter_mag, wrap;
+	int w, h;
+	byte *pixels;
+} mock_tex_t;
+static mock_tex_t mock_tex[MAX_MOCK_TEX];
+static GLuint next_tex_id = 1;
+static GLuint slot_bound[32];
+static int slot_binds[32];
+static int reset_bindings_calls;
+static GLenum inject_gl_error = GL_NO_ERROR;
+static GLenum fail_next_upload = GL_NO_ERROR;
+static float last_lmstyles[3];
+
+static GLenum LM_GetError (void)
+{
+	GLenum e = inject_gl_error;
+	inject_gl_error = GL_NO_ERROR;
+	return e;
+}
+static void R_GenTextures (int n, GLuint *out)
+{
+	int i;
+	for (i = 0; i < n; i++)
+	{
+		GLuint id = next_tex_id++;
+		if (id >= MAX_MOCK_TEX) abort ();
+		memset (&mock_tex[id], 0, sizeof(mock_tex[id]));
+		mock_tex[id].live = 1;
+		out[i] = id;
+	}
+}
+static void R_DeleteTextures (int n, const GLuint *ids)
+{
+	int i;
+	for (i = 0; i < n; i++)
+	{
+		GLuint id = ids[i];
+		if (!id || id >= MAX_MOCK_TEX || !mock_tex[id].live)
+			abort ();
+		free (mock_tex[id].pixels);
+		memset (&mock_tex[id], 0, sizeof(mock_tex[id]));
+	}
+}
+static void R_BindTextureSlot (int slot, GLuint tex)
+{
+	if (slot < 0 || slot >= 32) abort ();
+	slot_bound[slot] = tex;
+	slot_binds[slot]++;
+}
+static void R_ResetTextureBindings (void) { reset_bindings_calls++; }
+static void R_TexSetFilter (GLenum tgt, GLuint tex, GLenum minf, GLenum magf)
+{
+	(void)tgt;
+	if (!tex || tex >= MAX_MOCK_TEX || !mock_tex[tex].live) abort ();
+	mock_tex[tex].filter_min = minf;
+	mock_tex[tex].filter_mag = magf;
+}
+static void R_TexSetWrap (GLenum tgt, GLuint tex, GLenum wrap)
+{
+	(void)tgt;
+	if (!tex || tex >= MAX_MOCK_TEX || !mock_tex[tex].live) abort ();
+	mock_tex[tex].wrap = wrap;
+}
+static void R_TexImage2D (GLenum tgt, GLuint tex, int level, GLenum internalfmt,
+			  int w, int h, GLenum fmt, GLenum type, const void *data)
+{
+	(void)tgt; (void)level; (void)fmt; (void)type;
+	if (!tex || tex >= MAX_MOCK_TEX || !mock_tex[tex].live) abort ();
+	free (mock_tex[tex].pixels);
+	mock_tex[tex].internalfmt = internalfmt;
+	mock_tex[tex].w = w;
+	mock_tex[tex].h = h;
+	mock_tex[tex].pixels = (byte *) malloc ((size_t)w * h * 4);
+	memcpy (mock_tex[tex].pixels, data, (size_t)w * h * 4);
+	if (fail_next_upload != GL_NO_ERROR)
+	{
+		inject_gl_error = fail_next_upload;
+		fail_next_upload = GL_NO_ERROR;
+	}
+}
+static qboolean LM_GpuStylesWanted (void) { return false; }
+static qboolean GL_LM_IsHDR (void) { return false; }
+static void R_RebuildAllLightmaps (void) {}
+static void R_SetWorldLMStyles (float on, float shift, float deluxe)
+{
+	last_lmstyles[0] = on;
+	last_lmstyles[1] = shift;
+	last_lmstyles[2] = deluxe;
+}
+#define Con_Printf(...) ((void)0)
+#define Con_Diagf(...) ((void)0)
+#define Con_Tracef(...) ((void)0)
+#define Con_Count(x) ""
+"""
+
+PAGES_DRIVER = r"""
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { fprintf (stderr, "PAGES FAIL %d: ", __LINE__); fprintf (stderr, __VA_ARGS__); fprintf (stderr, "\n"); fails++; } } while (0)
+
+static int count_live_tex (void)
+{
+	int i, n = 0;
+	for (i = 1; i < MAX_MOCK_TEX; i++)
+		if (mock_tex[i].live) n++;
+	return n;
+}
+
+static void check_px (const mock_tex_t *t, int x, int y, byte r, byte g, byte b, byte a, const char *what)
+{
+	const byte *p = t->pixels + ((size_t)y * t->w + x) * 4;
+	CHECK (p[0] == r && p[1] == g && p[2] == b && p[3] == a,
+	       "%s at (%d,%d): got (%u,%u,%u,%u) want (%u,%u,%u,%u)",
+	       what, x, y, p[0], p[1], p[2], p[3], r, g, b, a);
+}
+
+int main (void)
+{
+	/* Three surfaces on pages 0, 1, 2 with distinct light directions, plus a tiled
+	 * surface and a no-samples surface, plus a second brush model with no deluxdata. */
+	static byte lightdata[12 * 3];
+	static byte deluxdata[12 * 3];
+	msurface_t surfs[5], nodlx_surf;
+	qmodel_t world, bmod;
+	int i;
+
+	for (i = 0; i < 12; i++)
+	{
+		lightdata[i * 3 + 0] = 80;
+		lightdata[i * 3 + 1] = 80;
+		lightdata[i * 3 + 2] = 80;
+	}
+	/* Surface 0 (page 0, 2x2): +x -> (255, 128, 128, 255) */
+	for (i = 0; i < 4; i++) { deluxdata[i * 3 + 0] = 255; deluxdata[i * 3 + 1] = 128; deluxdata[i * 3 + 2] = 128; }
+	/* Surface 1 (page 1, 2x2): ericw +y -> shader -v -> (128, 0, 128, 255) */
+	for (i = 4; i < 8; i++) { deluxdata[i * 3 + 0] = 128; deluxdata[i * 3 + 1] = 255; deluxdata[i * 3 + 2] = 128; }
+	/* Surface 2 (page 2, 2x2): +z -> (128, 128, 255, 255) */
+	for (i = 8; i < 12; i++) { deluxdata[i * 3 + 0] = 128; deluxdata[i * 3 + 1] = 128; deluxdata[i * 3 + 2] = 255; }
+
+	memset (surfs, 0, sizeof(surfs));
+	for (i = 0; i < 3; i++)
+	{
+		surfs[i].extents[0] = 16;
+		surfs[i].extents[1] = 16;
+		surfs[i].light_s = 4;
+		surfs[i].light_t = 4;
+		surfs[i].lightmaptexturenum = i;
+		surfs[i].styles[0] = 0;
+		surfs[i].styles[1] = 255;
+		surfs[i].samples = lightdata + i * 4 * 3;
+	}
+	/* Surface 3: tiled (sky) with bogus coords — must be skipped */
+	surfs[3].flags = SURF_DRAWTILED;
+	surfs[3].lightmaptexturenum = 99;
+	surfs[3].light_s = -50;
+	/* Surface 4: no samples on page 0 at (10, 4) -> alpha 0 */
+	surfs[4].extents[0] = 0;
+	surfs[4].extents[1] = 0;
+	surfs[4].light_s = 10;
+	surfs[4].light_t = 4;
+	surfs[4].lightmaptexturenum = 0;
+	surfs[4].styles[0] = 0;
+	surfs[4].styles[1] = 255;
+	surfs[4].samples = NULL;
+
+	memset (&world, 0, sizeof(world));
+	strcpy (world.name, "maps/test.bsp");
+	world.type = mod_brush;
+	world.numsurfaces = 5;
+	world.surfaces = surfs;
+	world.lightdata = lightdata;
+	world.deluxdata = deluxdata;
+
+	memset (&nodlx_surf, 0, sizeof(nodlx_surf));
+	nodlx_surf.extents[0] = 0;
+	nodlx_surf.extents[1] = 0;
+	nodlx_surf.light_s = 10;
+	nodlx_surf.light_t = 10;
+	nodlx_surf.lightmaptexturenum = 1;
+	nodlx_surf.styles[0] = 0;
+	nodlx_surf.styles[1] = 255;
+	nodlx_surf.samples = lightdata;
+
+	memset (&bmod, 0, sizeof(bmod));
+	strcpy (bmod.name, "maps/b_door.bsp");
+	bmod.type = mod_brush;
+	bmod.numsurfaces = 1;
+	bmod.surfaces = &nodlx_surf;
+	bmod.lightdata = lightdata;
+	bmod.deluxdata = NULL;
+
+	cl.worldmodel = &world;
+	cl.model_precache[1] = &world;
+	cl.model_precache[2] = &bmod;
+
+	/* --- 1. Per-page mode (gl_lmatlas 0): lm_atlas_texture == 0, 3 pages --- */
+	lm_atlas_texture = 0;
+	lm_atlas_height = 0;
+	lm_pages_used = 3;
+	LM_BuildDeluxemap ();
+	CHECK (lm_deluxe_texture == 0, "per-page mode must not allocate lm_deluxe_texture");
+	CHECK (lm_deluxe_pages == 3, "per-page mode must allocate 3 pages, got %d", lm_deluxe_pages);
+	CHECK (count_live_tex () == 3, "expected 3 live textures, got %d", count_live_tex ());
+	for (i = 0; i < 3; i++)
+	{
+		const mock_tex_t *t = &mock_tex[lm_deluxe_pages_tex[i]];
+		CHECK (t->live && t->w == BLOCK_WIDTH && t->h == BLOCK_HEIGHT, "page %d dims", i);
+		CHECK (t->internalfmt == GL_RGBA8, "page %d must be GL_RGBA8 even under HDR lightmaps", i);
+		CHECK (t->filter_min == GL_LINEAR && t->filter_mag == GL_LINEAR && t->wrap == GL_CLAMP_TO_EDGE,
+		       "page %d sampler state", i);
+	}
+	/* Interior + gutter + background checks on each page */
+	check_px (&mock_tex[lm_deluxe_pages_tex[0]], 4, 4, 255, 128, 128, 255, "page0 interior");
+	check_px (&mock_tex[lm_deluxe_pages_tex[0]], 2, 2, 255, 128, 128, 255, "page0 gutter TL");
+	check_px (&mock_tex[lm_deluxe_pages_tex[0]], 7, 7, 255, 128, 128, 255, "page0 gutter BR");
+	check_px (&mock_tex[lm_deluxe_pages_tex[0]], 0, 0, 128, 128, 255, 0, "page0 bg");
+	check_px (&mock_tex[lm_deluxe_pages_tex[0]], 10, 4, 128, 128, 255, 0, "page0 no-samples");
+	check_px (&mock_tex[lm_deluxe_pages_tex[1]], 4, 4, 128, 0, 128, 255, "page1 interior");
+	check_px (&mock_tex[lm_deluxe_pages_tex[1]], 2, 2, 128, 0, 128, 255, "page1 gutter");
+	check_px (&mock_tex[lm_deluxe_pages_tex[1]], 10, 10, 128, 128, 255, 0, "page1 no-deluxdata model");
+	check_px (&mock_tex[lm_deluxe_pages_tex[2]], 4, 4, 128, 128, 255, 255, "page2 interior");
+
+	/* Frame setup in per-page mode: binds page 0 initially and enables u_deluxe */
+	memset (slot_bound, 0, sizeof(slot_bound));
+	memset (slot_binds, 0, sizeof(slot_binds));
+	r_deluxemapping.integer = 1;
+	R_LightStyles_FrameSetup ();
+	CHECK (last_lmstyles[2] == 1.0f, "per-page FrameSetup must enable u_deluxe");
+	CHECK (slot_bound[DELUXEMAP_TMU] == lm_deluxe_pages_tex[0] && slot_binds[DELUXEMAP_TMU] == 1,
+	       "per-page FrameSetup must bind page 0 to DELUXEMAP_TMU");
+
+	/* Per-surface binds switch DELUXEMAP_TMU to matching page */
+	for (i = 0; i < 3; i++)
+	{
+		LM_BindSurfaceMaps (&surfs[i]);
+		CHECK (slot_bound[1] == lightmap_textures[i], "slot 1 page %d", i);
+		CHECK (slot_bound[DELUXEMAP_TMU] == lm_deluxe_pages_tex[i], "deluxe slot page %d", i);
+	}
+
+	/* Out-of-range page must not read past lm_deluxe_pages_tex */
+	{
+		msurface_t oob = surfs[0];
+		int prev_binds = slot_binds[DELUXEMAP_TMU];
+		oob.lightmaptexturenum = 3;
+		LM_BindSurfaceMaps (&oob);
+		CHECK (slot_binds[DELUXEMAP_TMU] == prev_binds, "oob page must not bind deluxemap");
+	}
+
+	/* r_deluxemapping 0 disables both FrameSetup and per-surface deluxe binds */
+	memset (slot_bound, 0, sizeof(slot_bound));
+	memset (slot_binds, 0, sizeof(slot_binds));
+	r_deluxemapping.integer = 0;
+	R_LightStyles_FrameSetup ();
+	CHECK (last_lmstyles[2] == 0.0f, "r_deluxemapping 0 must disable u_deluxe");
+	CHECK (slot_binds[DELUXEMAP_TMU] == 0, "r_deluxemapping 0 must not bind DELUXEMAP_TMU");
+	LM_BindSurfaceMaps (&surfs[1]);
+	CHECK (slot_bound[1] == lightmap_textures[1] && slot_binds[DELUXEMAP_TMU] == 0,
+	       "r_deluxemapping 0 must skip per-page deluxemap bind");
+
+	/* --- 2. Transition per-page -> atlas: old pages deleted, single atlas built --- */
+	r_deluxemapping.integer = 1;
+	lm_atlas_texture = 55;
+	lm_atlas_height = 2 * BLOCK_HEIGHT;
+	LM_BuildDeluxemap ();
+	CHECK (lm_deluxe_pages == 0 && lm_deluxe_texture != 0, "atlas mode replaces pages");
+	CHECK (count_live_tex () == 1, "old per-page textures must be deleted, live=%d", count_live_tex ());
+	check_px (&mock_tex[lm_deluxe_texture], 4, 4, 255, 128, 128, 255, "atlas page0");
+	check_px (&mock_tex[lm_deluxe_texture], BLOCK_WIDTH + 4, 4, 128, 0, 128, 255, "atlas page1");
+	check_px (&mock_tex[lm_deluxe_texture], 4, BLOCK_HEIGHT + 4, 128, 128, 255, 255, "atlas page2");
+	memset (slot_bound, 0, sizeof(slot_bound));
+	memset (slot_binds, 0, sizeof(slot_binds));
+	R_LightStyles_FrameSetup ();
+	CHECK (last_lmstyles[2] == 1.0f && slot_bound[DELUXEMAP_TMU] == lm_deluxe_texture,
+	       "atlas FrameSetup must bind lm_deluxe_texture");
+	LM_BindSurfaceMaps (&surfs[1]);
+	CHECK (slot_bound[1] == lm_atlas_texture && slot_binds[DELUXEMAP_TMU] == 1,
+	       "atlas LM_BindSurfaceMaps must bind atlas and not rebind DELUXEMAP_TMU");
+
+	/* Stale lm_deluxe_texture with lm_atlas_texture == 0 must NOT enable deluxe */
+	lm_atlas_texture = 0;
+	R_LightStyles_FrameSetup ();
+	CHECK (last_lmstyles[2] == 0.0f, "atlas deluxemap must not be read when lm_atlas_texture == 0");
+
+	/* --- 3. Map without deluxemap: frees previous textures, allocates nothing --- */
+	world.deluxdata = NULL;
+	LM_BuildDeluxemap ();
+	CHECK (lm_deluxe_texture == 0 && lm_deluxe_pages == 0 && count_live_tex () == 0,
+	       "no-deluxemap map must leave 0 live textures");
+	R_LightStyles_FrameSetup ();
+	CHECK (last_lmstyles[2] == 0.0f, "no-deluxemap map must set u_deluxe = 0");
+
+	/* --- 4. Per-page error & bounds paths clean up cleanly --- */
+	world.deluxdata = deluxdata;
+	/* 4a: lm_pages_used == 0 -> no allocation */
+	lm_pages_used = 0;
+	LM_BuildDeluxemap ();
+	CHECK (lm_deluxe_pages == 0 && count_live_tex () == 0, "0 pages allocates nothing");
+	/* 4b: surface page >= lm_pages_used -> outside, cleaned up */
+	lm_pages_used = 2;	/* surfs[2] is on page 2 -> out of range! */
+	LM_BuildDeluxemap ();
+	CHECK (lm_deluxe_pages == 0 && count_live_tex () == 0, "oob page cleaned up");
+	/* 4c: surface rect spills past BLOCK_WIDTH -> outside, cleaned up */
+	lm_pages_used = 3;
+	surfs[0].light_s = BLOCK_WIDTH - 2;
+	LM_BuildDeluxemap ();
+	CHECK (lm_deluxe_pages == 0 && count_live_tex () == 0, "oob rect cleaned up");
+	surfs[0].light_s = 4;
+	/* 4d: driver GL error during upload -> cleaned up */
+	fail_next_upload = GL_OUT_OF_MEMORY;
+	LM_BuildDeluxemap ();
+	CHECK (lm_deluxe_pages == 0 && count_live_tex () == 0, "driver error cleaned up");
+
+	LM_DeleteDeluxemap ();
+	CHECK (count_live_tex () == 0, "final cleanup");
+	if (!fails)
+		printf ("ok\n");
+	return fails != 0;
+}
+"""
+
+
+def check_pages(cc, td, texts):
+    r, h = texts[RSURF], texts[GLMODH]
+    lm = h[h.index("typedef struct msurflm_s"):h.index("typedef struct msurface_s")]
+    macros = "\n".join(line for line in h.splitlines() if line.startswith("#define SURF_LM"))
+    src = (PAGES_SHIM.replace("@MSURFLM@", lm).replace("@MACROS@", macros)
+           + block(r, "static void LM_FillGutterBpp (", RSURF) + "\n"
+           + block(r, "static void LM_BindSurfaceMaps (", RSURF) + "\n"
+           + block(r, "static void LM_DeleteDeluxemap (", RSURF) + "\n"
+           + block(r, "static void LM_BuildDeluxemapBlock (", RSURF) + "\n"
+           + block(r, "static void LM_BuildDeluxemap (", RSURF) + "\n"
+           + block(r, "void R_LightStyles_FrameSetup (", RSURF) + "\n"
+           + PAGES_DRIVER)
+    exe = build(cc, td, "deluxe_pages", src)
+    out = execute(exe, "", "deluxemap atlas + per-page build/bind under ASan")
+    expect("ok" in out, "deluxe_pages did not print ok:\n" + out)
+
+
+# ---------------------------------------------------------------------------
 # pins
 
 def body(text, sig, where):
@@ -667,25 +1082,38 @@ def check_pins(texts):
 
     r = texts[RSURF]
     fs = body(r, "void R_LightStyles_FrameSetup (", RSURF)
-    expect("deluxe = lm_deluxe_texture && lm_atlas_texture && r_deluxemapping.integer;\n\tif (deluxe)\n"
-           "\t\tR_BindTextureSlot (DELUXEMAP_TMU, lm_deluxe_texture);" in fs,
-           "R_LightStyles_FrameSetup: the deluxemap is read only with its atlas, the lightmap atlas and "
-           "r_deluxemapping all on, and bound at DELUXEMAP_TMU when it is")
+    expect("deluxe = r_deluxemapping.integer &&\n"
+           "\t\t((lm_atlas_texture && lm_deluxe_texture) ||\n"
+           "\t\t (!lm_atlas_texture && lm_deluxe_pages > 0));\n"
+           "\tif (deluxe)\n"
+           "\t\tR_BindTextureSlot (DELUXEMAP_TMU, lm_atlas_texture ?\n"
+           "\t\t\tlm_deluxe_texture : lm_deluxe_pages_tex[0]);" in fs,
+           "R_LightStyles_FrameSetup: deluxemap is enabled for atlas or per-page mode when r_deluxemapping is on, "
+           "and bound at DELUXEMAP_TMU (atlas texture or page 0)")
     expect("gl_overbright.integer ? 1.0f : 2.0f,\n\t\t\t    deluxe ? 1.0f : 0.0f);" in fs,
            "R_LightStyles_FrameSetup: the switch must reach the world frame")
     bl = body(r, "void GL_BuildLightmaps (", RSURF)
-    expect("\t\tLM_SettleStyleLayers ();\n\t\tLM_BuildDeluxemap ();" in bl and
-           "\t\tLM_DeleteStyleLayers ();\n\t\tLM_DeleteDeluxemap ();" in bl,
-           "GL_BuildLightmaps: the deluxemap is built with the lightmap atlas and dropped without it")
+    expect("\tif (atlas_ok)\n\t{\n\t\tLM_SettleStyleLayers ();\n\t}\n\telse\n\t{" in bl and
+           "lm_atlas_texture = 0;\n\t\t\tR_ResetTextureBindings ();\n\t\t}\n\t}\n\tLM_BuildDeluxemap ();" in bl,
+           "GL_BuildLightmaps: LM_BuildDeluxemap must run for both atlas and per-page builds after lm_atlas_texture settles")
     expect("LM_DeleteDeluxemap ();" in body(r, "void R_FreeWorldVBO (", RSURF),
-           "R_FreeWorldVBO: the deluxemap goes with the lightmap atlas")
+           "R_FreeWorldVBO: the deluxemap goes with the lightmap atlas / pages")
     bd = body(r, "static void LM_BuildDeluxemap (", RSURF)
     expect("dir = (m->deluxdata && surf->samples) ?\n\t\t\t\tm->deluxdata + (surf->samples - m->lightdata) : NULL;" in bd,
            "LM_BuildDeluxemap: a face's directions sit at its samples' index in deluxdata")
-    expect("if (x0 < 0 || y0 < 0 || x0 + w > LM_ATLAS_WIDTH || y0 + h > lm_atlas_height)" in bd,
-           "LM_BuildDeluxemap: a rect outside the atlas must not be written")
-    expect("if (!any || !lm_atlas_texture || lm_atlas_height <= 0)\n\t\treturn;" in bd,
+    expect("if (page < 0 || x0 < 0 || y0 < 0 || x0 + w > LM_ATLAS_WIDTH || y0 + h > lm_atlas_height)" in bd and
+           "if (page < 0 || page >= lm_pages_used ||\n\t\t\t\t    x0 < 0 || y0 < 0 || x0 + w > BLOCK_WIDTH || y0 + h > BLOCK_HEIGHT)" in bd,
+           "LM_BuildDeluxemap: rects outside the atlas or lightmap page must not be written")
+    expect("if (!any)\n\t\treturn;" in bd,
            "LM_BuildDeluxemap: nothing to build for a map with no deluxemap")
+    expect("R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_pages_tex[i], 0, GL_RGBA8," in bd,
+           "LM_BuildDeluxemap: per-page deluxemaps must upload GL_RGBA8, independent of HDR lightmaps")
+    for fn in ("void R_LitWaterBindTextures (", "static void R_RenderBrushPolys (", "void R_RenderBrushPolyMTex ("):
+        expect("LM_BindSurfaceMaps (fa);" in body(r, fn, RSURF),
+               "%s: per-page lightmap bind site must bind matching deluxemap via LM_BindSurfaceMaps" % fn)
+    expect("(!lm_atlas_texture && s->lightmaptexturenum != first->lightmaptexturenum)" in
+           body(r, "static int R_BrushRunLength (", RSURF),
+           "R_BrushRunLength: per-page brush batching must split when lightmaptexturenum changes")
 
     expect("byte\t\t*deluxdata;" in texts[GLMODH], "gl_model.h: qmodel_t has no deluxdata")
 
@@ -719,6 +1147,7 @@ def check_pins(texts):
 PARTS = [
     ("loader", (BSPX, BSPXH, GLMOD, TEXTURE), check_loader),
     ("atlas", (RSURF, GLMODH), check_atlas),
+    ("pages", (RSURF, GLMODH), check_pages),
 ]
 
 
@@ -766,17 +1195,52 @@ MUTANTS = [
     (RSURF, "atlas: no gutter", "			dest[3] = 255;\n		}\n	}\n	LM_FillGutterBpp (block, stride, smax, tmax, 4);", "			dest[3] = 255;\n		}\n	}"),
     (RSURF, "atlas: not normalised", "				len = 1.0f / sqrtf (len);", "				len = 1.0f / 765.0f / 128.0f;"),
     (RSURF, "atlas: faces with no samples read", "	const byte	*lm = dir ? surf->samples : NULL;", "	const byte	*lm = surf->samples;"),
-    # gl_rsurf.c wiring
-    (RSURF, "wiring: r_deluxemapping ignored", "	deluxe = lm_deluxe_texture && lm_atlas_texture && r_deluxemapping.integer;",
-     "	deluxe = lm_deluxe_texture && lm_atlas_texture;"),
-    (RSURF, "wiring: read without the lightmap atlas", "	deluxe = lm_deluxe_texture && lm_atlas_texture && r_deluxemapping.integer;",
-     "	deluxe = lm_deluxe_texture && r_deluxemapping.integer;"),
-    (RSURF, "wiring: not bound", "	if (deluxe)\n		R_BindTextureSlot (DELUXEMAP_TMU, lm_deluxe_texture);\n", ""),
+    # gl_rsurf.c wiring (atlas + per-page gl_lmatlas 0)
+    (RSURF, "wiring: r_deluxemapping ignored",
+     "\tdeluxe = r_deluxemapping.integer &&\n\t\t((lm_atlas_texture && lm_deluxe_texture) ||\n\t\t (!lm_atlas_texture && lm_deluxe_pages > 0));",
+     "\tdeluxe = (lm_atlas_texture && lm_deluxe_texture) || (!lm_atlas_texture && lm_deluxe_pages > 0);"),
+    (RSURF, "wiring: atlas deluxe read without lightmap atlas",
+     "\t\t((lm_atlas_texture && lm_deluxe_texture) ||",
+     "\t\t((lm_deluxe_texture) ||"),
+    (RSURF, "wiring: per-page deluxe ignored in frame setup",
+     "\t\t (!lm_atlas_texture && lm_deluxe_pages > 0));",
+     "\t\t false);"),
+    (RSURF, "wiring: not bound in frame setup",
+     "\tif (deluxe)\n\t\tR_BindTextureSlot (DELUXEMAP_TMU, lm_atlas_texture ?\n\t\t\tlm_deluxe_texture : lm_deluxe_pages_tex[0]);\n",
+     ""),
+    (RSURF, "wiring: per-page frame setup binds atlas tex",
+     "\t\tR_BindTextureSlot (DELUXEMAP_TMU, lm_atlas_texture ?\n\t\t\tlm_deluxe_texture : lm_deluxe_pages_tex[0]);",
+     "\t\tR_BindTextureSlot (DELUXEMAP_TMU, lm_deluxe_texture);"),
     (RSURF, "wiring: switch never set", "			    deluxe ? 1.0f : 0.0f);", "			    0.0f);"),
-    (RSURF, "wiring: never built", "		LM_SettleStyleLayers ();\n		LM_BuildDeluxemap ();", "		LM_SettleStyleLayers ();"),
-    (RSURF, "wiring: kept after a failed atlas", "		LM_DeleteStyleLayers ();\n		LM_DeleteDeluxemap ();", "		LM_DeleteStyleLayers ();"),
+    (RSURF, "wiring: never built",
+     "\t\t\tR_ResetTextureBindings ();\n\t\t}\n\t}\n\tLM_BuildDeluxemap ();",
+     "\t\t\tR_ResetTextureBindings ();\n\t\t}\n\t}"),
     (RSURF, "wiring: kept after the world VBO", "	LM_DeleteStyleLayers ();\n	LM_DeleteDeluxemap ();\n	lm_atlas_enabled = false;",
      "	LM_DeleteStyleLayers ();\n	lm_atlas_enabled = false;"),
+    (RSURF, "wiring: per-page delete skipped",
+     "\tif (lm_deluxe_pages > 0)\n\t{\n\t\tR_DeleteTextures (lm_deluxe_pages, lm_deluxe_pages_tex);",
+     "\tif (0)\n\t{\n\t\tR_DeleteTextures (lm_deluxe_pages, lm_deluxe_pages_tex);"),
+    (RSURF, "wiring: per-page uses HDR internalformat",
+     "R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_pages_tex[i], 0, GL_RGBA8,",
+     "R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_pages_tex[i], 0, lightmap_internalformat,"),
+    (RSURF, "wiring: per-page skips page bounds check",
+     "\t\t\t\tif (page < 0 || page >= lm_pages_used ||",
+     "\t\t\t\tif (page < 0 ||"),
+    (RSURF, "wiring: per-page binds page 0 instead of face page",
+     "\t\t\tR_BindTextureSlot (DELUXEMAP_TMU, lm_deluxe_pages_tex[page]);",
+     "\t\t\tR_BindTextureSlot (DELUXEMAP_TMU, lm_deluxe_pages_tex[0]);"),
+    (RSURF, "wiring: per-page bind ignores r_deluxemapping",
+     "\t\tif (lm_deluxe_pages > 0 && r_deluxemapping.integer &&",
+     "\t\tif (lm_deluxe_pages > 0 &&"),
+    (RSURF, "wiring: lit water skips per-page deluxe bind",
+     "\tconst texture_t *t = fa->texinfo->texture;\n\n\tLM_BindSurfaceMaps (fa);",
+     "\tconst texture_t *t = fa->texinfo->texture;\n\n\tR_BindTextureSlot (1, lm_atlas_texture ? lm_atlas_texture : lightmap_textures[fa->lightmaptexturenum]);"),
+    (RSURF, "wiring: brush polys skips per-page deluxe bind",
+     "\t\tLM_BindSurfaceMaps (fa);\n\n\t\tif (fa->flags & SURF_UNDERWATER)\n\t\t\tDrawGLWaterPolyMTexLM (fa->polys);\n\t\telse\n\t\t\tDrawGLPoly (faces, count, true);",
+     "\t\tR_BindTextureSlot (1, lm_atlas_texture ? lm_atlas_texture : lightmap_textures[fa->lightmaptexturenum]);\n\n\t\tif (fa->flags & SURF_UNDERWATER)\n\t\t\tDrawGLWaterPolyMTexLM (fa->polys);\n\t\telse\n\t\t\tDrawGLPoly (faces, count, true);"),
+    (RSURF, "wiring: brush mtex skips per-page deluxe bind",
+     "\t\t\tLM_BindSurfaceMaps (fa);\n\n\t\t\tif (fa->flags & SURF_UNDERWATER)\n\t\t\t\tDrawGLWaterPolyMTexLM (fa->polys);\n\t\t\telse\n\t\t\t\tDrawGLPoly (&fa, 1, true);",
+     "\t\t\tR_BindTextureSlot (1, lm_atlas_texture ? lm_atlas_texture : lightmap_textures[fa->lightmaptexturenum]);\n\n\t\t\tif (fa->flags & SURF_UNDERWATER)\n\t\t\t\tDrawGLWaterPolyMTexLM (fa->polys);\n\t\t\telse\n\t\t\t\tDrawGLPoly (&fa, 1, true);"),
     (RSURF, "wiring: directions at the lighting's address", "				m->deluxdata + (surf->samples - m->lightdata) : NULL;",
      "				surf->samples : NULL;"),
     # shaders

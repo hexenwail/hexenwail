@@ -165,10 +165,14 @@ int	rprof_lm_pages_uploaded;
 static qboolean	lm_gpu_styles;
 static GLuint	lm_style_layers[3];
 static void LM_DeleteStyleLayers (void);
-/* Deluxemaps (#1304 L3): one more atlas at the lightmap atlas's UVs, holding
- * each luxel's light direction (LM_BuildDeluxemap).  0 when no model of the
- * map came with a deluxemap, or the atlas is off. */
+/* Deluxemaps (#1304 L3): light-direction textures at the lightmap's UVs
+ * (LM_BuildDeluxemap) — a single atlas when lm_atlas_texture is live, or
+ * per-page textures mirroring lightmap_textures[0..lm_pages_used-1] when
+ * gl_lmatlas is 0 (or atlas stitching fell back).  Zero / 0 pages when no
+ * model of the map came with a deluxemap. */
 static GLuint	lm_deluxe_texture;
+static GLuint	lm_deluxe_pages_tex[MAX_LIGHTMAPS];
+static int	lm_deluxe_pages;
 static void LM_DeleteDeluxemap (void);
 static void LM_RebuildSurfaces (void);
 void R_RebuildAllLightmaps (void);
@@ -451,6 +455,23 @@ qboolean R_LitWaterSurface (const msurface_t *fa)
 	return lightmap_textures[0] != 0 || lm_atlas_texture != 0;
 }
 
+/* Bind unit 1 (lightmap) and, on the per-page path when deluxemaps are live,
+ * DELUXEMAP_TMU (matching direction page) for a surface (#1304 L3). */
+static void LM_BindSurfaceMaps (const msurface_t *fa)
+{
+	if (lm_atlas_texture)
+		R_BindTextureSlot (1, lm_atlas_texture);
+	else
+	{
+		const int	page = fa->lightmaptexturenum;
+
+		R_BindTextureSlot (1, lightmap_textures[page]);
+		if (lm_deluxe_pages > 0 && r_deluxemapping.integer &&
+		    page >= 0 && page < lm_deluxe_pages)
+			R_BindTextureSlot (DELUXEMAP_TMU, lm_deluxe_pages_tex[page]);
+	}
+}
+
 /*
 ===============
 R_LitWaterBindTextures
@@ -466,10 +487,7 @@ void R_LitWaterBindTextures (const msurface_t *fa)
 {
 	const texture_t *t = fa->texinfo->texture;
 
-	if (lm_atlas_texture)
-		R_BindTextureSlot (1, lm_atlas_texture);
-	else
-		R_BindTextureSlot (1, lightmap_textures[fa->lightmaptexturenum]);
+	LM_BindSurfaceMaps (fa);
 
 	/* The animated frame is not consulted for the mask.  R_DrawWaterSurfaces
 	 * binds the chain's own texture at TU0 without animating it either, and
@@ -1826,8 +1844,7 @@ static void R_RenderBrushPolys (entity_t *e, msurface_t *const *faces, int count
 	}
 	else
 	{
-		R_BindTextureSlot (1, lm_atlas_texture ?
-			lm_atlas_texture : lightmap_textures[fa->lightmaptexturenum]);
+		LM_BindSurfaceMaps (fa);
 
 		if (fa->flags & SURF_UNDERWATER)
 			DrawGLWaterPolyMTexLM (fa->polys);
@@ -1956,8 +1973,7 @@ void R_RenderBrushPolyMTex (entity_t *e, msurface_t *fa, qboolean override)
 		}
 		else
 		{
-			R_BindTextureSlot (1, lm_atlas_texture ?
-				lm_atlas_texture : lightmap_textures[fa->lightmaptexturenum]);
+			LM_BindSurfaceMaps (fa);
 
 			if (fa->flags & SURF_UNDERWATER)
 				DrawGLWaterPolyMTexLM (fa->polys);
@@ -5015,17 +5031,28 @@ static qboolean LM_BuildStyleLayers (void)
 
 /*
 ==================
-Deluxemaps: the direction atlas  (GitHub #1304 L3)
+Deluxemaps: direction atlas or per-page textures  (GitHub #1304 L3)
 ==================
 */
 static void LM_DeleteDeluxemap (void)
 {
+	qboolean	deleted = false;
+
 	if (lm_deluxe_texture)
 	{
 		R_DeleteTextures (1, &lm_deluxe_texture);
 		lm_deluxe_texture = 0;
-		R_ResetTextureBindings ();
+		deleted = true;
 	}
+	if (lm_deluxe_pages > 0)
+	{
+		R_DeleteTextures (lm_deluxe_pages, lm_deluxe_pages_tex);
+		memset (lm_deluxe_pages_tex, 0, sizeof(lm_deluxe_pages_tex));
+		lm_deluxe_pages = 0;
+		deleted = true;
+	}
+	if (deleted)
+		R_ResetTextureBindings ();
 }
 
 /* A surface's light directions, at 1x, into a block that has the LM_GUTTER
@@ -5104,19 +5131,19 @@ static void LM_BuildDeluxemapBlock (const msurface_t *surf, const byte *dir, byt
 	LM_FillGutterBpp (block, stride, smax, tmax, 4);
 }
 
-/* After the lightmap atlas is stitched: compose the direction atlas in client
- * memory, every surface at its own atlas rect, and upload it whole, as
- * LM_BuildStyleLayers does its layers and for the same reason.  Nothing to
- * build when no model of the map has a deluxemap: then the world programs
- * never read it and draw exactly as without this. */
+/* After the lightmap atlas is stitched (or per-page lightmaps are chosen):
+ * compose the direction texture(s) in client memory, every surface at its own
+ * atlas or page rect, and upload whole, as LM_BuildStyleLayers does its layers
+ * and for the same reason.  Nothing to build when no model of the map has a
+ * deluxemap: then the world programs never read it and draw exactly as without
+ * this. */
 static void LM_BuildDeluxemap (void)
 {
 	static byte	blockbuf[BLOCK_WIDTH * BLOCK_HEIGHT * 4];
-	const size_t	stride = (size_t)LM_ATLAS_WIDTH * 4;
-	size_t		atlas_size, n;
-	byte		*layer;
+	qboolean	atlas, any = false, outside = false;
+	size_t		stride, page_size, buf_size, n;
+	byte		*buf;
 	int		i, j, row, faces = 0;
-	qboolean	any = false, outside = false;
 	qmodel_t	*m;
 
 	LM_DeleteDeluxemap ();
@@ -5126,18 +5153,35 @@ static void LM_BuildDeluxemap (void)
 		if (m->name[0] != '*' && m->type == mod_brush && m->deluxdata)
 			any = true;
 	}
-	if (!any || !lm_atlas_texture || lm_atlas_height <= 0)
+	if (!any)
 		return;
 
-	atlas_size = stride * lm_atlas_height;
-	layer = (byte *) malloc (atlas_size);
-	if (!layer)
-		return;
-	for (n = 0; n < atlas_size; n += 4)
+	atlas = (lm_atlas_texture != 0);
+	if (atlas)
 	{
-		layer[n] = layer[n + 1] = 128;
-		layer[n + 2] = 255;
-		layer[n + 3] = 0;
+		if (lm_atlas_height <= 0)
+			return;
+		stride = (size_t)LM_ATLAS_WIDTH * 4;
+		page_size = 0;
+		buf_size = stride * (size_t)lm_atlas_height;
+	}
+	else
+	{
+		if (lm_pages_used <= 0 || lm_pages_used > MAX_LIGHTMAPS)
+			return;
+		stride = (size_t)BLOCK_WIDTH * 4;
+		page_size = stride * BLOCK_HEIGHT;
+		buf_size = page_size * (size_t)lm_pages_used;
+	}
+
+	buf = (byte *) malloc (buf_size);
+	if (!buf)
+		return;
+	for (n = 0; n < buf_size; n += 4)
+	{
+		buf[n] = buf[n + 1] = 128;
+		buf[n + 2] = 255;
+		buf[n + 3] = 0;
 	}
 	for (j = 1; j < MAX_MODELS; j++)
 	{
@@ -5153,16 +5197,34 @@ static void LM_BuildDeluxemap (void)
 			const int	tmax = SURF_LMHEIGHT (surf);
 			const int	w = smax + LM_GUTTER * 2, h = tmax + LM_GUTTER * 2;
 			const int	page = surf->lightmaptexturenum;
-			const int	x0 = (page % LM_ATLAS_COLS) * BLOCK_WIDTH + surf->light_s - LM_GUTTER;
-			const int	y0 = (page / LM_ATLAS_COLS) * BLOCK_HEIGHT + surf->light_t - LM_GUTTER;
 			const byte	*dir;
+			byte		*dst;
+			int		x0, y0;
 
 			if (surf->flags & SURF_DRAWTILED)
 				continue;
-			if (x0 < 0 || y0 < 0 || x0 + w > LM_ATLAS_WIDTH || y0 + h > lm_atlas_height)
+			if (atlas)
 			{
-				outside = true;
-				continue;
+				x0 = (page % LM_ATLAS_COLS) * BLOCK_WIDTH + surf->light_s - LM_GUTTER;
+				y0 = (page / LM_ATLAS_COLS) * BLOCK_HEIGHT + surf->light_t - LM_GUTTER;
+				if (page < 0 || x0 < 0 || y0 < 0 || x0 + w > LM_ATLAS_WIDTH || y0 + h > lm_atlas_height)
+				{
+					outside = true;
+					continue;
+				}
+				dst = buf;
+			}
+			else
+			{
+				x0 = surf->light_s - LM_GUTTER;
+				y0 = surf->light_t - LM_GUTTER;
+				if (page < 0 || page >= lm_pages_used ||
+				    x0 < 0 || y0 < 0 || x0 + w > BLOCK_WIDTH || y0 + h > BLOCK_HEIGHT)
+				{
+					outside = true;
+					continue;
+				}
+				dst = buf + (size_t)page * page_size;
 			}
 			/* deluxdata is indexed as lightdata and exactly as long
 			 * (Mod_LoadDeluxemap), and the face loader kept samples
@@ -5173,29 +5235,51 @@ static void LM_BuildDeluxemap (void)
 				faces++;
 			LM_BuildDeluxemapBlock (surf, dir, blockbuf + ((size_t)LM_GUTTER * w + LM_GUTTER) * 4, w * 4);
 			for (row = 0; row < h; row++)
-				memcpy (layer + (size_t)(y0 + row) * stride + (size_t)x0 * 4,
+				memcpy (dst + (size_t)(y0 + row) * stride + (size_t)x0 * 4,
 					blockbuf + (size_t)row * w * 4, (size_t)w * 4);
 		}
 	}
 
 	while (LM_GetError () != GL_NO_ERROR)
 		;
-	R_GenTextures (1, &lm_deluxe_texture);
-	R_BindTextureSlot (0, lm_deluxe_texture);
-	R_TexSetFilter (GL_TEXTURE_2D, lm_deluxe_texture, GL_LINEAR, GL_LINEAR);
-	R_TexSetWrap (GL_TEXTURE_2D, lm_deluxe_texture, GL_CLAMP_TO_EDGE);
-	R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_texture, 0, GL_RGBA8,
-			 LM_ATLAS_WIDTH, lm_atlas_height,
-			 GL_RGBA, GL_UNSIGNED_BYTE, layer);
-	free (layer);
+	if (atlas)
+	{
+		R_GenTextures (1, &lm_deluxe_texture);
+		R_BindTextureSlot (0, lm_deluxe_texture);
+		R_TexSetFilter (GL_TEXTURE_2D, lm_deluxe_texture, GL_LINEAR, GL_LINEAR);
+		R_TexSetWrap (GL_TEXTURE_2D, lm_deluxe_texture, GL_CLAMP_TO_EDGE);
+		R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_texture, 0, GL_RGBA8,
+				 LM_ATLAS_WIDTH, lm_atlas_height,
+				 GL_RGBA, GL_UNSIGNED_BYTE, buf);
+	}
+	else
+	{
+		R_GenTextures (lm_pages_used, lm_deluxe_pages_tex);
+		lm_deluxe_pages = lm_pages_used;
+		for (i = 0; i < lm_pages_used; i++)
+		{
+			R_BindTextureSlot (0, lm_deluxe_pages_tex[i]);
+			R_TexSetFilter (GL_TEXTURE_2D, lm_deluxe_pages_tex[i], GL_LINEAR, GL_LINEAR);
+			R_TexSetWrap (GL_TEXTURE_2D, lm_deluxe_pages_tex[i], GL_CLAMP_TO_EDGE);
+			R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_pages_tex[i], 0, GL_RGBA8,
+				      BLOCK_WIDTH, BLOCK_HEIGHT,
+				      GL_RGBA, GL_UNSIGNED_BYTE, buf + (size_t)i * page_size);
+		}
+	}
+	free (buf);
 	R_ResetTextureBindings ();
 	if (LM_GetError () != GL_NO_ERROR || outside)
 	{
-		Con_Printf ("Deluxemap: the driver rejected the direction atlas\n");
+		Con_Printf ("Deluxemap: the driver rejected the direction %s\n",
+			    atlas ? "atlas" : "pages");
 		LM_DeleteDeluxemap ();
 		return;
 	}
-	Con_Diagf (MAP, "Deluxemap atlas: %s faces with light direction\n", Con_Count (faces));
+	if (atlas)
+		Con_Diagf (MAP, "Deluxemap atlas: %s faces with light direction\n", Con_Count (faces));
+	else
+		Con_Diagf (MAP, "Deluxemap pages: %d pages, %s faces with light direction\n",
+			   lm_deluxe_pages, Con_Count (faces));
 }
 
 /* A successful stitch uploads every page, including any outstanding dirty
@@ -5261,11 +5345,14 @@ void R_LightStyles_FrameSetup (void)
 		for (i = 0; i < 3; i++)
 			R_BindTextureSlot (LMSTYLE_TMU + i, lm_style_layers[i]);
 	}
-	/* The deluxemap shares the atlas's UVs, so it is read only while the
-	 * atlas is what the world samples (#1304 L3). */
-	deluxe = lm_deluxe_texture && lm_atlas_texture && r_deluxemapping.integer;
+	/* The deluxemap shares the lightmap's UVs — either the stitched atlas
+	 * or the per-page fallback when gl_lmatlas is 0 (#1304 L3). */
+	deluxe = r_deluxemapping.integer &&
+		((lm_atlas_texture && lm_deluxe_texture) ||
+		 (!lm_atlas_texture && lm_deluxe_pages > 0));
 	if (deluxe)
-		R_BindTextureSlot (DELUXEMAP_TMU, lm_deluxe_texture);
+		R_BindTextureSlot (DELUXEMAP_TMU, lm_atlas_texture ?
+			lm_deluxe_texture : lm_deluxe_pages_tex[0]);
 	R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0f : 2.0f,
 			    deluxe ? 1.0f : 0.0f);
 }
@@ -5405,15 +5492,10 @@ void GL_BuildLightmaps (void)
 	if (atlas_ok)
 	{
 		LM_SettleStyleLayers ();
-		LM_BuildDeluxemap ();
 	}
 	else
 	{
 		LM_DeleteStyleLayers ();
-		LM_DeleteDeluxemap ();
-	}
-	if (!atlas_ok)
-	{
 		/* Drop the texture as well as the flag: a name left non-zero is
 		 * exactly what the draw-path guards read, and after a failed
 		 * upload its level 0 holds either nothing or the previous map's
@@ -5426,6 +5508,7 @@ void GL_BuildLightmaps (void)
 			R_ResetTextureBindings ();
 		}
 	}
+	LM_BuildDeluxemap ();
 
 	/* Pass 2: bake polygon UVs, now that the atlas decision and height are
 	 * both settled.
