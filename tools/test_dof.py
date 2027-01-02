@@ -378,11 +378,25 @@ def source_checks(t):
         if not re.search(r"Cvar_RegisterVariable\s*\(\s*&%s\s*\)" % name, pp):
             errs.append("%s: %s is never registered" % (PP, name))
 
-    # --- desktop GL only, inert elsewhere ---
+    # --- desktop renderer only (OpenGL + SDL_GPU -gpu), inert on GLES ---
+    nocomment = lambda x: re.sub(r"/\*.*?\*/", "", x or "", flags=re.S)
     init = function(pp, "static void PP_InitDofShader (void)") or ""
-    s = squash(init)
-    if not re.search(r"dof_prog=0;#ifndefUSE_GLES#ifdefUSE_SDL_GPUif\(R_GPU\(\)\)return;#endifdof_prog=R_Program_Create\(RPROG_DOF\);", s):
-        errs.append("%s: PP_InitDofShader must leave dof_prog 0 on GLES and under -gpu, before R_Program_Create" % PP)
+    s = squash(nocomment(init))
+    if "dof_prog=0;#ifndefUSE_GLESdof_prog=R_Program_Create(RPROG_DOF);" not in s:
+        errs.append("%s: PP_InitDofShader must leave dof_prog 0 on GLES and build RPROG_DOF on desktop" % PP)
+    if ('#ifdefUSE_SDL_GPUif(R_GPU())RG_UniformBlockRegister("DofParams",&dof_params,sizeof(dof_params));'
+            'else#endif{glGenBuffers_fp(1,&dof_ubo);') not in s:
+        errs.append("%s: PP_InitDofShader must register DofParams under -gpu and keep dof_ubo 0 there" % PP)
+    push = squash(nocomment(function(pp, "static void PP_PushDofParams (void)")))
+    if '#ifdefUSE_SDL_GPUif(R_GPU()){RG_UniformBlockFlushed("DofParams");return;}#endif' not in push:
+        errs.append("%s: PP_PushDofParams must flush DofParams and return under -gpu" % PP)
+    creates = squash(nocomment(create))
+    if "if(samples>1){#ifdefUSE_SDL_GPUif(!R_GPU())#endif{" not in creates:
+        errs.append("%s: PP_CreateDofFBOs must skip MSAA depth copy target creation under -gpu" % PP)
+    target = squash(nocomment(function(pp, "static qboolean PP_CreateTarget (")))
+    if ("R_TexImage2D(GL_TEXTURE_2D,*tex,0,ifmt,w,h,fmt,type,NULL);"
+            "if(pixels)R_TexSubImage2D(GL_TEXTURE_2D,*tex,0,0,0,w,h,fmt,type,pixels);") not in target:
+        errs.append("%s: PP_CreateTarget must allocate dataless storage (NULL) before R_TexSubImage2D so -gpu marks it COLOR_TARGET" % PP)
     row = table.find("[RPROG_DOF]")
     stack = []	# [directive, in its #else]
     for ln in table[:max(row, 0)].splitlines():
@@ -434,8 +448,10 @@ def source_checks(t):
         errs.append("%s: u_zfar must be u_dof1.z and u_view u_dof3, as PP_DofPass fills them" % SHADER)
 
     # --- PP_DofPass hands the shader the projection and view it drew with ---
-    dp = squash(function(pp, "static qboolean PP_DofPass (void)") or "")
+    dp = squash(nocomment(function(pp, "static qboolean PP_DofPass (void)")))
     for frag, what in (
+        ("if(pp_samples>1){#ifdefUSE_SDL_GPUif(R_GPU())returnfalse;#endif", "MSAA skip under -gpu"),
+        ("#ifdefUSE_SDL_GPUif(R_GPU()&&!RG_DepthSampled())returnfalse;#endif", "RG_DepthSampled gate under -gpu"),
         ("qbooleanreversed=gl_clipcontrol_able;", "reversed-Z from gl_clipcontrol_able"),
         ("DOF_DepthParams(4.0f,zfar,reversed,gldepthmin,gldepthmax,&za,&zb)", "the live depth range"),
         ("DOF_ViewmodelCutoff(reversed,gldepthmin,gldepthmax,za,zb);", "the viewmodel cutoff from the same range"),
@@ -452,7 +468,6 @@ def source_checks(t):
             errs.append("%s: PP_DofPass lost %s" % (PP, what))
 
     # --- DOF_DepthParams is GL_Frustum's projection ---
-    nocomment = lambda x: re.sub(r"/\*.*?\*/", "", x or "", flags=re.S)
     gm = squash(nocomment(function(t[MATRIX], "void GL_Frustum (")))
     dm = squash(nocomment(function(math, "static inline int DOF_DepthParams (")))
     for gl, mine, what in (
@@ -504,7 +519,7 @@ MUTANTS = [
     # r_dof 0
     ("PP_DofOn checks the program first", PP, "return r_dof.integer != 0 && dof_prog != 0;",
      "return dof_prog != 0 && r_dof.integer != 0;"),
-    ("chain not raised", PP, "\tif (PP_DofOn ())\n\t\treturn true;\n\t/* SSAO", "\t/* SSAO"),
+    ("chain not raised", PP, "\tif (PP_DofOn ())\n\t\treturn true;\n", ""),
     ("pass not gated", PP, "dof_done = PP_DofOn () && PP_DofPass ();", "dof_done = PP_DofPass ();"),
     ("pass after the native target", PP,
      "\tdof_done = PP_DofOn () && PP_DofPass ();\n\n\t/* Restore native viewport */\n\tglwidth = pp_saved_glwidth;\n\tglheight = pp_saved_glheight;",
@@ -521,8 +536,23 @@ MUTANTS = [
     ("inert tier stays silent", PP, "\tif (var->integer && pp_initialized && !dof_prog)\n\t\tCon_Printf",
      "\tif (0)\n\t\tCon_Printf"),
     ("default on", PP, 'cvar_t	r_dof = {"r_dof", "0", CVAR_ARCHIVE};', 'cvar_t	r_dof = {"r_dof", "1", CVAR_ARCHIVE};'),
-    ("built under -gpu", PP, "\tif (R_GPU ())\n\t\treturn;\n#endif\n\tdof_prog = R_Program_Create (RPROG_DOF);",
-     "#endif\n\tdof_prog = R_Program_Create (RPROG_DOF);"),
+    ("built on GLES", PP, "\tdof_prog = 0;\n#ifndef USE_GLES\n\tdof_prog = R_Program_Create (RPROG_DOF);",
+     "\tdof_prog = 0;\n#if 1\n\tdof_prog = R_Program_Create (RPROG_DOF);"),
+    ("DofParams not registered under -gpu", PP,
+     '\t\tRG_UniformBlockRegister ("DofParams", &dof_params, sizeof(dof_params));\n', "\t\t;\n"),
+    ("DofParams not flushed under -gpu", PP,
+     '\t\tRG_UniformBlockFlushed ("DofParams");\n', ""),
+    ("MSAA depth target created under -gpu", PP,
+     "#ifdef USE_SDL_GPU\n\t\tif (!R_GPU ())\n#endif\n\t\t{\n\t\t\t/* The blit destination",
+     "\t\t{\n\t\t\t/* The blit destination"),
+    ("MSAA pass not skipped under -gpu", PP,
+     "\tif (pp_samples > 1)\n\t{\n#ifdef USE_SDL_GPU\n\t\tif (R_GPU ())\n\t\t\treturn false;\n#endif\n\t\t/* Sample 0",
+     "\tif (pp_samples > 1)\n\t{\n\t\t/* Sample 0"),
+    ("RG_DepthSampled not checked under -gpu", PP,
+     "#ifdef USE_SDL_GPU\n\tif (R_GPU () && !RG_DepthSampled ())\n\t\treturn false;\n#endif\n", ""),
+    ("PP_CreateTarget uploads initial pixels in TexImage2D", PP,
+     "\tR_TexImage2D (GL_TEXTURE_2D, *tex, 0, ifmt, w, h, fmt, type, NULL);\n\tif (pixels)\n\t\tR_TexSubImage2D (GL_TEXTURE_2D, *tex, 0, 0, 0, w, h, fmt, type, pixels);",
+     "\tR_TexImage2D (GL_TEXTURE_2D, *tex, 0, ifmt, w, h, fmt, type, pixels);"),
     ("near plane drifts", PP, "DOF_DepthParams (4.0f, zfar,", "DOF_DepthParams (8.0f, zfar,"),
     # the shader
     ("shader CoC unclamped", SHADER, "return clamp(abs(z - focus) / max(u_range, 1.0), 0.0, 1.0);",

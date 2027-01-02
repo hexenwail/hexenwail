@@ -18,7 +18,8 @@
  *
  * The arithmetic is engine/h2shared/gl_dof_math.h's, which tools/test_dof.py
  * checks and pins this file against.  No #version line; gl_shader.c passes
- * PP_FRAG_HEADER.  Desktop GL only: the GLES tier and -gpu never build it.
+ * PP_FRAG_HEADER.  Desktop renderer only (OpenGL and SDL_GPU -gpu): the GLES
+ * tier never builds it.
  */
 #include "layout.inc"
 
