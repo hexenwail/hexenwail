@@ -1887,24 +1887,42 @@ if the tryents flag is set.
 traceline (vector1, vector2, tryents)
 =================
 */
-/* Quake's archived W_FireAxe supplies a 64-unit ray. Extend only that
- * swing to 72 units, without changing the VM arguments or modded ranges. */
-static float *PF_LineEnd (float *start, float *end, vec3_t extended)
+#ifndef H2W
+static void PF_AxeSweep (trace_t *trace, int mode, edict_t *player)
 {
-	vec3_t delta;
-	float length2;
+	/* A level Quake axe passes above Hexen II spiders. Sample down the
+	 * arc, centre first, inside the original 64-unit reach. */
+	static const float arc[][2] = {{54, 32}, {40, 48}, {20, 59}};
+	static const float sides[] = {0, -12, 12};
+	float *start = G_VECTOR(OFS_PARM0);
+	vec3_t delta, aim, end;
 
-	if (!PF_QuakeProgs () || strcmp (PR_GetString (pr_xfunction->s_name), "W_FireAxe"))
-		return end;
-	VectorSubtract (end, start, delta);
-	length2 = DotProduct (delta, delta);
-	/* Allow for rounding when the endpoints are far from the origin. */
-	if (length2 < 63.9f * 63.9f || length2 > 64.1f * 64.1f)
-		return end;
-	for (int i = 0; i < 3; ++i)
-		extended[i] = end[i] + delta[i] * (8.0f / 64.0f);
-	return extended;
+	if (progs != pr_qplayer_image || trace->fraction < 1 || trace->startsolid ||
+	    !PF_QuakeProgs () || strcmp (PR_GetString (pr_xfunction->s_name), "W_FireAxe"))
+		return;
+	VectorSubtract (G_VECTOR(OFS_PARM1), start, delta);
+	for (size_t i = 0; i < sizeof(arc)/sizeof(arc[0]); ++i)
+	{
+		for (int k = 0; k < 3; ++k)
+			aim[k] = delta[k] * (arc[i][0] / 64) - (*sv_globals.v_up)[k] * arc[i][1];
+		if (aim[0]*delta[0] + aim[1]*delta[1] <= 0)
+			break;	/* never swing behind the player */
+		for (size_t j = 0; j < sizeof(sides)/sizeof(sides[0]); ++j)
+		{
+			trace_t hit;
+			for (int k = 0; k < 3; ++k)
+				end[k] = start[k] + aim[k] + sides[j] * (*sv_globals.v_right)[k];
+			hit = SV_Move (start, vec3_origin, vec3_origin, end, mode, player);
+			if (hit.fraction < 1 && !hit.startsolid && hit.ent && hit.ent->v.takedamage &&
+			    ((int)hit.ent->v.flags & FL_MONSTER))
+			{
+				*trace = hit;
+				return;
+			}
+		}
+	}
 }
+#endif
 
 #ifdef PR_EXEC_LIVE
 struct vm_trace_args {
@@ -1918,14 +1936,15 @@ static void PF_TraceMove (int area)
 	struct vm_trace_args args = VM_TraceArgs (G_VECTOR(OFS_PARM0), vec3_origin, area);
 	edict_t *ent = PROG_TO_EDICT(args.ignore);
 	float save_hull = ent->v.hull;
-	vec3_t extended;
-	float *end = G_VECTOR(OFS_PARM1);
 	trace_t trace;
 
 	ent->v.hull = 0;
+	trace = SV_Move (G_VECTOR(OFS_PARM0), args.mins, args.maxs,
+			 G_VECTOR(OFS_PARM1), args.mode, ent);
+#ifndef H2W
 	if (!area)
-		end = PF_LineEnd (G_VECTOR(OFS_PARM0), end, extended);
-	trace = SV_Move (G_VECTOR(OFS_PARM0), args.mins, args.maxs, end, args.mode, ent);
+		PF_AxeSweep (&trace, args.mode, ent);
+#endif
 	ent->v.hull = save_hull;
 	PR_SetTrace (&trace);
 }
@@ -1937,7 +1956,6 @@ static void PF_traceline (void)
 	PF_TraceMove (false);
 #else
 	float	*v1, *v2;
-	vec3_t	extended;
 	trace_t	trace;
 	int	nomonsters;
 	edict_t	*ent;
@@ -1950,7 +1968,10 @@ static void PF_traceline (void)
 
 	save_hull = ent->v.hull;
 	ent->v.hull = 0;
-	trace = SV_Move (v1, vec3_origin, vec3_origin, PF_LineEnd (v1, v2, extended), nomonsters, ent);
+	trace = SV_Move (v1, vec3_origin, vec3_origin, v2, nomonsters, ent);
+#ifndef H2W
+	PF_AxeSweep (&trace, nomonsters, ent);
+#endif
 	ent->v.hull = save_hull;
 
 	PR_SetTrace (&trace);

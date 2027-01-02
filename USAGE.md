@@ -371,8 +371,7 @@ a combat preview, not full campaign support.
 For the Quake player with native soldiers and dogs, use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeprogs +map e1m1`.
 This experimental mode runs the archive's QuakeC gamecode on its maps,
-so use a trusted Quake 1.06 shareware PAK. The Quake player's axe reaches
-72 units instead of 64, including in reverse crossover. The status bar is Quake's,
+so use a trusted Quake 1.06 shareware PAK. The status bar is Quake's,
 drawn from the PAK's own `gfx.wad` with its palette and font: health,
 armor, ammunition, weapons, keys, powerups, the face, the scoreboard
 (hold Tab), and the level-complete and episode-end screens.
@@ -393,7 +392,9 @@ crossover** in **Mods > Quake**, or use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeplayer +map demo1`.
 This experimental mode runs the Quake player, weapons, armor and damage
 rules from the archive's gamecode against Hexen II's monsters, triggers
-and puzzles. You start with the axe only. Map pickups change as follows:
+and puzzles. You start with the axe only. If a swing misses, it sweeps
+downward for low monsters such as spiders without extending its reach.
+Map pickups change as follows:
 
 | Hexen II placement | What the Quake player finds |
 |---|---|
