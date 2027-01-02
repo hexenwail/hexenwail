@@ -3037,7 +3037,7 @@ static void VID_SwitchWindow (int dir)
 		vid_internal_change = saved;
 		modestate = selection.fs ? MS_FULLDIB : MS_WINDOWED;
 		vid.recalc_refdef = 1;
-		glViewport_fp (0, 0, video.drawable.width, video.drawable.height);
+		R_SetViewport (0, 0, video.drawable.width, video.drawable.height);
 		if (Key_GetDest () & key_menu)
 			IN_MenuPointerFollowDest ();
 	}

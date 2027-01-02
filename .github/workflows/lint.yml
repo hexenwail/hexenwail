@@ -294,3 +294,6 @@ jobs:
 
       - name: SDL_GPU float framebuffer readback and auto-exposure status (#77)
         run: python3 tools/test_rg_readpixels_float.py
+
+      - name: SDL_GPU SSR depth-sampling guard and fullscreen viewport routing (#77)
+        run: python3 tools/test_rg_ssr_viewport.py

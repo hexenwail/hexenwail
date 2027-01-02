@@ -99,6 +99,16 @@ def check(src: dict[str, str]) -> list[str]:
     need(end3d, "ssr_done = PP_SsrOn () && PP_SsrPass (scene_tex);", "GL_PostProcess_End3D")
     need(end3d, "if (ssr_done) scene_tex = ssr_tex;", "GL_PostProcess_End3D")
 
+    ssr_pass = body(c["pp"], r"static qboolean PP_SsrPass \(GLuint src_color_tex\)")
+    need(ssr_pass, "if (pp_samples > 1) { #ifdef USE_SDL_GPU if (R_GPU ()) return false; #endif",
+         "PP_SsrPass MSAA -gpu guard")
+    need(ssr_pass, "#ifdef USE_SDL_GPU if (R_GPU () && !RG_DepthSampled ()) return false; #endif",
+         "PP_SsrPass RG_DepthSampled -gpu guard")
+    i_guard = ssr_pass.find("if (R_GPU () && !RG_DepthSampled ()) return false;")
+    i_bind = ssr_pass.find("R_BindTextureSlot (1, depth);")
+    if i_guard >= 0 and i_bind >= 0 and i_guard > i_bind:
+        errs.append("PP_SsrPass: RG_DepthSampled guard must precede R_BindTextureSlot (1, depth)")
+
     # Main 3D view feeds projection + world_mv (never mirror / water / envmap).
     setup = body(c["rmain"], r"static void R_SetupGL \(void\)")
     need(setup, "if (!mirror && !r_waterpass && !r_envmap)", "R_SetupGL SSR view guard")
@@ -117,6 +127,13 @@ MUTANTS = [
     ("pp", "ssr_done = PP_SsrOn () && PP_SsrPass (scene_tex);", "ssr_done = false;"),
     ("pp", "if (ssr_done)\n\t\tscene_tex = ssr_tex;", ""),
     ("pp", "if (ssr_prog) { R_DeleteProgram(ssr_prog); ssr_prog = 0; }", ""),
+    ("pp",
+     "\t\tdepth = ssr_depth_tex;\n\t}\n\telse\n\t\tdepth = pp_depth_tex;\n"
+     "#ifdef USE_SDL_GPU\n\tif (R_GPU () && !RG_DepthSampled ())\n\t\treturn false;\n#endif\n",
+     "\t\tdepth = ssr_depth_tex;\n\t}\n\telse\n\t\tdepth = pp_depth_tex;\n"),
+    ("pp",
+     "\tif (pp_samples > 1)\n\t{\n#ifdef USE_SDL_GPU\n\t\tif (R_GPU ())\n\t\t\treturn false;\n#endif\n\t\tif (!ssr_depth_fbo)",
+     "\tif (pp_samples > 1)\n\t{\n\t\tif (!ssr_depth_fbo)"),
     ("rmain", "if (!mirror && !r_waterpass && !r_envmap)", "if (!mirror)"),
     ("rmain", "GL_PostProcess_SetSsrView (ssr_proj, r_world_matrix);", ";"),
     ("refl", '{ "sssr.frag", RPROG_REFL_FRAGMENT, 2, 0, 0, 0, 0, 1, { 0, 0, 0 } },',
