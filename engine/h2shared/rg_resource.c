@@ -1917,6 +1917,21 @@ qboolean RG_Res_StorageScratch (int unit, const Uint32 cover[3], SDL_GPUStorageT
 	return true;
 }
 
+qboolean RG_TexInfo2D (GLuint tex, GLint *width, GLint *height, qboolean *rgba8)
+{
+	rgtex_t	*t = RGT_Get (tex);
+
+	if (!t || !t->defined || t->type != RG_TT_2D)
+		return false;
+	if (width)
+		*width = (GLint) t->w;
+	if (height)
+		*height = (GLint) t->h;
+	if (rgba8)
+		*rgba8 = (t->fmt == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM && t->bpp == 4);
+	return true;
+}
+
 qboolean RG_ReadTexture (GLenum target, GLuint texture, GLint level, GLenum format,
 			 GLenum type, void *pixels)
 {

@@ -41,6 +41,9 @@
 #include "gl_waterreflect.h"	/* r_water_planar (#30) */
 #include "r_dlightmark.h"
 #include "menu_quake.h"	/* MQ_ArtPurged */
+#ifdef USE_SDL_GPU
+#include "rg_device.h"	/* RG_Finish: timerefresh under -gpu (#77) */
+#endif
 
 /* gl_fog.c */
 void Fog_Init (void);
@@ -376,7 +379,12 @@ static void R_TimeRefresh_f (void)
 		GL_EndRendering ();
 	}
 
-	glFinish_fp ();
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		RG_Finish ();
+	else
+#endif
+		glFinish_fp ();
 	stop = Sys_DoubleTime ();
 	time = stop-start;
 	Con_Printf ("%f seconds (%f fps)\n", time, 128/time);

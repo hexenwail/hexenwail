@@ -282,3 +282,6 @@ jobs:
 
       - name: SDL_GPU block-compressed textures format mapping and wiring (#77)
         run: python3 tools/test_rg_compressed.py
+
+      - name: SDL_GPU unrouted GL call cleanup and imagedump routing (#77)
+        run: python3 tools/test_rg_unrouted.py

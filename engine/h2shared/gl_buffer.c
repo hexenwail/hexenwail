@@ -290,6 +290,12 @@ static void GL_AllocFrameHostBuffers (void)
 
 void GL_CreateFrameResources (void)
 {
+#ifdef USE_SDL_GPU
+	/* -gpu streams uploads through rg_buffer.c (RG_Upload); the GL 4.3
+	 * host-buffer ring is never read or written there. */
+	if (R_GPU ())
+		return;
+#endif
 	memset (frameres, 0, sizeof(frameres));
 	frameres_idx = 0;
 	GL_AllocFrameHostBuffers ();
@@ -299,6 +305,10 @@ void GL_DeleteFrameResources (void)
 {
 	int i;
 
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return;
+#endif
 	if (glFinish_fp)
 		glFinish_fp ();
 
@@ -339,6 +349,10 @@ void GL_AcquireFrameResources (void)
 {
 	frameres_t *frame = &frameres[frameres_idx];
 
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return;
+#endif
 	if (frame->fence && gl_sync_able)
 	{
 		GLuint64 timeout = 1ull * 1000 * 1000 * 1000;	/* 1 second */
@@ -362,6 +376,10 @@ void GL_ReleaseFrameResources (void)
 {
 	frameres_t *frame = &frameres[frameres_idx];
 
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return;
+#endif
 	if (gl_sync_able && glFenceSync_fp)
 	{
 		if (frame->fence)

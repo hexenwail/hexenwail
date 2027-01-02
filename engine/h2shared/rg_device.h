@@ -303,6 +303,9 @@ unsigned long RG_ComputeDropped (void);
 /* Draws dropped since boot (rg_frame.c), the same for a draw: the Hi-Z
  * copy's under -gpu (#340 P5f). */
 unsigned long RG_DrawsDropped (void);
+/* imagedump inspection: true when `tex` is a defined 2D texture in SDL_GPU,
+ * writing level-0 dimensions and whether it is readable as RGBA8. */
+qboolean RG_TexInfo2D (GLuint tex, GLint *width, GLint *height, qboolean *rgba8);
 qboolean RG_ReadTexture (GLenum target, GLuint texture, GLint level, GLenum format,
 			 GLenum type, void *pixels);
 /* Whether a texture of `internalformat` on `target` can be sampled and bound

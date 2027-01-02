@@ -667,9 +667,17 @@ static void GL_RendererStatus_f (void)
 	if (vid_gl_refused[0])
 		Con_Printf ("[RENDERER] OpenGL could not start (%s); SDL_GPU took over\n", vid_gl_refused);
 #endif
-	Con_Printf("[RENDERER] %s | GL=%s | GLSL=%s\n",
-		   gl_renderer_caps.profile_name, gl_version,
-		   (const char *)glGetString_fp(GL_SHADING_LANGUAGE_VERSION));
+	{
+		const char *glsl_ver;
+#ifdef USE_SDL_GPU
+		if (R_GPU ())
+			glsl_ver = "4.30 null GL";
+		else
+#endif
+			glsl_ver = (const char *)glGetString_fp (GL_SHADING_LANGUAGE_VERSION);
+		Con_Printf("[RENDERER] %s | GL=%s | GLSL=%s\n",
+			   gl_renderer_caps.profile_name, gl_version, glsl_ver);
+	}
 	Con_Printf("[RENDERER] drawable=%dx%d viewport=%d,%d %dx%d\n",
 		   video.drawable.width, video.drawable.height, glx, gly, glwidth, glheight);
 	Con_Printf("[RENDERER] postprocess=%s HDR-targets=%s OIT=%s SSBO=%s "
@@ -1713,9 +1721,9 @@ static void GL_Init_NullGL (void)
 	vid_attribs.red = vid_attribs.green = vid_attribs.blue = vid_attribs.alpha = 8;
 	have_stencil = RG_DepthHasStencil ();
 
-	gl_vendor = (const char *)glGetString_fp (GL_VENDOR);
-	gl_renderer = (const char *)glGetString_fp (GL_RENDERER);
-	gl_version = (const char *)glGetString_fp (GL_VERSION);
+	gl_vendor = "Hexenwail";
+	gl_renderer = "null GL (SDL_GPU mode)";
+	gl_version = "4.3 null GL (SDL_GPU mode)";
 	Con_Diagf (GL, "OpenGL: inactive (%s; gpu_unrouted counts GL calls)\n", gl_renderer);
 
 	gl_hardware_max_size = RG_MaxTextureSize ();
