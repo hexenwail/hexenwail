@@ -9,7 +9,7 @@
 
 use core::ffi::c_int;
 
-use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
+use crate::msg_io::{write_angle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 
 use crate::c_cast::cvt_c;
@@ -40,7 +40,7 @@ pub(super) fn appearance(scale: f32, flags: f32, light: f32) -> [c_int; 3] {
 /// # Safety
 /// `msg` must be an initialized, writable signon buffer. `origin` and `angles`
 /// must each point to three readable floats throughout all writes, including
-/// `write_angle`, which must preserve the buffer and edict allocation.
+/// any overflow callbacks.
 #[cfg(any(feature = "sv_main_connect", feature = "sv_spawn_hw"))]
 pub(super) unsafe fn write(
     msg: *mut SizeBufC,
@@ -49,13 +49,13 @@ pub(super) unsafe fn write(
     fields: [c_int; 6],
     origin: *const f32,
     angles: *const f32,
-    write_angle: impl Fn(f32),
+    wide: bool,
 ) {
     // SAFETY: The caller supplies the live signon buffer and both vectors.
     unsafe {
         MSG_WriteByte(msg, crate::svc_ops::SVC_SPAWNBASELINE);
         MSG_WriteShort(msg, number);
-        write_payload(msg, model, fields, origin, angles, write_angle);
+        write_payload(msg, model, fields, origin, angles, wide);
     }
 }
 
@@ -64,14 +64,14 @@ pub(super) unsafe fn write(
 ///
 /// # Safety
 /// `msg` must be writable and separate from the two readable three-float
-/// vectors. All three must stay live through each `write_angle` call.
+/// vectors. All three must stay live through any overflow callbacks.
 pub(super) unsafe fn write_payload(
     msg: *mut SizeBufC,
     model: c_int,
     fields: [c_int; 6],
     origin: *const f32,
     angles: *const f32,
-    write_angle: impl Fn(f32),
+    wide: bool,
 ) {
     // SAFETY: The caller supplies the live signon buffer.
     unsafe { MSG_WriteShort(msg, model) };
@@ -81,9 +81,10 @@ pub(super) unsafe fn write_payload(
     }
     for i in 0..3 {
         // SAFETY: Both vec3s outlive these writes. Read each component at
-        // its turn without holding a borrow across the host angle writer.
-        unsafe { MSG_WriteCoord(msg, *origin.add(i)) };
-        // SAFETY: i is still within the three stored angles.
-        write_angle(unsafe { *angles.add(i) });
+        // its turn without holding a borrow across a reservation.
+        unsafe {
+            MSG_WriteCoord(msg, *origin.add(i));
+            write_angle(msg, *angles.add(i), wide);
+        }
     }
 }

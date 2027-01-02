@@ -43,7 +43,8 @@ mutant() {
 }
 run_case baseline
 mutant signon-reserve 's/(signon, 1024)/(signon, 512)/'
-mutant wide-angle 's/MSG_WriteFloat(buf, value)/MSG_WriteFloat(buf, -value)/'
+mutant wide-angle 's/MSG_WriteFloat(msg, angle)/MSG_WriteFloat(msg, -angle)/' msg_io
+mutant native-angle 's/MSG_WriteAngle(msg, angle)/MSG_WriteAngle(msg, -angle)/' msg_io
 mutant static-reserve 's/else { 27 }/else { 26 }/'
 mutant static-scale 's/percent_byte(scale)/cvt_c(scale * 100.0) \& 255/' sv_baseline
 mutant static-light 's/light_byte(light)/percent_byte(light)/' sv_baseline

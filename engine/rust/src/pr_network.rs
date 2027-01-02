@@ -11,8 +11,7 @@
 
 use crate::c_cast::cvt_c;
 use crate::msg_io::{
-    write_coords, MSG_WriteAngle, MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat, MSG_WriteLong,
-    MSG_WriteShort,
+    write_angle, write_coords, MSG_WriteByte, MSG_WriteChar, MSG_WriteLong, MSG_WriteShort,
 };
 use crate::sizebuf::{SizeBufC, SZ_Print};
 use crate::sv_baseline as baseline;
@@ -113,13 +112,8 @@ pub unsafe extern "C" fn VM_WriteLong(buf: *mut SizeBufC, value: f32) {
 /// `buf` must be a live, exclusively writable engine sizebuf.
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteAngle(buf: *mut SizeBufC, value: f32, wide: c_int) {
-    if wide != 0 {
-        // SAFETY: the wide protocol writes one float to the sizebuf.
-        unsafe { MSG_WriteFloat(buf, value) };
-    } else {
-        // SAFETY: the native protocol writes one angle to the sizebuf.
-        unsafe { MSG_WriteAngle(buf, value) };
-    }
+    // SAFETY: the caller supplies the live message for this angle field.
+    unsafe { write_angle(buf, value, wide != 0) };
 }
 
 /// # Safety
@@ -159,7 +153,7 @@ pub unsafe extern "C" fn VM_WriteStatic(
     unsafe {
         baseline::write_payload(
             buf, index, [frame, cvt_c(colormap), skin, scale, drawflags, abslight],
-            origin, angles, |a| VM_WriteAngle(buf, a, wide),
+            origin, angles, wide != 0,
         );
     }
 }
@@ -348,8 +342,8 @@ pub unsafe extern "C" fn VM_WriteRain(
     }
     // SAFETY: the remaining fields come from the separate C rain record.
     unsafe {
-        VM_WriteAngle(buf, (*rain).x as f32, wide);
-        VM_WriteAngle(buf, (*rain).y as f32, wide);
+        write_angle(buf, (*rain).x as f32, wide != 0);
+        write_angle(buf, (*rain).y as f32, wide != 0);
         MSG_WriteShort(buf, (*rain).color);
         MSG_WriteShort(buf, (*rain).count);
     }

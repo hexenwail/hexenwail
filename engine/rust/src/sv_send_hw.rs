@@ -47,7 +47,7 @@ use core::mem::MaybeUninit;
 
 use crate::c_cast::cvt_c;
 use crate::cvar::visibility::sv_namedistance;
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong};
+use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong};
 use crate::player_hw::host_client;
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::sv_clientdata;
@@ -288,9 +288,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
 
     // SAFETY: the edict and message survive all three byte-angle writes.
     unsafe {
-        sv_clientdata::write_setangle(msg, at(ent, f.fixangle), at(ent, f.angles), || {
-            |angle| MSG_WriteAngle(msg, angle)
-        });
+        sv_clientdata::write_setangle(msg, at(ent, f.fixangle), at(ent, f.angles), || false);
     }
 
     // SAFETY: the target distance is an initialized VM float.

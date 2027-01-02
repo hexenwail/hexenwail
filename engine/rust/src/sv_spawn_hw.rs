@@ -66,7 +66,6 @@ use crate::c_cast::cvt_c;
 use crate::cvar::{game, hw_game};
 use crate::libc_ffi::{host_frametime, host_string_count, pr_edict_size, realtime};
 use crate::HOST_HUNKLEVEL;
-use crate::msg_io::MSG_WriteAngle;
 use crate::player_hw::host_client;
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 use crate::hw_client_state::{CS_CONNECTED, CS_SPAWNED};
@@ -361,7 +360,7 @@ unsafe fn create_baseline() -> VmResult<()> {
             baseline::write(
                 msg, number, (*b).modelindex,
                 [(*b).frame, (*b).colormap, (*b).skinnum, (*b).scale, (*b).drawflags, (*b).abslight],
-                (&raw const (*b).origin).cast(), (&raw const (*b).angles).cast(), |a| MSG_WriteAngle(msg, a),
+                (&raw const (*b).origin).cast(), (&raw const (*b).angles).cast(), false,
             );
         }
     }

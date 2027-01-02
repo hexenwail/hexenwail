@@ -76,9 +76,8 @@ use core::ffi::{c_char, c_int, c_long};
 
 use crate::entity_update::{h2::*, BIT20, U_ALPHA};
 use crate::entity_update::PoseField::{Angle, Origin};
-use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
+use crate::msg_io::{write_angle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sv_main_sound::js_protocol19;
-use crate::server_client_h2::write_angle;
 use crate::sizebuf::SizeBufC;
 use crate::c_cast::{cvt_c, cvt_c_long};
 use crate::sv_appearance::{class_model_name, entalpha_encode, light_byte, percent_byte};

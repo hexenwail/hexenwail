@@ -88,6 +88,28 @@ fn floats_across_overflow() {
 }
 
 #[test]
+fn angle_width_at_overflow() {
+    let mut data = [0xa5; 5];
+    let mut msg = sizebuf::SizeBufC {
+        allowoverflow: 1,
+        overflowed: 0,
+        data: data.as_mut_ptr(),
+        maxsize: 5,
+        cursize: 1,
+        name: std::ptr::null(),
+    };
+    // A byte fits. The following float must restart as one field and
+    // preserve its payload bits rather than quantizing the angle.
+    unsafe { msg_io::write_angle(&mut msg, -90., false) };
+    assert_eq!((msg.overflowed, msg.cursize, data[1]), (0, 2, 192));
+    let bits = 0xffc0_1234u32;
+    unsafe { msg_io::write_angle(&mut msg, f32::from_bits(bits), true) };
+    assert_eq!((msg.overflowed, msg.cursize), (1, 4));
+    assert_eq!(data[..4], bits.to_le_bytes());
+    assert_eq!(data[4], 0xa5);
+}
+
+#[test]
 fn command_across_overflow() {
     let mut data = [0; 8];
     let mut msg = sizebuf::SizeBufC {

@@ -10,8 +10,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::clc_ops::{CLC_FRAME, CLC_MOVE};
-use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
-use crate::server_client_h2::{is_js19, write_angle, UserCommand};
+use crate::msg_io::{write_angle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
+use crate::server_client_h2::{is_js19, UserCommand};
 use crate::sizebuf::{SizeBufC, SZ_Init};
 use core::mem::MaybeUninit;
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};

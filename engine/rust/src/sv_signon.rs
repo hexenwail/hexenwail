@@ -7,7 +7,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteString};
+use crate::msg_io::{write_angle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteString};
 use crate::sizebuf::SizeBufC;
 use crate::svc_ops::{SVC_LIGHTSTYLE, SVC_SETANGLE, SVC_SIGNONNUM, SVC_TIME};
 use core::ffi::c_char;
@@ -33,15 +33,15 @@ pub(crate) unsafe fn write_setangle(
     msg: *mut SizeBufC,
     angles: *const [f32; 3],
     roll_override: Option<f32>,
-    write_angle: impl Fn(f32),
+    wide: bool,
 ) {
     // SAFETY: each write can reenter the host. Read only the next component
     // from the live edict and retain no reference across a write.
     unsafe {
         MSG_WriteByte(msg, SVC_SETANGLE);
-        write_angle((*angles)[0]);
-        write_angle((*angles)[1]);
-        write_angle(roll_override.unwrap_or_else(|| (*angles)[2]));
+        write_angle(msg, (*angles)[0], wide);
+        write_angle(msg, (*angles)[1], wide);
+        write_angle(msg, roll_override.unwrap_or_else(|| (*angles)[2]), wide);
     }
 }
 
