@@ -31,6 +31,7 @@
 #include "gl_vbo.h"
 #include "gl_matrix.h"
 #include "gl_postprocess.h"
+#include "gl_waterreflect.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU(): -gpu makes no GPU particle buffers */
 #endif
@@ -2394,11 +2395,25 @@ void R_UpdateParticles (void)
 			{
 				if (p->vel[0] || p->vel[1])
 				{
-					if (Mod_PointInLeaf (p->org, cl.worldmodel)->contents != CONTENTS_EMPTY)
+					mleaf_t *rl = Mod_PointInLeaf (p->org, cl.worldmodel);
+					if (rl->contents != CONTENTS_EMPTY)
+					{
+#ifdef GLQUAKE
+						if (rl->contents == CONTENTS_WATER)
+							R_WaterRipple_ParticleImpact (p->org, 0.35f);
+#endif
 						p->die = -1;
+					}
 				}
 				else if (!BSP_RainInEmpty (p->org, cl.worldmodel, &p->min_org[2], &p->max_org[2]))
+				{
+#ifdef GLQUAKE
+					if (R_WaterRipple_Active () &&
+					    Mod_PointInLeaf (p->org, cl.worldmodel)->contents == CONTENTS_WATER)
+						R_WaterRipple_ParticleImpact (p->org, 0.35f);
+#endif
 					p->die = -1;
+				}
 			}
 		}
 		else if (p->type == pt_snow)
@@ -2509,6 +2524,10 @@ void R_UpdateParticles (void)
 					l = Mod_PointInLeaf (p->org, cl.worldmodel);
 					if (l->contents != CONTENTS_EMPTY) // || in_solid == true
 					{
+#ifdef GLQUAKE
+						if (l->contents == CONTENTS_WATER)
+							R_WaterRipple_ParticleImpact (p->org, 0.2f);
+#endif
 						if (p->flags & SFL_NO_MELT)
 						{
 						// Don't melt, just die
@@ -2541,9 +2560,28 @@ void R_UpdateParticles (void)
 		}
 		else
 		{
-			p->org[0] += p->vel[0] * frametime;
-			p->org[1] += p->vel[1] * frametime;
-			p->org[2] += p->vel[2] * frametime;
+#ifdef GLQUAKE
+			if (R_WaterRipple_Active () && frametime != 0.0f && cl.worldmodel)
+			{
+				vec3_t prev_org;
+				VectorCopy (p->org, prev_org);
+				p->org[0] += p->vel[0] * frametime;
+				p->org[1] += p->vel[1] * frametime;
+				p->org[2] += p->vel[2] * frametime;
+				if (p->org[2] < prev_org[2] &&
+				    Mod_PointInLeaf (p->org, cl.worldmodel)->contents == CONTENTS_WATER &&
+				    Mod_PointInLeaf (prev_org, cl.worldmodel)->contents == CONTENTS_EMPTY)
+				{
+					R_WaterRipple_ParticleImpact (p->org, 0.6f);
+				}
+			}
+			else
+#endif
+			{
+				p->org[0] += p->vel[0] * frametime;
+				p->org[1] += p->vel[1] * frametime;
+				p->org[2] += p->vel[2] * frametime;
+			}
 		}
 
 		switch (p->type)

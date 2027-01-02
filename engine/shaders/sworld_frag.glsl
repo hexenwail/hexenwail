@@ -218,6 +218,14 @@ void main() {
      * shoreline shading around with the ripple. */
     highp vec2 uv = tc;
     if (u_turb.x > 0.0) uv = TurbUV(tc, u_turb);
+    /* Water ripple map (#1304 W3), bound on unit 3 (u_texture3) during
+     * EmitWaterPolys when r_water_ripples > 0.  Fetched before any discard. */
+    float ripple_hi = 0.0;
+    if (u_water_ripple.x > 0.0) {
+        highp vec3 rip = (texture(u_texture3, v_worldxy * u_water_ripple.y).rgb * 255.0 - 128.0) / 127.0;
+        uv += rip.xy * u_water_ripple.x;
+        ripple_hi = rip.z * u_water_ripple.w;
+    }
     /* Offset mapping (#1304 M1) moves every read keyed to the texture --
      * diffuse, fullbright, the material maps, TextEff's overlay and detail --
      * but not the lightmap, for the same reason as the warp, and the material
@@ -333,7 +341,7 @@ void main() {
     if (rtmat) matspec = rtspec * (1.0 - u_lightdebug.y);
     else
 #endif
-    if ((u_material.x > 0.0 || u_material.y > 0.0) &&
+    if (u_water_ripple.x <= 0.0 && (u_material.x > 0.0 || u_material.y > 0.0) &&
         (!useORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5)) {
         /* The deluxemap's direction (#1304 L3), or the fixed one through
          * its own call: material.inc WorldLightDir says why. */
@@ -373,6 +381,8 @@ void main() {
     if (color.a < u_alpha_threshold) discard;
     color.rgb += fb;
     color.rgb += matspec;
+    if (ripple_hi != 0.0)
+        color.rgb = max(color.rgb + vec3(ripple_hi), vec3(0.0));
 #ifdef WATER_REFLECTION
     if (u_water_planar > 0.0)
         color = WaterReflectBlend(color, reflection, WaterFresnel(u_water_eyeheight, v_fogdist));

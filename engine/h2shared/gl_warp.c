@@ -413,6 +413,7 @@ void EmitWaterPolys (msurface_t *fa, const msurface_t *last)
 	const glprogram_t *prog;
 	const float	*motion;
 	qboolean	planar = false;
+	qboolean	ripples = false;
 
 	if (R_WaterReflect_Hidden (fa))
 		return;
@@ -455,6 +456,7 @@ void EmitWaterPolys (msurface_t *fa, const msurface_t *last)
 	 * light test is off for these batches (GitHub #97).  Only the world
 	 * program reads it, so the unlit path's bracket is a no-op. */
 	R_SetWorldLiquid (true);
+	ripples = R_WaterRipple_Surface (fa);
 
 	/* Batch all polygons as triangles in one draw call */
 	GL_ImmBegin ();
@@ -544,6 +546,8 @@ flush:
 	 * the world's, the shared alias program to none. */
 	R_SetSpanCell (prog, lit ? R_SpanCell (false) : 0.0f);
 	R_SetWorldLiquid (false);
+	if (ripples)
+		R_WaterRipple_Release ();
 	if (planar)
 		R_WaterReflect_Release ();
 

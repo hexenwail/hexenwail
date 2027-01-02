@@ -99,7 +99,7 @@ static qboolean		ofrag_layout_checked;
  * hope: 4 mat4 + 6 vec4 + 1 ivec4, 12 vec4, 1 mat4 + 6 vec4, 1 mat4 +
  * 4 vec4, 1 mat4 + 11 vec4, and 1 ivec4. */
 COMPILE_TIME_ASSERT(vertparams_size, sizeof(r_vertparams_t) == 4 * 64 + 7 * 16);
-COMPILE_TIME_ASSERT(fragparams_size, sizeof(r_fragparams_t) == 12 * 16);
+COMPILE_TIME_ASSERT(fragparams_size, sizeof(r_fragparams_t) == 13 * 16);
 COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16 + 64);
 COMPILE_TIME_ASSERT(aliasvert_size, sizeof(r_aliasvert_t) == 64 + 4 * 16);
 COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 11 * 16);
@@ -371,6 +371,7 @@ void R_SetSkyCubeWind (const float *dir3, float yaw)
  * world stage reads, so a lit liquid's draw finds these as they were set. */
 static float	water_planar[4];
 static float	water_refract[3];
+static float	water_ripple[4];
 
 void R_SetWaterReflectU (float scale, float eyeheight, float offset, float phase)
 {
@@ -388,6 +389,16 @@ void R_SetWaterRefractU (float on, float offset, float columns)
 	water_refract[1] = offset;
 	water_refract[2] = columns;
 	if (RU_Set4(fragparams.refract, on, offset, columns, 0.0f))
+		frag_dirty = true;
+}
+
+void R_SetWaterRippleU (float uv_scale, float inv_span, float wobble_scale, float hi_scale)
+{
+	water_ripple[0] = uv_scale;
+	water_ripple[1] = inv_span;
+	water_ripple[2] = wobble_scale;
+	water_ripple[3] = hi_scale;
+	if (RU_Set4(fragparams.ripple, uv_scale, inv_span, wobble_scale, hi_scale))
 		frag_dirty = true;
 }
 
@@ -614,6 +625,7 @@ void R_SetWorldFrag (float fog_density, const float *fog_rgb,
 	R_TextEff_BindUnits ();
 	R_SetWaterReflectU (water_planar[0], water_planar[1], water_planar[2], water_planar[3]);
 	R_SetWaterRefractU (water_refract[0], water_refract[1], water_refract[2]);
+	R_SetWaterRippleU (water_ripple[0], water_ripple[1], water_ripple[2], water_ripple[3]);
 
 	w.warp[0] = turb_amplitude;
 	w.warp[1] = turb_time;
