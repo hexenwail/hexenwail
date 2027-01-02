@@ -2199,12 +2199,12 @@ static void PP_AutoExposureApply (GLuint src, GLuint dst_fbo, int dst_w, int dst
 
 /* r_hdr_irisadaptation_status: what the eye is doing, read back from the
  * exposure target -- a synchronous readback, so a command, never per frame.
- * Desktop GL and the ES tier; -gpu reads back RGBA8 only (RG_ReadPixels),
- * so there it says only that the effect is running. */
+ * Desktop GL, the ES tier, and -gpu (RGBA32F via RG_ReadPixels, #77). */
 static void PP_AutoExposureStatus_f (void)
 {
-	float	v[4];
-	GLuint	prev;
+	float		v[4];
+	GLuint		prev;
+	qboolean	ok;
 
 	if (!r_hdr_irisadaptation.integer)
 		Con_Printf ("r_hdr_irisadaptation is 0\n");
@@ -2217,19 +2217,15 @@ static void PP_AutoExposureStatus_f (void)
 		Con_Printf ("auto exposure: no frame measured yet\n");
 		return;
 	}
-#ifdef USE_SDL_GPU
-	/* Asked anyway, it would be counted as an unhandled call. */
-	if (R_GPU ())
-	{
-		Con_Printf ("auto exposure: measured at %.2f s; -gpu reads back RGBA8 only, so not its value\n",
-			    ae_time);
-		return;
-	}
-#endif
 	prev = R_FramebufferBinding (GL_READ_FRAMEBUFFER_BINDING);
 	R_BindFramebuffer (GL_READ_FRAMEBUFFER, ae_exp_fbo[ae_cur]);
-	R_ReadPixels (0, 0, 1, 1, GL_RGBA, GL_FLOAT, v);
+	ok = R_ReadPixels (0, 0, 1, 1, GL_RGBA, GL_FLOAT, v);
 	R_BindFramebuffer (GL_READ_FRAMEBUFFER, prev);
+	if (!ok)
+	{
+		Con_Printf ("auto exposure: measured at %.2f s; readback failed\n", ae_time);
+		return;
+	}
 	Con_Printf ("auto exposure %.4f, target %.4f, frame luminance %.5f (log2 %.3f), measured at %.2f s\n",
 		    v[0], v[2], exp2f (v[1]), v[1], ae_time);
 }

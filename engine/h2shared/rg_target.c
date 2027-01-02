@@ -53,6 +53,11 @@
 
 #include "quakedef.h"
 #include "rg_internal.h"
+#include "rg_half_float.h"
+
+#ifndef GL_FLOAT
+#define GL_FLOAT					0x1406
+#endif
 
 #ifndef GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT
 #define GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT		0x8CD6
@@ -941,33 +946,79 @@ qboolean RG_BlitFramebuffer (GLint sx0, GLint sy0, GLint sx1, GLint sy1,
 	return ok;
 }
 
-/* glReadPixels (#340 P7a).  The scene holds what GL's framebuffer 0 does at
- * the same point, the post-process chain's last pass included, and in GL's
+/* glReadPixels (#340 P7a, #77).  The scene holds what GL's framebuffer 0 does
+ * at the same point, the post-process chain's last pass included, and in GL's
  * row order (VK_FLIP_Y; the present is the one flip), so the texels go out
- * as they are: an RGBA8 row is whole words, so no pack alignment pads it,
- * and the rows are bottom-up as GL's.  What it declines it counts, and
- * writes nothing into: the caller says so rather than save zeros. */
+ * as they are: RGBA8 (4 B/px), RGBA16F (8 B/px downloaded and unpacked to
+ * float32 RGBA), and RGBA32F (16 B/px) rows are all whole words, so no pack
+ * alignment pads them, and the rows are bottom-up as GL's.  What it declines
+ * it counts, and writes nothing into: the caller says so rather than save
+ * zeros. */
 qboolean RG_ReadPixels (GLint x, GLint y, GLsizei width, GLsizei height,
 			GLenum format, GLenum type, void *pixels)
 {
 	rgtarget_t		src;
 	SDL_GPUTextureRegion	r;
 	const char		*why = NULL;
+	Uint32			bpp = 0, out_bpp = 0, npixels = 0, bytes = 0;
+	qboolean		unpack_half = false;
 
 	if (width < 0 || height < 0)
 		why = "glReadPixels of a negative size (GL_INVALID_VALUE; nothing read)";
 	else if (!width || !height)
 		return true;	/* GL reads nothing, and that is no error */
-	else if (format != GL_RGBA || type != GL_UNSIGNED_BYTE)
-		why = "glReadPixels into a format/type other than GL_RGBA / GL_UNSIGNED_BYTE (nothing read)";
+	else if (!pixels)
+		why = "glReadPixels into a NULL pixel buffer (nothing read)";
+	else if (format != GL_RGBA || (type != GL_UNSIGNED_BYTE && type != GL_FLOAT))
+		why = "glReadPixels into a format/type other than GL_RGBA / GL_UNSIGNED_BYTE or GL_FLOAT (nothing read)";
 	else if (!RGTG_Resolve (rgfb_read, false, &src) || !src.color[0])
 		why = "glReadPixels from an incomplete framebuffer, or one with no colour (nothing read)";
-	else if (src.cfmt[0] != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)
-		why = "glReadPixels from a target that is not RGBA8 (nothing read)";
 	else if (!(src.cusage[0] & SDL_GPU_TEXTUREUSAGE_SAMPLER))
 		why = "glReadPixels from a renderbuffer (nothing read)";
-	else if (!RGTG_Inside (x, x + width, y, y + height, src.w, src.h))
+	else if (src.samples > 1)
+		why = "glReadPixels from a multisampled target (nothing read)";
+	else if (x < 0 || y < 0 || x > src.w || y > src.h ||
+		 width > src.w - x || height > src.h - y)
 		why = "glReadPixels of a rectangle not inside the framebuffer (nothing read)";
+	else if (type == GL_UNSIGNED_BYTE)
+	{
+		if (src.cfmt[0] != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)
+			why = "glReadPixels GL_UNSIGNED_BYTE from a target that is not RGBA8 (nothing read)";
+		else
+		{
+			bpp = 4;
+			out_bpp = 4;
+		}
+	}
+	else /* type == GL_FLOAT */
+	{
+		if (src.cfmt[0] == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)
+		{
+			bpp = 16;
+			out_bpp = 16;
+		}
+		else if (src.cfmt[0] == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT)
+		{
+			bpp = 8;
+			out_bpp = 16;
+			unpack_half = true;
+		}
+		else
+			why = "glReadPixels GL_FLOAT from a target that is not RGBA32F or RGBA16F (nothing read)";
+	}
+	if (!why)
+	{
+		Uint32	w = (Uint32) width;
+		Uint32	h = (Uint32) height;
+
+		if (w > 0xFFFFFFFFu / out_bpp || h > (0xFFFFFFFFu / out_bpp) / w)
+			why = "glReadPixels byte count overflows 32 bits (nothing read)";
+		else
+		{
+			npixels = w * h;
+			bytes = npixels * bpp;
+		}
+	}
 	if (why)
 	{
 		RG_NoteUnhandled (why);
@@ -976,6 +1027,7 @@ qboolean RG_ReadPixels (GLint x, GLint y, GLsizei width, GLsizei height,
 	}
 	SDL_zero (r);
 	r.texture = src.color[0];
+	r.layer = (Uint32) src.clayer[0];
 	r.x = (Uint32) x;
 	r.y = (Uint32) y;
 	r.w = (Uint32) width;
@@ -983,7 +1035,26 @@ qboolean RG_ReadPixels (GLint x, GLint y, GLsizei width, GLsizei height,
 	r.d = 1;
 	/* RG_Frame_Readback lands what is recorded first, the scene's draws
 	 * included, then submits and waits; in a frame the frame goes on. */
-	if (!RG_Frame_Readback (&r, NULL, pixels, (Uint32) width * (Uint32) height * 4))
+	if (unpack_half)
+	{
+		void	*scratch = malloc (bytes);
+
+		if (!scratch)
+		{
+			RG_NoteUnhandled ("glReadPixels RGBA16F out of memory for scratch buffer (nothing read)");
+			rgtg_reads_declined++;
+			return false;
+		}
+		if (!RG_Frame_Readback (&r, NULL, scratch, bytes))
+		{
+			free (scratch);
+			rgtg_reads_declined++;
+			return false;
+		}
+		RG_UnpackRGBA16FToFloat (scratch, (float *) pixels, (size_t) npixels);
+		free (scratch);
+	}
+	else if (!RG_Frame_Readback (&r, NULL, pixels, bytes))
 	{
 		rgtg_reads_declined++;
 		return false;
