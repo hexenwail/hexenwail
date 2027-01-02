@@ -85,6 +85,8 @@ const DOWN: i32 = 129;
 const LEFT: i32 = 130;
 const RIGHT: i32 = 131;
 const MOUSE1: i32 = 200;
+const MOUSE2: i32 = 201;
+const MOUSE4: i32 = 205;
 const JOY1: i32 = 207;
 const AUX1: i32 = 211;
 const AUX29: i32 = 239;
@@ -465,7 +467,7 @@ unsafe fn button(e: &Event) -> i32 {
                 if key == MOUSE1 {
                     // SAFETY: publish the click after sampling current pixels.
                     unsafe { menu_pointer(); menu_mouse_moved = 1; }
-                } else {
+                } else if key != MOUSE2 && key != MOUSE4 {
                     reason = Some(c"menu navigation");
                 }
             }

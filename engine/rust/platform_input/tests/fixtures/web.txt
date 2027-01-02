@@ -79,12 +79,14 @@ poll 402
 log 0 in_debugmouse: up mouse button 2 -> 202 (dest 4, captured 0) sent to Key_Event
 key -202 dest=4 touch=0 cursor=17,25,1,1,0
 poll 401
-log 0 in_debugmouse: down mouse button 3 -> 201 (dest 4, captured 0) not sent to Key_Event: menu navigation
+log 0 in_debugmouse: down mouse button 3 -> 201 (dest 4, captured 0) sent to Key_Event
+key 201 dest=4 touch=0 cursor=17,25,1,1,4
 poll 402
 log 0 in_debugmouse: up mouse button 3 -> 201 (dest 4, captured 0) sent to Key_Event
 key -201 dest=4 touch=0 cursor=17,25,1,1,0
 poll 401
-log 0 in_debugmouse: down mouse button 4 -> 205 (dest 4, captured 0) not sent to Key_Event: menu navigation
+log 0 in_debugmouse: down mouse button 4 -> 205 (dest 4, captured 0) sent to Key_Event
+key 205 dest=4 touch=0 cursor=17,25,1,1,8
 poll 402
 log 0 in_debugmouse: up mouse button 4 -> 205 (dest 4, captured 0) sent to Key_Event
 key -205 dest=4 touch=0 cursor=17,25,1,1,0

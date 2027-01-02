@@ -419,6 +419,36 @@ static void TestBarDrawn (void)
 	CHECK(MenuPointer_SliderBarDrawn(0.0f, 0.0f, 0), "plain slider at 0 still draws a bar");
 }
 
+/* Ironwail-style table hit-testing and canvas bounds (#3942). */
+static void TestHitTableAndCanvas (void)
+{
+	static const int setup_tbl[] = {40, 56, 80, 104, 128, 156};
+	static const int gopt_tbl[] = {40, 56, 64, 72, 80, 88, 96, 104, 112, 128, 136};
+
+	CHECK(MENU_MOUSE_LEFT == (1 << 0), "left mouse bit");
+	CHECK(MENU_MOUSE_RIGHT == (1 << 2), "right mouse bit (SDL button 3)");
+	CHECK(MENU_MOUSE_X1 == (1 << 3), "back mouse bit (SDL button 4)");
+
+	CHECK(!MenuPointer_OnCanvas(-1), "left pillarbox is off canvas");
+	CHECK(MenuPointer_OnCanvas(0), "left edge is on canvas");
+	CHECK(MenuPointer_OnCanvas(319), "right edge is on canvas");
+	CHECK(!MenuPointer_OnCanvas(320), "right pillarbox is off canvas");
+
+	CHECK(MenuPointer_HitTable(39, setup_tbl, 6, 0, 8) == -1, "above first setup row");
+	CHECK(MenuPointer_HitTable(40, setup_tbl, 6, 0, 8) == 0, "setup row 0 top");
+	CHECK(MenuPointer_HitTable(47, setup_tbl, 6, 0, 8) == 0, "setup row 0 bottom");
+	CHECK(MenuPointer_HitTable(48, setup_tbl, 6, 0, 8) == -1, "gap between setup rows 0 and 1");
+	CHECK(MenuPointer_HitTable(156, setup_tbl, 6, 0, 8) == 5, "setup accept row");
+	CHECK(MenuPointer_HitTable(164, setup_tbl, 6, 0, 8) == -1, "below setup accept row");
+
+	/* gameoptions draws at gameoptions_cursor_table[i] + 28 */
+	CHECK(MenuPointer_HitTable(68, gopt_tbl, 11, 28, 8) == 0, "gameoptions begin game");
+	CHECK(MenuPointer_HitTable(76, gopt_tbl, 11, 28, 8) == -1, "gap below begin game");
+	CHECK(MenuPointer_HitTable(164, gopt_tbl, 11, 28, 8) == 10, "gameoptions level row");
+	CHECK(MenuPointer_HitTable(172, gopt_tbl, 11, 28, 8) == -1, "below gameoptions rows");
+	CHECK(MenuPointer_HitTable(68, NULL, 11, 28, 8) == -1, "null table rejected");
+}
+
 int main (void)
 {
 	TestCanvasInverse();
@@ -426,6 +456,7 @@ int main (void)
 	TestPixelDensity();
 	TestLetterbox();
 	TestBarDrawn();
+	TestHitTableAndCanvas();
 	TestSliderFraction();
 	TestSliderValue();
 	TestScrollbarLayout();

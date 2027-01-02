@@ -14,6 +14,8 @@
 /* in_sdl.c: bit (b - 1) of menu_mouse_buttons is SDL mouse button b. */
 #define MENU_MOUSE_BUTTON(b)	(1 << ((b) - 1))
 #define MENU_MOUSE_LEFT		MENU_MOUSE_BUTTON(1)
+#define MENU_MOUSE_RIGHT	MENU_MOUSE_BUTTON(3)
+#define MENU_MOUSE_X1		MENU_MOUSE_BUTTON(4)
 
 /* ---------------------------------------------------------------------------
  * Pointer -> framebuffer pixels.  SDL3 reports the mouse in window POINTS;
@@ -152,6 +154,33 @@ static inline int MenuPointer_CanvasY (const menu_canvas_t *c, float fb_y)
 	if (c->glheight <= 0)
 		return MenuPointer_Floor (fb_y);
 	return MenuPointer_Floor (fb_y * ((float)c->gh / s) / (float)c->glheight);
+}
+
+/* True when canvas x falls inside the 320-wide menu composition (excluding
+ * pillarbox margins on wide displays). */
+static inline int MenuPointer_OnCanvas (int cx)
+{
+	return cx >= 0 && cx < 320;
+}
+
+/* Ironwail M_UpdateCursorWithTable equivalent: find which unevenly-spaced
+ * row [table[i] + offset, table[i] + offset + height) contains canvas y, or
+ * -1 when y lies in empty space between or outside rows. */
+static inline int MenuPointer_HitTable (int cy, const int *table, int count,
+					int offset, int height)
+{
+	int	i;
+
+	if (!table || count <= 0 || height <= 0)
+		return -1;
+	for (i = 0; i < count; i++)
+	{
+		int	dy = cy - (table[i] + offset);
+
+		if (dy >= 0 && dy < height)
+			return i;
+	}
+	return -1;
 }
 
 /* ---------------------------------------------------------------------------

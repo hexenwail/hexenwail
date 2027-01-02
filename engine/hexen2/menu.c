@@ -370,6 +370,19 @@ static int M_MouseToMenuItem (int screen_y, int first_y, int item_height, int nu
 	return idx;
 }
 
+/* Ironwail M_UpdateCursorWithTable equivalent (#3942): hover over an
+ * unevenly-spaced row table with the same stationary-pointer and grab guard. */
+static int M_MouseToTableItem (int screen_y, const int *table, int count, int offset, int height)
+{
+	int	idx;
+
+	if (!menu_mouse_moved || m_grab != MGRAB_NONE)
+		return -1;
+	idx = MenuPointer_HitTable (M_ScreenYToCanvasY (screen_y), table, count, offset, height);
+	M_HoverSound (idx);
+	return idx;
+}
+
 //=============================================================================
 /* Support Routines */
 
@@ -2570,6 +2583,12 @@ static void M_Setup_Draw (void)
 	/* garymct */
 	M_DrawTransPicTranslate (220, 72, p, setup_class);
 
+	{
+		int h = M_MouseToTableItem (menu_mouse_y, setup_cursor_table, NUM_SETUP_CMDS, 0, 8);
+		if (h >= 0)
+			setup_cursor = h;
+	}
+
 	M_DrawCharacter (56, setup_cursor_table [setup_cursor], 12+((int)(realtime*4)&1));
 
 	if (setup_cursor == 0 && !setup_hw)
@@ -2724,6 +2743,13 @@ static void M_Net_Draw (void)
 	if (!StartingGame)
 		M_DrawBigString (72, 72 + (_item_net_hw * 20), "HEXENWORLD");
 #endif
+
+	{
+		int items = StartingGame ? 1 : NET_ITEMS;
+		int h = M_MouseToMenuItem (menu_mouse_y, 72, 20, items);
+		if (h >= 0)
+			m_net_cursor = h;
+	}
 
 	f = (320 - 26*8) / 2;
 	M_DrawTextBox (f, 142, 24, 4);
@@ -6892,6 +6918,67 @@ static void M_Jsp_Toggle (int dir)
 	Cvar_SetValue (cvar, !Cvar_VariableValue (cvar));
 }
 
+static menu_scrollbar_t	jsp_sb;
+static int		jsp_grab_offset;
+
+static void M_Jsp_ScrollTo (int top)
+{
+	int	items = JSP_ITEMS;
+	int	shown = (items < jsp_visible) ? items : jsp_visible;
+
+	jsp_top = MenuScrollbar_ClampTop (top, items, shown);
+	if (jsp_cursor < jsp_top)
+		jsp_cursor = jsp_top;
+	else if (jsp_cursor >= jsp_top + shown)
+		jsp_cursor = jsp_top + shown - 1;
+}
+
+static qboolean M_Jsp_MousePress (void)
+{
+	int	vx = M_PointerCanvasX ();
+	int	vy = M_PointerCanvasY ();
+	int	items = JSP_ITEMS;
+	int	shown = (items < jsp_visible) ? items : jsp_visible;
+	int	hit, row;
+
+	if (vx >= 308 - 4 && vx < 308 + 8 + 4)
+	{
+		hit = MenuScrollbar_HitTest (&jsp_sb, vy);
+		if (hit != MENU_SCROLLBAR_MISS)
+		{
+			if (hit == MENU_SCROLLBAR_THUMB)
+			{
+				m_grab = MGRAB_SCROLLBAR;
+				m_grab_state = m_jshexen2;
+				jsp_grab_offset = vy - jsp_sb.thumb_y;
+				return true;
+			}
+			S_LocalSound ("raven/menu1.wav");
+			M_Jsp_ScrollTo (MenuScrollbar_PageTop (&jsp_sb, jsp_top, hit));
+			return true;
+		}
+	}
+	if (!MenuPointer_OnCanvas (vx) || vy < 92)
+		return true;
+	row = (vy - 92) / 8;
+	if (row < 0 || row >= shown || M_Jsp_IsSkip (jsp_top + row))
+		return true;
+	jsp_cursor = jsp_top + row;
+	return false;
+}
+
+static void M_Jsp_DragScrollbar (void)
+{
+	int	top = MenuScrollbar_DragTop (&jsp_sb, jsp_top, M_PointerCanvasY (),
+					     jsp_grab_offset);
+
+	if (top != jsp_top)
+	{
+		M_Jsp_ScrollTo (top);
+		M_MouseSound ("raven/menu1.wav");
+	}
+}
+
 static void M_Jsp_Draw (void)
 {
 	int		i, y, have = 0, game = 0, defined, items, shown;
@@ -6941,28 +7028,21 @@ static void M_Jsp_Draw (void)
 
 	/* Scroll arrows left of the cursor column and a proportional bar right
 	 * of the preset's name, as in the Keys menu. */
-	if (items > shown)
+	if (MenuScrollbar_Layout (&jsp_sb, 92, shown * 8, jsp_top, items, shown))
 	{
-		int	track_h = shown * 8;
-		int	thumb_h = (shown * track_h) / items;
-		int	thumb_y;
 		int	j;
 
 		if (jsp_top > 0)
 			M_DrawCharacter (x - 24, 92, 128);
 		if (jsp_top + shown < items)
 			M_DrawCharacter (x - 24, 92 + 8*(shown - 1), 129);
-		if (thumb_h < 8)
-			thumb_h = 8;
-		/* Even a one-cell thumb must reach, not overshoot, the last
-		 * cell when a long tooltip shortens a crowded list. */
-		thumb_y = 92 + jsp_top * (track_h - thumb_h) / (items - shown);
-		for (j = 0; j < track_h; j += 8)
+		for (j = 0; j < jsp_sb.track_h; j += 8)
 		{
-			if (92 + j >= thumb_y && 92 + j < thumb_y + thumb_h)
-				M_DrawCharacter (308, 92 + j, 11);	/* solid block */
+			int cy = jsp_sb.track_y + j;
+			if (MenuScrollbar_CellIsThumb (&jsp_sb, cy))
+				M_DrawCharacter (308, cy, 11);	/* solid block */
 			else
-				M_DrawCharacter (308, 92 + j, '-');	/* track dash */
+				M_DrawCharacter (308, cy, '-');	/* track dash */
 		}
 	}
 
@@ -7819,13 +7899,88 @@ static const char *M_Keys_FitLabel (const char *label)
 	return fitted;
 }
 
+static menu_scrollbar_t	keys_sb;
+static int		keys_grab_offset;
+
+static void M_Keys_ScrollTo (int top)
+{
+	keys_top = MenuScrollbar_ClampTop (top, keys_numcommands, KEYS_SIZE);
+	if (keys_cursor < keys_top)
+		keys_cursor = keys_top;
+	else if (keys_cursor >= keys_top + KEYS_SIZE)
+		keys_cursor = keys_top + KEYS_SIZE - 1;
+	if (keys_cursor >= keys_numcommands && keys_numcommands > 0)
+		keys_cursor = keys_numcommands - 1;
+}
+
+static qboolean M_Keys_MousePress (void)
+{
+	int	vx = M_PointerCanvasX ();
+	int	vy = M_PointerCanvasY ();
+	int	shown = keys_numcommands - keys_top;
+	int	hit, row;
+
+	if (shown > KEYS_SIZE)
+		shown = KEYS_SIZE;
+	if (vx >= 308 - 4 && vx < 308 + 8 + 4)
+	{
+		hit = MenuScrollbar_HitTest (&keys_sb, vy);
+		if (hit != MENU_SCROLLBAR_MISS)
+		{
+			if (hit == MENU_SCROLLBAR_THUMB)
+			{
+				m_grab = MGRAB_SCROLLBAR;
+				m_grab_state = m_keys;
+				keys_grab_offset = vy - keys_sb.thumb_y;
+				return true;
+			}
+			S_LocalSound ("raven/menu1.wav");
+			M_Keys_ScrollTo (MenuScrollbar_PageTop (&keys_sb, keys_top, hit));
+			return true;
+		}
+	}
+	if (!MenuPointer_OnCanvas (vx) || vy < 80)
+		return true;
+	row = (vy - 80) / 8;
+	if (row < 0 || row >= shown)
+		return true;
+	keys_cursor = keys_top + row;
+	return false;
+}
+
+static void M_Keys_DragScrollbar (void)
+{
+	int	top = MenuScrollbar_DragTop (&keys_sb, keys_top, M_PointerCanvasY (),
+					     keys_grab_offset);
+
+	if (top != keys_top)
+	{
+		M_Keys_ScrollTo (top);
+		M_MouseSound ("raven/menu1.wav");
+	}
+}
+
 static void M_Keys_Draw (void)
 {
-	int		i, x, y;
+	int		i, x, y, shown;
 	int		keys[2];
 	const char	*name;
 
 	ScrollTitle("gfx/menu/title6.lmp");
+
+	shown = keys_numcommands - keys_top;
+	if (shown > KEYS_SIZE)
+		shown = KEYS_SIZE;
+	if (shown < 0)
+		shown = 0;
+
+	/* Mouse hover before draw so cursor matches pointer within one frame. */
+	if (!(Key_GetDest() & key_bindbit) && shown > 0)
+	{
+		int h = M_MouseToMenuItem(menu_mouse_y, 80, 8, shown);
+		if (h >= 0)
+			keys_cursor = keys_top + h;
+	}
 
 	/* Mode indicator */
 	if (keys_tap)
@@ -7839,18 +7994,13 @@ static void M_Keys_Draw (void)
 		M_DrawCharacter (6, 80 + ((KEYS_SIZE-1)*8), 129);
 
 	/* Proportional scrollbar on right edge */
-	if (keys_numcommands > KEYS_SIZE)
+	if (MenuScrollbar_Layout (&keys_sb, 80, KEYS_SIZE * 8, keys_top, keys_numcommands, KEYS_SIZE))
 	{
-		int track_y = 80;
-		int track_h = KEYS_SIZE * 8;
-		int thumb_h = (KEYS_SIZE * track_h) / keys_numcommands;
-		int thumb_y = track_y + (keys_top * track_h) / keys_numcommands;
 		int j;
-		if (thumb_h < 8) thumb_h = 8;
-		for (j = 0; j < track_h; j += 8)
+		for (j = 0; j < keys_sb.track_h; j += 8)
 		{
-			int cy = track_y + j;
-			if (cy >= thumb_y && cy < thumb_y + thumb_h)
+			int cy = keys_sb.track_y + j;
+			if (MenuScrollbar_CellIsThumb (&keys_sb, cy))
 				M_DrawCharacter (308, cy, 11);	/* solid block */
 			else
 				M_DrawCharacter (308, cy, '-');	/* track dash */
@@ -7893,14 +8043,6 @@ static void M_Keys_Draw (void)
 				M_Print (140 + x + 32, y, Key_KeynumToDisplayString (keys[1]));
 			}
 		}
-	}
-
-	/* Mouse hover — map visible row to absolute key index */
-	if (!(Key_GetDest() & key_bindbit))
-	{
-		int h = M_MouseToMenuItem(menu_mouse_y, 80, 8, KEYS_SIZE);
-		if (h >= 0)
-			keys_cursor = keys_top + h;
 	}
 
 	if (Key_GetDest() & key_bindbit)
@@ -8908,31 +9050,50 @@ static qboolean M_Mods_OnScrollbarColumn (int vx)
 }
 
 /* A pointer press, before M_Keydown turns it into Enter.  Returns true when
- * the scrollbar took it: a press on the thumb starts a drag, a press on the
- * track pages toward it.  Anywhere else is left to Enter, which activates the
- * hovered row exactly as before. */
+ * the scrollbar took it or when the click missed every selectable row. */
 static qboolean M_Mods_MousePress (void)
 {
 	int	vx = M_PointerCanvasX ();
 	int	vy = M_PointerCanvasY ();
-	int	hit;
+	int	hit, visible, last_visible, nrows, k;
+	int	row_y[MODS_MAX];
 
-	if (!M_Mods_OnScrollbarColumn (vx))
-		return false;
-	hit = MenuScrollbar_HitTest (&mods_sb, vy);
-	if (hit == MENU_SCROLLBAR_MISS)
-		return false;
-
-	if (hit == MENU_SCROLLBAR_THUMB)
+	if (M_Mods_OnScrollbarColumn (vx))
 	{
-		m_grab = MGRAB_SCROLLBAR;
-		m_grab_state = m_mods;
-		mods_grab_offset = vy - mods_sb.thumb_y;
-		return true;
+		hit = MenuScrollbar_HitTest (&mods_sb, vy);
+		if (hit != MENU_SCROLLBAR_MISS)
+		{
+			if (hit == MENU_SCROLLBAR_THUMB)
+			{
+				m_grab = MGRAB_SCROLLBAR;
+				m_grab_state = m_mods;
+				mods_grab_offset = vy - mods_sb.thumb_y;
+				return true;
+			}
+
+			S_LocalSound ("raven/menu1.wav");
+			M_Mods_ScrollTo (MenuScrollbar_PageTop (&mods_sb, mods_top, hit));
+			return true;
+		}
 	}
 
-	S_LocalSound ("raven/menu1.wav");
-	M_Mods_ScrollTo (MenuScrollbar_PageTop (&mods_sb, mods_top, hit));
+	if (!MenuPointer_OnCanvas (vx))
+		return true;
+	visible = M_Mods_VisibleRows ();
+	last_visible = mods_top + visible;
+	if (last_visible > mods_view_count)
+		last_visible = mods_view_count;
+	nrows = M_Mods_LayoutRows (last_visible, row_y);
+	for (k = 0; k < nrows; k++)
+	{
+		if (vy >= row_y[k] && vy < row_y[k] + 8)
+		{
+			if (!M_Mods_Selectable (mods_top + k))
+				return true;
+			mods_cursor = mods_top + k;
+			return false;
+		}
+	}
 	return true;
 }
 
@@ -10114,6 +10275,7 @@ static void M_Help_Key (int key)
 		M_Menu_Main_f ();
 		break;
 
+	case K_ENTER:
 	case K_UPARROW:
 	case K_RIGHTARROW:
 		m_entersound = true;
@@ -11674,6 +11836,13 @@ static void M_LanConfig_Draw (void)
 		M_Print (basex+8, lanConfig_cursor_table[1], "OK");
 	}
 
+	{
+		int items = JoiningGame ? NUM_LANCONFIG_CMDS : 2;
+		int h = M_MouseToTableItem (menu_mouse_y, lanConfig_cursor_table, items, 0, 8);
+		if (h >= 0)
+			lanConfig_cursor = h;
+	}
+
 	M_DrawCharacter (basex-8, lanConfig_cursor_table [lanConfig_cursor], 12+((int)(realtime*4)&1));
 
 	if (lanConfig_cursor == 0)
@@ -12026,6 +12195,12 @@ static void M_GameOptions_Draw (void)
 	M_Print (0+8 + 12*8, 164, "Level");
 	M_Print (160+8, 164, levels[episodes[startepisode].firstLevel + startlevel].name);
 	M_Print (96, 180, levels[episodes[startepisode].firstLevel + startlevel].description);
+
+	{
+		int h = M_MouseToTableItem (menu_mouse_y, gameoptions_cursor_table, NUM_GAMEOPTIONS, 28, 8);
+		if (h >= 0)
+			gameoptions_cursor = h;
+	}
 
 // line cursor
 	M_DrawCharacter (172-16, gameoptions_cursor_table[gameoptions_cursor]+28, 12+((int)(realtime*4)&1));
@@ -12604,11 +12779,75 @@ static void M_Menu_Maps_f (void)
 	M_Maps_ClampCursor ();
 }
 
+static menu_scrollbar_t	maps_sb;
+static int		maps_grab_offset;
+
+static void M_Maps_ScrollTo (int top)
+{
+	int	visible = M_Maps_VisibleRows ();
+
+	maps_top = MenuScrollbar_ClampTop (top, maps_view_count, visible);
+	if (maps_cursor < maps_top)
+		maps_cursor = maps_top;
+	else if (maps_cursor >= maps_top + visible)
+		maps_cursor = maps_top + visible - 1;
+	if (maps_cursor >= maps_view_count && maps_view_count > 0)
+		maps_cursor = maps_view_count - 1;
+}
+
+static qboolean M_Maps_MousePress (void)
+{
+	int	vx = M_PointerCanvasX ();
+	int	vy = M_PointerCanvasY ();
+	int	visible = M_Maps_VisibleRows ();
+	int	nrows = maps_view_count - maps_top;
+	int	hit, row;
+
+	if (nrows > visible)
+		nrows = visible;
+	if (vx >= MAPS_SCROLLBAR_X - 4 && vx < MAPS_SCROLLBAR_X + 8 + 4)
+	{
+		hit = MenuScrollbar_HitTest (&maps_sb, vy);
+		if (hit != MENU_SCROLLBAR_MISS)
+		{
+			if (hit == MENU_SCROLLBAR_THUMB)
+			{
+				m_grab = MGRAB_SCROLLBAR;
+				m_grab_state = m_maps;
+				maps_grab_offset = vy - maps_sb.thumb_y;
+				return true;
+			}
+			S_LocalSound ("raven/menu1.wav");
+			M_Maps_ScrollTo (MenuScrollbar_PageTop (&maps_sb, maps_top, hit));
+			return true;
+		}
+	}
+	if (!MenuPointer_OnCanvas (vx) || vy < MAPS_LIST_TOP)
+		return true;
+	row = (vy - MAPS_LIST_TOP) / 8;
+	if (row < 0 || row >= nrows)
+		return true;
+	maps_cursor = maps_top + row;
+	return false;
+}
+
+static void M_Maps_DragScrollbar (void)
+{
+	int	top = MenuScrollbar_DragTop (&maps_sb, maps_top, M_PointerCanvasY (),
+					     maps_grab_offset);
+
+	if (top != maps_top)
+	{
+		M_Maps_ScrollTo (top);
+		M_MouseSound ("raven/menu1.wav");
+	}
+}
+
 static void M_Maps_MouseHover (int nrows)
 {
 	int	vy, k;
 
-	if (!menu_mouse_moved)
+	if (!menu_mouse_moved || m_grab != MGRAB_NONE)
 		return;
 
 	vy = M_ScreenYToCanvasY (menu_mouse_y);
@@ -12683,20 +12922,15 @@ static void M_Maps_Draw (void)
 		M_DrawCharacter (MAPS_LIST_X - 16, MAPS_LIST_TOP + (nrows - 1) * 8, 129);
 
 	/* proportional scrollbar on the right edge */
-	if (maps_view_count > visible)
+	if (MenuScrollbar_Layout (&maps_sb, MAPS_LIST_TOP, list_bottom - MAPS_LIST_TOP,
+				  maps_top, maps_view_count, visible))
 	{
-		int	track_y = MAPS_LIST_TOP;
-		int	track_h = list_bottom - MAPS_LIST_TOP;
-		int	thumb_h = (visible * track_h) / maps_view_count;
-		int	thumb_y = track_y + (maps_top * track_h) / maps_view_count;
 		int	j;
 
-		if (thumb_h < 8)
-			thumb_h = 8;
-		for (j = 0; j < track_h; j += 8)
+		for (j = 0; j < maps_sb.track_h; j += 8)
 		{
-			int cy = track_y + j;
-			if (cy >= thumb_y && cy < thumb_y + thumb_h)
+			int cy = maps_sb.track_y + j;
+			if (MenuScrollbar_CellIsThumb (&maps_sb, cy))
 				M_DrawCharacter (MAPS_SCROLLBAR_X, cy, 11);
 			else
 				M_DrawCharacter (MAPS_SCROLLBAR_X, cy, '-');
@@ -13076,6 +13310,12 @@ static void M_ServerList_Draw (void)
 	}
 
 	ScrollTitle("gfx/menu/title4.lmp");
+	if (hostCacheCount > 0)
+	{
+		int h = M_MouseToMenuItem (menu_mouse_y, 60, 8, hostCacheCount);
+		if (h >= 0)
+			slist_cursor = h;
+	}
 	for (n = 0; n < hostCacheCount; n++)
 		M_Print (16, 60 + 8*n, NET_SlistPrintServer (n));
 
@@ -13940,29 +14180,238 @@ static qboolean M_Slider_MousePress (void)
 	return true;
 }
 
-/* Offer a pointer press to the current menu before it becomes Enter. */
+/* Resolve a uniform vertical list click against [first, first + count*stride). */
+static int M_ClickRow (int vy, int first, int stride, int count)
+{
+	int	row;
+
+	if (count <= 0 || stride <= 0 || vy < first)
+		return -1;
+	row = (vy - first) / stride;
+	return row < count ? row : -1;
+}
+
+/* Offer a pointer press to the current menu before it becomes Enter.
+ * Returns true if the press was handled (slider/scrollbar grab) or fell in
+ * empty space (must not activate a stale row); false to run Enter on the
+ * resolved row. */
 static qboolean M_MousePress (void)
 {
+	int	vx = M_PointerCanvasX ();
+	int	vy = M_PointerCanvasY ();
+	int	row;
+
 	m_grab = MGRAB_NONE;
+	/* Confirm and quit prompts own their own answer hit-testing in M_Keydown. */
+	if (m_state == m_confirm || m_state == m_quit || m_state == m_help ||
+	    m_state == m_video || m_state == m_search)
+		return false;
 	/* Resolve the press, not the last frame's hover. A click in the
 	 * margin above Main must not activate a stale row. */
 	if (m_state == m_main)
+	{
+		if (!MenuPointer_OnCanvas (vx))
+			return true;
 		return M_QuakeMenus () ? M_QMain_MousePress () : M_MainHover (MAIN_FIRST_ROW) < 0;
+	}
 	if (m_state == m_mods)
 		return M_Mods_MousePress ();
+	if (m_state == m_maps)
+		return M_Maps_MousePress ();
+	if (m_state == m_keys)
+		return M_Keys_MousePress ();
+	if (m_state == m_jshexen2)
+		return M_Jsp_MousePress ();
 	if (m_state == m_quakemodes)
 		return M_QuakeModes_MousePress ();
 #ifdef GLQUAKE
 	if (m_state == m_advanced)
 	{
-		int x = M_PointerCanvasX ();
-		int row = M_MouseToMenuItem (menu_mouse_y, M_OptionsFirstRow (m_state), 8, ADV_ITEMS);
-		if (x < 8 || x >= 236 || M_Advanced_IsSkip (row))
+		row = M_ClickRow (vy, M_OptionsFirstRow (m_state), 8, ADV_ITEMS);
+		if (vx < 8 || vx >= 236 || row < 0 || M_Advanced_IsSkip (row))
 			return true;
 		advanced_cursor = row;
+		return false;
 	}
 #endif
-	return M_Slider_MousePress ();
+	if (M_Slider_MousePress ())
+		return true;
+	if (!MenuPointer_OnCanvas (vx))
+		return true;
+
+	switch (m_state)
+	{
+	case m_singleplayer:
+		if (M_QuakeMenus ())
+		{
+			row = M_ClickRow (vy, QMENU_TOP, 20, QSP_ITEMS);
+			if (row < 0)
+				return true;
+			m_qsp_cursor = row;
+			return false;
+		}
+		row = M_ClickRow (vy, 60, 20, M_SinglePlayer_Items ());
+		if (row < 0)
+			return true;
+		m_singleplayer_cursor = row;
+		return false;
+
+	case m_difficulty:
+		row = M_ClickRow (vy, 60, 20, DIFF_ITEMS);
+		if (row < 0)
+			return true;
+		m_diff_cursor = row;
+		return false;
+
+	case m_class:
+		row = M_ClickRow (vy, 60, 20, M_ClassLimit ());
+		if (row < 0)
+			return true;
+		m_class_cursor = row;
+		return false;
+
+	case m_load:
+	case m_save:
+	case m_mload:
+	case m_msave:
+		row = M_ClickRow (vy, M_QuakeMenus () ? QMENU_TOP : 60, 8, MAX_SAVEGAMES);
+		if (row < 0)
+			return true;
+		load_cursor = row;
+		return false;
+
+	case m_multiplayer:
+		row = M_ClickRow (vy, 60, 20, MULTIPLAYER_ITEMS);
+		if (row < 0)
+			return true;
+		m_multiplayer_cursor = row;
+		return false;
+
+	case m_setup:
+		row = MenuPointer_HitTable (vy, setup_cursor_table, NUM_SETUP_CMDS, 0, 8);
+		if (row < 0)
+			return true;
+		setup_cursor = row;
+		return false;
+
+	case m_net:
+		row = M_ClickRow (vy, 72, 20, StartingGame ? 1 : NET_ITEMS);
+		if (row < 0)
+			return true;
+		m_net_cursor = row;
+		return false;
+
+	case m_lanconfig:
+		row = MenuPointer_HitTable (vy, lanConfig_cursor_table,
+					    JoiningGame ? NUM_LANCONFIG_CMDS : 2, 0, 8);
+		if (row < 0)
+			return true;
+		lanConfig_cursor = row;
+		return false;
+
+	case m_gameoptions:
+		row = MenuPointer_HitTable (vy, gameoptions_cursor_table, NUM_GAMEOPTIONS, 28, 8);
+		if (row < 0)
+			return true;
+		gameoptions_cursor = row;
+		return false;
+
+	case m_slist:
+		row = M_ClickRow (vy, 60, 8, hostCacheCount);
+		if (row < 0)
+			return true;
+		slist_cursor = row;
+		return false;
+
+	case m_options:
+		if (M_QuakeMenus ())
+		{
+			row = M_ClickRow (vy, QOPT_TOP, 8, QOPT_ITEMS);
+			if (row < 0 || !M_QOption_Selectable (row))
+				return true;
+			m_qopt_cursor = row;
+			return false;
+		}
+		row = M_ClickRow (vy, 92, 8, OPTIONS_ITEMS);
+		if (row < 0)
+			return true;
+		options_cursor = row;
+		return false;
+
+	case m_display:
+		row = M_ClickRow (vy, 92, 8, DISP_ITEMS);
+		if (row < 0 || M_Display_IsSkip (row))
+			return true;
+		display_cursor = row;
+		return false;
+
+	case m_rendering:
+		row = M_ClickRow (vy, M_OptionsFirstRow (m_rendering), 8, REND_ITEMS);
+		if (row < 0 || M_Rendering_IsSkip (row))
+			return true;
+		rendering_cursor = row;
+		return false;
+
+	case m_graphics:
+		row = M_ClickRow (vy, M_OptionsFirstRow (m_graphics), 8, GFX_ITEMS);
+		if (row < 0 || M_Graphics_IsSkip (row))
+			return true;
+		graphics_cursor = row;
+		return false;
+
+	case m_sound:
+		row = M_ClickRow (vy, 92, 8, SND_ITEMS);
+		if (row < 0)
+			return true;
+		sound_cursor = row;
+		return false;
+
+	case m_game:
+		row = M_ClickRow (vy, M_OptionsFirstRow (m_game), 8, GAME_ITEMS);
+		if (row < 0 || M_Game_IsSkip (row))
+			return true;
+		game_cursor = row;
+		return false;
+
+	case m_gamepad:
+		row = M_ClickRow (vy, 90, 8, GPAD_ITEMS);
+		if (row < 0)
+			return true;
+		gamepad_cursor = row;
+		return false;
+
+	case m_mapskill:
+		row = M_ClickRow (vy, 60, 20, NUM_DIFFLEVELS);
+		if (row >= 0)
+		{
+			mapskill_cursor = row;
+			return false;
+		}
+		if (mapskill_canresume && vy >= MAPSKILL_RESUME_Y - 4 && vy < MAPSKILL_RESUME_Y + 16)
+		{
+			mapskill_cursor = NUM_DIFFLEVELS;
+			return false;
+		}
+		return true;
+
+#if defined(H2W_INTEGRATED)
+	case m_hwservers:
+		for (row = 0; row < HWSERVERS_ITEMS; row++)
+		{
+			int ry = M_HWServers_RowY (row);
+			if (vy >= ry && vy < ry + 8)
+			{
+				hwservers_cursor = row;
+				hwservers_offrow = false;
+				return false;
+			}
+		}
+		return true;
+#endif
+
+	default:
+		return false;
+	}
 }
 
 /* Once per drawn frame, ahead of the hover tests.  Ends a grab the moment its
@@ -13985,7 +14434,16 @@ static void M_Pointer_Think (void)
 	if (m_grab == MGRAB_SLIDER && m_grab_slider)
 		M_Slider_SetFromPointer (m_grab_slider, m_grab_slider_x, false);
 	else if (m_grab == MGRAB_SCROLLBAR)
-		M_Mods_DragScrollbar ();
+	{
+		if (m_grab_state == m_mods)
+			M_Mods_DragScrollbar ();
+		else if (m_grab_state == m_maps)
+			M_Maps_DragScrollbar ();
+		else if (m_grab_state == m_keys)
+			M_Keys_DragScrollbar ();
+		else if (m_grab_state == m_jshexen2)
+			M_Jsp_DragScrollbar ();
+	}
 }
 
 
@@ -14149,6 +14607,21 @@ void M_Keydown (int key, qboolean repeat)
 		key = K_UPARROW;
 	else if (key == K_MWHEELDOWN)
 		key = K_DOWNARROW;
+	else if (key == K_MOUSE2 || key == K_MOUSE4)
+	{
+		/* Ironwail-style back navigation (#3942): right-click and side-back
+		 * button exit the current submenu / close the menu.  Key binding
+		 * routes to M_Keybind instead of M_Keydown, so MOUSE2/MOUSE4 still
+		 * bind in Key Setup (#856). */
+		int		bit = (key == K_MOUSE2) ? MENU_MOUSE_RIGHT : MENU_MOUSE_X1;
+		qboolean	pointer = (menu_mouse_buttons & bit) != 0;
+
+		if (repeat || !pointer || !ui_mouse.integer)
+			return;
+		m_grab = MGRAB_NONE;
+		m_grab_slider = NULL;
+		key = K_ESCAPE;
+	}
 	else if (!(key = M_GamepadMenuKey (key)))
 		return;
 

@@ -1278,6 +1278,8 @@ def harness_source(s):
     src += function_body(menu, "M_DrawRowNote")
     src += function_body(menu, "M_Menu_Game_f")
     src += function_body(menu, "M_Game_Key")
+    src += '#include "menu_pointer.h"\n'
+    src += "static menu_scrollbar_t jsp_sb;\n"
     src += block(menu, "static const struct\n{\n\tconst char\t*cvar;", "static qboolean\tjsp_wide;")
     for f in ("M_Jsp_AddRow", "M_Jsp_Switches", "M_Jsp_All", "M_Jsp_Cvar", "M_Jsp_DynamicLabel", "M_Jsp_Mix",
               "M_Jsp_RowDefined", "M_Jsp_PresetOf", "M_Jsp_RememberMix",
@@ -1296,7 +1298,7 @@ def run_harness(cc, s, td):
     c, exe = Path(td) / "t.c", Path(td) / "t"
     c.write_text(src)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-missing-field-initializers",
-                        "-I", str(ROOT / "common"), "-o", str(exe), str(c)], capture_output=True, text=True)
+                        "-I", str(ROOT / "common"), "-I", str(ROOT / "engine/h2shared"), "-o", str(exe), str(c)], capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
     r = subprocess.run([str(exe)], capture_output=True, text=True)
