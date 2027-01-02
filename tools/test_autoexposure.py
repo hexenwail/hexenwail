@@ -678,7 +678,7 @@ def check_pins(t):
                     "the copy to the composite (the warp / blur pass, or PP_AutoExposureApply in place of the "
                     "blit), before the diamond bloom" % PP)
     shut = squash(function(pp, "void GL_PostProcess_Shutdown (void)", PP))
-    if "PP_DeleteAutoExposureTargets();" not in shut or "glDeleteProgram_fp(ae_prog);" not in shut:
+    if "PP_DeleteAutoExposureTargets();" not in shut or "R_DeleteProgram(ae_prog);" not in shut:
         errs.append("%s: Shutdown must free the auto exposure program and targets" % PP)
 
     # Menu and docs.

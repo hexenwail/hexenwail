@@ -508,6 +508,9 @@ void	RG_Pipeline_Shutdown (void);
  * recorded for `prog` (rg_progs' own copy, which outlives the call), from
  * RG_ProgramCreate; and the renderer_status line of what pipelines cost. */
 void	RG_Pipeline_Prewarm (const rgprog_t *prog);
+/* Evict and release every cached graphics pipeline built for `program`
+ * (called from RG_ProgramDelete after RG_Frame_Flush; #77). */
+void	RG_Pipeline_ForgetProgram (GLuint program);
 void	RG_Pipeline_Status (void);
 /* The id of `layout`, interned now if it is new; past the table's size an
  * id RG_PipelineFor refuses (counted), so the draw is dropped. */

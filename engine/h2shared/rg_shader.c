@@ -1046,9 +1046,14 @@ GLuint RG_ProgramCreate (rprog_id_t id)
 
 const rgprog_t *RG_Program (GLuint name)
 {
+	const rgprog_t	*p;
+
 	if (name == 0 || (int)name > rg_numprogs)
 		return NULL;
-	return rg_progs[name - 1];
+	p = rg_progs[name - 1];
+	if (!p->compute && !p->vs && !p->fs)
+		return NULL;
+	return p;
 }
 
 int RG_ProgramCount (void)
@@ -1065,15 +1070,25 @@ void RG_ProgramDelete (GLuint program)
 	p = rg_progs[program - 1];
 	if (!p->compute)
 	{
-		/* rg_pipeline.c caches pipelines by program; nothing deletes a
-		 * graphics program under -gpu, so none is torn down here. */
-		RG_NoteUnhandled ("glDeleteProgram of a graphics program (kept)");
+		if (!p->vs && !p->fs)
+			return;
+		/* Flush recorded draws first so any pending segment referencing
+		 * this program's pipelines replays into the command buffer before
+		 * the pipelines and shaders are released (#77). */
+		RG_Frame_Flush ();
+		RG_Pipeline_ForgetProgram (program);
+		if (p->vs && rg_dev)
+			SDL_ReleaseGPUShader (rg_dev, p->vs);
+		if (p->fs && rg_dev)
+			SDL_ReleaseGPUShader (rg_dev, p->fs);
+		p->vs = NULL;
+		p->fs = NULL;
 		return;
 	}
 	/* The name is not handed out again (RG_ProgramCreate numbers in order),
 	 * so a dispatch through it after this finds no pipeline and is counted.
 	 * SDL releases the pipeline once the work recorded with it retires. */
-	if (p->cs)
+	if (p->cs && rg_dev)
 		SDL_ReleaseGPUComputePipeline (rg_dev, p->cs);
 	p->cs = NULL;
 }

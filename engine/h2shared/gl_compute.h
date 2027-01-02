@@ -34,8 +34,6 @@
 void	R_DispatchCompute (GLuint groups_x, GLuint groups_y, GLuint groups_z);
 /* glMemoryBarrier.  Under -gpu met by the pass boundary every dispatch has. */
 void	R_MemoryBarrier (GLbitfield barriers);
-/* glDeleteProgram of a program R_Program_Create made. */
-void	R_DeleteProgram (GLuint program);
 /* glGetIntegerv (GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS). */
 int	R_MaxStorageBindings (void);
 /* glGetBufferSubData from the buffer bound to `target`.  False when nothing

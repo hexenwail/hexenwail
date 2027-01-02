@@ -436,7 +436,7 @@ if "p->ub_ofrag = R_BindOITFragBlock(p->program);" not in gipu:
     errors.append("GL_InitProgramUniforms must bind OitFrag on every program (p->ub_ofrag)")
 ip = body(sc, r"static void GL_InitOITProgramSplit \([^)]*\)\s*\{") or ""
 if not re.search(r"if \(p->program\)\s*\{\s*GL_InitProgramUniforms \(p\);\s*"
-                 r"if \(p->ub_ofrag < 0\)\s*\{[^}]*glDeleteProgram_fp \(p->program\);\s*p->program = 0;", ip):
+                 r"if \(p->ub_ofrag < 0\)\s*\{[^}]*R_DeleteProgram \(p->program\);\s*p->program = 0;", ip):
     errors.append("GL_InitOITProgramSplit must refuse a linked twin that declares no OitFrag")
 for s_, u in (("u_mboit_b0", "MBOIT_TMU_B0"), ("u_mboit_mom", "MBOIT_TMU_MOM"),
               ("u_mboit_b0_ms", "MBOIT_TMU_B0_MS"), ("u_mboit_mom_ms", "MBOIT_TMU_MOM_MS")):

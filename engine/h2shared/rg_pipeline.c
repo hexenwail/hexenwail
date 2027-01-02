@@ -133,8 +133,8 @@ const char *RG_PointsModeName (void)
 		return !strcmp (RG_DriverName (), "vulkan") ? "quads (no largePoints)" : "quads (no point size)";
 	return !strcmp (RG_DriverName (), "vulkan") ? "2 px points (largePoints)" : "2 px points";
 }
-/* the last lookup's key and entry (RG_PipelineFor's fast path); entries are
- * never freed before RG_Pipeline_Shutdown, which clears it */
+/* the last lookup's key and entry (RG_PipelineFor's fast path); cleared by
+ * RG_Pipeline_ForgetProgram when evicted and by RG_Pipeline_Shutdown */
 static rgpipekey_t	rg_last_key;
 static rgpipe_t		*rg_last_pipe;
 
@@ -740,6 +740,34 @@ void RG_Pipeline_Status (void)
 int RG_PipelineCount (void)
 {
 	return rg_numpipes;
+}
+
+void RG_Pipeline_ForgetProgram (GLuint program)
+{
+	int		i;
+	rgpipe_t	**pp, *p;
+
+	if (program == 0)
+		return;
+	for (i = 0; i < RG_PIPE_BUCKETS; i++)
+	{
+		pp = &rg_pipes[i];
+		while ((p = *pp) != NULL)
+		{
+			if (p->key.program == program)
+			{
+				*pp = p->next;
+				if (rg_last_pipe == p)
+					rg_last_pipe = NULL;
+				if (p->pipe && rg_dev)
+					SDL_ReleaseGPUGraphicsPipeline (rg_dev, p->pipe);
+				free (p);
+				rg_numpipes--;
+			}
+			else
+				pp = &p->next;
+		}
+	}
 }
 
 void RG_Pipeline_Init (void)

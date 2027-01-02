@@ -140,7 +140,7 @@ static void GL_InitOITProgramSplit (glprogram_t *p, rprog_id_t id)
 		if (p->ub_ofrag < 0)
 		{
 			Con_Printf ("ERROR: Shader %s has no OitFrag block.\n", name);
-			glDeleteProgram_fp (p->program);
+			R_DeleteProgram (p->program);
 			p->program = 0;
 			shader_builds[id].program = 0;
 		}
@@ -831,7 +831,7 @@ static GLuint RP_Finish (rprog_id_t id, GLuint prog, const GLuint *sh)
 	{
 		glGetProgramInfoLog_fp (prog, sizeof(log), NULL, log);
 		Con_Printf ("ERROR: Failed to link shader %s.\n%s\n", def->name, log);
-		glDeleteProgram_fp (prog);
+		R_DeleteProgram (prog);
 		return 0;
 	}
 #ifndef USE_GLES
@@ -903,6 +903,18 @@ void R_ProgramSamplerUnit (GLuint prog, GLint loc, const char *name, GLint unit)
 	(void) prog;
 	(void) name;
 	glUniform1i_fp (loc, unit);
+}
+
+void R_DeleteProgram (GLuint program)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+	{
+		RG_ProgramDelete (program);
+		return;
+	}
+#endif
+	glDeleteProgram_fp (program);
 }
 
 const char *R_Program_Name (rprog_id_t id)
@@ -1107,13 +1119,13 @@ void GL_AliasInst_Shutdown (void)
 {
 	R_PipelineForgetProgram ();	/* GL reuses program names */
 	if (gl_shader_alias_inst.program)
-		glDeleteProgram_fp(gl_shader_alias_inst.program);
+		R_DeleteProgram (gl_shader_alias_inst.program);
 	if (gl_shader_alias_inst.ubo_shadedots)
 		GL_ForgetBuffer(gl_shader_alias_inst.ubo_shadedots);
 		R_DeleteBuffers (1, &gl_shader_alias_inst.ubo_shadedots);
 	memset(&gl_shader_alias_inst, 0, sizeof(gl_shader_alias_inst));
 	if (gl_shader_alias_inst_np.program)
-		glDeleteProgram_fp(gl_shader_alias_inst_np.program);
+		R_DeleteProgram (gl_shader_alias_inst_np.program);
 	if (gl_shader_alias_inst_np.ubo_shadedots)
 		GL_ForgetBuffer(gl_shader_alias_inst_np.ubo_shadedots);
 		R_DeleteBuffers (1, &gl_shader_alias_inst_np.ubo_shadedots);
@@ -1541,7 +1553,7 @@ void GL_Shaders_Shutdown (void)
 			glDeleteShader_fp (link->stages[0]);
 			glDeleteShader_fp (link->stages[1]);
 		}
-		glDeleteProgram_fp (link->program);
+		R_DeleteProgram (link->program);
 		link->program = 0;
 	}
 
@@ -1553,7 +1565,7 @@ void GL_Shaders_Shutdown (void)
 	{
 		if (progs[i]->program)
 		{
-			glDeleteProgram_fp(progs[i]->program);
+			R_DeleteProgram (progs[i]->program);
 			progs[i]->program = 0;
 		}
 	}

@@ -93,7 +93,7 @@ def check(src: dict[str, str]) -> list[str]:
     need(pp_init, "Cvar_SetCallback(&r_sunshafts, PP_FormatChanged);", "GL_PostProcess_Init")
 
     pp_sd = body(c["pp"], r"void GL_PostProcess_Shutdown \(void\)")
-    need(pp_sd, "if (sunshaft_prog) { glDeleteProgram_fp(sunshaft_prog); sunshaft_prog = 0; }",
+    need(pp_sd, "if (sunshaft_prog) { R_DeleteProgram(sunshaft_prog); sunshaft_prog = 0; }",
          "GL_PostProcess_Shutdown")
     need(pp_sd, "if (sunshaft_ubo) { GL_ForgetBuffer(sunshaft_ubo); glDeleteBuffers_fp(1, &sunshaft_ubo); sunshaft_ubo = 0; }",
          "GL_PostProcess_Shutdown")
@@ -125,7 +125,7 @@ MUTANTS = [
     ("pp", 'RG_UniformBlockRegister ("SunShaftParams", &sunshaft_params, sizeof(sunshaft_params));', ";"),
     ("pp", "sunshaft_done = PP_SunShaftsOn () && PP_SunShaftsPass (scene_tex);", "sunshaft_done = false;"),
     ("pp", "if (sunshaft_done)\n\t\tscene_tex = sunshaft_tex;", ""),
-    ("pp", "if (sunshaft_prog) { glDeleteProgram_fp(sunshaft_prog); sunshaft_prog = 0; }", ""),
+    ("pp", "if (sunshaft_prog) { R_DeleteProgram(sunshaft_prog); sunshaft_prog = 0; }", ""),
     ("rsurf", "if (have_stencil)\n\t\t\t\t\tR_SetStencilFunc (GL_ALWAYS, 1, 0xFF);\n\t\t\t\tR_DrawSkyChain (s);",
      "R_DrawSkyChain (s);"),
     ("rmain", "qboolean sunshaft_occlude = have_stencil && GL_PostProcess_SunShaftsOn ();",
