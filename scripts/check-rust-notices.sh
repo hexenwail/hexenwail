@@ -162,6 +162,7 @@ derived_map() {
 	engine/rust/src/reflection.rs         engine/h2shared/waterreflect.h
 	engine/rust/src/gl_matrix.rs          engine/h2shared/gl_matrix.c
 	engine/rust/src/rtlights_parse.rs     engine/h2shared/r_rtlights_parse.c
+	engine/rust/src/mod_placeholder.rs    engine/h2shared/mod_placeholder.c
 	engine/rust/src/pmove.rs             engine/rust/sv_phys/tests/sv_phys_base_h2.c
 	engine/rust/src/pmove.rs             engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/sv_redirect_hw.rs       engine/rust/sv_redirect_hw/tests/original.c

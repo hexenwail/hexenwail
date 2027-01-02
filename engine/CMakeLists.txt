@@ -722,7 +722,6 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_mesh.c
     ${COMMONDIR}/gl_model.c
     ${COMMONDIR}/gl_alias_skin.c
-    ${COMMONDIR}/mod_placeholder.c
     ${COMMONDIR}/md5mesh.c
     ${COMMONDIR}/md3mesh.c
     ${COMMONDIR}/gl_texmgr.c
@@ -796,7 +795,6 @@ set(SOFT_RENDERER_SOURCES
     ${COMMONDIR}/d_zpoint.c
     # From h2shared -- 8bpp model layer and 2D
     ${COMMONDIR}/model.c
-    ${COMMONDIR}/mod_placeholder.c
     ${COMMONDIR}/draw.c
     ${COMMONDIR}/screen.c
     # Browser adapters
@@ -986,7 +984,7 @@ endif()
 # terminate on VM failure; neither needs the client's return bridge.
 set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset cl_inlude)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_input cl_content chase cdaudio)
-list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web mod_placeholder)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection gl_matrix rtlights_parse)
 else()
