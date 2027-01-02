@@ -732,7 +732,6 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_shadow.c
     ${COMMONDIR}/gl_rtlights.c
     ${COMMONDIR}/gl_coronas.c
-    ${COMMONDIR}/r_rtlights_parse.c
     ${COMMONDIR}/gl_ssao.c
     ${COMMONDIR}/gl_shader.c
     ${COMMONDIR}/gl_pipeline.c
@@ -989,7 +988,7 @@ set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad 
 list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_input cl_content chase cdaudio)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection gl_matrix)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection gl_matrix rtlights_parse)
 else()
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_web_soft)
 endif()
