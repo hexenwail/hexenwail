@@ -436,6 +436,7 @@ gl_renderer_caps_t gl_renderer_caps;
 qboolean	gl_have_s3tc = false;
 qboolean	gl_have_rgtc = false;
 qboolean	gl_have_bptc = false;
+qboolean	gl_have_astc = false;
 float		gldepthmin, gldepthmax;
 qboolean	gl_clipcontrol_able = false;
 /* User toggle: gl_reversed_z 0 + vid_restart forces forward-Z for
@@ -1726,7 +1727,7 @@ static void GL_Init_NullGL (void)
 	gl_max_samples = RG_MaxSamples ();
 	Con_Diagf (GL, "Maximum MSAA samples: %d\n", gl_max_samples);
 	R_TexBind_Init();
-	gl_have_s3tc = gl_have_rgtc = gl_have_bptc = false;
+	gl_have_s3tc = gl_have_rgtc = gl_have_bptc = gl_have_astc = false;
 
 	/* Nothing behind GL, so no capability is real: GL_InitRendererCaps
 	 * would probe stubs.  Each phase of #340 turns its own on as it routes
@@ -1878,11 +1879,12 @@ static void GL_Init (void)
 	Con_Diagf (GL, "Non-power-of-two textures: supported\n");
 
 	/* Block-compressed texture families, for the DDS/KTX replacement loader
-	 * (uhexen2-0vgo.5).  S3TC is queried by name because it is an extension
-	 * on every driver -- it was never promoted to core GL, patents having
-	 * outlived the format's relevance.  RGTC and BPTC are core on the
+	 * (uhexen2-0vgo.5, #1304 T1).  S3TC is queried by name because it is an
+	 * extension on every driver -- it was never promoted to core GL, patents
+	 * having outlived the format's relevance.  RGTC and BPTC are core on the
 	 * desktop tier this engine targets but do not exist on ES, so they are
-	 * compiled out rather than probed there. */
+	 * compiled out rather than probed there.  ASTC LDR is queried by name on
+	 * both desktop GL and ES/WebGL2 (KHR / OES / WebGL). */
 	gl_have_s3tc = SDL_GL_ExtensionSupported("GL_EXT_texture_compression_s3tc") ||
 		       SDL_GL_ExtensionSupported("GL_S3_s3tc");
 #ifndef USE_GLES
@@ -1892,10 +1894,21 @@ static void GL_Init (void)
 	gl_have_rgtc = false;
 	gl_have_bptc = false;
 #endif
-	/* RGTC and BPTC are both core on desktop; ES has only optional S3TC. */
-	Con_Diagf (GL, "Texture compression: %s%s\n",
-		   gl_have_s3tc ? "S3TC" : (gl_have_rgtc ? "" : "none"),
-		   gl_have_rgtc ? (gl_have_s3tc ? ", RGTC, BPTC" : "RGTC, BPTC") : "");
+	gl_have_astc = SDL_GL_ExtensionSupported("GL_KHR_texture_compression_astc_ldr") ||
+		       SDL_GL_ExtensionSupported("GL_OES_texture_compression_astc") ||
+		       SDL_GL_ExtensionSupported("WEBGL_compressed_texture_astc");
+	{
+		char compbuf[64] = "";
+		if (gl_have_s3tc)
+			q_strlcat (compbuf, "S3TC", sizeof(compbuf));
+		if (gl_have_rgtc)
+			q_strlcat (compbuf, compbuf[0] ? ", RGTC" : "RGTC", sizeof(compbuf));
+		if (gl_have_bptc)
+			q_strlcat (compbuf, compbuf[0] ? ", BPTC" : "BPTC", sizeof(compbuf));
+		if (gl_have_astc)
+			q_strlcat (compbuf, compbuf[0] ? ", ASTC" : "ASTC", sizeof(compbuf));
+		Con_Diagf (GL, "Texture compression: %s\n", compbuf[0] ? compbuf : "none");
+	}
 
 	/* stencil buffer */
 	have_stencil = !!vid_attribs.stencil;

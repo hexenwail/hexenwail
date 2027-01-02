@@ -62,7 +62,7 @@ static unsigned int IMG_ReadU32 (const byte *p)
 =================
 IMG_BlockBytes
 
-Bytes per 4x4 block for a supported compressed format, or 0 if we do not
+Bytes per compressed block for a supported format, or 0 if we do not
 handle it.  Doubles as the format whitelist: anything returning 0 is rejected
 before it can reach the driver.
 =================
@@ -83,6 +83,9 @@ static int IMG_BlockBytes (unsigned int glformat)
 	case GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM:
 		return 16;
 	}
+
+	if (ASTC_IsFormat (glformat))
+		return ASTC_BLOCK_BYTES;
 
 	return 0;
 }
@@ -108,6 +111,9 @@ static qboolean IMG_FormatHasAlpha (unsigned int glformat)
 		return true;
 	}
 
+	if (ASTC_IsFormat (glformat))
+		return true;
+
 	return false;
 }
 
@@ -115,10 +121,10 @@ static qboolean IMG_FormatHasAlpha (unsigned int glformat)
 =================
 IMG_FormatSupported
 
-Whether this GL context can accept the format.  The three families ship
-independently: S3TC is an extension on every driver, while RGTC and BPTC are
+Whether this GL context can accept the format.  The four families ship
+independently: S3TC and ASTC are queried by extension, while RGTC and BPTC are
 core from GL 3.0 and 4.2 but absent on the ES tier.  gl_vidsdl.c probes all
-three at context creation.
+four at context creation.
 =================
 */
 static qboolean IMG_FormatSupported (unsigned int glformat)
@@ -140,6 +146,9 @@ static qboolean IMG_FormatSupported (unsigned int glformat)
 		return gl_have_bptc;
 	}
 
+	if (ASTC_IsFormat (glformat))
+		return gl_have_astc;
+
 	return false;
 }
 
@@ -149,18 +158,23 @@ IMG_MipBytes
 
 Payload size of one mip level.  Block formats round the dimensions up to a
 whole block, so a 1x1 level still costs a full block -- getting this wrong
-walks off the end of the file, which is why it is factored out.
+walks off the end of the file, which is why it is factored out.  S3TC, RGTC,
+and BPTC all use 4x4 blocks; ASTC footprints vary from 4x4 to 12x12.
 =================
 */
-static size_t IMG_MipBytes (int w, int h, int blockbytes)
+static size_t IMG_MipBytes (unsigned int glformat, int w, int h, int blockbytes)
 {
-	size_t	bw = (size_t)((w + 3) / 4);
-	size_t	bh = (size_t)((h + 3) / 4);
+	int	bw = 4, bh = 4;
+	size_t	cols, rows;
 
-	if (bw < 1) bw = 1;
-	if (bh < 1) bh = 1;
+	ASTC_BlockDims (glformat, &bw, &bh);
+	cols = (size_t)((w + bw - 1) / bw);
+	rows = (size_t)((h + bh - 1) / bh);
 
-	return bw * bh * (size_t)blockbytes;
+	if (cols < 1) cols = 1;
+	if (rows < 1) rows = 1;
+
+	return cols * rows * (size_t)blockbytes;
 }
 
 /*
@@ -190,7 +204,7 @@ static qboolean IMG_BuildMipChain (imgreplace_t *out, fshandle_t *file, size_t r
 	/* First pass: lay out the chain and check it fits. */
 	for (i = 0; i < nummips; i++)
 	{
-		size_t	sz = IMG_MipBytes (w, h, blockbytes);
+		size_t	sz = IMG_MipBytes (out->glformat, w, h, blockbytes);
 
 		out->mipw[i] = w;
 		out->miph[i] = h;
@@ -643,7 +657,7 @@ qboolean IMG_LoadKTX (const char *filename, imgreplace_t *out)
 	for (i = 0; i < (int)levels; i++)
 	{
 		unsigned int	imagesize;
-		size_t		expect = IMG_MipBytes (w, h, blockbytes);
+		size_t		expect = IMG_MipBytes (glinternal, w, h, blockbytes);
 
 		if (cursor + 4 > filesize)
 			goto fail;

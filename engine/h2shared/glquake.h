@@ -333,14 +333,17 @@ void	R_ProfileSetGPUUnavailable (const char *reason);
 void	R_ProfileContextLost (void);
 
 /* Block-compressed texture families backing the DDS/KTX loader
- * (engine/h2shared/img_dds.c, uhexen2-0vgo.5).  Probed in GL_Init.  The three
- * ship independently: S3TC (BC1-3) is an extension on every driver and never
- * core GL, while RGTC (BC4/5) and BPTC (BC7) are core on desktop GL 3.0/4.2
- * but absent on the ES tier.  A container whose format is not backed here is
- * refused, and the caller falls through to the PNG/TGA/PCX path. */
+ * (engine/h2shared/img_dds.c, uhexen2-0vgo.5, #1304 T1).  Probed in GL_Init.
+ * The four ship independently: S3TC (BC1-3) is an extension on every driver
+ * and never core GL, RGTC (BC4/5) and BPTC (BC7) are core on desktop GL
+ * 3.0/4.2 but absent on the ES tier, and ASTC (KHR_texture_compression_astc_ldr)
+ * is probed by extension across desktop GL, GLES3, and WebGL2.  A container
+ * whose format is not backed here is refused, and the caller falls through to
+ * the PNG/TGA/PCX path. */
 extern	qboolean	gl_have_s3tc;
 extern	qboolean	gl_have_rgtc;
 extern	qboolean	gl_have_bptc;
+extern	qboolean	gl_have_astc;
 
 /* Frame-resources streaming buffer ring (engine/h2shared/gl_buffer.c).
  * uhexen2-8pc2: Ironwail-parity replacement for raw glBufferSubData → bind
@@ -679,6 +682,8 @@ extern unsigned int gl_quakepalette[256];
 #ifndef GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM
 #define GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM	0x8E8D
 #endif
+
+#include "gl_astc.h"
 
 /* Upload an already-resolved replacement image (img_load.h) as a GL texture,
  * taking the compressed or the RGBA path according to what was found on disk.
