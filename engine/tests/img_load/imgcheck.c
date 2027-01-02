@@ -137,7 +137,7 @@ int FS_fclose (fshandle_t *fh)
 	return 0;
 }
 
-qboolean	gl_have_s3tc, gl_have_rgtc, gl_have_bptc;
+qboolean	gl_have_s3tc, gl_have_rgtc, gl_have_bptc, gl_have_astc;
 cvar_t		developer;
 unsigned int	d_8to24table[256];
 GLint		gl_max_size = 4096;
@@ -715,6 +715,87 @@ static void Case_DDSOrder (void)
 	gl_have_s3tc = false;
 }
 
+/* ASTC KTX 1.1 container loading: variable block dimensions (8x8 multi-mip,
+ * 5x4 sRGB non-square), gl_have_astc gating, and exact mip-size validation. */
+static void Case_KTX_ASTC (void)
+{
+	/* 20x13 ASTC 8x8 with 5 mip levels:
+	 *   20x13 -> 3x2 = 6 blocks = 96 B
+	 *   10x6  -> 2x1 = 2 blocks = 32 B
+	 *    5x3  -> 1x1 = 1 block  = 16 B
+	 *    2x1  -> 1x1 = 1 block  = 16 B
+	 *    1x1  -> 1x1 = 1 block  = 16 B
+	 * Total payload: 176 B, plus 5 x 4-byte imageSize prefixes = 196 B. */
+	static const size_t mipsz[5] = { 96, 32, 16, 16, 16 };
+	byte ktx8[64 + 196] = { 0xab, 'K', 'T', 'X', ' ', '1', '1', 0xbb, 13, 10, 26, 10 };
+	/* 13x9 ASTC 5x4 sRGB, 1 level: ceil(13/5)*ceil(9/4) = 3*3 = 9 blocks = 144 B. */
+	byte ktx5[64 + 4 + 144] = { 0xab, 'K', 'T', 'X', ' ', '1', '1', 0xbb, 13, 10, 26, 10 };
+	/* Same 13x9 header with 4x4-sized imageSize (192 B): must be rejected. */
+	byte ktxbad[64 + 4 + 192] = { 0xab, 'K', 'T', 'X', ' ', '1', '1', 0xbb, 13, 10, 26, 10 };
+	imgreplace_t rep;
+	size_t ofs;
+	int i;
+
+	LE32 (ktx8 + 12, 0x04030201);
+	LE32 (ktx8 + 20, 1);
+	LE32 (ktx8 + 28, GL_COMPRESSED_RGBA_ASTC_8x8_KHR);
+	LE32 (ktx8 + 32, GL_RGBA);
+	LE32 (ktx8 + 36, 20);
+	LE32 (ktx8 + 40, 13);
+	LE32 (ktx8 + 52, 1);
+	LE32 (ktx8 + 56, 5);
+	ofs = 64;
+	for (i = 0; i < 5; i++)
+	{
+		LE32 (ktx8 + ofs, (unsigned int)mipsz[i]);
+		ofs += 4;
+		ktx8[ofs] = (byte)(0x40 + i);
+		ofs += mipsz[i];
+	}
+	WriteContainer ("textures/astc8.ktx", ktx8, sizeof(ktx8));
+	WriteImage ("textures/astc8.png", 88, 1, 2, 255);
+
+	gl_have_astc = false;
+	Check (IMG_LoadReplacement ("astc8", NULL, true, &rep) && rep.rgba && rep.rgba[0] == 88,
+	       "astc: falls through to PNG when gl_have_astc is false");
+	IMG_FreeReplacement (&rep);
+
+	gl_have_astc = true;
+	Check (IMG_LoadReplacement ("astc8", NULL, true, &rep) && rep.blocks && !rep.rgba &&
+	       rep.glformat == GL_COMPRESSED_RGBA_ASTC_8x8_KHR && rep.has_alpha &&
+	       rep.width == 20 && rep.height == 13 && rep.nummips == 5 &&
+	       rep.mipsize[0] == 96 && rep.mipsize[1] == 32 && rep.mipsize[4] == 16 &&
+	       rep.blocks[rep.mipofs[0]] == 0x40 && rep.blocks[rep.mipofs[1]] == 0x41 &&
+	       rep.blocks[rep.mipofs[4]] == 0x44,
+	       "astc: 8x8 multi-mip KTX loads with exact variable-block sizes");
+	IMG_FreeReplacement (&rep);
+
+	LE32 (ktx5 + 12, 0x04030201);
+	LE32 (ktx5 + 20, 1);
+	LE32 (ktx5 + 28, GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR);
+	LE32 (ktx5 + 32, GL_RGBA);
+	LE32 (ktx5 + 36, 13);
+	LE32 (ktx5 + 40, 9);
+	LE32 (ktx5 + 52, 1);
+	LE32 (ktx5 + 56, 1);
+	LE32 (ktx5 + 64, 144);
+	ktx5[68] = 0x73;
+	WriteContainer ("textures/astc5.ktx", ktx5, sizeof(ktx5));
+	Check (IMG_LoadReplacement ("astc5", NULL, true, &rep) && rep.blocks &&
+	       rep.glformat == GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR && rep.has_alpha &&
+	       rep.nummips == 1 && rep.mipsize[0] == 144 && rep.blocks[0] == 0x73,
+	       "astc: 5x4 sRGB KTX loads with 3x3 blocks (144 B)");
+	IMG_FreeReplacement (&rep);
+
+	memcpy (ktxbad, ktx5, 64);
+	LE32 (ktxbad + 64, 192);
+	WriteContainer ("textures/astcbad.ktx", ktxbad, sizeof(ktxbad));
+	Check (!IMG_LoadReplacement ("astcbad", NULL, true, &rep),
+	       "astc: rejects 5x4 KTX whose imageSize was computed for 4x4 blocks");
+
+	gl_have_astc = false;
+}
+
 /* Top row red, the rest blue, as type 2 and as type 10 (RLE).  Both decode,
  * and both come out top row first: the RLE path goes through stb_image, and
  * a flipped image there would only show as upside-down art in game. */
@@ -1242,6 +1323,7 @@ int main (void)
 	Case_RawDDS ();
 	Case_DDSEdges ();
 	Case_DDSOrder ();
+	Case_KTX_ASTC ();
 	Case_TgaTypes ();
 	Case_TgaEdges ();
 	Case_Specular ();

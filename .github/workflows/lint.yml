@@ -270,3 +270,6 @@ jobs:
 
       - name: Demand-allocated OIT / MBOIT targets (#2075)
         run: python3 tools/test_oit_demand.py
+
+      - name: ASTC compressed texture metadata and KTX wiring (#1304 T1)
+        run: python3 tools/test_astc.py
