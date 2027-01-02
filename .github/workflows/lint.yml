@@ -291,3 +291,6 @@ jobs:
 
       - name: Software renderer fullbright colormap and wiring (#12)
         run: python3 tools/test_soft_fullbrights.py
+
+      - name: SDL_GPU float framebuffer readback and auto-exposure status (#77)
+        run: python3 tools/test_rg_readpixels_float.py

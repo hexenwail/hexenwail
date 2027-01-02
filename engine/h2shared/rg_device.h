@@ -260,9 +260,10 @@ qboolean RG_BlitFramebuffer (GLint sx0, GLint sy0, GLint sx1, GLint sy1,
 			     GLint dx0, GLint dy0, GLint dx1, GLint dy1,
 			     GLbitfield mask, GLenum filter);
 GLuint	RG_FramebufferBinding (GLenum pname);
-/* gl_fbo.c R_ReadPixels (#340 P7a): colour attachment 0 of the bound read
- * framebuffer (0: the scene, which holds the frame GL's framebuffer 0
- * would, rows bottom-up), RGBA8 as GL_RGBA / GL_UNSIGNED_BYTE, rows tight.
+/* gl_fbo.c R_ReadPixels (#340 P7a, #77): colour attachment 0 of the bound read
+ * framebuffer (0: the scene, which holds the frame GL's framebuffer 0 would,
+ * rows bottom-up), rows tightly packed: RGBA8 as GL_RGBA / GL_UNSIGNED_BYTE,
+ * and RGBA32F or RGBA16F (unpacked to float32) as GL_RGBA / GL_FLOAT.
  * Synchronous (RG_Frame_Readback).  False, counted, and nothing written
  * for anything else. */
 qboolean RG_ReadPixels (GLint x, GLint y, GLsizei width, GLsizei height,

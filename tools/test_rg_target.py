@@ -67,6 +67,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "engine/h2shared/rg_target.c"
+HALF_FLOAT = ROOT / "engine/h2shared/rg_half_float.h"
 INTERNAL = ROOT / "engine/h2shared/rg_internal.h"
 RESOURCE = ROOT / "engine/h2shared/rg_resource.c"
 FRAME = ROOT / "engine/h2shared/rg_frame.c"
@@ -91,13 +92,17 @@ typedef unsigned int GLbitfield;
 #define GL_NONE 0
 #define GL_TEXTURE_2D 0x0DE1
 #define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_Z 0x851A
 #define GL_TEXTURE_CUBE_MAP_ARRAY 0x9009
 #define GL_DEPTH_COMPONENT16 0x81A5
 #define GL_DEPTH_COMPONENT 0x1902
 #define GL_UNSIGNED_SHORT 0x1403
 #define GL_RGBA 0x1908
 #define GL_RGBA8 0x8058
+#define GL_RGBA16F 0x881A
+#define GL_RGBA32F 0x8814
 #define GL_UNSIGNED_BYTE 0x1401
+#define GL_FLOAT 0x1406
 #define GL_DEPTH24_STENCIL8 0x88F0
 #define GL_DEPTH_COMPONENT24 0x81A6
 #define GL_NEAREST 0x2600
@@ -127,7 +132,8 @@ typedef struct SDL_GPUCommandBuffer SDL_GPUCommandBuffer;
 typedef struct SDL_GPUCopyPass SDL_GPUCopyPass;
 typedef enum { SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
 	       SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT, SDL_GPU_TEXTUREFORMAT_D24_UNORM,
-	       SDL_GPU_TEXTUREFORMAT_D16_UNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT } SDL_GPUTextureFormat;
+	       SDL_GPU_TEXTUREFORMAT_D16_UNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+	       SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT } SDL_GPUTextureFormat;
 typedef Uint32 SDL_GPUTextureUsageFlags;
 #define SDL_GPU_TEXTUREUSAGE_SAMPLER 1u
 #define SDL_GPU_TEXTUREUSAGE_COLOR_TARGET 2u
@@ -287,6 +293,16 @@ void RG_TexImage (GLenum target, GLuint t, GLint level, GLint ifmt, GLsizei w, G
 							   : SDL_GPU_TEXTUREFORMAT_D24_UNORM;
 		tex[t].usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 	}
+	else if (ifmt == GL_RGBA16F)
+	{
+		tex[t].fmt = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		tex[t].usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+	}
+	else if (ifmt == GL_RGBA32F)
+	{
+		tex[t].fmt = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+		tex[t].usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+	}
 	else
 	{
 		tex[t].fmt = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -377,13 +393,27 @@ void SDL_EndGPUCopyPass (SDL_GPUCopyPass *p) { (void) p; }
  * came from (the texture's id, then x and y of each texel) so a read of the
  * wrong texture, the wrong corner, or a row order the backend reversed
  * shows in the bytes. */
+static uint16_t f16_small (Uint32 v)
+{
+	Uint32 k = 0, t = v;
+
+	if (v == 0)
+		return 0;
+	while (t > 1)
+	{
+		t >>= 1;
+		k++;
+	}
+	return (uint16_t)(((15u + k) << 10) | ((v << (10u - k)) & 0x03FFu));
+}
+
 static SDL_GPUTextureRegion last_read;
 static Uint32 last_read_bytes;
 static int nreads;
 static qboolean read_ok = true;
 qboolean RG_Frame_Readback (const SDL_GPUTextureRegion *t, const SDL_GPUBufferRegion *b, void *dst, Uint32 bytes)
 {
-	Uint32 x, y;
+	Uint32 x, y, npix, bpp;
 	Uint8 *p = (Uint8 *) dst;
 
 	(void) b;
@@ -392,14 +422,43 @@ qboolean RG_Frame_Readback (const SDL_GPUTextureRegion *t, const SDL_GPUBufferRe
 	last_read_bytes = bytes;
 	if (!read_ok)
 		return false;
-	for (y = 0; y < t->h; y++)
-		for (x = 0; x < t->w; x++, p += 4)
-		{
-			p[0] = (Uint8) t->texture->id;
-			p[1] = (Uint8) (t->x + x);
-			p[2] = (Uint8) (t->y + y);
-			p[3] = 255;
-		}
+	npix = t->w * t->h;
+	bpp = npix ? bytes / npix : 0;
+	if (bpp == 16)
+	{
+		float *fp = (float *) dst;
+		for (y = 0; y < t->h; y++)
+			for (x = 0; x < t->w; x++, fp += 4)
+			{
+				fp[0] = (float) t->texture->id;
+				fp[1] = (float) (t->x + x);
+				fp[2] = (float) (t->y + y);
+				fp[3] = -1.5f;
+			}
+	}
+	else if (bpp == 8)
+	{
+		uint16_t *hp = (uint16_t *) dst;
+		for (y = 0; y < t->h; y++)
+			for (x = 0; x < t->w; x++, hp += 4)
+			{
+				hp[0] = f16_small ((Uint32) t->texture->id);
+				hp[1] = f16_small (t->x + x);
+				hp[2] = f16_small (t->y + y);
+				hp[3] = 0xBE00u;	/* -1.5f */
+			}
+	}
+	else
+	{
+		for (y = 0; y < t->h; y++)
+			for (x = 0; x < t->w; x++, p += 4)
+			{
+				p[0] = (Uint8) t->texture->id;
+				p[1] = (Uint8) (t->x + x);
+				p[2] = (Uint8) (t->y + y);
+				p[3] = 255;
+			}
+	}
 	return true;
 }
 static SDL_GPUColorTargetInfo last_pass_ct;
@@ -824,14 +883,86 @@ static void read_pixels (void)
 
 	/* declined, counted, nothing written */
 	CHECK (Declined (0, 0, 64, 32, 0x1907 /* GL_RGB */, GL_UNSIGNED_BYTE), "GL_RGB is declined");
-	CHECK (Declined (0, 0, 64, 32, GL_RGBA, 0x1406 /* GL_FLOAT */), "GL_FLOAT is declined");
+	CHECK (Declined (0, 0, 64, 32, GL_RGBA, GL_FLOAT),
+	       "RGBA8 target with GL_FLOAT is declined (mismatched format/type)");
 	CHECK (Declined (60, 0, 10, 32, GL_RGBA, GL_UNSIGNED_BYTE), "past the right edge is declined");
 	CHECK (Declined (0, 30, 64, 4, GL_RGBA, GL_UNSIGNED_BYTE), "past the top is declined");
 	CHECK (Declined (-1, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE), "left of the origin is declined");
 	CHECK (Declined (0, 0, -4, 4, GL_RGBA, GL_UNSIGNED_BYTE), "a negative size is declined");
+	CHECK (Declined (0x7FFFFFFF, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE),
+	       "signed-overflowing x + width is declined cleanly");
+	{
+		int n = nreads, u = unhandled;
+		CHECK (!RG_ReadPixels (0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, NULL) &&
+		       nreads == n && unhandled == u + 1, "NULL pixels buffer is declined");
+	}
 	tex[a].fmt = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 	CHECK (Declined (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE),
-	       "a target that is not RGBA8 is declined (no conversion on the way out)");
+	       "RGBA16F target with GL_UNSIGNED_BYTE is declined (mismatched format/type)");
+	tex[a].fmt = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+	CHECK (Declined (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE),
+	       "RGBA32F target with GL_UNSIGNED_BYTE is declined (mismatched format/type)");
+
+	/* #77: GL_RGBA / GL_FLOAT readback on RGBA32F (16 B/px direct) and
+	 * RGBA16F (8 B/px download + binary16 unpack to float32). */
+	{
+		static float fpx[64 * 32 * 4];
+		int n0, u0;
+
+		/* RGBA32F: 1x1 (auto-exposure status case) and sub-rectangle */
+		tex[a].fmt = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+		n0 = nreads;
+		u0 = unhandled;
+		CHECK (RG_ReadPixels (0, 0, 1, 1, GL_RGBA, GL_FLOAT, fpx) &&
+		       nreads == n0 + 1 && unhandled == u0 && last_read_bytes == 16 &&
+		       fpx[0] == (float) a && fpx[1] == 0.0f && fpx[2] == 0.0f && fpx[3] == -1.5f,
+		       "RGBA32F 1x1 GL_FLOAT reads 16 bytes directly");
+		CHECK (RG_ReadPixels (3, 5, 10, 4, GL_RGBA, GL_FLOAT, fpx) &&
+		       last_read.texture == &tex[a].tex && last_read.x == 3 && last_read.y == 5 &&
+		       last_read.w == 10 && last_read.h == 4 && last_read_bytes == 10 * 4 * 16 &&
+		       fpx[0] == (float) a && fpx[1] == 3.0f && fpx[2] == 5.0f && fpx[3] == -1.5f &&
+		       fpx[(3 * 10 + 9) * 4 + 1] == 12.0f && fpx[(3 * 10 + 9) * 4 + 2] == 8.0f,
+		       "RGBA32F sub-rectangle keeps bottom-up order and exact float32 lanes");
+		read_ok = false;
+		CHECK (!RG_ReadPixels (0, 0, 1, 1, GL_RGBA, GL_FLOAT, fpx),
+		       "RGBA32F failed download returns false");
+		read_ok = true;
+
+		/* RGBA16F: sub-rectangle download (8 B/px) + binary16 unpack */
+		tex[a].fmt = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		n0 = nreads;
+		u0 = unhandled;
+		CHECK (RG_ReadPixels (3, 5, 10, 4, GL_RGBA, GL_FLOAT, fpx) &&
+		       nreads == n0 + 1 && unhandled == u0 &&
+		       last_read.texture == &tex[a].tex && last_read.x == 3 && last_read.y == 5 &&
+		       last_read.w == 10 && last_read.h == 4 && last_read_bytes == 10 * 4 * 8 &&
+		       fpx[0] == (float) a && fpx[1] == 3.0f && fpx[2] == 5.0f && fpx[3] == -1.5f &&
+		       fpx[(3 * 10 + 9) * 4 + 1] == 12.0f && fpx[(3 * 10 + 9) * 4 + 2] == 8.0f &&
+		       fpx[(3 * 10 + 9) * 4 + 3] == -1.5f,
+		       "RGBA16F sub-rectangle downloads 8 B/px and unpacks to float32 RGBA");
+		/* Failed RGBA16F download must leave caller buffer untouched */
+		fpx[0] = 42.25f;
+		read_ok = false;
+		CHECK (!RG_ReadPixels (0, 0, 1, 1, GL_RGBA, GL_FLOAT, fpx) && fpx[0] == 42.25f,
+		       "RGBA16F failed download returns false and leaves caller buffer untouched");
+		read_ok = true;
+
+		/* Byte-count 32-bit overflow check on both RGBA32F and RGBA16F */
+		tex[a].w = 65536;
+		tex[a].h = 65536;
+		tex[d].w = 65536;
+		tex[d].h = 65536;
+		tex[a].fmt = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+		CHECK (Declined (0, 0, 65536, 65536, GL_RGBA, GL_FLOAT),
+		       "RGBA32F 32-bit byte-count overflow is declined");
+		tex[a].fmt = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		CHECK (Declined (0, 0, 16384, 16384, GL_RGBA, GL_FLOAT),
+		       "RGBA16F 32-bit output byte-count overflow is declined");
+		tex[a].w = 64;
+		tex[a].h = 32;
+		tex[d].w = 64;
+		tex[d].h = 32;
+	}
 	tex[a].fmt = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
 	CHECK (Declined (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE), "depth alone: no colour to read, declined");
@@ -1073,6 +1204,9 @@ def rgtarget_block():
 
 
 def compile_and_run(cc, td, sources, what):
+    hf_dst = Path(td) / "rg_half_float.h"
+    if not hf_dst.exists():
+        shutil.copy2(HALF_FLOAT, hf_dst)
     exe = Path(td) / ("x" + str(abs(hash(what))))
     r = subprocess.run([cc, "-std=gnu99", "-Wall", "-Werror=implicit-function-declaration",
                         "-DUSE_SDL_GPU", "-I", td, "-o", str(exe)] + [str(s) for s in sources],
