@@ -643,6 +643,7 @@ static GLint	oit_resolve_msaa_loc_reveal;
 static int	oit_samples;		/* >1 when accum/revealage are multisampled */
 static int	oit_width, oit_height;
 static qboolean	oit_available;		/* scene attachments are ready */
+static int	oit_built_mode;		/* 0 none, 1 WBOIT only, 2 WBOIT + MBOIT (#2075) */
 static qboolean	oit_resolve_attempted;
 static qboolean	oit_in_pass;		/* true between Begin/EndTranslucency */
 /* Moment-based OIT (r_oit 2, GitHub #87).  The moment pass accumulates b0 and
@@ -3037,11 +3038,15 @@ static void PP_BuildPaletteLUT (void)
 /* OIT FBO + resolve                                                   */
 /* ------------------------------------------------------------------ */
 
-static void OIT_DeleteFBO (void)
+static int OIT_WantedMode (void)
 {
-	if (oit_accum_tex) { R_DeleteTextures (1, &oit_accum_tex); oit_accum_tex = 0; }
-	if (oit_revealage_tex) { R_DeleteTextures (1, &oit_revealage_tex); oit_revealage_tex = 0; }
-	if (oit_fbo) { R_DeleteFramebuffers(1, &oit_fbo); oit_fbo = 0; }
+	if (r_oit.integer >= 2)
+		return 2;
+	return r_oit.integer > 0 ? 1 : 0;
+}
+
+static void OIT_DeleteMboit (void)
+{
 	if (mboit_b0_tex) { R_DeleteTextures (1, &mboit_b0_tex); mboit_b0_tex = 0; }
 	if (mboit_mom_tex) { R_DeleteTextures (1, &mboit_mom_tex); mboit_mom_tex = 0; }
 	if (mboit_fbo) { R_DeleteFramebuffers(1, &mboit_fbo); mboit_fbo = 0; }
@@ -3049,7 +3054,28 @@ static void OIT_DeleteFBO (void)
 	{
 		int	k;
 
-		for (k = 0; k < OIT_NUM_RB; k++)
+		for (k = OIT_RB_B0; k < OIT_NUM_RB; k++)
+		{
+			if (oit_rd_fbo[k]) { R_DeleteFramebuffers (1, &oit_rd_fbo[k]); oit_rd_fbo[k] = 0; }
+			if (oit_rs_fbo[k]) { R_DeleteFramebuffers (1, &oit_rs_fbo[k]); oit_rs_fbo[k] = 0; }
+			if (oit_ms_rb[k]) { R_DeleteRenderbuffers (1, &oit_ms_rb[k]); oit_ms_rb[k] = 0; }
+		}
+	}
+#endif
+	mboit_available = false;
+}
+
+static void OIT_DeleteFBO (void)
+{
+	if (oit_accum_tex) { R_DeleteTextures (1, &oit_accum_tex); oit_accum_tex = 0; }
+	if (oit_revealage_tex) { R_DeleteTextures (1, &oit_revealage_tex); oit_revealage_tex = 0; }
+	if (oit_fbo) { R_DeleteFramebuffers(1, &oit_fbo); oit_fbo = 0; }
+	OIT_DeleteMboit ();
+#ifdef USE_SDL_GPU
+	{
+		int	k;
+
+		for (k = 0; k < OIT_RB_B0; k++)
 		{
 			if (oit_rd_fbo[k]) { R_DeleteFramebuffers (1, &oit_rd_fbo[k]); oit_rd_fbo[k] = 0; }
 			if (oit_rs_fbo[k]) { R_DeleteFramebuffers (1, &oit_rs_fbo[k]); oit_rs_fbo[k] = 0; }
@@ -3058,9 +3084,9 @@ static void OIT_DeleteFBO (void)
 		oit_gpu_resolve = false;
 	}
 #endif
-	mboit_available = false;
 	oit_samples = 0;
 	oit_available = false;
+	oit_built_mode = 0;
 }
 
 /* True when the OIT targets are multisampled textures, read through the
@@ -3135,8 +3161,15 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	GLenum drawbufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
 	GLenum textarget;
 	const char *resolve = "";
+	int want = OIT_WantedMode ();
 
+	/* Demand-allocate OIT/MBOIT targets (#2075 / #2076): at r_oit 0 allocate
+	 * nothing, at r_oit 1 allocate only WBOIT, at r_oit 2 also allocate the
+	 * fp32 MBOIT moment pair.  At 2560x1440 4x MSAA this avoids ~652 MiB of
+	 * standing unused VRAM when r_oit is 0 and ~369 MiB when r_oit is 1. */
 	OIT_DeleteFBO();
+	if (want == 0)
+		return true;
 #ifdef USE_GLES
 	/* ES 3.0 and WebGL2 have no multisample textures, so the two OIT
 	 * targets cannot match a multisampled scene's depth.  Creating them as
@@ -3149,6 +3182,7 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	{
 		Con_SafePrintf("OIT: unavailable with MSAA on the GLES tier (no multisample textures)\n");
 		oit_samples = 0;
+		oit_built_mode = want;
 		return false;
 	}
 #endif
@@ -3191,6 +3225,7 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	      OIT_GpuTarget (OIT_RB_REVEAL, GL_RGBA16F, width, height, oit_revealage_tex)))
 	{
 		OIT_DeleteFBO();
+		oit_built_mode = want;
 		return false;
 	}
 #endif
@@ -3232,12 +3267,14 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	{
 		Con_SafePrintf("OIT: FBO incomplete (status 0x%x)\n", status);
 		OIT_DeleteFBO();
+		oit_built_mode = want;
 		return false;
 	}
 
 	oit_width = width;
 	oit_height = height;
 	oit_available = true;
+	oit_built_mode = want;
 #ifdef USE_SDL_GPU
 	if (oit_gpu_resolve)
 		resolve = va (", %dx MSAA resolved for compositing", oit_samples);
@@ -3246,7 +3283,9 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 
 #ifndef USE_GLES
 	/* The MBOIT moment targets (#87), sharing the scene depth like the WBOIT
-	 * pair.  Optional: without them r_oit 2 falls back to weighted blended. */
+	 * pair.  Optional: without them r_oit 2 falls back to weighted blended.
+	 * Allocated only when r_oit >= 2 (#2075). */
+	if (want >= 2)
 	{
 		GLenum	fmts[2] = { GL_R32F, GL_RGBA32F };
 		GLenum	cfmts[2] = { GL_RED, GL_RGBA };
@@ -3314,6 +3353,8 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 				       "r_oit 2 falls back to 1\n");
 		}
 #endif
+		if (!mboit_available)
+			OIT_DeleteMboit ();
 	}
 #endif
 	return true;
@@ -3954,6 +3995,7 @@ void GL_PostProcess_Init (void)
 	 * context; their creation paths test for 0 (oit_ubo, pp_*_ubo) or
 	 * regenerate unconditionally (bloom_ubo). */
 	oit_ubo = 0;
+	oit_built_mode = 0;
 	bloom_ubo = 0;
 	dof_ubo = 0;
 	dof_prog = 0;
@@ -4192,6 +4234,11 @@ void GL_PostProcess_BeginFrame (void)
 	    (pp_js_display && gl_bloom.integer && gl_bloom_alpha.value > 0)))
 		PP_InitBloomShaders ();
 
+	/* Release OIT/MBOIT targets the frame r_oit returns to 0, even if no
+	 * other post-process pass keeps PP_NeedsPostProcess() true (#2075). */
+	if (OIT_WantedMode () == 0 && (oit_fbo || mboit_fbo || oit_built_mode != 0))
+		OIT_DeleteFBO ();
+
 	if (!PP_NeedsPostProcess())
 		return;
 
@@ -4241,6 +4288,18 @@ void GL_PostProcess_BeginFrame (void)
 		pp_rebuild_pending = false;
 		if (!PP_CreateFBO(w, h))
 			return;
+	}
+	else if (OIT_WantedMode () != oit_built_mode)
+	{
+		int want = OIT_WantedMode ();
+
+		if (want == 1 && oit_built_mode == 2 && oit_available)
+		{
+			OIT_DeleteMboit ();
+			oit_built_mode = 1;
+		}
+		else
+			OIT_CreateFBO (pp_width, pp_height, pp_depth_rb, pp_depth_tex, pp_samples);
 	}
 
 	/* save original viewport and override with scaled resolution */
