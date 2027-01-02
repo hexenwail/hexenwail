@@ -29,6 +29,9 @@
 #include "r_dlightmark.h"
 #include "gl_lightprobe.h"
 #include "gl_coronas.h"	/* R_Coronas_Active (#1304 L6) */
+#include "bspx_lightgrid.h"
+
+cvar_t		r_lightgrid = {"r_lightgrid", "1", CVAR_ARCHIVE};
 
 static int	r_dlightframecount;
 
@@ -688,6 +691,10 @@ float R_LightPointColor (vec3_t p, lightcache_t *cache)
 	{
 		VectorCopy (cache->spot, lightspot);
 	}
+
+	if (cl.worldmodel->lightgrid && r_lightgrid.integer &&
+	    BSPX_LightGridSample (cl.worldmodel->lightgrid, p, d_lightstylevalue, 256, lightcolor))
+		return (lightcolor[0] + lightcolor[1] + lightcolor[2]) / 3.0;
 
 	if (cache->surfidx > 0)
 		InterpolateLightmap (lightcolor, cl.worldmodel->surfaces + cache->surfidx - 1, cache->ds, cache->dt);

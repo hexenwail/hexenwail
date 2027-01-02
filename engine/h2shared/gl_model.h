@@ -962,6 +962,7 @@ typedef struct qmodel_s
 	qboolean	is_placeholder;
 	unsigned int	partial_skins;	/* complete rows in the live header while pending */
 	const struct model_light_s *light_profile;
+	struct bspxlightgrid_s *lightgrid;	/* BSPX LIGHTGRID_OCTREE (#1304 L4) */
 
 	cache_user_t	cache;		// only access through Mod_Extradata
 } qmodel_t;

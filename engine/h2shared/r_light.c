@@ -23,6 +23,9 @@
 #include "r_local.h"
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
+#include "bspx_lightgrid.h"
+
+cvar_t	r_lightgrid = {"r_lightgrid", "1", CVAR_ARCHIVE};
 
 int	r_dlightframecount;
 
@@ -266,10 +269,22 @@ loc0: // surgeon: optimized recursion
 int R_LightPoint (vec3_t p)
 {
 	vec3_t		end;
+	vec3_t		lgcolor;
 	int			r;
 
 	if (!cl.worldmodel->lightdata)
 		return 255;
+
+	if (cl.worldmodel->lightgrid && r_lightgrid.integer &&
+	    BSPX_LightGridSample (cl.worldmodel->lightgrid, p, d_lightstylevalue, 256, lgcolor))
+	{
+		r = (int)((lgcolor[0] + lgcolor[1] + lgcolor[2]) / 3.0f + 0.5f);
+		if (r < 0)
+			r = 0;
+		if (r < r_refdef.ambientlight)
+			r = r_refdef.ambientlight;
+		return r;
+	}
 
 	end[0] = p[0];
 	end[1] = p[1];

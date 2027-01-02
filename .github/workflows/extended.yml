@@ -390,6 +390,9 @@ jobs:
       - name: BSPX lumps and RGBLIGHTING never read outside the map
         run: python3 tools/test_bspx.py
 
+      - name: BSPX LIGHTGRID_OCTREE 3D model lightgrid across renderers
+        run: python3 tools/test_bspx_lightgrid.py
+
       - name: Deluxemaps (.lux, .dlit, LIGHTINGDIR) light the normal maps as FTEQW does
         run: python3 tools/test_deluxemaps.py
 
