@@ -2178,6 +2178,8 @@ pub mod gl_matrix;
 pub mod rtlights_parse;
 #[cfg(feature = "mod_placeholder")]
 pub mod mod_placeholder;
+#[cfg(feature = "md3mesh")]
+pub mod md3mesh;
 
 #[cfg(any(feature = "hashindex", feature = "quakefs"))]
 #[path = "../hashindex/src/ffi.rs"]
