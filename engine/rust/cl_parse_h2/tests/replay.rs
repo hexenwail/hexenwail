@@ -384,6 +384,26 @@ fn packed_channels() {
         assert_eq!((p.sound.volume, p.sound.attenuation), (128.0 / 255.0, 1.5));
         assert_eq!((msg_readcount, msg_badread), (11, 0));
 
+        // Each flag alone consumes one byte and leaves the other option
+        // at its default. HW puts volume above attenuation, unlike H2.
+        for (h2_mask, hw_high, volume, h2_attenuation, hw_attenuation) in [
+            (1, 0x80, 96.0 / 255.0, 1.0, 1.0),
+            (2, 0x40, 1.0, 1.5, 3.0),
+        ] {
+            let mut h2 = [6, h2_mask, 96, 0, 0, 123, 0, 0, 0, 0, 0, 0];
+            let mut p = begin(&mut h2);
+            assert!(advance(&mut p) == Sound);
+            assert_eq!((p.sound.index, p.sound.volume, p.sound.attenuation), (123, volume, h2_attenuation));
+            assert_eq!((msg_readcount, msg_badread), (12, 0));
+
+            let mut hw = [0, hw_high, 96, 123, 0, 0, 0, 0, 0, 0];
+            let mut p = begin(&mut hw);
+            MSG_BeginReading();
+            assert!(p.sound.read(svc::SOUND, true) == Sound);
+            assert_eq!((p.sound.index, p.sound.volume, p.sound.attenuation), (123, volume, hw_attenuation));
+            assert_eq!((msg_readcount, msg_badread), (10, 0));
+        }
+
         // Protocol 100's explicit channel follows the entity short.
         let mut large = [6, 0x10, 0, 32, 5, 123, 0, 0, 0, 0, 0, 0];
         let mut p = begin(&mut large);
