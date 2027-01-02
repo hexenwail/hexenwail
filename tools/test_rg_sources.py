@@ -6152,6 +6152,54 @@ def check_compute_waits(root):
              "hiz_copy_comp.glsl stores the one under its invocation (#340 P5f)")
 
 
+def check_ssr_viewport(root):
+    """#77: PP_SsrPass checks RG_DepthSampled () under -gpu, GL_PostProcess_GPUStatus
+    names DOF/SSR/sunshafts alongside Hi-Z/soft particles/SSAO, and VID_SwitchWindow
+    routes its viewport through R_SetViewport instead of bare glViewport_fp."""
+    pp = "engine/h2shared/gl_postprocess.c"
+    vid = "engine/h2shared/gl_vidsdl.c"
+
+    b = body_named(root, pp, "PP_SsrPass")
+    if b is not None:
+        m_guard = re.search(
+            r"#\s*ifdef\s+USE_SDL_GPU\s*\n\s*if\s*\(\s*R_GPU\s*\(\s*\)\s*&&\s*!\s*RG_DepthSampled\s*\(\s*\)\s*\)"
+            r"\s*return\s+false\s*;\s*#\s*endif",
+            b,
+        )
+        m_bind = re.search(r"\bR_BindTextureSlot\s*\(\s*1\s*,\s*depth\s*\)", b)
+        if not (m_guard and m_bind and m_guard.end() <= m_bind.start()):
+            fail("%s: PP_SsrPass must guard depth sampling under `#ifdef USE_SDL_GPU / "
+                 "if (R_GPU () && !RG_DepthSampled ()) return false; / #endif` before "
+                 "R_BindTextureSlot (1, depth) (#77)" % pp)
+        if "if(pp_samples>1){#ifdefUSE_SDL_GPUif(R_GPU())returnfalse;#endif" not in squash(b):
+            fail("%s: PP_SsrPass must return false under -gpu MSAA (pp_samples > 1) (#77)" % pp)
+
+    b = body_named(root, pp, "GL_PostProcess_GPUStatus")
+    if b is not None:
+        for eff in ("Hi-Z", "soft particles", "SSAO", "DOF", "SSR", "sunshafts"):
+            if eff not in b:
+                fail("%s: GL_PostProcess_GPUStatus must mention %s among MSAA-disabled effects (#77)"
+                     % (pp, eff))
+
+    b = body_named(root, vid, "VID_SwitchWindow")
+    if b is not None:
+        if "glViewport_fp" in b:
+            fail("%s: VID_SwitchWindow must not call bare glViewport_fp -- route through "
+                 "R_SetViewport so -gpu updates RG_SetViewport without hitting the null table (#77)" % vid)
+        if "R_SetViewport(0,0,video.drawable.width,video.drawable.height);" not in squash(b):
+            fail("%s: VID_SwitchWindow must route its fullscreen viewport through "
+                 "R_SetViewport (0, 0, video.drawable.width, video.drawable.height) (#77)" % vid)
+
+    vcode = strip_c_comments((root / vid).read_text(errors="replace"))
+    vfuncs = functions(vcode)
+    vp_allowed = {"GL_RunFramebufferSelfTest", "Hexenwail_ResizeCanvas"}
+    for m in re.finditer(r"\bglViewport_fp\s*\(", vcode):
+        fn = next((f[0] for f in vfuncs if f[1] < m.start() < f[2]), None)
+        if fn not in vp_allowed:
+            ln = vcode.count("\n", 0, m.start()) + 1
+            fail("%s:%d: %s calls bare glViewport_fp -- use R_SetViewport (#77)" % (vid, ln, fn))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--root", type=Path, default=ROOT)
@@ -6198,6 +6246,7 @@ def main(argv=None):
     check_renderer_menu(root)
     check_p7c(root)
     check_pipeline_key(root)
+    check_ssr_viewport(root)
     nfiles = 0
     rg_files = []
     for p in sorted(eng.rglob("*")):

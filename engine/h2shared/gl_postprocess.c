@@ -1614,8 +1614,8 @@ static qboolean PP_CreateFBO (int width, int height)
 #ifdef USE_SDL_GPU
 			/* As on GL's MSAA chain, the scene's depth is no texture, so
 			 * Hi-Z and soft particles skip; SDL_GPU has no depth resolve
-			 * at all, so SSAO does too (gl_ssao.c).  Said once, and
-			 * counted in renderer_status. */
+			 * at all, so SSAO, DOF, SSR and sunshafts do too.  Said once,
+			 * and counted in renderer_status. */
 			if (R_GPU ())
 			{
 				static qboolean	said;
@@ -1625,7 +1625,7 @@ static qboolean PP_CreateFBO (int width, int height)
 				{
 					said = true;
 					Con_Infof (GL, "WARNING: %dx MSAA on SDL_GPU disables depth sampling.\n"
-						   "  Hi-Z, soft particles and SSAO are off.\n", samples);
+						   "  Hi-Z, soft particles, SSAO, DOF, SSR and sunshafts are off.\n", samples);
 				}
 			}
 #endif
@@ -3831,7 +3831,7 @@ int GL_PostProcess_SceneFBOSamples (void)
 void GL_PostProcess_GPUStatus (void)
 {
 	Con_Printf ("[RENDERER] MSAA: vid_fsaa %d, the scene %dx (gl_max_samples %d), %s; %lu MSAA scene "
-		    "FBOs built under -gpu, Hi-Z, soft particles and SSAO off with them\n",
+		    "FBOs built under -gpu, Hi-Z, soft particles, SSAO, DOF, SSR and sunshafts off with them\n",
 		    vid_config_fsaa.integer, pp_samples, gl_max_samples,
 		    pp_samples > 1 ? "through the post-process chain and its resolve" : "off",
 		    pp_msaa_fbos);
@@ -4689,6 +4689,10 @@ static qboolean PP_SsrPass (GLuint src_color_tex)
 	}
 	else
 		depth = pp_depth_tex;
+#ifdef USE_SDL_GPU
+	if (R_GPU () && !RG_DepthSampled ())
+		return false;
+#endif
 	if (!depth)
 		return false;
 
