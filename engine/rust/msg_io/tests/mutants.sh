@@ -80,6 +80,7 @@ mutants=(
 	'long: skip badread|s/self.badread = 1/if N != 4 { self.badread = 1; }/'
 	'float: accept three bytes|s/(scalar::float\(unsafe \{ read\(\|r\| r.next\(\))/$1.or_else(|| r.next::<3>().map(|[a,b,c]| [a,b,c,0]))/'
 	'float: lose sign bit|s/f32::from_le_bytes/|b| f32::from_bits(u32::from_le_bytes(b) \& 0x7fffffff)/'
+	'float vector: discard complete prefix|s/core::array::from_fn\(\|_\| scalar::float\(r.next\(\)\)\)/{ let values = $&; if r.badread != 0 { [0.0; N] } else { values } }/'
 	'string: signed character reader|s/let c = byte\(self.next/let c = signed_byte(self.next/'
 	'string: stop one byte early|s/l < 2048 - 1/l < 2048 - 2/'
 	'line: stop at CR|s/c == b\x27\\n\x27 as c_int/c == 13/'

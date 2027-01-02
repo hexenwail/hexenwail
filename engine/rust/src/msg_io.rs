@@ -856,6 +856,16 @@ pub unsafe fn read_coords() -> [f32; 3] {
     unsafe { read(|r| core::array::from_fn(|_| r.coord())) }
 }
 
+/// Read consecutive wire floats without publishing intermediate cursor states.
+/// Each incomplete lane returns +0 and leaves its bytes for a narrower read.
+///
+/// # Safety
+/// Uphold `MSG_ReadChar`'s message and reader-state contract for all N fields.
+pub unsafe fn read_floats<const N: usize>() -> [f32; N] {
+    // SAFETY: only checked scalar reads run while the cursor is local.
+    unsafe { read(|r| core::array::from_fn(|_| scalar::float(r.next()))) }
+}
+
 /// # Safety
 /// Uphold `MSG_ReadChar`'s message and reader-state contract.
 #[no_mangle]
