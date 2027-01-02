@@ -1,0 +1,10 @@
+[package]
+name = "md3mesh-replay"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+publish = false
+build = "../tests/replay_build.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cl_input", "cmd", "cvar", "engine_storage", "h2ded_target", "host_save", "host_spawn_replay", "host_string", "host_tick", "hwsv_target", "msg_io", "net_chan", "net_dgrm_control", "net_dgrm_h2", "net_lifecycle_h2", "net_loop_h2", "net_udp_h2", "net_udp_hw", "net_win_h2", "platform_alsa", "platform_input", "playback_client", "quakefs", "snd_mix", "sv_ccmds_hw", "sv_main_hw", "sv_main_init", "sv_main_inv", "sv_main_spawn", "sv_send_hw", "sv_spawn_hw", "sv_ucmd_hw", "sys_unix", "sys_unix_hw", "sys_win", "world_trace_hw", "zone"))'] }

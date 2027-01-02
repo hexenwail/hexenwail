@@ -75,7 +75,7 @@ ports=(hashindex mathlib sizebuf crc link-ops msg-io info-str strlcpy strlcat hu
        pr-image pr-validate pr-strings pr-persist pr-builtins pr-movement pr-network pr-effects pr-client
        hw-movevars host-tick
        cl-parse-h2 cl-entities-hw cl-predict-hw cl-entities cl-demo host-save cl-content sv-redirect-hw
-       render-frame render-vis render-state gl-matrix rtlights-parse mod-placeholder snd-mix snd-playback platform-input platform-window net-win-h2 sys-win
+       render-frame render-vis render-state gl-matrix rtlights-parse mod-placeholder md3mesh snd-mix snd-playback platform-input platform-window net-win-h2 sys-win
        sys-unix platform-loader platform-web platform-audio)
 # The gates whose parts are items of their own.  Every other port is in core.
 split_gates=(sv-main world-trace)
