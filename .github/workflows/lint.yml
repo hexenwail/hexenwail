@@ -267,3 +267,6 @@ jobs:
 
       - name: In-game .rtlights editor math, serialization and wiring (#1304 L2)
         run: python3 tools/test_rtlights_edit.py
+
+      - name: Demand-allocated OIT / MBOIT targets (#2075)
+        run: python3 tools/test_oit_demand.py
