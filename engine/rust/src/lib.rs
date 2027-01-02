@@ -2176,6 +2176,8 @@ pub mod reflection;
 pub mod gl_matrix;
 #[cfg(feature = "rtlights_parse")]
 pub mod rtlights_parse;
+#[cfg(feature = "mod_placeholder")]
+pub mod mod_placeholder;
 
 #[cfg(any(feature = "hashindex", feature = "quakefs"))]
 #[path = "../hashindex/src/ffi.rs"]
