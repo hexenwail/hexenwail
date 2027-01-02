@@ -856,35 +856,67 @@ static qboolean GL_ImageDumpEntry (const gltexture_t *glt, const char *dirpath,
 	if (glt->width <= 0 || glt->height <= 0)
 		return true;
 
-	/* The recorded name and size are only claims.  After vid_restart the
-	 * TexMgr pool still holds names from the dead context, which the new
-	 * context reissues to unrelated textures, so ask GL what the name is
-	 * now rather than trusting the record. */
-	if (!glIsTexture_fp (glt->texnum))
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
 	{
-		Con_Printf ("imagedump: skipping %s: GL name %u is not a texture\n",
-			    glt->identifier, (unsigned int)glt->texnum);
-		(*stale)++;
-		return true;
+		qboolean rgba8 = false;
+
+		if (!RG_TexInfo2D (glt->texnum, &w, &h, &rgba8))
+		{
+			Con_Printf ("imagedump: skipping %s: SDL_GPU name %u is not a 2D texture\n",
+				    glt->identifier, (unsigned int)glt->texnum);
+			(*stale)++;
+			return true;
+		}
+		if (w <= 0 || h <= 0 || w > glt->width || h > glt->height)
+		{
+			Con_Printf ("imagedump: skipping %s: SDL_GPU name %u is %dx%d, recorded %dx%d (stale)\n",
+				    glt->identifier, (unsigned int)glt->texnum,
+				    (int)w, (int)h, glt->width, glt->height);
+			(*stale)++;
+			return true;
+		}
+		if (!rgba8)
+		{
+			Con_Printf ("imagedump: skipping %s: format is not RGBA8 on SDL_GPU\n",
+				    glt->identifier);
+			(*failed)++;
+			return true;
+		}
 	}
-
-	/* A skipped bind would read some other texture into a buffer sized for
-	 * this one.  The old GL_Bind cache could skip it; the module's shadow
-	 * cannot, because nothing binds behind it. */
-	R_BindTextureForEdit (GL_TEXTURE_2D, glt->texnum);
-	glGetTexLevelParameteriv_fp (GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
-	glGetTexLevelParameteriv_fp (GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
-
-	/* GL_Upload32 and GL_UploadCompressed only ever shrink level 0
-	 * (gl_picmip, gl_max_size), so smaller than recorded is normal and
-	 * larger means the name now belongs to some other texture. */
-	if (w <= 0 || h <= 0 || w > glt->width || h > glt->height)
+	else
+#endif
 	{
-		Con_Printf ("imagedump: skipping %s: GL name %u is %dx%d, recorded %dx%d (stale)\n",
-			    glt->identifier, (unsigned int)glt->texnum,
-			    (int)w, (int)h, glt->width, glt->height);
-		(*stale)++;
-		return true;
+		/* The recorded name and size are only claims.  After vid_restart the
+		 * TexMgr pool still holds names from the dead context, which the new
+		 * context reissues to unrelated textures, so ask GL what the name is
+		 * now rather than trusting the record. */
+		if (!glIsTexture_fp (glt->texnum))
+		{
+			Con_Printf ("imagedump: skipping %s: GL name %u is not a texture\n",
+				    glt->identifier, (unsigned int)glt->texnum);
+			(*stale)++;
+			return true;
+		}
+
+		/* A skipped bind would read some other texture into a buffer sized for
+		 * this one.  The old GL_Bind cache could skip it; the module's shadow
+		 * cannot, because nothing binds behind it. */
+		R_BindTextureForEdit (GL_TEXTURE_2D, glt->texnum);
+		glGetTexLevelParameteriv_fp (GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+		glGetTexLevelParameteriv_fp (GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+
+		/* GL_Upload32 and GL_UploadCompressed only ever shrink level 0
+		 * (gl_picmip, gl_max_size), so smaller than recorded is normal and
+		 * larger means the name now belongs to some other texture. */
+		if (w <= 0 || h <= 0 || w > glt->width || h > glt->height)
+		{
+			Con_Printf ("imagedump: skipping %s: GL name %u is %dx%d, recorded %dx%d (stale)\n",
+				    glt->identifier, (unsigned int)glt->texnum,
+				    (int)w, (int)h, glt->width, glt->height);
+			(*stale)++;
+			return true;
+		}
 	}
 
 	/* Identifiers are paths, and some are synthesised with ':' or
@@ -912,7 +944,19 @@ static qboolean GL_ImageDumpEntry (const gltexture_t *glt, const char *dirpath,
 		return false;
 	}
 
-	glGetTexImage_fp (GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+	{
+		if (!RG_ReadTexture (GL_TEXTURE_2D, glt->texnum, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer))
+		{
+			(*failed)++;
+			free (buffer);
+			return true;
+		}
+	}
+	else
+#endif
+		glGetTexImage_fp (GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
 
 	if (Image_WritePNG (filepath, buffer, w, h, 32, true))
 		(*written)++;
@@ -936,9 +980,14 @@ static void GL_ImageDump_f (void)
 
 	/* Unit 0 is the active unit whenever gl_texbind.c is not mid-call, so
 	 * this is unit 0's binding, the one the dump moves. */
-	glGetIntegerv_fp (GL_TEXTURE_BINDING_2D, &prev_tex);
-	glGetIntegerv_fp (GL_PACK_ALIGNMENT, &prev_pack);
-	glPixelStorei_fp (GL_PACK_ALIGNMENT, 1);
+#ifdef USE_SDL_GPU
+	if (!R_GPU ())
+#endif
+	{
+		glGetIntegerv_fp (GL_TEXTURE_BINDING_2D, &prev_tex);
+		glGetIntegerv_fp (GL_PACK_ALIGNMENT, &prev_pack);
+		glPixelStorei_fp (GL_PACK_ALIGNMENT, 1);
+	}
 
 	for (i = 0, glt = gltextures; ok && i < numgltextures; i++, glt++)
 	{
@@ -954,8 +1003,13 @@ static void GL_ImageDump_f (void)
 			ok = GL_ImageDumpEntry (glt, dirpath, &written, &failed, &stale);
 	}
 
-	glPixelStorei_fp (GL_PACK_ALIGNMENT, prev_pack);
-	R_BindTextureForEdit (GL_TEXTURE_2D, (GLuint)prev_tex);
+#ifdef USE_SDL_GPU
+	if (!R_GPU ())
+#endif
+	{
+		glPixelStorei_fp (GL_PACK_ALIGNMENT, prev_pack);
+		R_BindTextureForEdit (GL_TEXTURE_2D, (GLuint)prev_tex);
+	}
 
 	Con_Printf ("imagedump: wrote %d texture%s to %s\n",
 		    written, (written == 1) ? "" : "s", dirpath);

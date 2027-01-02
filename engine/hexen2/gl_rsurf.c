@@ -37,6 +37,9 @@
 #include "texteff.h"
 #include "gl_texteff.h"		/* R_TextEff_BindWorldTexture (#809) */
 #include "gl_waterreflect.h"	/* R_WaterReflect_Refracts (#1304 W2) */
+#ifdef USE_SDL_GPU
+#include "rg_device.h"		/* RG_Finish, R_GPU (#77) */
+#endif
 #ifdef __SSE2__
 #include <emmintrin.h>
 extern cvar_t r_simd;
@@ -53,6 +56,25 @@ cvar_t		gl_lightmapfmt = {"gl_lightmapfmt", "GL_RGBA", CVAR_NONE};
 static const int lightmap_bytes = 4;	/* all atlas layers are RGBA8 */
 static int	lightmap_internalformat = 0x8058;	// GL_RGBA8: sized internal format for glTexImage2D
 GLuint		lightmap_textures[MAX_LIGHTMAPS];
+
+static void RSurf_Finish (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		RG_Finish ();
+	else
+#endif
+		glFinish_fp ();
+}
+
+static GLenum LM_GetError (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return GL_NO_ERROR;
+#endif
+	return glGetError_fp ();
+}
 
 /* Bindless texture SSBO for draw call data */
 
@@ -2784,7 +2806,7 @@ static void DrawTextureChains (entity_t *e)
 		if (r_speeds.integer >= 2 && e == &r_worldentity && r_speeds_gpufinish.integer)
 		{
 			double _t0gf = Sys_DoubleTime();
-			glFinish_fp();
+			RSurf_Finish ();
 			rprof_cpu_chains_gpufinish = Sys_DoubleTime() - _t0gf;
 		}
 	}
@@ -4508,7 +4530,7 @@ static qboolean LM_StitchAtlas (void)
 	R_BindTextureSlot (0, lm_atlas_texture);
 	R_TexSetFilter(GL_TEXTURE_2D, lm_atlas_texture, GL_LINEAR, GL_LINEAR);
 	R_TexSetWrap(GL_TEXTURE_2D, lm_atlas_texture, GL_CLAMP_TO_EDGE);
-	while (glGetError_fp() != GL_NO_ERROR)
+	while (LM_GetError () != GL_NO_ERROR)
 		;	/* drop anything already pending so the test below is ours */
 	R_TexImage2D(GL_TEXTURE_2D, lm_atlas_texture, 0, lightmap_internalformat,
 			LM_ATLAS_WIDTH, lm_atlas_height,
@@ -4527,7 +4549,7 @@ static qboolean LM_StitchAtlas (void)
 	 * failed glTexImage2D GL leaves the texture's existing contents intact,
 	 * so R_RebuildAllLightmaps keeps a stale-but-correctly-shaped atlas,
 	 * which is the better of its two bad options. */
-	if (glGetError_fp() != GL_NO_ERROR)
+	if (LM_GetError () != GL_NO_ERROR)
 	{
 		Con_Printf ("Lightmap atlas: driver rejected a %dx%d texture\n",
 			    LM_ATLAS_WIDTH, lm_atlas_height);
@@ -4609,7 +4631,7 @@ static qboolean LM_BuildStyleLayers (void)
 	if (!layer)
 		return false;
 
-	while (glGetError_fp () != GL_NO_ERROR)
+	while (LM_GetError () != GL_NO_ERROR)
 		;
 	for (k = 0; k < 3; k++)
 	{
@@ -4664,7 +4686,7 @@ static qboolean LM_BuildStyleLayers (void)
 	}
 	free (layer);
 	R_ResetTextureBindings ();
-	if (glGetError_fp () != GL_NO_ERROR || outside)
+	if (LM_GetError () != GL_NO_ERROR || outside)
 	{
 		Con_Printf ("GPU lightstyles: the driver rejected the layer atlases\n");
 		return false;
@@ -4837,7 +4859,7 @@ static void LM_BuildDeluxemap (void)
 		}
 	}
 
-	while (glGetError_fp () != GL_NO_ERROR)
+	while (LM_GetError () != GL_NO_ERROR)
 		;
 	R_GenTextures (1, &lm_deluxe_texture);
 	R_BindTextureSlot (0, lm_deluxe_texture);
@@ -4848,7 +4870,7 @@ static void LM_BuildDeluxemap (void)
 			 GL_RGBA, GL_UNSIGNED_BYTE, layer);
 	free (layer);
 	R_ResetTextureBindings ();
-	if (glGetError_fp () != GL_NO_ERROR || outside)
+	if (LM_GetError () != GL_NO_ERROR || outside)
 	{
 		Con_Printf ("Deluxemap: the driver rejected the direction atlas\n");
 		LM_DeleteDeluxemap ();
