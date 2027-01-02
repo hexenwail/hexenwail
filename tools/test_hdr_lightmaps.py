@@ -734,6 +734,68 @@ int main (void)
 	CHECK (LM_HDR_HalfToFloat (h4[0]) == 1.0f && LM_HDR_HalfToFloat (h4[1]) == 1.0f,
 	       "fullbright HDR got %g", LM_HDR_HalfToFloat (h4[0]));
 
+	/* 7. 4-Bpp helpers (LM_BuildDeluxemapBlock & LM_BuildRawLayer) stay 4-Bpp
+	 *    even while lightmap_bytes == 8 (RGBA16F), with tight heap allocations
+	 *    so any 8-Bpp gutter overrun trips ASan immediately. */
+	lightmap_bytes = 8;
+	{
+		const int dims[2][2] = {{2, 2}, {16, 12}};
+		int d;
+		for (d = 0; d < 2; d++)
+		{
+			const int sw = dims[d][0], sh = dims[d][1];
+			const int pw = sw + LM_GUTTER * 2, ph = sh + LM_GUTTER * 2;
+			const size_t nlux = (size_t)sw * sh;
+			byte *samp = (byte *) malloc (nlux * 3);
+			byte *dirs = (byte *) malloc (nlux * 3);
+			byte *blk4 = (byte *) malloc ((size_t)pw * ph * 4);
+			msurface_t ds;
+			size_t k;
+
+			memset (&ds, 0, sizeof(ds));
+			ds.extents[0] = (sw - 1) * 16;
+			ds.extents[1] = (sh - 1) * 16;
+			ds.styles[0] = 7;
+			ds.styles[1] = 255;
+			ds.samples = samp;
+			for (k = 0; k < nlux; k++)
+			{
+				samp[k * 3 + 0] = 100;
+				samp[k * 3 + 1] = 120;
+				samp[k * 3 + 2] = 140;
+				dirs[k * 3 + 0] = 255;	/* +x */
+				dirs[k * 3 + 1] = 128;
+				dirs[k * 3 + 2] = 128;
+			}
+
+			memset (blk4, 0xa5, (size_t)pw * ph * 4);
+			LM_BuildDeluxemapBlock (&ds, dirs,
+				blk4 + ((size_t)LM_GUTTER * pw + LM_GUTTER) * 4, pw * 4);
+			/* Top-left and bottom-right gutter corners must be (255, 128, 128, 255) */
+			CHECK (blk4[0] == 255 && blk4[1] == 128 && blk4[2] == 128 && blk4[3] == 255,
+			       "deluxe 4-Bpp gutter TL under lightmap_bytes=8: (%u %u %u %u)",
+			       blk4[0], blk4[1], blk4[2], blk4[3]);
+			k = ((size_t)pw * ph - 1) * 4;
+			CHECK (blk4[k] == 255 && blk4[k + 1] == 128 && blk4[k + 2] == 128 && blk4[k + 3] == 255,
+			       "deluxe 4-Bpp gutter BR under lightmap_bytes=8: (%u %u %u %u)",
+			       blk4[k], blk4[k + 1], blk4[k + 2], blk4[k + 3]);
+
+			memset (blk4, 0xa5, (size_t)pw * ph * 4);
+			LM_BuildRawLayer (&ds, 0,
+				blk4 + ((size_t)LM_GUTTER * pw + LM_GUTTER) * 4, pw * 4);
+			CHECK (blk4[0] == 100 && blk4[1] == 120 && blk4[2] == 140 && blk4[3] == 7,
+			       "raw layer 4-Bpp gutter TL under lightmap_bytes=8: (%u %u %u %u)",
+			       blk4[0], blk4[1], blk4[2], blk4[3]);
+			CHECK (blk4[k] == 100 && blk4[k + 1] == 120 && blk4[k + 2] == 140 && blk4[k + 3] == 7,
+			       "raw layer 4-Bpp gutter BR under lightmap_bytes=8: (%u %u %u %u)",
+			       blk4[k], blk4[k + 1], blk4[k + 2], blk4[k + 3]);
+
+			free (samp);
+			free (dirs);
+			free (blk4);
+		}
+	}
+
 	free (blocklightshdr);
 	if (!fails)
 		printf ("ok\n");
@@ -748,7 +810,10 @@ def check_builder(cc, td, texts):
     (d / "lm_hdr.h").write_text(texts[HDR_H])
     rs = texts[GL_RSURF_C]
     parts = [
+        block(rs, "static void LM_FillGutterBpp (", GL_RSURF_C),
         block(rs, "static void LM_FillGutter (", GL_RSURF_C),
+        block(rs, "static void LM_BuildRawLayer (", GL_RSURF_C),
+        block(rs, "static void LM_BuildDeluxemapBlock (", GL_RSURF_C),
         block(rs, "static void LM_AddDynamicLightsHDR (", GL_RSURF_C),
         block(rs, "static void LM_BuildHDRLightMap (", GL_RSURF_C),
     ]
@@ -787,8 +852,15 @@ def check_pins(texts):
     rs = texts[GL_RSURF_C]
     expect('cvar_t\t\tr_lightmap_format = {"r_lightmap_format", "", CVAR_ARCHIVE};' in rs,
            "gl_rsurf.c: r_lightmap_format must default to \"\" with CVAR_ARCHIVE")
-    expect("LM_SelectFormat ();" in block(rs, "void GL_BuildLightmaps (", GL_RSURF_C),
+    bl = block(rs, "void GL_BuildLightmaps (", GL_RSURF_C)
+    expect("LM_SelectFormat ();" in bl,
            "gl_rsurf.c: GL_BuildLightmaps must call LM_SelectFormat ()")
+    zero_pages = "memset (lightmaps, 0, (size_t)lm_pages_used * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);"
+    expect("LM_ApplyFormat (LM_HDR_FMT_RGBA8);\n\t\t" + zero_pages in bl,
+           "gl_rsurf.c: GL_BuildLightmaps HDR fallback must zero lightmaps[] before rebuilding RGBA8")
+    rfc = block(rs, "void R_LightmapFormatChanged (", GL_RSURF_C)
+    expect(rfc.count(zero_pages) == 2,
+           "gl_rsurf.c: R_LightmapFormatChanged must zero lightmaps[] on format switch AND driver-rejection revert")
     expect("lightmap_upload_format, lightmap_upload_type" in block(rs, "static qboolean LM_StitchAtlas (", GL_RSURF_C),
            "gl_rsurf.c: LM_StitchAtlas must upload with lightmap_upload_format/type")
     expect("R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_texture, 0, GL_RGBA8," in
@@ -851,6 +923,18 @@ MUTANTS = [
     (GL_RSURF_C, "deluxe: uses HDR internalformat",
      "R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_texture, 0, GL_RGBA8,",
      "R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_texture, 0, lightmap_internalformat,"),
+    (GL_RSURF_C, "deluxe: gutter uses 8-Bpp lightmap_bytes",
+     "\t\t\tdest[3] = 255;\n\t\t}\n\t}\n\tLM_FillGutterBpp (block, stride, smax, tmax, 4);",
+     "\t\t\tdest[3] = 255;\n\t\t}\n\t}\n\tLM_FillGutter (block, stride, smax, tmax);"),
+    (GL_RSURF_C, "raw layer: gutter uses 8-Bpp lightmap_bytes",
+     "\t\t\tdest[3] = surf->styles[map];\n\t\t}\n\t}\n\tLM_FillGutterBpp (block, stride, smax, tmax, 4);",
+     "\t\t\tdest[3] = surf->styles[map];\n\t\t}\n\t}\n\tLM_FillGutter (block, stride, smax, tmax);"),
+    (GL_RSURF_C, "fallback: GL_BuildLightmaps skips lightmaps zero",
+     "\t\tLM_ApplyFormat (LM_HDR_FMT_RGBA8);\n\t\tmemset (lightmaps, 0, (size_t)lm_pages_used * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);",
+     "\t\tLM_ApplyFormat (LM_HDR_FMT_RGBA8);"),
+    (GL_RSURF_C, "fallback: R_LightmapFormatChanged skips revert lightmaps zero",
+     "\t\t\tLM_ApplyFormat (old_fmt);\n\t\t\tmemset (lightmaps, 0, (size_t)lm_pages_used * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);",
+     "\t\t\tLM_ApplyFormat (old_fmt);"),
     (WDLIGHT_INC, "shader: crushes HDR lightmaps under dlights",
      "if (in_peak > 1.0) return lm;", "/* crushed */"),
 ]

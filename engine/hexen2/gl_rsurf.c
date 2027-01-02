@@ -804,9 +804,8 @@ would be its own seam.  Cost is the perimeter, against the area the caller has
 already written.  uhexen2-jwzf.
 ================
 */
-static void LM_FillGutter (byte *block, int stride, int smax, int tmax)
+static void LM_FillGutterBpp (byte *block, int stride, int smax, int tmax, int bpp)
 {
-	const int	bpp = lightmap_bytes;
 	const size_t	padw = (size_t)(smax + LM_GUTTER * 2) * bpp;
 	byte		*row, *last;
 	int		i, g;
@@ -834,6 +833,11 @@ static void LM_FillGutter (byte *block, int stride, int smax, int tmax)
 	last = block + (size_t)(tmax - 1) * stride - (size_t)LM_GUTTER * bpp;
 	for (g = 1; g <= LM_GUTTER; g++)
 		memcpy (last + (size_t)g * stride, last, padw);
+}
+
+static void LM_FillGutter (byte *block, int stride, int smax, int tmax)
+{
+	LM_FillGutterBpp (block, stride, smax, tmax, lightmap_bytes);
 }
 
 /* One style's raw samples for a surface, at 1x, into a block that has the
@@ -865,7 +869,7 @@ static void LM_BuildRawLayer (const msurface_t *surf, int map, byte *block, int 
 			dest[3] = surf->styles[map];
 		}
 	}
-	LM_FillGutter (block, stride, smax, tmax);
+	LM_FillGutterBpp (block, stride, smax, tmax, 4);
 }
 
 /* CPU dynamic lights into the floating-point HDR accumulator (#1304 L5), used
@@ -5097,7 +5101,7 @@ static void LM_BuildDeluxemapBlock (const msurface_t *surf, const byte *dir, byt
 			dest[3] = 255;
 		}
 	}
-	LM_FillGutter (block, stride, smax, tmax);
+	LM_FillGutterBpp (block, stride, smax, tmax, 4);
 }
 
 /* After the lightmap atlas is stitched: compose the direction atlas in client
@@ -5387,6 +5391,7 @@ void GL_BuildLightmaps (void)
 		Con_Printf ("Lightmap atlas: driver rejected %s, falling back to RGBA8\n",
 			    LM_HDR_FormatName (lm_active_fmt));
 		LM_ApplyFormat (LM_HDR_FMT_RGBA8);
+		memset (lightmaps, 0, (size_t)lm_pages_used * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);
 		lm_gpu_styles = LM_GpuStylesWanted ();
 		LM_RebuildSurfaces ();
 		atlas_ok = LM_StitchAtlas ();
@@ -5662,6 +5667,7 @@ void R_LightmapFormatChanged (cvar_t *var)
 			Con_Printf ("r_lightmap_format: driver rejected %s, keeping %s\n",
 				    LM_HDR_FormatName (lm_active_fmt), LM_HDR_FormatName (old_fmt));
 			LM_ApplyFormat (old_fmt);
+			memset (lightmaps, 0, (size_t)lm_pages_used * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);
 			lm_gpu_styles = LM_GpuStylesWanted () && lm_atlas_enabled && !GL_LM_IsHDR ();
 			LM_RebuildAtlas ();
 		}
