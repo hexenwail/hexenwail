@@ -91,7 +91,7 @@ def check(src: dict[str, str]) -> list[str]:
     need(pp_init, "Cvar_SetCallback(&r_ssr, PP_FormatChanged);", "GL_PostProcess_Init")
 
     pp_sd = body(c["pp"], r"void GL_PostProcess_Shutdown \(void\)")
-    need(pp_sd, "if (ssr_prog) { glDeleteProgram_fp(ssr_prog); ssr_prog = 0; }", "GL_PostProcess_Shutdown")
+    need(pp_sd, "if (ssr_prog) { R_DeleteProgram(ssr_prog); ssr_prog = 0; }", "GL_PostProcess_Shutdown")
     need(pp_sd, "if (ssr_ubo) { GL_ForgetBuffer(ssr_ubo); glDeleteBuffers_fp(1, &ssr_ubo); ssr_ubo = 0; }",
          "GL_PostProcess_Shutdown")
 
@@ -116,7 +116,7 @@ MUTANTS = [
     ("pp", 'RG_UniformBlockRegister ("SsrParams", &ssr_params, sizeof(ssr_params));', ";"),
     ("pp", "ssr_done = PP_SsrOn () && PP_SsrPass (scene_tex);", "ssr_done = false;"),
     ("pp", "if (ssr_done)\n\t\tscene_tex = ssr_tex;", ""),
-    ("pp", "if (ssr_prog) { glDeleteProgram_fp(ssr_prog); ssr_prog = 0; }", ""),
+    ("pp", "if (ssr_prog) { R_DeleteProgram(ssr_prog); ssr_prog = 0; }", ""),
     ("rmain", "if (!mirror && !r_waterpass && !r_envmap)", "if (!mirror)"),
     ("rmain", "GL_PostProcess_SetSsrView (ssr_proj, r_world_matrix);", ";"),
     ("refl", '{ "sssr.frag", RPROG_REFL_FRAGMENT, 2, 0, 0, 0, 0, 1, { 0, 0, 0 } },',

@@ -241,6 +241,7 @@ void	GL_ParticleGPU_SetUniforms (const gl_particle_gpu_prog_t *prog,
 #define UBO_BINDING_SHADOW_PASS	14
 #define UBO_BINDING_DLSHADOW	15
 
+void	R_DeleteProgram (GLuint program);
 void	GL_Shaders_Init (void);
 void	GL_WarmupShaders (qboolean required);
 #ifndef USE_GLES

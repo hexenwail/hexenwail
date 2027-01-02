@@ -4172,30 +4172,30 @@ void GL_PostProcess_Shutdown (void)
 {
 	R_PipelineForgetProgram ();	/* GL reuses program names */
 	OIT_DeleteFBO();
-	if (oit_resolve_prog) { glDeleteProgram_fp(oit_resolve_prog); oit_resolve_prog = 0; }
-	if (oit_resolve_prog_msaa) { glDeleteProgram_fp(oit_resolve_prog_msaa); oit_resolve_prog_msaa = 0; }
+	if (oit_resolve_prog) { R_DeleteProgram(oit_resolve_prog); oit_resolve_prog = 0; }
+	if (oit_resolve_prog_msaa) { R_DeleteProgram(oit_resolve_prog_msaa); oit_resolve_prog_msaa = 0; }
 	if (oit_ubo) { GL_ForgetBuffer(oit_ubo); glDeleteBuffers_fp(1, &oit_ubo); oit_ubo = 0; }
 	if (bloom_ubo) { GL_ForgetBuffer(bloom_ubo); glDeleteBuffers_fp(1, &bloom_ubo); bloom_ubo = 0; }
-	if (bloom_bright_prog) { glDeleteProgram_fp(bloom_bright_prog); bloom_bright_prog = 0; }
-	if (bloom_down_prog) { glDeleteProgram_fp(bloom_down_prog); bloom_down_prog = 0; }
-	if (bloom_up_prog) { glDeleteProgram_fp(bloom_up_prog); bloom_up_prog = 0; }
+	if (bloom_bright_prog) { R_DeleteProgram(bloom_bright_prog); bloom_bright_prog = 0; }
+	if (bloom_down_prog) { R_DeleteProgram(bloom_down_prog); bloom_down_prog = 0; }
+	if (bloom_up_prog) { R_DeleteProgram(bloom_up_prog); bloom_up_prog = 0; }
 	if (bloom_dummy_vao) { R_DeleteVertexArrays(1, &bloom_dummy_vao); bloom_dummy_vao = 0; }
 	if (dof_ubo) { GL_ForgetBuffer(dof_ubo); glDeleteBuffers_fp(1, &dof_ubo); dof_ubo = 0; }
-	if (dof_prog) { glDeleteProgram_fp(dof_prog); dof_prog = 0; }
+	if (dof_prog) { R_DeleteProgram(dof_prog); dof_prog = 0; }
 	if (dof_vao) { R_DeleteVertexArrays(1, &dof_vao); dof_vao = 0; }
 	if (ae_ubo) { GL_ForgetBuffer(ae_ubo); glDeleteBuffers_fp(1, &ae_ubo); ae_ubo = 0; }
-	if (ae_prog) { glDeleteProgram_fp(ae_prog); ae_prog = 0; }
+	if (ae_prog) { R_DeleteProgram(ae_prog); ae_prog = 0; }
 	if (ae_vao) { R_DeleteVertexArrays(1, &ae_vao); ae_vao = 0; }
 	if (ssr_ubo) { GL_ForgetBuffer(ssr_ubo); glDeleteBuffers_fp(1, &ssr_ubo); ssr_ubo = 0; }
-	if (ssr_prog) { glDeleteProgram_fp(ssr_prog); ssr_prog = 0; }
+	if (ssr_prog) { R_DeleteProgram(ssr_prog); ssr_prog = 0; }
 	if (ssr_vao) { R_DeleteVertexArrays(1, &ssr_vao); ssr_vao = 0; }
 	ssr_view_valid = false;
 	if (sunshaft_ubo) { GL_ForgetBuffer(sunshaft_ubo); glDeleteBuffers_fp(1, &sunshaft_ubo); sunshaft_ubo = 0; }
-	if (sunshaft_prog) { glDeleteProgram_fp(sunshaft_prog); sunshaft_prog = 0; }
+	if (sunshaft_prog) { R_DeleteProgram(sunshaft_prog); sunshaft_prog = 0; }
 	if (sunshaft_vao) { R_DeleteVertexArrays(1, &sunshaft_vao); sunshaft_vao = 0; }
 	sunshaft_view_valid = false;
 	if (proj_ubo) { GL_ForgetBuffer(proj_ubo); glDeleteBuffers_fp(1, &proj_ubo); proj_ubo = 0; }
-	if (proj_prog) { glDeleteProgram_fp(proj_prog); proj_prog = 0; }
+	if (proj_prog) { R_DeleteProgram(proj_prog); proj_prog = 0; }
 	if (proj_vao) { R_DeleteVertexArrays(1, &proj_vao); proj_vao = 0; }
 	PP_DeleteProjectionCube ();
 	proj_capturing = proj_captured = proj_cube_failed = false;
@@ -4208,7 +4208,7 @@ void GL_PostProcess_Shutdown (void)
 	PP_DeleteSoftDepth();
 	if (pp_program)
 	{
-		glDeleteProgram_fp(pp_program);
+		R_DeleteProgram(pp_program);
 		pp_program = 0;
 	}
 	if (pp_palette_lut)

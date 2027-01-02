@@ -93,7 +93,7 @@ def check(src: dict[str, str]) -> list[str]:
     need(pp_init, "Cvar_SetCallback(&r_projection, PP_FormatChanged);", "GL_PostProcess_Init")
 
     pp_sd = body(c["pp"], r"void GL_PostProcess_Shutdown \(void\)")
-    need(pp_sd, "if (proj_prog) { glDeleteProgram_fp(proj_prog); proj_prog = 0; }",
+    need(pp_sd, "if (proj_prog) { R_DeleteProgram(proj_prog); proj_prog = 0; }",
          "GL_PostProcess_Shutdown")
     need(pp_sd, "if (proj_ubo) { GL_ForgetBuffer(proj_ubo); glDeleteBuffers_fp(1, &proj_ubo); proj_ubo = 0; }",
          "GL_PostProcess_Shutdown")
@@ -121,7 +121,7 @@ MUTANTS = [
     ("pp", 'RG_UniformBlockRegister ("ProjParams", &proj_params, sizeof(proj_params));', ";"),
     ("pp", "proj_done = PP_ProjectionOn () && PP_ProjectionPass ();", "proj_done = false;"),
     ("pp", "if (proj_done)\n\t\tscene_tex = proj_tex;", ""),
-    ("pp", "if (proj_prog) { glDeleteProgram_fp(proj_prog); proj_prog = 0; }", ""),
+    ("pp", "if (proj_prog) { R_DeleteProgram(proj_prog); proj_prog = 0; }", ""),
     ("rmain", "EnvMap_DynFaceAngles (face, r_refdef.viewangles);", ";"),
     ("rmain", "GL_PostProcess_ProjectionEnd (saved.forward, saved.right, saved.up);", ";"),
     ("refl", '{ "sprojection.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },',

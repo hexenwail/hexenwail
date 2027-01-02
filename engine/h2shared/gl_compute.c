@@ -46,18 +46,6 @@ void R_MemoryBarrier (GLbitfield barriers)
 	glMemoryBarrier_fp (barriers);
 }
 
-void R_DeleteProgram (GLuint program)
-{
-#ifdef USE_SDL_GPU
-	if (R_GPU ())
-	{
-		RG_ProgramDelete (program);
-		return;
-	}
-#endif
-	glDeleteProgram_fp (program);
-}
-
 int R_MaxStorageBindings (void)
 {
 	GLint	n = 0;

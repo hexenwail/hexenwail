@@ -461,9 +461,9 @@ static GLuint SH_LinkProgram (rprog_id_t id)
 static qboolean SH_Fail (void)
 {
 	R_PipelineForgetProgram ();
-	if (sh_prog) { glDeleteProgram_fp (sh_prog); sh_prog = 0; }
-	if (sh_dbgprog) { glDeleteProgram_fp (sh_dbgprog); sh_dbgprog = 0; }
-	if (sh_aprog) { glDeleteProgram_fp (sh_aprog); sh_aprog = 0; }
+	if (sh_prog) { R_DeleteProgram (sh_prog); sh_prog = 0; }
+	if (sh_dbgprog) { R_DeleteProgram (sh_dbgprog); sh_dbgprog = 0; }
+	if (sh_aprog) { R_DeleteProgram (sh_aprog); sh_aprog = 0; }
 	sh_failed = true;
 	return false;
 }
@@ -529,7 +529,7 @@ static qboolean SH_BuildPrograms (void)
 				Con_Printf ("Shadow maps: alias casters disabled, their ShadowPass block "
 					    "is %d bytes here, C mirror is %d\n", (int)size, (int)sizeof(r_shadowpass_t));
 				R_PipelineForgetProgram ();
-				glDeleteProgram_fp (sh_aprog);
+				R_DeleteProgram (sh_aprog);
 				sh_aprog = 0;
 			}
 			else
@@ -2655,9 +2655,9 @@ void R_Shadow_NewMap (void)
 void R_Shadow_Shutdown (void)
 {
 	R_PipelineForgetProgram ();	/* GL reuses program names */
-	if (sh_prog) { glDeleteProgram_fp (sh_prog); sh_prog = 0; }
-	if (sh_dbgprog) { glDeleteProgram_fp (sh_dbgprog); sh_dbgprog = 0; }
-	if (sh_aprog) { glDeleteProgram_fp (sh_aprog); sh_aprog = 0; }
+	if (sh_prog) { R_DeleteProgram (sh_prog); sh_prog = 0; }
+	if (sh_dbgprog) { R_DeleteProgram (sh_dbgprog); sh_dbgprog = 0; }
+	if (sh_aprog) { R_DeleteProgram (sh_aprog); sh_aprog = 0; }
 	if (sh_dbgvao) { R_DeleteVertexArrays (1, &sh_dbgvao); sh_dbgvao = 0; }
 	if (sh_ubo) { GL_ForgetBuffer (sh_ubo); R_DeleteBuffers (1, &sh_ubo); sh_ubo = 0; }
 	SH_FreeTexture ();

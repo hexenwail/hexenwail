@@ -285,3 +285,6 @@ jobs:
 
       - name: SDL_GPU unrouted GL call cleanup and imagedump routing (#77)
         run: python3 tools/test_rg_unrouted.py
+
+      - name: SDL_GPU graphics program deletion and R_DeleteProgram routing (#77)
+        run: python3 tools/test_rg_program_delete.py

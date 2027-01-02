@@ -836,10 +836,10 @@ SEAMS = {
     "engine/h2shared/gl_uniforms.c": None,
     "engine/h2shared/gl_vbo.c": None,
     # The rest of gl_shader.c is GL program set-up the seam calls into;
-    # only the creation entry point and the sampler-unit pair (#340 P2a)
+    # only the creation/deletion entry points and the sampler-unit pair (#340 P2a, #77)
     # are the seam.
     "engine/h2shared/gl_shader.c": {"R_Program_Create", "R_ProgramSamplerLoc",
-                                    "R_ProgramSamplerUnit"},
+                                    "R_ProgramSamplerUnit", "R_DeleteProgram"},
     # The rest of gl_buffer.c is the GL 4.3 frame ring and the indexed
     # binding cache, which -gpu leaves on the null table; the buffer and
     # vertex-array entry points (#340 P2d), the indexed bindings and
@@ -2878,10 +2878,6 @@ def check_mirror(root):
 PP_RAW_FUNCS = {}
 # (function, GL entry point) -> (calls, why) that stay raw in the rest.
 PP_RAW_OK = {
-    ("GL_PostProcess_Shutdown", "glDeleteProgram"):
-        (11, "programs at shutdown including the three lazy bloom stages; r_dof's is desktop GL only (#181); "
-             "auto exposure's (#1304 P1), SSR's (#200), sun shafts' (#1304 P2) and projection's (#1304 P4) "
-             "are every tier's, like bloom's"),
     ("GL_PostProcess_Shutdown", "glDeleteBuffers"):
         (9, "each under `if (*_ubo)`: -gpu creates none of the nine (dof_ubo: desktop GL only, #181; "
             "ae_ubo, ssr_ubo, sunshaft_ubo and proj_ubo: registered mirrors under -gpu, #1304 P1, #200, #1304 P2, #1304 P4)"),
@@ -3142,15 +3138,9 @@ def check_postprocess(root):
              % (mx.group(1), len(blocks), ", ".join(sorted(blocks))))
 
 
-# gl_shadow.c's raw GL that -gpu can still reach, and why: (entry point)
-# -> (calls, why).  Graphics programs are restart-only under -gpu (P4
-# decision 9) and RG_ProgramDelete releases compute pipelines alone, so the
-# deletes stay raw, each under `if (sh_*prog)`.
-SHADOW_RAW_OK = {
-    "glDeleteProgram": (6, "SH_Fail's and R_Shadow_Shutdown's program deletes, each under "
-                           "`if (sh_*prog)`: graphics programs are restart-only under -gpu, so "
-                           "these reach the null table's no-op, at shutdown or after a failed build"),
-}
+# gl_shadow.c's raw GL that -gpu can still reach, and why.  Empty since #77:
+# all graphics program deletes go through R_DeleteProgram.
+SHADOW_RAW_OK = {}
 
 
 def check_p6a(root):
@@ -4763,8 +4753,6 @@ COMPUTE_SEAMS = {
                           r"if\(R_GPU\(\)\)\{RG_DispatchCompute\(groups_x,groups_y,groups_z\);return;\}"),
     "R_MemoryBarrier": ("barriers", "{glMemoryBarrier_fp(barriers);}",
                         r"if\(R_GPU\(\)\)\{RG_MemoryBarrier\(barriers\);return;\}"),
-    "R_DeleteProgram": ("program", "{glDeleteProgram_fp(program);}",
-                        r"if\(R_GPU\(\)\)\{RG_ProgramDelete\(program\);return;\}"),
     "R_MaxStorageBindings": ("", "{GLintn=0;glGetIntegerv_fp(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS,&n);"
                                  "return(int)n;}",
                              r"if\(R_GPU\(\)\)\{returnRG_MaxStorageBindings\(\);\}"),
@@ -4919,7 +4907,19 @@ def check_compute(root):
     if "engine/h2shared/gl_compute.c" not in SEAMS:
         fail("SEAMS: gl_compute.c is a seam (#340 P5a-1)")
 
-    # The two seams that live beside their siblings.
+    # The seams that live beside their siblings: R_DeleteProgram in gl_shader.c
+    # (unconditional, for both graphics and compute programs, #77), plus
+    # R_GetViewport and R_DrawElementsIndirect.
+    b = body_named(root, "engine/h2shared/gl_shader.c", "R_DeleteProgram")
+    if b is None:
+        fail("gl_shader.c: no R_DeleteProgram -- moved from gl_compute.c for graphics and compute (#77)")
+    else:
+        if re.sub(r"\s+", "", gl_arm(b + "}")) != "{glDeleteProgram_fp(program);}":
+            fail("gl_shader.c: R_DeleteProgram's GL arm must be exactly `glDeleteProgram_fp (program);` (#77)")
+        m = re.search(r"#\s*ifdef\s+USE_SDL_GPU\b(.*?)#\s*endif", b, re.S)
+        if not m or re.sub(r"\s+", "", m.group(1)) != "if(R_GPU()){RG_ProgramDelete(program);return;}":
+            fail("gl_shader.c: R_DeleteProgram's SDL_GPU arm must be `if (R_GPU ()) { RG_ProgramDelete (program); return; }` (#77)")
+
     b = body_named(root, "engine/h2shared/gl_pipeline.c", "R_GetViewport")
     if b is not None:
         if re.sub(r"\s+", "", gl_arm(b + "}")) != "{glGetIntegerv_fp(GL_VIEWPORT,vp);}":
@@ -5010,9 +5010,6 @@ def check_compute(root):
         if "rust" in p.parts or prel in COMPUTE_FILES or prel == rel:
             continue
         pc = strip_c_comments(p.read_text(errors="replace"))
-        if re.search(r"\bR_DeleteProgram\s*\(", pc):
-            fail("%s: calls R_DeleteProgram -- RG_ProgramDelete releases compute pipelines alone, so "
-                 "only the compute passes may (#340 P5a-2)" % prel)
         if re.search(r"\bR_(?:DispatchCompute|MemoryBarrier|ReadBuffer|ReadTexImage)\s*\(", pc):
             fail("%s: reaches a compute seam outside the compute passes (#340 P5a-1)" % prel)
         # the indirect draw: the cull's alone (its -gpu arm is P5c's)

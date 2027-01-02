@@ -575,10 +575,10 @@ if not re.search(r'\[RPROG_SHADOW_ALIAS\] = \{ "shadow_alias", RPROG_LINK_ATTRIB
     errors.append("RPROG_SHADOW_ALIAS must be sshadow_alias_vert + sshadow_frag on TIER_CORE")
 if re.search(r"if \(!sh_aprog[^)]*\)\s*return SH_Fail", bp3) or "!sh_prog || !sh_dbgprog)" not in bp3:
     errors.append("a failed alias program must turn off the alias casters, not the maps")
-if "if (sh_aprog) { glDeleteProgram_fp (sh_aprog); sh_aprog = 0; }" not in \
+if "if (sh_aprog) { R_DeleteProgram (sh_aprog); sh_aprog = 0; }" not in \
         (body_of(shadow_c, r"\nvoid R_Shadow_Shutdown \(void\)\s*\{") or ""):
     errors.append("R_Shadow_Shutdown must delete the alias program")
-if "if (sh_aprog) { glDeleteProgram_fp (sh_aprog); sh_aprog = 0; }" not in \
+if "if (sh_aprog) { R_DeleteProgram (sh_aprog); sh_aprog = 0; }" not in \
         (body_of(shadow_c, r"static qboolean SH_Fail \(void\)\s*\{") or ""):
     errors.append("SH_Fail must delete the alias program")
 dr = body_of(shadow_c, r"\nvoid R_Shadow_Draw \(void\)\s*\{") or ""
