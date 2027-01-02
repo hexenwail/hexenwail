@@ -113,6 +113,10 @@ void	RG_TexImage (GLenum target, GLuint tex, GLint level, GLint internalformat,
 		     GLenum type, const void *pixels);
 void	RG_TexStorage2D (GLenum target, GLuint tex, GLsizei levels, GLenum internalformat,
 			 GLsizei width, GLsizei height);
+void	RG_TexCompressedImage2D (GLenum target, GLuint tex, GLint level, GLenum internalformat,
+				 GLsizei width, GLsizei height, GLsizei imagesize,
+				 const void *data);
+qboolean RG_SupportsCompressed (GLenum internalformat);
 void	RG_TexSubImage (GLenum target, GLuint tex, GLint level, GLint x, GLint y,
 			GLsizei width, GLsizei height, GLint row_length,
 			GLenum format, GLenum type, const void *pixels);

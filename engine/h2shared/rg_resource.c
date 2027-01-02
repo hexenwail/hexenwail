@@ -66,6 +66,7 @@ typedef struct rgupload_s {
 	Uint32		x, y, z, w, h, d;
 	Uint32		size;
 	Uint32		staged;		/* offset in the transfer buffer, once staged */
+	qboolean	compressed;	/* block-compressed payload: tightly packed */
 	Uint8		data[1];
 } rgupload_t;
 
@@ -434,6 +435,98 @@ static qboolean RGT_Format (GLint internalformat, SDL_GPUTextureFormat *fmt, int
 	return false;
 }
 
+/* Map a GL compressed internal format (img_dds.c / gl_astc.h) to SDL_GPU (#77).
+ * BC1 RGB maps to BC1_RGBA_UNORM: SDL_GPU has no separate BC1_RGB format, and
+ * opaque BC1 blocks (c0 > c1) already decode with alpha = 1.0 in hardware. */
+static qboolean RGT_CompressedFormat (GLenum glformat, SDL_GPUTextureFormat *fmt)
+{
+	switch (glformat)
+	{
+	case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+	case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+		*fmt = SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM; return true;
+	case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+		*fmt = SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM; return true;
+	case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+		*fmt = SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM; return true;
+	case GL_COMPRESSED_RED_RGTC1:
+		*fmt = SDL_GPU_TEXTUREFORMAT_BC4_R_UNORM; return true;
+	case GL_COMPRESSED_RG_RGTC2:
+		*fmt = SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM; return true;
+	case GL_COMPRESSED_RGBA_BPTC_UNORM:
+		*fmt = SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM; return true;
+	case GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM:
+		*fmt = SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB; return true;
+	case GL_COMPRESSED_RGBA_ASTC_4x4_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_5x4_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_5x4_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_5x5_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_5x5_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_6x5_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_6x5_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_6x6_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_8x5_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_8x5_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_8x6_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_8x6_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_8x8_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_8x8_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_10x5_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_10x5_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_10x6_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_10x6_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_10x8_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_10x8_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_10x10_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_10x10_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_12x10_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_12x10_UNORM; return true;
+	case GL_COMPRESSED_RGBA_ASTC_12x12_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_12x12_UNORM; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_5x4_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x5_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_5x5_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x5_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_6x5_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x5_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_8x5_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x6_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_8x6_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_8x8_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x5_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_10x5_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x6_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_10x6_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x8_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_10x8_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x10_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_10x10_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x10_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_12x10_UNORM_SRGB; return true;
+	case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR:
+		*fmt = SDL_GPU_TEXTUREFORMAT_ASTC_12x12_UNORM_SRGB; return true;
+	}
+	return false;
+}
+
+qboolean RG_SupportsCompressed (GLenum internalformat)
+{
+	SDL_GPUTextureFormat	fmt;
+
+	if (!rg_dev || !RGT_CompressedFormat (internalformat, &fmt))
+		return false;
+	return SDL_GPUTextureSupportsFormat (rg_dev, fmt, SDL_GPU_TEXTURETYPE_2D,
+					     SDL_GPU_TEXTUREUSAGE_SAMPLER) ? true : false;
+}
+
 /* Source texel size for (format, type); 0 for a pair this does not read. */
 static int RGT_SourceBpp (GLenum format, GLenum type)
 {
@@ -589,6 +682,7 @@ static void RGT_QueueUpload (rgtex_t *t, int level, int layer, int x, int y, int
 	u->w = w; u->h = h; u->d = d;
 	u->size = size;
 	u->staged = 0;
+	u->compressed = false;
 	/* An empty list's tail points into rgt[], which RG_GenTextures may have
 	 * moved since, as rg_buffer.c's RGB_Queue says: re-derive it.  The old
 	 * pointer wrote the upload into the freed array and lost it -- the
@@ -837,6 +931,100 @@ void RG_TexStorage2D (GLenum target, GLuint tex, GLsizei levels, GLenum internal
 	}
 }
 
+void RG_TexCompressedImage2D (GLenum target, GLuint tex, GLint level, GLenum internalformat,
+			      GLsizei width, GLsizei height, GLsizei imagesize,
+			      const void *data)
+{
+	rgtex_t			*t = RGT_Get (tex);
+	rg_textype_t		ttype;
+	int			layer, lw, lh;
+	SDL_GPUTextureFormat	fmt;
+	rgupload_t		*u;
+
+	RG_BIND_CHANGED ();
+	if (!t)
+	{
+		RG_NoteUnhandled ("compressed texture upload to a name never generated");
+		return;
+	}
+	if (!RGT_Target (target, &ttype, &layer) ||
+	    (ttype != RG_TT_2D && ttype != RG_TT_CUBE))
+	{
+		RG_NoteUnhandled ("compressed texture target with no SDL_GPU 2D/cube type");
+		return;
+	}
+	if (!RGT_CompressedFormat (internalformat, &fmt))
+	{
+		RG_NoteUnhandled ("compressed texture format with no SDL_GPU format");
+		return;
+	}
+	if (level < 0 || width <= 0 || height <= 0 || imagesize <= 0 || !data)
+	{
+		RG_NoteUnhandled ("compressed texture upload with invalid dimensions or data");
+		return;
+	}
+	lw = width << level;
+	lh = height << level;
+
+	if (level == 0 || !t->defined)
+	{
+		if (t->defined && (t->fmt != fmt || t->type != ttype ||
+				   (level == 0 && (t->w != lw || t->h != lh || t->d != 1))))
+		{
+			RGT_FlushIfRead (t);
+			RG_Frame_ReleaseTarget (t->tex);
+			RGT_DropUploads (t);
+			RGT_Retire (t->tex);
+			t->tex = NULL;
+			t->tex_levels = 0;
+			t->levels = 0;
+			rgt_recreated++;
+		}
+		t->type = ttype;
+		t->fmt = fmt;
+		t->bpp = 0;
+		t->rgb = false;
+		t->w = lw;
+		t->h = lh;
+		t->d = 1;
+		t->usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		t->defined = true;
+	}
+	if (t->tex && level >= t->tex_levels)
+	{
+		RGT_FlushIfRead (t);
+		RG_Frame_ReleaseTarget (t->tex);
+	}
+	if (level == 0 || level + 1 > t->levels)
+		t->sampler = NULL;
+	if (level + 1 > t->levels)
+		t->levels = level + 1;
+
+	RGT_FlushIfRead (t);
+	u = (rgupload_t *) malloc (sizeof(rgupload_t) + (size_t)imagesize);
+	if (!u)
+		Sys_Error ("SDL_GPU: out of memory queueing a %d-byte compressed upload", (int)imagesize);
+	memcpy (u->data, data, (size_t)imagesize);
+	u->next = NULL;
+	u->level = (Uint32)level;
+	u->layer = (Uint32)layer;
+	u->x = 0; u->y = 0; u->z = 0;
+	u->w = (Uint32)width; u->h = (Uint32)height; u->d = 1;
+	u->size = (Uint32)imagesize;
+	u->staged = 0;
+	u->compressed = true;
+	if (!t->uploads)
+		t->uploads_tail = &t->uploads;
+	*t->uploads_tail = u;
+	t->uploads_tail = &u->next;
+	rgt_pending_bytes += (Uint32)imagesize;
+	rgt_uploads++;
+	rgt_upload_bytes += (Uint32)imagesize;
+
+	if (rgt_pending_bytes > 64u * 1024u * 1024u)
+		RG_Frame_Flush ();
+}
+
 void RG_TexSubImage (GLenum target, GLuint tex, GLint level, GLint x, GLint y,
 		     GLsizei width, GLsizei height, GLint row_length,
 		     GLenum format, GLenum type, const void *pixels)
@@ -848,6 +1036,11 @@ void RG_TexSubImage (GLenum target, GLuint tex, GLint level, GLint x, GLint y,
 	if (!t || !t->defined)
 	{
 		RG_NoteUnhandled ("texture sub-upload to an undefined texture");
+		return;
+	}
+	if (t->bpp == 0)
+	{
+		RG_NoteUnhandled ("texture sub-upload to a compressed texture");
 		return;
 	}
 	if (!RGT_Target (target, &ttype, &layer) || ttype != t->type || level >= t->levels)
@@ -2109,8 +2302,8 @@ void RG_Res_IssueUploads (SDL_GPUCopyPass *copy, SDL_GPUTransferBuffer *tb)
 			SDL_zero (src);
 			src.transfer_buffer = tb;
 			src.offset = u->staged;
-			src.pixels_per_row = u->w;
-			src.rows_per_layer = u->h;
+			src.pixels_per_row = u->compressed ? 0 : u->w;
+			src.rows_per_layer = u->compressed ? 0 : u->h;
 			SDL_zero (dst);
 			dst.texture = t->tex;
 			dst.mip_level = u->level;

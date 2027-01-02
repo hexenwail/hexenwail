@@ -33,6 +33,9 @@
 #include "draw_charset.h"
 #include "menu_pointer.h"
 #include "gl_texteff.h"	/* image crosshairs, R_TextEff_Apply (#808) */
+#ifdef USE_SDL_GPU
+#include "rg_device.h"
+#endif
 
 #ifdef __SSE2__
 #include <emmintrin.h>
@@ -3030,6 +3033,12 @@ shares this file and has no BPTC at all.
 */
 static int GL_InternalFormat (const gltexture_t *glt, int uncompressed)
 {
+#ifdef USE_SDL_GPU
+	/* SDL_GPU uploads pre-compressed DDS/KTX blocks via RG_TexCompressedImage2D
+	 * (#77), not driver-side online BC7 compression of RGBA uploads. */
+	if (R_GPU ())
+		return uncompressed;
+#endif
 	if (!gl_compress_textures.value)
 		return uncompressed;
 	if (!gl_have_bptc)

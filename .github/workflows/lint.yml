@@ -279,3 +279,6 @@ jobs:
 
       - name: Configurable post-process shaders under r_postprocshader (#1304 P3)
         run: python3 tools/test_postprocshader.py
+
+      - name: SDL_GPU block-compressed textures format mapping and wiring (#77)
+        run: python3 tools/test_rg_compressed.py
