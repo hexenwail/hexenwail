@@ -34,6 +34,7 @@
 #include "gl_projection_math.h"
 #include "r_rtlights.h"
 #include "gl_display_math.h"
+#include "gl_postprocshader.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU(): the chain's -gpu gates and uniform mirrors */
 #endif
@@ -311,7 +312,7 @@ typedef struct {
 	float	p1[4];	/* scale, waterwarp, time, fxaa_on */
 	float	p2[4];	/* rcpFrame.xy, viewdelta.xy */
 	float	p3[4];	/* motionblur, hdr_exposure, u_bloom_strength, js_overbright */
-	GLint	i0[4];	/* softemu, autoexposure (PP_BlitWith3DEffects only) */
+	GLint	i0[4];	/* softemu, autoexposure, postproc_mode, postproc_strength */
 } pp_params_t;		/* 80 bytes, std140 */
 
 COMPILE_TIME_ASSERT(ppparams_size, sizeof(pp_params_t) == 80);
@@ -767,6 +768,101 @@ int GL_PostProcess_ProjectionSize (void)
 	return proj_cube_size;
 }
 
+/* Configurable post-process shader (#1304 P3): built-in preset name or
+ * shaders/postproc/<name>.pp descriptor file.  Empty string = off (vanilla). */
+static cvar_t	r_postprocshader = {"r_postprocshader", "", CVAR_ARCHIVE};
+static cvar_t	r_postprocshader_strength = {"r_postprocshader_strength", "1", CVAR_ARCHIVE};
+static pp_shader_preset_t pp_custom_preset;
+static qboolean	pp_custom_dirty = true;
+
+static void PP_ResolvePostProcShader (void)
+{
+	const char *name = r_postprocshader.string;
+
+	pp_custom_dirty = false;
+	pp_custom_preset.mode = PP_SHADER_NONE;
+	pp_custom_preset.strength = 1.0f;
+	pp_custom_preset.has_strength = 0;
+
+	if (PP_ShaderIsExplicitOff (name))
+		return;
+
+	pp_custom_preset.mode = PP_ShaderLookup (name);
+	if (pp_custom_preset.mode != PP_SHADER_NONE)
+		return;
+
+	if (PP_ShaderValidRelName (name))
+	{
+		char	path[128];
+		char	buf[4096];
+		fshandle_t fh;
+		long	sz;
+		const char *trimmed;
+		size_t	tlen;
+
+		PP_ShaderTrim (name, &trimmed, &tlen);
+		q_snprintf (path, sizeof(path), "shaders/postproc/%.*s.pp", (int)tlen, trimmed);
+		sz = FS_OpenFileHandle_Silent (path, &fh, NULL);
+		if (sz > 0)
+		{
+			size_t nread = (size_t)sz < sizeof(buf) - 1 ? (size_t)sz : sizeof(buf) - 1;
+			size_t got = FS_fread (buf, 1, nread, &fh);
+			FS_fclose (&fh);
+			buf[got] = '\0';
+			if (PP_ShaderParsePreset (buf, &pp_custom_preset))
+				return;
+			Con_Printf ("r_postprocshader: invalid preset '%s'\n", path);
+			return;
+		}
+		if (sz == 0)
+			FS_fclose (&fh);
+	}
+
+	Con_Printf ("r_postprocshader: unknown shader '%s' (run r_postprocshader_list)\n", name);
+}
+
+static void PP_PostProcShaderChanged (cvar_t *var)
+{
+	(void)var;
+	pp_custom_dirty = true;
+}
+
+static qboolean PP_PostProcShaderActive (void)
+{
+	float s;
+
+	if (pp_custom_dirty)
+		PP_ResolvePostProcShader ();
+	if (pp_custom_preset.mode == PP_SHADER_NONE)
+		return false;
+	s = pp_custom_preset.has_strength ? pp_custom_preset.strength : r_postprocshader_strength.value;
+	return PP_ShaderPackStrength (s) > 0;
+}
+
+static void PP_PostProcShaderList_f (void)
+{
+	int i;
+
+	if (pp_custom_dirty)
+		PP_ResolvePostProcShader ();
+	Con_Printf ("r_postprocshader presets:\n");
+	for (i = 1; i < PP_SHADER_COUNT; i++)
+		Con_Printf ("  %2d: %s\n", i, PP_ShaderCanonicalName ((pp_shader_id_t)i));
+	Con_Printf ("Active: %s (strength %.2f, cvar='%s')\n",
+		    PP_ShaderCanonicalName (pp_custom_preset.mode),
+		    PP_ShaderClampStrength (pp_custom_preset.has_strength
+					    ? pp_custom_preset.strength
+					    : r_postprocshader_strength.value),
+		    r_postprocshader.string);
+}
+
+static void PP_PostProcShaderReload_f (void)
+{
+	pp_custom_dirty = true;
+	PP_ResolvePostProcShader ();
+	Con_Printf ("r_postprocshader: active '%s'\n", PP_ShaderCanonicalName (pp_custom_preset.mode));
+}
+
 static qboolean PP_NeedsPostProcess (void)
 {
 	if (!pp_initialized)
@@ -816,6 +912,8 @@ static qboolean PP_NeedsPostProcess (void)
 	if (PP_BloomOn ())
 		return true;
 	if (PP_DofOn ())
+		return true;
+	if (PP_PostProcShaderActive ())
 		return true;
 	/* SSAO snapshots and composites into the scene FBO, so like OIT it has
 	 * to raise the chain itself: without this r_ssao 1 on a default config
@@ -3941,6 +4039,10 @@ void GL_PostProcess_Init (void)
 		Cvar_RegisterVariable(&r_softparticles);
 		Cvar_RegisterVariable(&r_softparticles_scale);
 		Cvar_RegisterVariable(&r_pp_time);
+		Cvar_RegisterVariable(&r_postprocshader);
+		Cvar_RegisterVariable(&r_postprocshader_strength);
+		Cmd_AddCommand ("r_postprocshader_list", PP_PostProcShaderList_f);
+		Cmd_AddCommand ("r_postprocshader_reload", PP_PostProcShaderReload_f);
 
 		Cvar_SetCallback(&r_hdr, PP_FormatChanged);
 		Cvar_SetCallback(&r_bloom, PP_FormatChanged);
@@ -3951,6 +4053,7 @@ void GL_PostProcess_Init (void)
 		Cvar_SetCallback(&r_sunshafts, PP_FormatChanged);
 		Cvar_SetCallback(&r_projection, PP_FormatChanged);
 		Cvar_SetCallback(&r_softemu_metric, PP_MetricChanged);
+		Cvar_SetCallback(&r_postprocshader, PP_PostProcShaderChanged);
 #ifndef USE_GLES
 		Cmd_AddCommand ("r_softemu_lutcheck", PP_LutCheck_f);
 #endif
@@ -4345,6 +4448,8 @@ static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, floa
 	pp_params.p3[3] = 0.0f;			/* js_overbright */
 	pp_params.i0[0] = 0;			/* softemu */
 	pp_params.i0[1] = exposure_tex ? 1 : 0;	/* autoexposure */
+	pp_params.i0[2] = 0;			/* postproc_mode */
+	pp_params.i0[3] = 0;			/* postproc_strength */
 	if (exposure_tex)
 		R_BindTextureSlot (PP_EXPOSURE_UNIT, exposure_tex);
 	pp_params.p0[2] = 0.0f;			/* dither */
@@ -5221,6 +5326,19 @@ apply_shader:
 	pp_params.i0[0] = (int)r_softemu.value;	/* softemu */
 	/* End3D's copy of the scene applied the exposure already. */
 	pp_params.i0[1] = 0;			/* autoexposure */
+	if (PP_PostProcShaderActive ())
+	{
+		float pps = pp_custom_preset.has_strength
+			    ? pp_custom_preset.strength
+			    : r_postprocshader_strength.value;
+		pp_params.i0[2] = (int)pp_custom_preset.mode;	/* postproc_mode */
+		pp_params.i0[3] = PP_ShaderPackStrength (pps);	/* postproc_strength */
+	}
+	else
+	{
+		pp_params.i0[2] = 0;			/* postproc_mode */
+		pp_params.i0[3] = 0;			/* postproc_strength */
+	}
 	pp_params.p0[3] = lutmax;		/* lutmax */
 	{
 		/* r_softemu_dither_screen scales the master strength, which is what
