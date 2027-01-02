@@ -42,6 +42,7 @@
 #include "platform_window.h"
 #include "platform_loader.h"
 #include "menu_pointer.h"
+#include "soft_colormap.h"
 #include "gl_postprocess.h"
 #include "gl_shader.h"
 #include "gl_lightcluster.h"
@@ -2913,13 +2914,11 @@ void	VID_Init (const unsigned char *palette)
 	 * undefined behaviour that happened to give the right answer because the
 	 * bytes past the end read as zero (uhexen2-me41).  Guarded on the length so
 	 * a colormap carrying only the 64 rows falls back instead of over-reading. */
-	vid.fullbright = 255;
-	if (host_colormapsize > 256 * VID_GRADES)
+	vid.fullbright = CM_FullbrightStart (host_colormap, host_colormapsize);
+	if (host_colormap && host_colormapsize > 256 * VID_GRADES)
 	{
 		int	fbcount = host_colormap[256 * VID_GRADES];
-		if (fbcount >= 1 && fbcount <= 255)
-			vid.fullbright = 256 - fbcount;
-		else
+		if (fbcount < 1 || fbcount > 255)
 			Con_DPrintf ("Bogus fullbright count %d in colormap, using %d\n",
 					fbcount, vid.fullbright);
 	}

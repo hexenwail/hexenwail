@@ -4562,7 +4562,6 @@ static qboolean M_Rendering_IsSkip (int i)
 	case REND_EXTTEXTURES:
 	case REND_LEGACYALPHA:
 	case REND_LMBICUBIC:
-	case REND_FULLBRIGHTS:
 	case REND_FXAA:
 	case REND_MOTIONBLUR:
 	case REND_HDR:
@@ -4577,9 +4576,10 @@ static qboolean M_Rendering_IsSkip (int i)
 	 * software build; the script checks that claim against the cvars each
 	 * row writes and the sources CMake compiles into it.
 	 *
-	 * soft-ok: REND_PARTICLES, REND_SOFTPARTICLES, REND_DYNLIGHT,
-	 *          REND_WATERCOLOR, REND_WATERALPHA, REND_WATERWARP,
-	 *          REND_LIQUIDWARP, REND_GLOWS, REND_FLASHINTENSITY */
+	 * soft-ok: REND_PARTICLES, REND_SOFTPARTICLES, REND_FULLBRIGHTS,
+	 *          REND_DYNLIGHT, REND_WATERCOLOR, REND_WATERALPHA,
+	 *          REND_WATERWARP, REND_LIQUIDWARP, REND_GLOWS,
+	 *          REND_FLASHINTENSITY */
 #else
 	/* Hide controls whose backing GL feature this context does not have,
 	 * rather than offering a slider that silently does nothing.  On the ES
@@ -4833,6 +4833,8 @@ static const char *M_Rendering_Note (int row)
 	case REND_EXTTEXTURES:
 	case REND_LEGACYALPHA:
 	case REND_FULLBRIGHTS:	return M_TextureApplyNote ();
+#else
+	case REND_FULLBRIGHTS:	return "Self-lit palette colors (live)";	/* gl_fullbrights */
 #endif
 	case REND_LMBICUBIC:	return "Smoother lightmaps, at a small cost";	/* r_lightmap_bicubic */
 	case REND_SOFTPARTICLES: return "Fade sprites where they cut into walls";	/* r_softparticles */
