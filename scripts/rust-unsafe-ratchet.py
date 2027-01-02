@@ -30,7 +30,7 @@ def subsystem(path, role):
         return 'physics #2109'
     if name.startswith(('sv_', 'server_', 'player_', 'effect_', 'game_rules', 'edict_')):
         return 'server #2110'
-    if name.startswith(('cl_', 'client_', 'render_', 'brush_', 'bspx', 'draw_', 'chase', 'lightmap_', 'reflection', 'texteff', 'gl_', 'rtlights_', 'mod_', 'md3')):
+    if name.startswith(('cl_', 'client_', 'render_', 'brush_', 'bspx', 'draw_', 'chase', 'lightmap_', 'reflection', 'texteff', 'gl_', 'rtlights_', 'mod_', 'md3', 'md5')):
         return 'client #2111'
     if name.startswith(('net_', 'msg_', 'sizebuf', 'huffman', 'info_')):
         return 'network #2112'

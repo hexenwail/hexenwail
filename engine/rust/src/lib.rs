@@ -2180,6 +2180,8 @@ pub mod rtlights_parse;
 pub mod mod_placeholder;
 #[cfg(feature = "md3mesh")]
 pub mod md3mesh;
+#[cfg(feature = "md5mesh")]
+pub mod md5mesh;
 
 #[cfg(any(feature = "hashindex", feature = "quakefs"))]
 #[path = "../hashindex/src/ffi.rs"]
