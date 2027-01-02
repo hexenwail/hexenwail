@@ -371,7 +371,8 @@ a combat preview, not full campaign support.
 For the Quake player with native soldiers and dogs, use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeprogs +map e1m1`.
 This experimental mode runs the archive's QuakeC gamecode on its maps,
-so use a trusted Quake 1.06 shareware PAK. The status bar is Quake's,
+so use a trusted Quake 1.06 shareware PAK. The Quake player's axe reaches
+72 units instead of 64, including in reverse crossover. The status bar is Quake's,
 drawn from the PAK's own `gfx.wad` with its palette and font: health,
 armor, ammunition, weapons, keys, powerups, the face, the scoreboard
 (hold Tab), and the level-complete and episode-end screens.

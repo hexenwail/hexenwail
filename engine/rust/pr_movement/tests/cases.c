@@ -21,6 +21,10 @@ vec3_t vec3_origin;
 int pr_edict_size, sv_max_edicts, pr_argc;
 dfunction_t *pr_xfunction;
 static dfunction_t caller, nested;
+#ifndef H2W
+static qboolean quake;
+qboolean PR_InQuakeCode(void) { return quake; }
+#endif
 static int self;
 static float words[64];
 float *pr_globals = words;
@@ -187,6 +191,8 @@ void PR_RunError(const char *fmt, ...)
 
 const char *PR_GetString(int id)
 {
+	if (id == 1001) return "W_FireAxe";
+	if (id == 1002) return "FireBullets";
 	printf("lookup %d\n", id);
 	return id == 42 ? "echo %s\n" : "local\n";
 }
@@ -354,6 +360,23 @@ int main(void)
 	sv_globals.self = &self;
 	self = pr_edict_size;
 	pr_xfunction = &caller;
+#ifndef H2W
+	{
+		vec3_t start = { 100, 50, 16 }, end = { 100, -14, 16 }, extended;
+		caller.s_name = 1001;
+		assert(PF_LineEnd(start, end, extended)[1] == -14);
+		quake = true;
+		float *hit = PF_LineEnd(start, end, extended);
+		assert(hit[0] == 100 && hit[1] == -22 && hit[2] == 16 && end[1] == -14);
+		caller.s_name = 1002;
+		assert(PF_LineEnd(start, end, extended)[1] == -14);
+		caller.s_name = 1001;
+		end[1] = -46;
+		assert(PF_LineEnd(start, end, extended)[1] == -46);
+		caller.s_name = 0;
+		quake = false;
+	}
+#endif
 	traces();
 	checks();
 	host_client = &svs.clients[2];

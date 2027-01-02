@@ -1887,6 +1887,25 @@ if the tryents flag is set.
 traceline (vector1, vector2, tryents)
 =================
 */
+/* Quake's archived W_FireAxe supplies a 64-unit ray. Extend only that
+ * swing to 72 units, without changing the VM arguments or modded ranges. */
+static float *PF_LineEnd (float *start, float *end, vec3_t extended)
+{
+	vec3_t delta;
+	float length2;
+
+	if (!PF_QuakeProgs () || strcmp (PR_GetString (pr_xfunction->s_name), "W_FireAxe"))
+		return end;
+	VectorSubtract (end, start, delta);
+	length2 = DotProduct (delta, delta);
+	/* Allow for rounding when the endpoints are far from the origin. */
+	if (length2 < 63.9f * 63.9f || length2 > 64.1f * 64.1f)
+		return end;
+	for (int i = 0; i < 3; ++i)
+		extended[i] = end[i] + delta[i] * (8.0f / 64.0f);
+	return extended;
+}
+
 #ifdef PR_EXEC_LIVE
 struct vm_trace_args {
 	float *mins, *maxs;
@@ -1899,11 +1918,14 @@ static void PF_TraceMove (int area)
 	struct vm_trace_args args = VM_TraceArgs (G_VECTOR(OFS_PARM0), vec3_origin, area);
 	edict_t *ent = PROG_TO_EDICT(args.ignore);
 	float save_hull = ent->v.hull;
+	vec3_t extended;
+	float *end = G_VECTOR(OFS_PARM1);
 	trace_t trace;
 
 	ent->v.hull = 0;
-	trace = SV_Move (G_VECTOR(OFS_PARM0), args.mins, args.maxs,
-			 G_VECTOR(OFS_PARM1), args.mode, ent);
+	if (!area)
+		end = PF_LineEnd (G_VECTOR(OFS_PARM0), end, extended);
+	trace = SV_Move (G_VECTOR(OFS_PARM0), args.mins, args.maxs, end, args.mode, ent);
 	ent->v.hull = save_hull;
 	PR_SetTrace (&trace);
 }
@@ -1915,6 +1937,7 @@ static void PF_traceline (void)
 	PF_TraceMove (false);
 #else
 	float	*v1, *v2;
+	vec3_t	extended;
 	trace_t	trace;
 	int	nomonsters;
 	edict_t	*ent;
@@ -1927,7 +1950,7 @@ static void PF_traceline (void)
 
 	save_hull = ent->v.hull;
 	ent->v.hull = 0;
-	trace = SV_Move (v1, vec3_origin, vec3_origin, v2, nomonsters, ent);
+	trace = SV_Move (v1, vec3_origin, vec3_origin, PF_LineEnd (v1, v2, extended), nomonsters, ent);
 	ent->v.hull = save_hull;
 
 	PR_SetTrace (&trace);
