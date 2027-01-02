@@ -392,7 +392,9 @@ crossover** in **Mods > Quake**, or use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeplayer +map demo1`.
 This experimental mode runs the Quake player, weapons, armor and damage
 rules from the archive's gamecode against Hexen II's monsters, triggers
-and puzzles. You start with the axe only. Map pickups change as follows:
+and puzzles. You start with the axe only. If a swing misses, it sweeps
+downward for low monsters such as spiders without extending its reach.
+Map pickups change as follows:
 
 | Hexen II placement | What the Quake player finds |
 |---|---|

@@ -21,6 +21,12 @@ vec3_t vec3_origin;
 int pr_edict_size, sv_max_edicts, pr_argc;
 dfunction_t *pr_xfunction;
 static dfunction_t caller, nested;
+#ifndef H2W
+static qboolean quake;
+dprograms_t *progs, *pr_qplayer_image;
+static int rays, blocked, spider_x, spider_y;
+qboolean PR_InQuakeCode(void) { return quake; }
+#endif
 static int self;
 static float words[64];
 float *pr_globals = words;
@@ -59,6 +65,21 @@ int NUM_FOR_EDICT(edict_t *e) { return EDICT_TO_PROG(e) / pr_edict_size; }
 
 trace_t SV_Move(vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, int mode, edict_t *ignore)
 {
+#ifndef H2W
+	if (quake) {
+		/* Cross the top of a small spider's 24x24x16 box. */
+		float t = (start[2] - 16) / (start[2] - end[2]);
+		float x = t * end[0] - spider_x, y = t * end[1] - spider_y;
+		vec3_t d;
+		VectorSubtract(end, start, d);
+		assert(DotProduct(d, d) <= 64 * 64);
+		++rays;
+		if (blocked) return (trace_t){ .fraction = 0.1f, .ent = sv.edicts };
+		if (t > 0 && t < 1 && x >= -12 && x <= 12 && y >= -12 && y <= 12)
+			return (trace_t){ .fraction = t, .ent = EDICT_NUM(2) };
+		return (trace_t){ .fraction = 1 };
+	}
+#endif
 	assert(start == G_VECTOR(OFS_PARM0) && end == G_VECTOR(OFS_PARM1));
 	assert(ignore->v.hull == 0);
 	printf("trace %d %d\n", mode, NUM_FOR_EDICT(ignore));
@@ -187,6 +208,8 @@ void PR_RunError(const char *fmt, ...)
 
 const char *PR_GetString(int id)
 {
+	if (id == 1001) return "W_FireAxe";
+	if (id == 1002) return "FireBullets";
 	printf("lookup %d\n", id);
 	return id == 42 ? "echo %s\n" : "local\n";
 }
@@ -354,6 +377,52 @@ int main(void)
 	sv_globals.self = &self;
 	self = pr_edict_size;
 	pr_xfunction = &caller;
+#ifndef H2W
+	{
+		dprograms_t image = {0};
+		vec3_t up = {0, 0, 1}, right = {0, -1, 0};
+		trace_t miss = { .fraction = 1 }, swing = miss;
+		sv_globals.v_up = &up;
+		sv_globals.v_right = &right;
+		G_VECTOR(OFS_PARM0)[2] = G_VECTOR(OFS_PARM1)[2] = 40;
+		G_VECTOR(OFS_PARM1)[0] = 64;
+		EDICT_NUM(2)->v.flags = FL_MONSTER;
+		EDICT_NUM(2)->v.takedamage = DAMAGE_YES;
+		progs = &image;
+		quake = true;
+		caller.s_name = 1001;
+		PF_AxeSweep(&swing, 0, EDICT_NUM(1));
+		assert(!rays); /* regular Quake */
+		pr_qplayer_image = progs;
+		caller.s_name = 1002;
+		PF_AxeSweep(&swing, 0, EDICT_NUM(1));
+		assert(!rays);
+		caller.s_name = 1001;
+		spider_x = 40;
+		spider_y = 18;
+		PF_AxeSweep(&swing, 0, EDICT_NUM(1));
+		assert(swing.ent == EDICT_NUM(2) && rays == 2);
+		PF_AxeSweep(&swing, 0, EDICT_NUM(1));
+		assert(rays == 2); /* direct hit wins */
+		swing = miss;
+		blocked = 1;
+		PF_AxeSweep(&swing, 0, EDICT_NUM(1));
+		assert(swing.fraction == 1 && !swing.ent);
+		blocked = 0;
+		spider_x = 80;
+		PF_AxeSweep(&swing, 0, EDICT_NUM(1));
+		assert(swing.fraction == 1);
+		spider_x = 12;
+		spider_y = 0;
+		PF_AxeSweep(&swing, 0, EDICT_NUM(1));
+		assert(swing.ent == EDICT_NUM(2));
+		EDICT_NUM(2)->v.flags = EDICT_NUM(2)->v.takedamage = 0;
+		sv_globals.v_up = sv_globals.v_right = NULL;
+		progs = pr_qplayer_image = NULL;
+		caller.s_name = 0;
+		quake = false;
+	}
+#endif
 	traces();
 	checks();
 	host_client = &svs.clients[2];

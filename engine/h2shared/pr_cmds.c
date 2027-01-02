@@ -1887,6 +1887,43 @@ if the tryents flag is set.
 traceline (vector1, vector2, tryents)
 =================
 */
+#ifndef H2W
+static void PF_AxeSweep (trace_t *trace, int mode, edict_t *player)
+{
+	/* A level Quake axe passes above Hexen II spiders. Sample down the
+	 * arc, centre first, inside the original 64-unit reach. */
+	static const float arc[][2] = {{54, 32}, {40, 48}, {20, 59}};
+	static const float sides[] = {0, -12, 12};
+	float *start = G_VECTOR(OFS_PARM0);
+	vec3_t delta, aim, end;
+
+	if (progs != pr_qplayer_image || trace->fraction < 1 || trace->startsolid ||
+	    !PF_QuakeProgs () || strcmp (PR_GetString (pr_xfunction->s_name), "W_FireAxe"))
+		return;
+	VectorSubtract (G_VECTOR(OFS_PARM1), start, delta);
+	for (size_t i = 0; i < sizeof(arc)/sizeof(arc[0]); ++i)
+	{
+		for (int k = 0; k < 3; ++k)
+			aim[k] = delta[k] * (arc[i][0] / 64) - (*sv_globals.v_up)[k] * arc[i][1];
+		if (aim[0]*delta[0] + aim[1]*delta[1] <= 0)
+			break;	/* never swing behind the player */
+		for (size_t j = 0; j < sizeof(sides)/sizeof(sides[0]); ++j)
+		{
+			trace_t hit;
+			for (int k = 0; k < 3; ++k)
+				end[k] = start[k] + aim[k] + sides[j] * (*sv_globals.v_right)[k];
+			hit = SV_Move (start, vec3_origin, vec3_origin, end, mode, player);
+			if (hit.fraction < 1 && !hit.startsolid && hit.ent && hit.ent->v.takedamage &&
+			    ((int)hit.ent->v.flags & FL_MONSTER))
+			{
+				*trace = hit;
+				return;
+			}
+		}
+	}
+}
+#endif
+
 #ifdef PR_EXEC_LIVE
 struct vm_trace_args {
 	float *mins, *maxs;
@@ -1904,6 +1941,10 @@ static void PF_TraceMove (int area)
 	ent->v.hull = 0;
 	trace = SV_Move (G_VECTOR(OFS_PARM0), args.mins, args.maxs,
 			 G_VECTOR(OFS_PARM1), args.mode, ent);
+#ifndef H2W
+	if (!area)
+		PF_AxeSweep (&trace, args.mode, ent);
+#endif
 	ent->v.hull = save_hull;
 	PR_SetTrace (&trace);
 }
@@ -1928,6 +1969,9 @@ static void PF_traceline (void)
 	save_hull = ent->v.hull;
 	ent->v.hull = 0;
 	trace = SV_Move (v1, vec3_origin, vec3_origin, v2, nomonsters, ent);
+#ifndef H2W
+	PF_AxeSweep (&trace, nomonsters, ent);
+#endif
 	ent->v.hull = save_hull;
 
 	PR_SetTrace (&trace);
