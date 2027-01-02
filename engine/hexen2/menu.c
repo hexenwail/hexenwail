@@ -5261,16 +5261,19 @@ static qboolean M_Graphics_IsSkip (int i)
 	{
 	case GFX_HUDSCALE:
 	case GFX_MENUSCALE:
-	case GFX_OVERBRIGHT:
 	case GFX_COLORED_LM:
 	case GFX_GLOW_INTENSITY:
 		return true;
 	default:
 		break;
 	}
-	/* soft-ok: GFX_HUDTRANS, GFX_CONMAXCOLS, GFX_TORCH_DLIGHT, GFX_DEMOBAR,
-	 *          GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK, GFX_DLOCCLUSION,
-	 *          GFX_MENUTEXTBG, GFX_CONALPHA, GFX_CONBRIGHT, GFX_CROSSHAIRSCALE
+	/* soft-ok: GFX_HUDTRANS, GFX_CONMAXCOLS, GFX_OVERBRIGHT, GFX_TORCH_DLIGHT,
+	 *          GFX_DEMOBAR, GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK,
+	 *          GFX_DLOCCLUSION, GFX_MENUTEXTBG, GFX_CONALPHA, GFX_CONBRIGHT,
+	 *          GFX_CROSSHAIRSCALE
+	 *
+	 * GFX_OVERBRIGHT: r_main.c applies gl_overbright_models (Off / On / Full)
+	 * through Soft_ApplyModelOverbright (#12).
 	 *
 	 * GFX_DLOCCLUSION: r_surf.c, r_light.c and r_main.c read it (#97); the
 	 * row stops at Walls here, as on the ES tier (M_DLOCCLUSION_MAX).

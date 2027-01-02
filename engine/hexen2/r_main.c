@@ -25,6 +25,7 @@
 #include "bsp_liquid.h"
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
+#include "soft_alias_light.h"
 #include "r_showfields.inc"
 #include "../rust/render_frame.h"
 
@@ -732,13 +733,15 @@ static void R_PrepareAlias (aliaslights_t *lights)
 				lighting.shadelight = minlight;
 		}
 
-	// clamp lighting so it doesn't overbright as much
-		if (lighting.ambientlight > 128)
-			lighting.ambientlight = 128;
-		if (lighting.ambientlight < 0)
-			lighting.ambientlight = 0;
-		if (lighting.ambientlight + lighting.shadelight > 192)
-			lighting.shadelight = 192 - lighting.ambientlight;
+		/* Apply model overbright policy (0 = vanilla 128/192 cap,
+		 * 1 = On, 2 = Full).  Non-WEBSOFT builds keep vanilla mode 0. */
+#ifdef WEBSOFT
+		Soft_ApplyModelOverbright (gl_overbright_models.integer,
+			&lighting.ambientlight, &lighting.shadelight);
+#else
+		Soft_ApplyModelOverbright (0,
+			&lighting.ambientlight, &lighting.shadelight);
+#endif
 	}
 
 	R_AliasDrawModel (&lighting, false);
@@ -887,17 +890,25 @@ static void R_DrawViewModel (void)
 		}
 	}
 
-// clamp lighting so it doesn't overbright as much
+	/* Gameplay visibility (cl.light_level) keeps the pre-overbright
+	 * [0, 128]-clamped ambient reading so gl_overbright_models never
+	 * alters monster AI visibility checks. */
 	if (r_viewlighting.ambientlight > 128)
-		r_viewlighting.ambientlight = 128;
-	if (r_viewlighting.ambientlight < 0)
-		r_viewlighting.ambientlight = 0;
-	if (r_viewlighting.ambientlight + r_viewlighting.shadelight > 192)
-		r_viewlighting.shadelight = 192 - r_viewlighting.ambientlight;
+		cl.light_level = 128;
+	else if (r_viewlighting.ambientlight < 0)
+		cl.light_level = 0;
+	else
+		cl.light_level = r_viewlighting.ambientlight;
+
+#ifdef WEBSOFT
+	Soft_ApplyModelOverbright (gl_overbright_models.integer,
+		&r_viewlighting.ambientlight, &r_viewlighting.shadelight);
+#else
+	Soft_ApplyModelOverbright (0,
+		&r_viewlighting.ambientlight, &r_viewlighting.shadelight);
+#endif
 
 	r_viewlighting.plightvec = lightvec;
-
-	cl.light_level = r_viewlighting.ambientlight;
 
 #ifdef WEBSOFT
 	if (!r_drawentities.integer || scr_viewsize.integer >= 140)

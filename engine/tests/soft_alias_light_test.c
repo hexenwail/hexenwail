@@ -339,6 +339,90 @@ static void CheckGunLight (int level, int top, int bottom)
 	assert (pixels[28][110] == TRANSLATED + bottom);
 }
 
+static void CheckOverbright (void)
+{
+	/* End-to-end rendered pixel checks for gl_overbright_models 0/1/2
+	 * across world alias models and the viewmodel, while keeping
+	 * cl.light_level clamped to the vanilla [0, 128] gameplay reading. */
+	mesh.vertices[0].v[1] = 240;
+	r_alias_minlight.value = 0;
+	r_lerp_model_light.integer = 0;
+	r_fullbright.integer = 0;
+	r_dynamic.integer = 0;
+
+	/* World alias model in a bright room (sample = 160):
+	 *   mode 0: clamped to ambient 128, shade 64 -> rows 17 / 29
+	 *   mode 1: lifted to ambient 160, shade 160 -> rows 2 / 20
+	 *   mode 2: doubled and clamped to 255 / 255 -> rows 0 / 0 */
+	currententity = &cl_entities[1];
+	sample = 160;
+	gl_overbright_models.integer = 0;
+	CheckPrepared (0, 0, MLS_NONE, 17, 29);
+	gl_overbright_models.integer = 1;
+	CheckPrepared (0, 0, MLS_NONE, 2, 20);
+	gl_overbright_models.integer = 2;
+	CheckPrepared (0, 0, MLS_NONE, 0, 0);
+
+	/* Mid-lit room (sample = 64): mode 1 matches mode 0 below the cap;
+	 * mode 2 doubles to ambient 128, shade 128 -> rows 3 / 27. */
+	sample = 64;
+	gl_overbright_models.integer = 0;
+	CheckPrepared (0, 0, MLS_NONE, 33, 45);
+	gl_overbright_models.integer = 1;
+	CheckPrepared (0, 0, MLS_NONE, 33, 45);
+	gl_overbright_models.integer = 2;
+	CheckPrepared (0, 0, MLS_NONE, 3, 27);
+
+	/* Strong dynamic light pushing ambient past 255 never wraps colormap rows. */
+	r_dynamic.integer = 1;
+	sample = 200;
+	cl_dlights[0].radius = 200;
+	gl_overbright_models.integer = 0;
+	CheckPrepared (0, 0, MLS_NONE, 17, 29);
+	gl_overbright_models.integer = 1;
+	CheckPrepared (0, 0, MLS_NONE, 0, 0);
+	gl_overbright_models.integer = 2;
+	CheckPrepared (0, 0, MLS_NONE, 0, 0);
+	r_dynamic.integer = 0;
+
+	/* Viewmodel: rendered brightness tracks modes 0/1/2, while cl.light_level
+	 * always stays at the pre-overbright [0, 128]-clamped reading. */
+	cl.v.health = 100;
+	scr_viewsize.integer = 100;
+	r_drawentities.integer = 1;
+	r_drawviewmodel.integer = 1;
+	sample = 160;
+	gl_overbright_models.integer = 0;
+	CheckGunLight (128, 17, 29);
+	gl_overbright_models.integer = 1;
+	CheckGunLight (128, 2, 20);
+	gl_overbright_models.integer = 2;
+	CheckGunLight (128, 0, 0);
+
+	sample = 64;
+	gl_overbright_models.integer = 0;
+	CheckGunLight (64, 33, 45);
+	gl_overbright_models.integer = 1;
+	CheckGunLight (64, 33, 45);
+	gl_overbright_models.integer = 2;
+	CheckGunLight (64, 3, 27);
+
+	/* Negative dlight on the viewmodel clamps cl.light_level to 0 across all modes. */
+	r_dynamic.integer = 1;
+	sample = 0;
+	cl_dlights[0].radius = -40;
+	gl_overbright_models.integer = 0;
+	CheckGunLight (0, 57, 61);
+	gl_overbright_models.integer = 1;
+	CheckGunLight (0, 57, 61);
+	gl_overbright_models.integer = 2;
+	CheckGunLight (0, 52, 61);
+	r_dynamic.integer = 0;
+
+	gl_overbright_models.integer = 0;
+	mesh.vertices[0].v[1] = 0;
+}
+
 static void CheckLightHistory (void)
 {
 	entity_t *world = &cl_entities[1];
@@ -778,6 +862,7 @@ int main (void)
 	r_refdef.vrectbottom = r_refdef.aliasvrectbottom = HEIGHT;
 
 	CheckMinlight ();
+	CheckOverbright ();
 	CheckLightHistory ();
 	CheckChasePitch ();
 	CheckPanel ();

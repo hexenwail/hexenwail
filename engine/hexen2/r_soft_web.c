@@ -69,6 +69,9 @@ cvar_t	gl_waterwarp_amount = {"gl_waterwarp_amount", "0.5", CVAR_ARCHIVE};
 /* Read by vid_soft_web.c (VID_RebuildColormap): live fullbright toggle (#12). */
 cvar_t	gl_fullbrights = {"gl_fullbrights", "1", CVAR_ARCHIVE};
 
+/* Read by r_main.c (R_PrepareAlias, R_DrawViewModel): model overbright (#12). */
+cvar_t	gl_overbright_models = {"gl_overbright_models", "1", CVAR_ARCHIVE};
+
 /* The demo playback bar (uhexen2-itie).  gl_screen.c owns the cvar in the GL
  * build; the software build swaps that file for screen.c, which draws its own
  * copy of the bar (GitHub #123), so the cvar lives here.  Default matches
@@ -104,7 +107,6 @@ cvar_t	gl_glow_intensity = {"gl_glow_intensity", "1", CVAR_ARCHIVE};
 cvar_t	gl_fxaa = {"gl_fxaa", "0", CVAR_ARCHIVE};
 cvar_t	r_hdr = {"r_hdr", "0", CVAR_ARCHIVE};
 cvar_t	r_hdr_exposure = {"r_hdr_exposure", "1", CVAR_ARCHIVE};
-cvar_t	gl_overbright_models = {"gl_overbright_models", "1", CVAR_ARCHIVE};
 cvar_t	gl_coloredlight = {"gl_coloredlight", "1", CVAR_ARCHIVE};
 /* --- end of the GPU-only knobs --- */
 
