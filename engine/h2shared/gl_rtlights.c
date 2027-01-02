@@ -40,6 +40,7 @@
 #include "gl_shader.h"
 #include "gl_vbo.h"
 #include "r_rtlights.h"
+#include "r_rtlights_edit.h"
 #include "gl_lightcluster.h"
 #include "gl_shadow.h"
 
@@ -51,12 +52,26 @@ cvar_t	r_rtworld_stats = {"r_rtworld_stats", "0", CVAR_NONE};
  * none, or another one for a map that has.  Empty, the map's own (#158 slice
  * 4).  Not archived: it is a departure from the map's bake, for one session. */
 cvar_t	r_rtsun = {"r_rtsun", "", CVAR_NONE};
+/* In-game .rtlights editor (DarkPlaces/FTEQW command set, GitHub #1304 L2). */
+static cvar_t	r_editlights = {"r_editlights", "0", CVAR_NONE};
+static cvar_t	r_editlights_cursordistance = {"r_editlights_cursordistance", "1024", CVAR_ARCHIVE};
+static cvar_t	r_editlights_cursorpushback = {"r_editlights_cursorpushback", "0", CVAR_ARCHIVE};
+static cvar_t	r_editlights_cursorpushoff = {"r_editlights_cursorpushoff", "4", CVAR_ARCHIVE};
+static cvar_t	r_editlights_cursorgrid = {"r_editlights_cursorgrid", "4", CVAR_ARCHIVE};
 
 static rtlight_t	rtl_lights[RTL_MAX_LIGHTS];
 static rtworld_t	rtl_world;
 static int		rtl_numlights;
 static int		rtl_insolid;	/* parsed, then dropped: origin in solid */
 static const qmodel_t	*rtl_model;	/* the world the set was built for */
+
+/* Editor state: selected light index, lock toggle, crosshair cursor, clipboard. */
+static int		rtl_edit_selected = -1;
+static qboolean		rtl_edit_locked;
+static vec3_t		rtl_edit_cursor;
+static qboolean		rtl_edit_cursor_valid;
+static rtlight_t	rtl_edit_clipboard;
+static qboolean		rtl_edit_has_clipboard;
 
 /* Which leaves each light's sphere touches: rtl_leafbytes bytes per light, in
  * Mod_LeafPVS's layout (bit i is leaf i + 1), so the PVS test is a byte AND. */
@@ -182,6 +197,9 @@ static void RTL_LoadLights (rtl_source_t source)
 	int	i, kept;
 
 	rtl_pvsleaf = NULL;
+	rtl_edit_selected = -1;
+	rtl_edit_locked = false;
+	rtl_edit_cursor_valid = false;
 	free (rtl_leafbits);
 	rtl_leafbits = NULL;
 	rtl_leafbytes = 0;
@@ -301,6 +319,430 @@ static void R_EditLights_Reload_f (void)
 	R_Shadow_NewMap ();
 	RTL_LoadLights (source);
 	Con_Printf ("rtlights: %d point lights active\n", rtl_numlights);
+}
+
+/* Recompute per-light PVS leaf bitsets and reset cached shadow slots after
+ * adding, removing, moving or resizing any light in the editor. */
+static void RTL_RebuildLeafBits (void)
+{
+	int	i;
+
+	rtl_pvsleaf = NULL;
+	free (rtl_leafbits);
+	rtl_leafbits = NULL;
+	rtl_leafbytes = 0;
+	if (!cl.worldmodel || rtl_model != cl.worldmodel)
+		return;
+	rtl_world.numlights = rtl_numlights;
+	rtl_leafbytes = (cl.worldmodel->numleafs + 7) >> 3;
+	if (rtl_numlights && rtl_leafbytes)
+	{
+		rtl_leafbits = (byte *) calloc ((size_t)rtl_numlights, (size_t)rtl_leafbytes);
+		if (!rtl_leafbits)
+			Sys_Error ("RTL_RebuildLeafBits: no memory for %d lights' leaves", rtl_numlights);
+		for (i = 0; i < rtl_numlights; i++)
+		{
+			mleaf_t *leaf = RTL_OriginLeaf (cl.worldmodel, rtl_lights[i].origin);
+			rtl_lights[i].leaf = (int)(leaf - cl.worldmodel->leafs) - 1;
+			if (rtl_lights[i].leaf >= 0 && rtl_lights[i].leaf < cl.worldmodel->numleafs)
+				RTL_LightLeaves (&rtl_lights[i], rtl_leafbits + i * rtl_leafbytes);
+		}
+	}
+	R_Shadow_NewMap ();
+}
+
+static qboolean RTL_EditorHaveMap (void)
+{
+	if (cls.state != ca_active || !cl.worldmodel || rtl_model != cl.worldmodel)
+	{
+		Con_Printf ("r_editlights: no active map\n");
+		return false;
+	}
+	return true;
+}
+
+static void RTL_UpdateEditorCursor (void)
+{
+	hull_t	*hull;
+	trace_t	trace;
+	vec3_t	end, pos;
+	float	dist, pushback, pushoff;
+
+	if (!cl.worldmodel || rtl_model != cl.worldmodel)
+	{
+		rtl_edit_cursor_valid = false;
+		return;
+	}
+	dist = r_editlights_cursordistance.value;
+	if (dist < 16.0f) dist = 16.0f;
+	if (dist > 8192.0f) dist = 8192.0f;
+	pushback = r_editlights_cursorpushback.value;
+	pushoff = r_editlights_cursorpushoff.value;
+
+	hull = &cl.worldmodel->hulls[0];
+	VectorMA (r_origin, dist, vpn, end);
+	memset (&trace, 0, sizeof(trace));
+	trace.fraction = 1.0f;
+	trace.allsolid = true;
+	VectorCopy (end, trace.endpos);
+	SV_RecursiveHullCheck (hull, hull->firstclipnode, 0.0f, 1.0f, r_origin, end, &trace);
+
+	VectorCopy (trace.endpos, pos);
+	if (pushback != 0.0f)
+		VectorMA (pos, -pushback, vpn, pos);
+	if (trace.fraction < 1.0f && pushoff != 0.0f)
+		VectorMA (pos, pushoff, trace.plane.normal, pos);
+	RTL_SnapOrigin (rtl_edit_cursor, pos, r_editlights_cursorgrid.value);
+	rtl_edit_cursor_valid = true;
+
+	if (rtl_edit_locked)
+	{
+		if (rtl_edit_selected < 0 || rtl_edit_selected >= rtl_numlights)
+		{
+			rtl_edit_selected = -1;
+			rtl_edit_locked = false;
+		}
+	}
+	else
+	{
+		rtl_edit_selected = RTL_PickLight (rtl_lights, rtl_numlights, r_origin, vpn, dist);
+	}
+}
+
+static int RTL_EditorTarget (void)
+{
+	if (!RTL_EditorHaveMap ())
+		return -1;
+	if (!rtl_edit_cursor_valid)
+		RTL_UpdateEditorCursor ();
+	if (rtl_edit_selected < 0 || rtl_edit_selected >= rtl_numlights)
+	{
+		Con_Printf ("r_editlights: no light selected (aim at a light or use r_editlights_spawn)\n");
+		return -1;
+	}
+	return rtl_edit_selected;
+}
+
+static void R_EditLights_Help_f (void)
+{
+	Con_Printf (
+		"r_editlights 1                          - enable interactive .rtlights editor\n"
+		"r_editlights_spawn                      - spawn a light at the editor cursor\n"
+		"r_editlights_remove                     - delete the selected light\n"
+		"r_editlights_move [x y z]               - move selected light to cursor or xyz\n"
+		"r_editlights_edit <prop> <val...>       - edit selected light property\n"
+		"r_editlights_editall <prop> <val...>    - edit property on every light\n"
+		"r_editlights_toggleshadow               - toggle shadow casting on selected light\n"
+		"r_editlights_togglecorona               - toggle corona on selected light\n"
+		"r_editlights_copyinfo / _pasteinfo      - copy/paste attributes between lights\n"
+		"r_editlights_lock                       - lock/unlock selection\n"
+		"r_editlights_clear                      - remove all lights on this map\n"
+		"r_editlights_importlightentitiesfrommap - reload lights from BSP entity lump\n"
+		"r_editlights_reload [bsp|none]          - reload .rtlights sidecar or BSP lights\n"
+		"r_editlights_save                       - save maps/<map>.rtlights\n"
+		"Properties: origin, originx/y/z, move, movex/y/z, radius, radiusscale,\n"
+		"  color, colorscale, style, shadows, noshadow, corona, coronasize,\n"
+		"  angles, fov, fademin, fademax\n");
+}
+
+static void R_EditLights_Clear_f (void)
+{
+	if (!RTL_EditorHaveMap ())
+		return;
+	rtl_numlights = 0;
+	rtl_edit_selected = -1;
+	rtl_edit_locked = false;
+	RTL_RebuildLeafBits ();
+	Con_Printf ("r_editlights: cleared all lights\n");
+}
+
+static void R_EditLights_ImportBSP_f (void)
+{
+	if (!RTL_EditorHaveMap ())
+		return;
+	R_Shadow_NewMap ();
+	RTL_LoadLights (RTL_BSP);
+	Con_Printf ("r_editlights: imported %d lights from BSP\n", rtl_numlights);
+}
+
+static void R_EditLights_Spawn_f (void)
+{
+	rtlight_t	*l;
+	mleaf_t		*leaf;
+
+	if (!RTL_EditorHaveMap ())
+		return;
+	if (rtl_numlights >= RTL_MAX_LIGHTS)
+	{
+		Con_Printf ("r_editlights: light limit (%d) reached\n", RTL_MAX_LIGHTS);
+		return;
+	}
+	RTL_UpdateEditorCursor ();
+	leaf = RTL_OriginLeaf (cl.worldmodel, rtl_edit_cursor);
+	if (CONTENTS_SOLID == leaf->contents)
+	{
+		Con_Printf ("r_editlights: cursor is in solid, cannot spawn\n");
+		return;
+	}
+	l = &rtl_lights[rtl_numlights];
+	RTL_InitDefaultLight (l, rtl_edit_cursor);
+	l->entnum = rtl_numlights + 1;
+	rtl_edit_selected = rtl_numlights;
+	rtl_numlights++;
+	RTL_RebuildLeafBits ();
+	Con_Printf ("r_editlights: spawned light #%d at %.1f %.1f %.1f (%d total)\n",
+		    rtl_edit_selected, l->origin[0], l->origin[1], l->origin[2], rtl_numlights);
+}
+
+static void R_EditLights_Remove_f (void)
+{
+	int	idx = RTL_EditorTarget ();
+
+	if (idx < 0)
+		return;
+	if (idx + 1 < rtl_numlights)
+		memmove (&rtl_lights[idx], &rtl_lights[idx + 1],
+			 (size_t)(rtl_numlights - idx - 1) * sizeof(rtl_lights[0]));
+	rtl_numlights--;
+	rtl_edit_selected = -1;
+	rtl_edit_locked = false;
+	RTL_RebuildLeafBits ();
+	Con_Printf ("r_editlights: removed light #%d (%d remaining)\n", idx, rtl_numlights);
+}
+
+static void R_EditLights_Move_f (void)
+{
+	int		idx = RTL_EditorTarget ();
+	vec3_t		dest;
+	mleaf_t		*leaf;
+
+	if (idx < 0)
+		return;
+	if (Cmd_Argc () >= 4)
+	{
+		if (!RTL_EditParseFloat (Cmd_Argv (1), &dest[0]) ||
+		    !RTL_EditParseFloat (Cmd_Argv (2), &dest[1]) ||
+		    !RTL_EditParseFloat (Cmd_Argv (3), &dest[2]))
+		{
+			Con_Printf ("usage: r_editlights_move [x y z]\n");
+			return;
+		}
+	}
+	else
+	{
+		RTL_UpdateEditorCursor ();
+		VectorCopy (rtl_edit_cursor, dest);
+	}
+	leaf = RTL_OriginLeaf (cl.worldmodel, dest);
+	if (CONTENTS_SOLID == leaf->contents)
+	{
+		Con_Printf ("r_editlights: destination %.1f %.1f %.1f is in solid\n",
+			    dest[0], dest[1], dest[2]);
+		return;
+	}
+	VectorCopy (dest, rtl_lights[idx].origin);
+	RTL_RebuildLeafBits ();
+	Con_Printf ("r_editlights: moved light #%d to %.1f %.1f %.1f\n",
+		    idx, dest[0], dest[1], dest[2]);
+}
+
+static void R_EditLights_Edit_f (void)
+{
+	int		idx, argc, i, spatial = 0;
+	const char	*argv[8];
+	char		err[128];
+
+	if (Cmd_Argc () < 3)
+	{
+		Con_Printf ("usage: r_editlights_edit <property> <values...>\n");
+		return;
+	}
+	idx = RTL_EditorTarget ();
+	if (idx < 0)
+		return;
+	argc = Cmd_Argc () - 2;
+	if (argc > 8)
+		argc = 8;
+	for (i = 0; i < argc; i++)
+		argv[i] = Cmd_Argv (i + 2);
+	if (!RTL_ApplyProperty (&rtl_lights[idx], Cmd_Argv (1), argc, argv,
+				&spatial, err, sizeof(err)))
+	{
+		Con_Printf ("r_editlights_edit: %s\n", err);
+		return;
+	}
+	if (spatial)
+		RTL_RebuildLeafBits ();
+	else
+		R_Shadow_NewMap ();
+}
+
+static void R_EditLights_EditAll_f (void)
+{
+	int		argc, i, changed = 0, any_spatial = 0;
+	const char	*argv[8];
+	char		err[128];
+
+	if (!RTL_EditorHaveMap ())
+		return;
+	if (Cmd_Argc () < 3)
+	{
+		Con_Printf ("usage: r_editlights_editall <property> <values...>\n");
+		return;
+	}
+	argc = Cmd_Argc () - 2;
+	if (argc > 8)
+		argc = 8;
+	for (i = 0; i < argc; i++)
+		argv[i] = Cmd_Argv (i + 2);
+	for (i = 0; i < rtl_numlights; i++)
+	{
+		int	spatial = 0;
+		if (!RTL_ApplyProperty (&rtl_lights[i], Cmd_Argv (1), argc, argv,
+					&spatial, err, sizeof(err)))
+		{
+			Con_Printf ("r_editlights_editall: %s\n", err);
+			return;
+		}
+		if (spatial)
+			any_spatial = 1;
+		changed++;
+	}
+	if (any_spatial)
+		RTL_RebuildLeafBits ();
+	else if (changed)
+		R_Shadow_NewMap ();
+	Con_Printf ("r_editlights_editall: updated %d lights\n", changed);
+}
+
+static void R_EditLights_ToggleShadow_f (void)
+{
+	int	idx = RTL_EditorTarget ();
+
+	if (idx < 0)
+		return;
+	rtl_lights[idx].flags ^= RTL_NOSHADOW;
+	R_Shadow_NewMap ();
+	Con_Printf ("r_editlights: light #%d shadows %s\n",
+		    idx, (rtl_lights[idx].flags & RTL_NOSHADOW) ? "off" : "on");
+}
+
+static void R_EditLights_ToggleCorona_f (void)
+{
+	int	idx = RTL_EditorTarget ();
+
+	if (idx < 0)
+		return;
+	rtl_lights[idx].corona = (rtl_lights[idx].corona > 0.0f) ? 0.0f : RTL_CORONA_SOURCE;
+	Con_Printf ("r_editlights: light #%d corona %.2f\n", idx, rtl_lights[idx].corona);
+}
+
+static void R_EditLights_CopyInfo_f (void)
+{
+	int	idx = RTL_EditorTarget ();
+
+	if (idx < 0)
+		return;
+	rtl_edit_clipboard = rtl_lights[idx];
+	rtl_edit_has_clipboard = true;
+	Con_Printf ("r_editlights: copied attributes from light #%d\n", idx);
+}
+
+static void R_EditLights_PasteInfo_f (void)
+{
+	int	idx = RTL_EditorTarget ();
+
+	if (idx < 0)
+		return;
+	if (!rtl_edit_has_clipboard)
+	{
+		Con_Printf ("r_editlights: clipboard empty (use r_editlights_copyinfo first)\n");
+		return;
+	}
+	RTL_CopyLightInfo (&rtl_lights[idx], &rtl_edit_clipboard);
+	RTL_RebuildLeafBits ();
+	Con_Printf ("r_editlights: pasted attributes to light #%d\n", idx);
+}
+
+static void R_EditLights_Lock_f (void)
+{
+	if (!RTL_EditorHaveMap ())
+		return;
+	if (rtl_edit_locked)
+	{
+		rtl_edit_locked = false;
+		Con_Printf ("r_editlights: unlocked selection\n");
+		return;
+	}
+	RTL_UpdateEditorCursor ();
+	if (rtl_edit_selected < 0 || rtl_edit_selected >= rtl_numlights)
+	{
+		Con_Printf ("r_editlights: no light under cursor to lock\n");
+		return;
+	}
+	rtl_edit_locked = true;
+	Con_Printf ("r_editlights: locked light #%d\n", rtl_edit_selected);
+}
+
+static void R_EditLights_Save_f (void)
+{
+	char	path[MAX_QPATH], fullpath[MAX_OSPATH];
+	char	row[256];
+	char	*buf;
+	size_t	cap, len = 0;
+	int	i, err = 0, written = 0;
+
+	if (!RTL_EditorHaveMap ())
+		return;
+	COM_StripExtension (cl.worldmodel->name, path, sizeof(path));
+	if (q_strlcat (path, ".rtlights", sizeof(path)) >= sizeof(path))
+	{
+		Con_Printf ("r_editlights_save: map path too long\n");
+		return;
+	}
+	FS_MakePath_BUF (FS_USERDIR, &err, fullpath, sizeof(fullpath), path);
+	if (err || FS_CreatePath (fullpath) != 0)
+	{
+		Con_Printf ("r_editlights_save: unable to create directory for %s\n", path);
+		return;
+	}
+
+	cap = (size_t)(rtl_numlights + 1) * 192;
+	buf = (char *) malloc (cap);
+	if (!buf)
+	{
+		Con_Printf ("r_editlights_save: out of memory\n");
+		return;
+	}
+	for (i = 0; i < rtl_numlights; i++)
+	{
+		size_t	n = RTL_FormatLight (&rtl_lights[i], row, sizeof(row));
+		if (!n)
+			continue;
+		if (len + n + 1 > cap)
+		{
+			char	*nbuf;
+			cap = (cap + n + 1) * 2;
+			nbuf = (char *) realloc (buf, cap);
+			if (!nbuf)
+			{
+				free (buf);
+				Con_Printf ("r_editlights_save: out of memory\n");
+				return;
+			}
+			buf = nbuf;
+		}
+		memcpy (buf + len, row, n);
+		len += n;
+		written++;
+	}
+	buf[len] = '\0';
+
+	if (FS_WriteFile (path, buf, len) != 0)
+		Con_Printf ("r_editlights_save: failed to write %s\n", path);
+	else
+		Con_Printf ("r_editlights_save: saved %d lights to %s\n", written, path);
+	free (buf);
 }
 
 int R_RTLights_BrushCasts (const char *name)
@@ -729,12 +1171,39 @@ static void RTL_DrawLight (const rtlight_t *l, int mode)
 	}
 }
 
+static void RTL_DrawEditorCursor (const float o[3], float r)
+{
+	static const float	ax[3][3] = { {1, 0, 0}, {0, 1, 0}, {0, 0, 1} };
+	float			a[3], b[3];
+	int			k, c;
+
+	GL_ImmColor4f (0.2f, 1.0f, 0.4f, 1.0f);
+	for (k = 0; k < 3; k++)
+	{
+		for (c = 0; c < 3; c++)
+		{
+			a[c] = o[c] - ax[k][c] * r;
+			b[c] = o[c] + ax[k][c] * r;
+		}
+		RTL_Line (a, b);
+	}
+}
+
 void R_RTLights_DrawDebug (void)
 {
 	int	i, mode = r_rtlights_show.integer;
+	int	editing = r_editlights.integer != 0;
 
-	if (mode <= 0 || !R_RTLights_Count () || cls.state != ca_active)
+	if ((mode <= 0 && !editing) || cls.state != ca_active || !cl.worldmodel || rtl_model != cl.worldmodel)
 		return;
+	if (!editing && !R_RTLights_Count ())
+		return;
+	if (editing)
+	{
+		RTL_UpdateEditorCursor ();
+		if (mode < 1)
+			mode = 1;
+	}
 
 	R_SetDepthTest (mode < 3);
 	R_SetBlend (true);
@@ -743,12 +1212,37 @@ void R_RTLights_DrawDebug (void)
 	GL_ImmBegin ();
 	for (i = 0; i < rtl_numlights; i++)
 	{
-		if (GL_ImmCount () > GL_IMM_MAX_VERTS - RTL_LIGHT_VERTS)
+		int	lmode = mode;
+
+		if (GL_ImmCount () > GL_IMM_MAX_VERTS - RTL_LIGHT_VERTS - 16)
 		{
 			GL_ImmEnd (GL_LINES, &gl_shader_flat);
 			GL_ImmBegin ();
 		}
-		RTL_DrawLight (&rtl_lights[i], mode);
+		if (editing && i == rtl_edit_selected)
+		{
+			/* Highlight selected light (cyan if locked, yellow if hovered)
+			 * with full radius/cone wireframe so bounds are visible. */
+			lmode = 2;
+			RTL_DrawLight (&rtl_lights[i], lmode);
+			GL_ImmColor4f (rtl_edit_locked ? 0.2f : 1.0f, 1.0f,
+				       rtl_edit_locked ? 1.0f : 0.1f, 1.0f);
+			{
+				static const float ax[3][3] = { {1, 0, 0}, {0, 1, 0}, {0, 0, 1} };
+				RTL_Circle (rtl_lights[i].origin, ax[0], ax[1], RTL_MARKER * 1.75f);
+			}
+		}
+		else
+			RTL_DrawLight (&rtl_lights[i], lmode);
+	}
+	if (editing && rtl_edit_cursor_valid)
+	{
+		if (GL_ImmCount () > GL_IMM_MAX_VERTS - 12)
+		{
+			GL_ImmEnd (GL_LINES, &gl_shader_flat);
+			GL_ImmBegin ();
+		}
+		RTL_DrawEditorCursor (rtl_edit_cursor, RTL_MARKER * 1.25f);
 	}
 	GL_ImmEnd (GL_LINES, &gl_shader_flat);
 
@@ -763,7 +1257,26 @@ void R_RTLights_Init (void)
 	Cvar_RegisterVariable (&r_rtworld_lightmaps);
 	Cvar_RegisterVariable (&r_rtworld_stats);
 	Cvar_RegisterVariable (&r_rtsun);
+	Cvar_RegisterVariable (&r_editlights);
+	Cvar_RegisterVariable (&r_editlights_cursordistance);
+	Cvar_RegisterVariable (&r_editlights_cursorpushback);
+	Cvar_RegisterVariable (&r_editlights_cursorpushoff);
+	Cvar_RegisterVariable (&r_editlights_cursorgrid);
 	Cvar_SetCallback (&r_rtworld, R_RTWorld_Changed);
 	Cmd_AddCommand ("r_rtlights_list", R_RTLights_List_f);
 	Cmd_AddCommand ("r_editlights_reload", R_EditLights_Reload_f);
+	Cmd_AddCommand ("r_editlights_help", R_EditLights_Help_f);
+	Cmd_AddCommand ("r_editlights_clear", R_EditLights_Clear_f);
+	Cmd_AddCommand ("r_editlights_importlightentitiesfrommap", R_EditLights_ImportBSP_f);
+	Cmd_AddCommand ("r_editlights_spawn", R_EditLights_Spawn_f);
+	Cmd_AddCommand ("r_editlights_remove", R_EditLights_Remove_f);
+	Cmd_AddCommand ("r_editlights_move", R_EditLights_Move_f);
+	Cmd_AddCommand ("r_editlights_edit", R_EditLights_Edit_f);
+	Cmd_AddCommand ("r_editlights_editall", R_EditLights_EditAll_f);
+	Cmd_AddCommand ("r_editlights_toggleshadow", R_EditLights_ToggleShadow_f);
+	Cmd_AddCommand ("r_editlights_togglecorona", R_EditLights_ToggleCorona_f);
+	Cmd_AddCommand ("r_editlights_copyinfo", R_EditLights_CopyInfo_f);
+	Cmd_AddCommand ("r_editlights_pasteinfo", R_EditLights_PasteInfo_f);
+	Cmd_AddCommand ("r_editlights_lock", R_EditLights_Lock_f);
+	Cmd_AddCommand ("r_editlights_save", R_EditLights_Save_f);
 }

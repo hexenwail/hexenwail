@@ -264,3 +264,6 @@ jobs:
 
       - name: Ironwail-style menu mouse navigation (#3942)
         run: python3 tools/test_menu_mouse_nav.py
+
+      - name: In-game .rtlights editor math, serialization and wiring (#1304 L2)
+        run: python3 tools/test_rtlights_edit.py
