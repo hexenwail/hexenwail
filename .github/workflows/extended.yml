@@ -33,6 +33,9 @@ jobs:
       - name: Software alias models cast switchable torch lights
         run: python3 tools/test_soft_torch.py
 
+      - name: Software alias model overbright parity (#12)
+        run: python3 tools/test_soft_overbright_models.py
+
       - name: Software particle shapes, depth and palette
         run: python3 tools/test_soft_particles.py
 
