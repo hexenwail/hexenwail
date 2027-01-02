@@ -156,9 +156,10 @@ typedef struct {
 COMPILE_TIME_ASSERT(bloomparams_size, sizeof(bloom_params_t) == 32);
 static GLuint	bloom_dummy_vao;		/* dummy VAO required for glDrawArrays in GL 4.3 core */
 
-/* Depth of field (r_dof, GitHub #181).  Desktop GL only: dof_prog is never
- * built on the ES tier or under -gpu, and PP_DofOn reads that, so there the
- * cvar raises nothing.  The targets exist only while r_dof is on:
+/* Depth of field (r_dof, GitHub #181).  Desktop renderer only (OpenGL and
+ * SDL_GPU -gpu): dof_prog is never built on the ES tier, and PP_DofOn reads
+ * that, so there the cvar raises nothing.  The targets exist only while r_dof
+ * is on:
  *   dof_tex      the blurred scene, the scene's size and colour format
  *   dof_focus    the auto-focus distance, 1x1 R32F, ping-ponged per frame
  *   dof_depth    a 1x copy of the scene depth, under MSAA only (a
@@ -545,8 +546,8 @@ static cvar_t	gl_bloom_sample_size = {"gl_bloom_sample_size", "256", CVAR_ARCHIV
 static cvar_t	gl_bloom_fast_sample = {"gl_bloom_fast_sample", "0", CVAR_ARCHIVE};
 static qboolean	pp_js_display;	/* latched with the FBO layout at BeginFrame */
 
-/* Depth of field (GitHub #181), desktop OpenGL only: inert on GLES/WebGL2
- * and under -gpu (PP_DofOn).
+/* Depth of field (GitHub #181), desktop renderer only (OpenGL and SDL_GPU
+ * -gpu): inert on GLES/WebGL2 (PP_DofOn).
  *   r_dof           0 off, 1 on
  *   r_dof_focus     focus distance in world units; 0 = auto, the depth under
  *                   the crosshair, eased over about 0.1 s (DOF_FOCUS_TAU)
@@ -1131,7 +1132,12 @@ static qboolean PP_CreateTarget (GLuint *fbo, GLuint *tex, GLint ifmt, GLenum fm
 
 	R_GenTextures (1, tex);
 	R_BindTextureForEdit (GL_TEXTURE_2D, *tex);
-	R_TexImage2D (GL_TEXTURE_2D, *tex, 0, ifmt, w, h, fmt, type, pixels);
+	/* Allocate with NULL so -gpu marks the texture as a render target
+	 * (rg_resource.c sets COLOR_TARGET on dataless storage); upload initial
+	 * pixels separately via R_TexSubImage2D. */
+	R_TexImage2D (GL_TEXTURE_2D, *tex, 0, ifmt, w, h, fmt, type, NULL);
+	if (pixels)
+		R_TexSubImage2D (GL_TEXTURE_2D, *tex, 0, 0, 0, w, h, fmt, type, pixels);
 	R_TexSetFilter (GL_TEXTURE_2D, *tex, filter, filter);
 	R_TexSetWrap (GL_TEXTURE_2D, *tex, GL_CLAMP_TO_EDGE);
 	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
@@ -1157,7 +1163,7 @@ static qboolean PP_CreateDofFBOs (int width, int height, int samples)
 	/* A sane first focus, so a pass that finds nothing under the crosshair
 	 * (the viewmodel covering it) reads a distance, not garbage. */
 	static const float	focus_init = 256.0f;
-	GLenum	color_fmt, color_type, status;
+	GLenum	color_fmt, color_type;
 	int	i;
 
 	PP_DeleteDofFBOs ();
@@ -1180,29 +1186,34 @@ static qboolean PP_CreateDofFBOs (int width, int height, int samples)
 
 	if (samples > 1)
 	{
-		/* The blit destination for the MSAA depth, as GL_SoftDepth_Capture
-		 * builds its own: packed, like pp_depth_rb, and no draw buffer. */
-		GLenum none = GL_NONE;
-
-		R_GenTextures (1, &dof_depth_tex);
-		R_BindTextureForEdit (GL_TEXTURE_2D, dof_depth_tex);
-		R_TexImage2D (GL_TEXTURE_2D, dof_depth_tex, 0, GL_DEPTH24_STENCIL8, width, height,
-				GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
-		R_TexSetFilter (GL_TEXTURE_2D, dof_depth_tex, GL_NEAREST, GL_NEAREST);
-		R_TexSetWrap (GL_TEXTURE_2D, dof_depth_tex, GL_CLAMP_TO_EDGE);
-		R_BindTextureForEdit (GL_TEXTURE_2D, 0);
-
-		R_GenFramebuffers (1, &dof_depth_fbo);
-		R_BindFramebuffer (GL_FRAMEBUFFER, dof_depth_fbo);
-		R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
-					GL_TEXTURE_2D, dof_depth_tex, 0);
-		R_DrawBuffers (1, &none);
-		status = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
-		R_BindFramebuffer (GL_FRAMEBUFFER, 0);
-		if (status != GL_FRAMEBUFFER_COMPLETE)
+#ifdef USE_SDL_GPU
+		if (!R_GPU ())
+#endif
 		{
-			Con_DPrintf ("DOF: depth copy target incomplete (status 0x%x)\n", status);
-			goto fail;
+			/* The blit destination for the MSAA depth, as GL_SoftDepth_Capture
+			 * builds its own: packed, like pp_depth_rb, and no draw buffer. */
+			GLenum	none = GL_NONE, status;
+
+			R_GenTextures (1, &dof_depth_tex);
+			R_BindTextureForEdit (GL_TEXTURE_2D, dof_depth_tex);
+			R_TexImage2D (GL_TEXTURE_2D, dof_depth_tex, 0, GL_DEPTH24_STENCIL8, width, height,
+					GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+			R_TexSetFilter (GL_TEXTURE_2D, dof_depth_tex, GL_NEAREST, GL_NEAREST);
+			R_TexSetWrap (GL_TEXTURE_2D, dof_depth_tex, GL_CLAMP_TO_EDGE);
+			R_BindTextureForEdit (GL_TEXTURE_2D, 0);
+
+			R_GenFramebuffers (1, &dof_depth_fbo);
+			R_BindFramebuffer (GL_FRAMEBUFFER, dof_depth_fbo);
+			R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+						GL_TEXTURE_2D, dof_depth_tex, 0);
+			R_DrawBuffers (1, &none);
+			status = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+			R_BindFramebuffer (GL_FRAMEBUFFER, 0);
+			if (status != GL_FRAMEBUFFER_COMPLETE)
+			{
+				Con_DPrintf ("DOF: depth copy target incomplete (status 0x%x)\n", status);
+				goto fail;
+			}
 		}
 	}
 	dof_focus_cur = 0;
@@ -1766,19 +1777,15 @@ static void PP_PushParams (void)
 	GL_BindBufferBase(GL_UNIFORM_BUFFER, PP_FRAG_UBO_BINDING, pp_frag_ubo);
 }
 
-/* r_dof's program, block and VAO.  Desktop GL only: the ES tier has no row
- * for RPROG_DOF, and -gpu would need the pass routed through SDL_GPU, which
- * it is not.  Leaving dof_prog 0 is what makes r_dof inert there.  Optional,
- * like bloom: a failure costs the effect, not the chain. */
+/* r_dof's program, block and VAO.  Desktop renderer only (OpenGL and SDL_GPU
+ * -gpu): the ES tier has no row for RPROG_DOF, leaving dof_prog 0 so r_dof
+ * is inert there.  Optional, like bloom: a failure costs the effect, not the
+ * chain. */
 static void PP_InitDofShader (void)
 {
 	dof_attempted = true;
 	dof_prog = 0;
 #ifndef USE_GLES
-#ifdef USE_SDL_GPU
-	if (R_GPU ())
-		return;
-#endif
 	dof_prog = R_Program_Create (RPROG_DOF);
 	if (!dof_prog)
 		return;
@@ -1793,29 +1800,39 @@ static void PP_InitDofShader (void)
 	R_UseProgram (0);
 
 	R_GenVertexArrays (1, &dof_vao);
-	glGenBuffers_fp (1, &dof_ubo);
-	GL_BindBuffer (GL_UNIFORM_BUFFER, dof_ubo);
-	glBufferData_fp (GL_UNIFORM_BUFFER, sizeof(dof_params_t), NULL, GL_DYNAMIC_DRAW);
-	GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		RG_UniformBlockRegister ("DofParams", &dof_params, sizeof(dof_params));
+	else
+#endif
+	{
+		glGenBuffers_fp (1, &dof_ubo);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, dof_ubo);
+		glBufferData_fp (GL_UNIFORM_BUFFER, sizeof(dof_params_t), NULL, GL_DYNAMIC_DRAW);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	}
 #endif	/* !USE_GLES */
 }
 
-/* r_dof rebuilds like r_bloom, and says so where it cannot run (GLES/WebGL2,
- * -gpu), rather than be set and silently do nothing.  Only once the chain is
- * up: before that dof_prog is not built yet anywhere. */
+/* r_dof rebuilds like r_bloom, and says so where it cannot run (GLES/WebGL2),
+ * rather than be set and silently do nothing.  Only once the chain is up:
+ * before that dof_prog is not built yet anywhere. */
 static void PP_DofChanged (cvar_t *var)
 {
 	PP_FormatChanged (var);
 	if (var->integer && pp_initialized && !dof_attempted)
 		PP_InitDofShader ();
 	if (var->integer && pp_initialized && !dof_prog)
-		Con_Printf ("r_dof: depth of field is unavailable on this renderer (desktop OpenGL only)\n");
+		Con_Printf ("r_dof: depth of field is unavailable on this renderer (desktop renderer only)\n");
 }
 static void PP_PushDofParams (void)
 {
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
-		return;		/* unreachable: no dof_prog under -gpu */
+	{
+		RG_UniformBlockFlushed ("DofParams");
+		return;
+	}
 #endif
 	GL_BindBuffer (GL_UNIFORM_BUFFER, dof_ubo);
 	glBufferSubData_fp (GL_UNIFORM_BUFFER, 0, sizeof(dof_params), &dof_params);
@@ -4540,6 +4557,10 @@ static qboolean PP_DofPass (void)
 
 	if (pp_samples > 1)
 	{
+#ifdef USE_SDL_GPU
+		if (R_GPU ())
+			return false;
+#endif
 		/* Sample 0 of each pixel, or whichever the driver picks: a blur
 		 * radius does not need the average. */
 		if (!dof_depth_fbo)
@@ -4553,6 +4574,10 @@ static qboolean PP_DofPass (void)
 	}
 	else
 		depth = pp_depth_tex;
+#ifdef USE_SDL_GPU
+	if (R_GPU () && !RG_DepthSampled ())
+		return false;
+#endif
 	if (!depth)
 		return false;
 

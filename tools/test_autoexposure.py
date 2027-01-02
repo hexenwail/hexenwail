@@ -636,10 +636,11 @@ def check_pins(t):
         errs.append("%s: spp_frag must multiply by u_exposure (unit 3, pp_i0.y) after the motion blur, "
                     "before the bloom and the tonemap" % SPP)
     blit = squash(function(pp, "static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, float blur, float scale,\n\t\t\t\t  GLuint exposure_tex)", PP))
-    i_set = blit.find("pp_params.i0[1]=exposure_tex?1:0;if(exposure_tex)R_BindTextureSlot(PP_EXPOSURE_UNIT,exposure_tex);")
+    i_set = blit.find("pp_params.i0[1]=exposure_tex?1:0;")
+    i_bind = blit.find("if(exposure_tex)R_BindTextureSlot(PP_EXPOSURE_UNIT,exposure_tex);")
     i_push = blit.find("PP_PushParams();")
     i_draw = blit.find("GL_ImmDraw(GL_QUADS);")
-    if not (0 <= i_set < i_push < i_draw):
+    if not (0 <= i_set < i_push < i_draw and 0 <= i_bind < i_push):
         errs.append("%s: PP_BlitWith3DEffects must set pp_i0.y and bind the exposure before its push and draw" % PP)
     endframe = squash(function(pp, "void GL_PostProcess_EndFrame (void)", PP))
     i_clr = endframe.find("pp_params.i0[1]=0;")
