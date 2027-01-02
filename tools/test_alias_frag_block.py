@@ -132,7 +132,7 @@ def check_mirror(glsl_text, block, cstruct, total):
 
 
 af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 224)
-fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 192)
+fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 208)
 
 # Sizes and kinds alone let two same-shaped members swap places (material and
 # lightdir, grid and gridz) and still pass, while the shader reads one where
@@ -146,7 +146,7 @@ NAMES = {
                        "u_fcaustics": "caustics", "u_fsoft": "soft", "u_fskyfog": "skyfog",
                        "u_fsky": "sky", "u_fdebug": "debug", "u_fskydir": "skydir",
                        "u_ftexeff": "texeff", "u_fwater": "water",
-                       "u_frefract": "refract"},
+                       "u_frefract": "refract", "u_fripple": "ripple"},
 }
 for cstruct, glsl_members in (("r_aliasfrag_t", af), ("r_fragparams_t", fp)):
     cm = re.search(rf"typedef struct \{{([^{{}}]*)\}} {cstruct};", uh)

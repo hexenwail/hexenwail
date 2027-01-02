@@ -50,6 +50,8 @@
 extern cvar_t	r_water_planar;
 extern cvar_t	r_water_refract;
 extern cvar_t	r_water_refractdistort;
+extern cvar_t	r_water_ripples;
+extern cvar_t	r_water_ripples_damping;
 
 /* r_waterpass (glquake.h, beside `mirror') is true only while the mirrored
  * view renders. */
@@ -112,5 +114,18 @@ qboolean R_WaterReflect_Hidden (const msurface_t *fa);
  */
 qboolean R_WaterReflect_Surface (const msurface_t *fa);
 void	R_WaterReflect_Release (void);
+
+/*
+ * Particle-driven water ripple map (#1304 W3).
+ * Off by default (r_water_ripples 0): no simulation, no texture, no bind.
+ * When active, particles entering CONTENTS_WATER call
+ * R_WaterRipple_ParticleImpact; EmitWaterPolys pairs R_WaterRipple_Surface
+ * with R_WaterRipple_Release to bind the tileable ripple gradient/height
+ * map on unit 3 and write FragParams' u_fripple.
+ */
+qboolean R_WaterRipple_Active (void);
+void	R_WaterRipple_ParticleImpact (const vec3_t org, float strength);
+qboolean R_WaterRipple_Surface (const msurface_t *fa);
+void	R_WaterRipple_Release (void);
 
 #endif	/* GL_WATERREFLECT_H */

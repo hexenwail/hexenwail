@@ -13,11 +13,18 @@
 #define WATERREFLECT_INC
 
 /* The liquid's own warp (EmitWaterPolys' frequency, its phase in
- * u_water_phase), which pushes both lookups about. */
+ * u_water_phase), which pushes both lookups about.  When the particle ripple
+ * map (#1304 W3) is bound on unit 3 (u_texture3), its height gradient perturbs
+ * both reflection and refraction lookups as well. */
 vec2 WaterWobble(highp vec2 texcoord) {
     highp vec2 raw = texcoord * 64.0;
-    return vec2(sin(raw.y * 0.125 + u_water_phase),
-                sin(raw.x * 0.125 + u_water_phase));
+    vec2 w = vec2(sin(raw.y * 0.125 + u_water_phase),
+                  sin(raw.x * 0.125 + u_water_phase));
+    if (u_water_ripple.x > 0.0) {
+        highp vec2 rg = (texture(u_texture3, v_worldxy * u_water_ripple.y).rg * 255.0 - 128.0) / 127.0;
+        w += rg * u_water_ripple.z;
+    }
+    return w;
 }
 
 /* With a refraction (#1304 W2) the target is two columns side by side,

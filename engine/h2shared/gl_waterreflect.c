@@ -23,6 +23,7 @@
 #include "bsp_liquid.h"
 #include "gl_waterreflect.h"
 #include "waterreflect.h"
+#include "waterripple.h"
 
 /* Off by default, so the vanilla look is unchanged.  The preset table is
  * WaterReflect_Quality's. */
@@ -33,6 +34,99 @@ cvar_t		r_water_planar = {"r_water_planar", "0", CVAR_ARCHIVE};
  * rides gl_waterwarp_amount as the reflection's ripple does. */
 cvar_t		r_water_refract = {"r_water_refract", "0", CVAR_ARCHIVE};
 cvar_t		r_water_refractdistort = {"r_water_refractdistort", "0.01", CVAR_ARCHIVE};
+/* Water ripple map (#1304 W3): particles entering water disturb a tileable
+ * 128x128 2D wave heightfield, perturbing reflections, refractions, and
+ * surface highlights.  Off by default so the vanilla look is unchanged. */
+cvar_t		r_water_ripples = {"r_water_ripples", "0", CVAR_ARCHIVE};
+cvar_t		r_water_ripples_damping = {"r_water_ripples_damping", "0.975", CVAR_ARCHIVE};
+
+static waterripple_sim_t	wr_ripple_sim;
+static byte			wr_ripple_rgba[WATERRIPPLE_CELLS * 4];
+static GLuint			wr_ripple_tex;
+static qboolean			wr_ripple_dirty;
+static const qmodel_t		*wr_ripple_world;
+static int			wr_ripple_drops_frame;
+
+static void WR_RippleDelete (void)
+{
+	if (wr_ripple_tex)
+	{
+		R_DeleteTextures (1, &wr_ripple_tex);
+		wr_ripple_tex = 0;
+	}
+	WaterRipple_Reset (&wr_ripple_sim);
+	wr_ripple_dirty = false;
+	wr_ripple_world = NULL;
+	wr_ripple_drops_frame = 0;
+}
+
+static void WR_RippleBeginFrame (void)
+{
+	float	strength = WaterRipple_ClampStrength (r_water_ripples.value);
+	float	dt;
+	int	steps;
+
+	wr_ripple_drops_frame = 0;
+	if (strength <= 0.0f)
+	{
+		if (wr_ripple_tex)
+			WR_RippleDelete ();
+		return;
+	}
+
+	if (cl.worldmodel != wr_ripple_world)
+	{
+		WaterRipple_Reset (&wr_ripple_sim);
+		wr_ripple_world = cl.worldmodel;
+		wr_ripple_dirty = true;
+	}
+
+	dt = (float)(cl.time - cl.oldtime);
+	steps = WaterRipple_Advance (&wr_ripple_sim, dt, r_water_ripples_damping.value);
+
+	if (!wr_ripple_tex)
+	{
+		WaterRipple_EncodeRGBA8 (&wr_ripple_sim, wr_ripple_rgba, 1.5f);
+		R_GenTextures (1, &wr_ripple_tex);
+		R_BindTextureForEdit (GL_TEXTURE_2D, wr_ripple_tex);
+		R_TexImage2D (GL_TEXTURE_2D, wr_ripple_tex, 0, GL_RGBA8,
+			      WATERRIPPLE_SIZE, WATERRIPPLE_SIZE,
+			      GL_RGBA, GL_UNSIGNED_BYTE, wr_ripple_rgba);
+		R_TexSetFilter (GL_TEXTURE_2D, wr_ripple_tex, GL_LINEAR, GL_LINEAR);
+		R_TexSetWrap (GL_TEXTURE_2D, wr_ripple_tex, GL_REPEAT);
+		wr_ripple_dirty = false;
+	}
+	else if (steps > 0 || wr_ripple_dirty)
+	{
+		WaterRipple_EncodeRGBA8 (&wr_ripple_sim, wr_ripple_rgba, 1.5f);
+		R_BindTextureForEdit (GL_TEXTURE_2D, wr_ripple_tex);
+		R_TexSubImage2D (GL_TEXTURE_2D, wr_ripple_tex, 0, 0, 0,
+				 WATERRIPPLE_SIZE, WATERRIPPLE_SIZE,
+				 GL_RGBA, GL_UNSIGNED_BYTE, wr_ripple_rgba);
+		wr_ripple_dirty = false;
+	}
+}
+
+static void R_WaterRipple_Drop_f (void)
+{
+	float	x = r_origin[0];
+	float	y = r_origin[1];
+	float	strength = 0.85f;
+	float	radius = 4.0f;
+
+	if (Cmd_Argc () >= 3)
+	{
+		x = (float)atof (Cmd_Argv (1));
+		y = (float)atof (Cmd_Argv (2));
+	}
+	if (Cmd_Argc () >= 4)
+		strength = (float)atof (Cmd_Argv (3));
+	if (Cmd_Argc () >= 5)
+		radius = (float)atof (Cmd_Argv (4));
+
+	WaterRipple_Drop (&wr_ripple_sim, x, y, radius, strength);
+	wr_ripple_dirty = true;
+}
 
 static GLuint	wr_fbo, wr_color, wr_depth;
 static int	wr_w, wr_h;
@@ -67,6 +161,9 @@ void R_WaterReflect_Init (void)
 	Cvar_RegisterVariable (&r_water_planar);
 	Cvar_RegisterVariable (&r_water_refract);
 	Cvar_RegisterVariable (&r_water_refractdistort);
+	Cvar_RegisterVariable (&r_water_ripples);
+	Cvar_RegisterVariable (&r_water_ripples_damping);
+	Cmd_AddCommand ("r_water_ripple_drop", R_WaterRipple_Drop_f);
 }
 
 static void WR_DeleteTarget (void)
@@ -93,6 +190,7 @@ static void WR_DeleteTarget (void)
 void R_WaterReflect_Shutdown (void)
 {
 	WR_DeleteTarget ();
+	WR_RippleDelete ();
 	wr_failed = false;	/* a vid_restart may bring another device */
 	wr_ready = false;
 	wr_plane = NULL;
@@ -111,6 +209,7 @@ void R_WaterReflect_BeginFrame (void)
 	wr_plane = NULL;
 	wr_refract_pass = wr_refract_ready = wr_refract_draw = false;
 	wr_cols = 1;
+	WR_RippleBeginFrame ();
 }
 
 /* Water, not lava, slime or a teleporter: the liquid's leaf says so, or for
@@ -462,4 +561,43 @@ void R_WaterReflect_Release (void)
 {
 	R_SetWaterReflectU (0.0f, 0.0f, 0.0f, 0.0f);
 	R_SetWaterRefractU (0.0f, 0.0f, 0.0f);
+}
+
+qboolean R_WaterRipple_Active (void)
+{
+	return WaterRipple_ClampStrength (r_water_ripples.value) > 0.0f;
+}
+
+void R_WaterRipple_ParticleImpact (const vec3_t org, float strength)
+{
+	if (!R_WaterRipple_Active ())
+		return;
+	if (wr_ripple_drops_frame >= WATERRIPPLE_MAX_DROPS_FRAME)
+		return;
+	WaterRipple_Drop (&wr_ripple_sim, org[0], org[1], 2.5f, strength);
+	wr_ripple_dirty = true;
+	wr_ripple_drops_frame++;
+}
+
+qboolean R_WaterRipple_Surface (const msurface_t *fa)
+{
+	float	strength = WaterRipple_ClampStrength (r_water_ripples.value);
+
+	if (strength <= 0.0f || !wr_ripple_tex || !wr_ripple_sim.active ||
+	    r_waterpass || !fa || !fa->texinfo || !fa->texinfo->texture ||
+	    !WR_Water (fa->texinfo->texture))
+		return false;
+
+	R_BindTextureSlot (3, wr_ripple_tex);
+	R_SetWaterRippleU (0.015f * strength,
+			   1.0f / WATERRIPPLE_WORLD_SPAN,
+			   2.5f * strength,
+			   0.14f * strength);
+	return true;
+}
+
+void R_WaterRipple_Release (void)
+{
+	R_BindTextureSlot (3, gl_flat_normal_texture);
+	R_SetWaterRippleU (0.0f, 0.0f, 0.0f, 0.0f);
 }

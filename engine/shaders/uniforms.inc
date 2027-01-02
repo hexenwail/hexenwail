@@ -91,7 +91,9 @@ FRAG_UBO(0) uniform FragParams {
                                  *     y eye height above the water, z warp offset, w warp phase */
     highp vec4 u_frefract;      /* 176 water refraction (#1304 W2): x 1 on this face, y ripple
                                  *     offset, z 2 with a refraction column (0 one column) */
-};                              /* 192 bytes */
+    highp vec4 u_fripple;       /* 192 water ripple map (#1304 W3): x diffuse uv scale (0 off),
+                                 *     y 1/world_span, z reflect/refract wobble scale, w crest hi */
+};                              /* 208 bytes */
 
 #define u_eyepos              u_fscene.xyz
 #define u_time                u_fscene.w
@@ -119,4 +121,5 @@ FRAG_UBO(0) uniform FragParams {
 #define u_water_refract       u_frefract.x
 #define u_water_refract_offset u_frefract.y
 #define u_water_columns       u_frefract.z
+#define u_water_ripple        u_fripple
 #endif  /* UNIFORMS_FRAG */

@@ -160,6 +160,14 @@ void main() {
      * set on the NOPERSP twins, whose texcoord is already affine. */
     if (u_spans > 0.0) uv = SpanUV(v_texcoord, u_spans);
     if (u_turb.x > 0.0) uv = TurbUV(uv, u_turb);
+    /* Water ripple map (#1304 W3), bound on unit 3 (u_texture3) during
+     * EmitWaterPolys when r_water_ripples > 0.  Fetched before any discard. */
+    float ripple_hi = 0.0;
+    if (u_water_ripple.x > 0.0) {
+        highp vec3 rip = (texture(u_texture3, v_worldxy * u_water_ripple.y).rgb * 255.0 - 128.0) / 127.0;
+        uv += rip.xy * u_water_ripple.x;
+        ripple_hi = rip.z * u_water_ripple.w;
+    }
     /* Point-sample one mip, offset half a texel.  The qualifier alone is not
      * the look: the rasteriser had no mip chain and no bilinear blend, and
      * upstream's variant takes both away too (Ironwail gl_shaders.h, the
@@ -245,6 +253,8 @@ void main() {
     /* Added rather than multiplied, and after the alpha test, exactly where
      * sworld_frag adds its own.  uhexen2-4kcb. */
     color.rgb += matspec;
+    if (ripple_hi != 0.0)
+        color.rgb = max(color.rgb + vec3(ripple_hi), vec3(0.0));
 #ifdef WATER_REFLECTION
     if (u_water_planar > 0.0)
         color = WaterReflectBlend(color, reflection, WaterFresnel(u_water_eyeheight, v_fogdist));
