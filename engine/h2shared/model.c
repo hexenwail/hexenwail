@@ -34,6 +34,7 @@
 #include "mod_placeholder.h"
 #include "mod_alias_glow.h"
 #include "bspx.h"
+#include "bspx_lightgrid.h"
 
 /* gl_model.h's alias caps, mirrored: this loader must refuse the same
  * models the GL one does, or a map/model that is safe on one renderer
@@ -64,6 +65,7 @@ static cvar_t	external_ents = {"external_ents", "1", CVAR_ARCHIVE};
  * only for the emscripten WEB_RENDERER=software target, so the drift was easy
  * to miss: `scripts/wasm-build.sh software` is the only build that reaches it. */
 static cvar_t	external_vis  = {"external_vis", "1", CVAR_ARCHIVE};
+extern cvar_t	r_lightgrid;
 
 static byte	mod_novis[(MAX_MAP_LEAFS+7)/8];
 
@@ -84,6 +86,7 @@ void Mod_Init (void)
 {
 	Cvar_RegisterVariable (&external_ents);
 	Cvar_RegisterVariable (&external_vis);
+	Cvar_RegisterVariable (&r_lightgrid);
 	Cmd_AddCommand ("mcache", Mod_Print);
 
 	memset (mod_novis, 0xff, sizeof(mod_novis));
@@ -201,6 +204,30 @@ static void Mod_LoadLighting (lump_t *l)
 		return;
 	loadmodel->lightdata = (byte *) Hunk_AllocName (plan.bytes, "light");
 	CL_LightRead (&plan, l->filelen ? mod_base + l->fileofs : NULL, loadmodel->lightdata);
+}
+
+static void *Mod_LightGridHunkAlloc (size_t bytes, void *ctx)
+{
+	(void) ctx;
+	return Hunk_AllocName ((int)bytes, "lightgrid");
+}
+
+static void Mod_LoadLightGrid (void)
+{
+	const unsigned char	*lump;
+	long			size;
+
+	loadmodel->lightgrid = NULL;
+	lump = BSPX_FindLump (&mod_bspx, "LIGHTGRID_OCTREE", &size);
+	if (!lump || size <= 0)
+		return;
+	loadmodel->lightgrid = BSPX_LightGridParse (lump, (size_t)size, Mod_LightGridHunkAlloc, NULL);
+	if (!loadmodel->lightgrid)
+		Con_Printf ("%s: invalid BSPX LIGHTGRID_OCTREE lump (%ld bytes); ignored\n",
+			    loadmodel->name, size);
+	else
+		Con_DPrintf ("Lightgrid: BSPX LIGHTGRID_OCTREE (%u nodes, %u leafs)\n",
+			     loadmodel->lightgrid->numnodes, loadmodel->lightgrid->numleafs);
 }
 
 static void Mod_SetDrawingFlags(msurface_t *out)

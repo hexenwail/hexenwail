@@ -519,6 +519,7 @@ typedef struct qmodel_s
 	 * eviction regenerates the mesh instead of retrying the missing file. */
 	qboolean	is_placeholder;
 	const struct model_light_s *light_profile;
+	struct bspxlightgrid_s *lightgrid;	/* BSPX LIGHTGRID_OCTREE (#1304 L4) */
 
 	cache_user_t	cache;		// only access through Mod_Extradata
 } qmodel_t;

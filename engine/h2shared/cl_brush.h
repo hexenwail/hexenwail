@@ -394,6 +394,9 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 #ifdef GL_MODEL_H
 			Mod_LoadDeluxemap ();
 #endif
+#ifdef BSPX_LIGHTGRID_H
+			Mod_LoadLightGrid ();
+#endif
 			break;
 		case LUMP_PLANES:
 			mod->numplanes = n;

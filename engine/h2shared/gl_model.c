@@ -39,6 +39,7 @@
 #include "gl_texteff.h"		/* R_TextEff_Apply for per-map packs */
 #include "mdl_warp_math.h"
 #include "bspx.h"
+#include "bspx_lightgrid.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"
 #endif
@@ -82,6 +83,7 @@ static cvar_t	r_enhancedmodels_prio = {"r_enhancedmodels_priority", "md3,md5", C
  * The standard remedy for an unvised third-party map, and it needs no
  * cooperation from whoever built the BSP. */
 static cvar_t	external_vis  = {"external_vis", "1", CVAR_ARCHIVE};
+extern cvar_t	r_lightgrid;
 
 /* Spoike, Discord 2026-08-31: "replacement textures should be replacement
  * textures, nothing more", "exporters won't be aware of hexen2's rules".
@@ -206,6 +208,7 @@ void Mod_Init (void)
 	Cvar_SetCallback (&r_enhancedmodels, Mod_EnhancedModels_f);
 	Cvar_SetCallback (&r_enhancedmodels_prio, Mod_EnhancedModels_f);
 	Cvar_RegisterVariable (&external_vis);
+	Cvar_RegisterVariable (&r_lightgrid);
 	Cvar_RegisterVariable (&r_replacement_restore_alpha);
 	Cvar_RegisterVariable (&r_legacy_special_trans_alpha);
 	Cmd_AddCommand ("mcache", Mod_Print);
@@ -812,6 +815,30 @@ static void Mod_LoadDeluxemap (void)
 	loadmodel->deluxdata = (byte *) Hunk_AllocName (want, "deluxe");
 	memcpy (loadmodel->deluxdata, lump, want);
 	Con_Diagf (MAP, "Deluxemap: BSPX LIGHTINGDIR\n");
+}
+
+static void *Mod_LightGridHunkAlloc (size_t bytes, void *ctx)
+{
+	(void) ctx;
+	return Hunk_AllocName ((int)bytes, "lightgrid");
+}
+
+static void Mod_LoadLightGrid (void)
+{
+	const unsigned char	*lump;
+	long			size;
+
+	loadmodel->lightgrid = NULL;
+	lump = BSPX_FindLump (&mod_bspx, "LIGHTGRID_OCTREE", &size);
+	if (!lump || size <= 0)
+		return;
+	loadmodel->lightgrid = BSPX_LightGridParse (lump, (size_t)size, Mod_LightGridHunkAlloc, NULL);
+	if (!loadmodel->lightgrid)
+		Con_Printf ("%s: invalid BSPX LIGHTGRID_OCTREE lump (%ld bytes); ignored\n",
+			    loadmodel->name, size);
+	else
+		Con_Diagf (MAP, "Lightgrid: BSPX LIGHTGRID_OCTREE (%u nodes, %u leafs)\n",
+			   loadmodel->lightgrid->numnodes, loadmodel->lightgrid->numleafs);
 }
 
 /* The BSPX per-face lightmap lumps of the map being loaded (#1304 L4), and
