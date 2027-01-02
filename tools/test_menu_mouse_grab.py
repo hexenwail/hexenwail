@@ -100,13 +100,29 @@ int main (void)
 	/* Binding mode is still the menu. */
 	Key_SetDest (key_menubind);	assert (!captured);
 	check_buttons ();
+	/* Ironwail-style menu navigation (#3942): right-click (SDL 3 -> MOUSE2)
+	 * and mouse back (SDL 4 -> MOUSE4) are delivered without warping hover,
+	 * while middle (2) and forward (5) remain filtered outside key_menubind. */
 	for (int b = 2; b <= 5; b++)
 	{
+		const int expected[] = {0, K_MOUSE1, K_MOUSE3, K_MOUSE2, K_MOUSE4, K_MOUSE5};
 		in_debugmouse.integer = 1;
-		assert (!button (b, 1));
-		assert (strstr (trace, "not sent to Key_Event: menu navigation"));
-		button (b, 0);
-		assert (!menu_mouse_moved && !menu_mouse_buttons);
+		menu_mouse_moved = 0;
+		if (b == 3 || b == 4)
+		{
+			assert (button (b, 1) == expected[b]);
+			assert (menu_mouse_buttons == MENU_MOUSE_BUTTON(b));
+			assert (!menu_mouse_moved);
+			assert (button (b, 0) == -expected[b]);
+			assert (!menu_mouse_buttons && !menu_mouse_moved);
+		}
+		else
+		{
+			assert (!button (b, 1));
+			assert (strstr (trace, "not sent to Key_Event: menu navigation"));
+			button (b, 0);
+			assert (!menu_mouse_moved && !menu_mouse_buttons);
+		}
 	}
 	assert (!button (0, 1) && !button (6, 1));
 	menu_mouse_moved = 0;

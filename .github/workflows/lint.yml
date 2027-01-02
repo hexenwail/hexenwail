@@ -261,3 +261,6 @@ jobs:
 
       - name: Wide-FOV cubemap projections math and wiring (#1304 P4)
         run: python3 tools/test_projection.py
+
+      - name: Ironwail-style menu mouse navigation (#3942)
+        run: python3 tools/test_menu_mouse_nav.py

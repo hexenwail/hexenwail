@@ -2304,13 +2304,13 @@ void IN_SendKeyEvents (void)
 				{
 					if (Key_GetDest() != key_menubind)
 					{
-						if (key != K_MOUSE1)
-							reason = "menu navigation";
-						else
+						if (key == K_MOUSE1)
 						{
 							IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
 							menu_mouse_moved = true;
 						}
+						else if (key != K_MOUSE2 && key != K_MOUSE4)
+							reason = "menu navigation";
 					}
 					if (!reason)
 						menu_mouse_buttons |= MENU_MOUSE_BUTTON(event.button.button);
