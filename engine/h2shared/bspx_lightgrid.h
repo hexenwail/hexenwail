@@ -526,7 +526,7 @@ static inline int BSPX_LightGridSample (const bspxlightgrid_t *grid,
 		if (!isfinite (point[i]))
 			return 0;
 		g = (point[i] - grid->mins[i]) * grid->gridscale[i];
-		if (!isfinite (g) || g < -1.0f || g > (float)grid->count[i])
+		if (!isfinite (g) || g <= -1.0f || g >= (float)grid->count[i])
 			return 0;
 		fl = floorf (g);
 		tile[i] = (int)fl;

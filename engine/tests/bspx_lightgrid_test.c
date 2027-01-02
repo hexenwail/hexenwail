@@ -560,6 +560,48 @@ static void test_malformed_and_cycles (void)
 		free (t.buf);
 	}
 
+	/* INT32_MAX gridsize: (float)0x7fffffff rounds up to 2^31 (2147483648.0f),
+	 * so sampling at g == 2^31 must return 0 cleanly without float-cast-overflow UB. */
+	{
+		wbuf_t t = {0};
+		int i, styles[256];
+		float out[3] = {9.0f, 8.0f, 7.0f};
+		const float p_exact[3] = {2147483648.0f, 0.0f, 0.0f};
+		const float p_scaled[3] = {2147.483648f, 0.0f, 0.0f};
+
+		for (i = 0; i < 256; i++)
+			styles[i] = 256;
+
+		w_header (&t, 1.0f, 16.0f, 16.0f, 0x7fffffff, 2, 2, 0.0f, 0.0f, 0.0f,
+			  1, BSPX_LGNODE_LEAF | 0u, 0u);
+		w_u32 (&t, 1u);
+		w_i32 (&t, 0); w_i32 (&t, 0); w_i32 (&t, 0);
+		w_i32 (&t, 1); w_i32 (&t, 1); w_i32 (&t, 1);
+		w_cell_1 (&t, 0, 100, 100, 100);
+
+		g = parse_exact (t.buf, t.len, NULL);
+		CHECK (g != NULL, "INT32_MAX gridsize (step=1) with 1x1x1 leaf should parse");
+		if (g)
+		{
+			CHECK (BSPX_LightGridSample (g, p_exact, styles, 256, out) == 0,
+			       "INT32_MAX exact 2^31 upper edge must return 0 without UB");
+			CHECK (out[0] == 9.0f && out[1] == 8.0f && out[2] == 7.0f,
+			       "INT32_MAX upper edge touched out");
+			free (g);
+		}
+
+		put_f32_at (t.buf, 0u, 1e-6f);
+		g = parse_exact (t.buf, t.len, NULL);
+		CHECK (g != NULL, "INT32_MAX gridsize (step=1e-6) should parse");
+		if (g)
+		{
+			CHECK (BSPX_LightGridSample (g, p_scaled, styles, 256, out) == 0,
+			       "INT32_MAX scaled 2^31 upper edge must return 0 without UB");
+			free (g);
+		}
+		free (t.buf);
+	}
+
 	free (base.buf);
 }
 

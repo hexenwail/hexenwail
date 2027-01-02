@@ -49,7 +49,7 @@ FILES = (LG_H, GL_MOD_H, SW_MOD_H, CL_BRUSH_H, GL_MOD_C, SW_MOD_C,
          GL_RLIGHT, SW_RLIGHT, TEST_C, EXTENDED)
 
 ASAN_ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
-SAN = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+SAN = ["-fsanitize=address,undefined,float-cast-overflow", "-fno-sanitize-recover=all"]
 
 
 class Fail(Exception):
@@ -421,6 +421,9 @@ MUTANTS = [
     (LG_H, "sample: ignore lightstyle scaling",
      "float scale = (float)stylevalues[st] * (1.0f / 256.0f);",
      "float scale = (stylevalues[st] >= 0) ? 1.0f : 1.0f;"),
+    (LG_H, "sample: allow g == (float)INT32_MAX float-cast overflow",
+     "if (!isfinite (g) || g <= -1.0f || g >= (float)grid->count[i])",
+     "if (!isfinite (g) || g <= -1.0f || g > (float)grid->count[i])"),
     (GL_RLIGHT, "gl: ignore r_lightgrid cvar",
      "if (cl.worldmodel->lightgrid && r_lightgrid.integer &&",
      "if (cl.worldmodel->lightgrid &&"),
