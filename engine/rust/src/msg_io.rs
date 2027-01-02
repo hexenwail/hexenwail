@@ -496,6 +496,23 @@ pub unsafe extern "C" fn MSG_WriteAngle(sb: *mut SizeBufC, f: c_float) {
     unsafe { MSG_WriteByte(sb, value) };
 }
 
+/// Native H2 and HW use byte angles. JS protocol 19 sends the original
+/// float, not the 16-bit angle used in HW movement commands.
+///
+/// # Safety
+/// Uphold `MSG_WriteChar`'s contract for one byte or, if wide, four bytes.
+#[inline]
+pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, wide: bool) {
+    // SAFETY: the caller grants one reservation at the selected width.
+    unsafe {
+        if wide {
+            MSG_WriteFloat(msg, angle);
+        } else {
+            MSG_WriteAngle(msg, angle);
+        }
+    }
+}
+
 /// # Safety
 /// Uphold `MSG_WriteShort`'s contract.
 #[no_mangle]

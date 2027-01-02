@@ -95,21 +95,21 @@ pub(crate) unsafe fn update_frags(
 /// # Safety
 /// `msg` must be writable. The request flag and angle vector must remain
 /// writable and readable respectively across all the angle writes.
-pub(crate) unsafe fn write_setangle<F: Fn(f32)>(
+pub(crate) unsafe fn write_setangle(
     msg: *mut SizeBufC,
     fixangle: *mut f32,
     angles: *const [f32; 3],
-    select_writer: impl FnOnce() -> F,
+    wide_angles: impl FnOnce() -> bool,
 ) {
     // SAFETY: the request is live after the host's pitch calculation.
     if unsafe { *fixangle } == 0.0 {
         return;
     }
-    let write_angle = select_writer();
+    let wide = wide_angles();
     // SAFETY: the message and all three axes remain live until the last
     // write returns. Only then consume the request on the same player.
     unsafe {
-        crate::sv_signon::write_setangle(msg, angles, None, write_angle);
+        crate::sv_signon::write_setangle(msg, angles, None, wide);
         *fixangle = 0.0;
     }
 }

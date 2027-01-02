@@ -78,7 +78,6 @@ use crate::sv_main_ents::{SV_CleanupEnts, SV_PrepareClientEntities};
 use crate::h2_protocol::{PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
 use crate::net_loop_h2::{MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
-use crate::server_client_h2::write_angle;
 use crate::c_cast::cvt_c;
 use crate::sv_artifacts as inventory;
 
@@ -290,10 +289,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     // SAFETY: the request and angles are live after pitch calculation. Select
     // the protocol only for a pending request and keep it for all three axes.
     unsafe {
-        sv_clientdata::write_setangle(msg, &raw mut (*v).fixangle, &raw const (*v).angles, || {
-            let js = js_protocol19();
-            move |angle| write_angle(msg, angle, js)
-        });
+        sv_clientdata::write_setangle(msg, &raw mut (*v).fixangle, &raw const (*v).angles, || js_protocol19());
     }
 
     // SAFETY: the player and cache are initialized. These shared reads end

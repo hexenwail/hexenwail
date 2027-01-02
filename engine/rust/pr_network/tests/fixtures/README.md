@@ -31,9 +31,9 @@ In the Nix rust-harness shell, before retiring the live comparison, ran
 `tests/mutants.sh -- bash scripts/check-rust-pr-network.sh` (script paths
 relative to this crate and to the repository root respectively). Ran the same
 mutations with `tests/mutants.sh` against the release replay. The runner changes
-only private copies of `src/pr_network.rs` and `src/sv_baseline.rs`, checks a
-clean baseline, and requires a trace mismatch. A build failure, timeout or
-unrelated test failure is not a kill.
+only private copies of `src/pr_network.rs`, `src/sv_baseline.rs` and
+`src/msg_io.rs`, checks a clean baseline, and requires a trace mismatch.
+A build failure, timeout or unrelated test failure is not a kill.
 
 Both the live differential and frozen replay killed **14/14**:
 
@@ -43,4 +43,5 @@ Both the live differential and frozen replay killed **14/14**:
 - `gasp-threshold`, `drown-cap`, `lava-delay`, `drag`
 
 The release replay also checks `static-light` (percentage instead of absolute
-light) and `static-pose` (reversed angle axes) in the shared payload writer.
+light), `static-pose` (reversed angle axes) and `native-angle` (negated
+byte angle). `wide-angle` and `native-angle` target the shared message writer.

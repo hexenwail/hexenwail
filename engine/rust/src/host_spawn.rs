@@ -16,8 +16,7 @@ use crate::msg_io::{
 };
 use crate::pr_records::progs;
 use crate::server_client_h2::{
-    host_client, is_js19, sv, sv_globals, sv_protocol, svs, write_angle, PRINT_NORMAL,
-    PRINT_TERMONLY,
+    host_client, is_js19, sv, sv_globals, sv_protocol, svs, PRINT_NORMAL, PRINT_TERMONLY,
 };
 use crate::shared_consts::{H2_MAX_LIGHTSTYLES, JS_MAX_LIGHTSTYLES, SRC_COMMAND};
 use crate::sizebuf::{SZ_Clear, SizeBufC};
@@ -214,9 +213,7 @@ pub unsafe extern "C" fn Host_Spawn_f() {
     // SAFETY: read only the two restored angles; the client data writer
     // consumes the selected slot, player and initialized stream synchronously.
     unsafe {
-        crate::sv_signon::write_setangle(msg, &raw const (*ent).v.angles, Some(0.0), |angle| {
-            write_angle(msg, angle, js)
-        });
+        crate::sv_signon::write_setangle(msg, &raw const (*ent).v.angles, Some(0.0), js);
         SV_WriteClientdataToMessage(host_client, sv_player.cast(), msg);
         crate::sv_signon::write_stage(msg, 3);
         (*host_client).sendsignon = 1;

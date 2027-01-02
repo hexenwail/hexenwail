@@ -211,18 +211,3 @@ pub unsafe fn is_js19(protocol: i32) -> bool {
     // SAFETY: The host serializes access to the selected protocol dialect.
     crate::h2_protocol::is_js19(protocol, unsafe { svs.js_protocol19 })
 }
-
-/// # Safety
-/// `msg` must be an initialized, writable sizebuf with live backing storage
-/// and no outstanding references during the message writer's overflow path.
-#[cfg(any(feature = "sv_main_sound", feature = "cl_input"))]
-#[inline]
-pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
-    if js {
-        // SAFETY: The caller supplies the message and storage for this write.
-        unsafe { crate::msg_io::MSG_WriteFloat(msg, angle) };
-    } else {
-        // SAFETY: Same buffer contract, with the native byte encoding.
-        unsafe { crate::msg_io::MSG_WriteAngle(msg, angle) };
-    }
-}

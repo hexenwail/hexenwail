@@ -80,7 +80,6 @@ use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_appearance::entalpha_encode;
 use crate::sv_baseline as baseline;
 use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
-use crate::server_client_h2::write_angle;
 
 /// # Safety
 /// `client` must have a live writable reliable buffer; `text` must be a
@@ -957,8 +956,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
             baseline::write(
                 signon, entnum, (*b).modelindex as u16 as c_int,
                 [(*b).frame, (*b).colormap, (*b).skin, (*b).scale, (*b).drawflags, (*b).abslight].map(c_int::from),
-                (&raw const (*b).origin).cast(), (&raw const (*b).angles).cast(),
-                |a| write_angle(signon, a, js),
+                (&raw const (*b).origin).cast(), (&raw const (*b).angles).cast(), js,
             );
         }
     }
