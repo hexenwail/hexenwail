@@ -149,6 +149,10 @@ static void Mod_BrushFaces (const byte *in, const brush_step_t *step)
 		s->plane = &loadmodel->planes[face.plane];
 		s->texinfo = &loadmodel->texinfo[face.texinfo];
 		Mod_FaceLighting (s, i, face.styles, face.lightofs);
+#ifdef GL_MODEL_H
+		s->samples_hdr = (loadmodel->lightdata_hdr && s->samples && loadmodel->lightdata)
+			? loadmodel->lightdata_hdr + (s->samples - loadmodel->lightdata) / 3 : NULL;
+#endif
 		Mod_SetDrawingFlags (s);
 	}
 #ifdef GL_MODEL_H
@@ -392,6 +396,7 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 		case LUMP_LIGHTING:
 			Mod_LoadLighting (l);
 #ifdef GL_MODEL_H
+			Mod_LoadHDRLighting (l);
 			Mod_LoadDeluxemap ();
 #endif
 #ifdef BSPX_LIGHTGRID_H

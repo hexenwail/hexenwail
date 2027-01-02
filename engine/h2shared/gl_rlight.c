@@ -30,6 +30,7 @@
 #include "gl_lightprobe.h"
 #include "gl_coronas.h"	/* R_Coronas_Active (#1304 L6) */
 #include "bspx_lightgrid.h"
+#include "lm_hdr.h"
 
 cvar_t		r_lightgrid = {"r_lightgrid", "1", CVAR_ARCHIVE};
 
@@ -505,6 +506,47 @@ static void InterpolateLightmap (vec3_t color, msurface_t *surf, int ds, int dt)
 
 	if (surf->styles[0] == 255)
 		return;
+	if (surf->samples_hdr)
+	{
+		/* BSPX LIGHTING_E5BGR9 (#1304 L5): decode full floating-point
+		 * samples (1.0 == 128 in R_LightPointColor's 0..255+ scale)
+		 * and bilinearly filter without 8-bit saturation. */
+		const unsigned int *hdr = surf->samples_hdr + (size_t)(dt >> 4) * width + (ds >> 4);
+		const size_t hstep = dsfrac ? 1 : 0;
+		const size_t hline = dtfrac ? (size_t)width : 0;
+		const size_t hsize = (size_t)width * SURF_LMHEIGHT (surf);
+		const float fx = dsfrac * (1.0f / 16.0f);
+		const float fy = dtfrac * (1.0f / 16.0f);
+		float tl[3] = {0.0f, 0.0f, 0.0f}, tr[3] = {0.0f, 0.0f, 0.0f};
+		float bl[3] = {0.0f, 0.0f, 0.0f}, br[3] = {0.0f, 0.0f, 0.0f};
+		int maps;
+
+		for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
+		{
+			float factor = d_lightstylevalue[surf->styles[maps]] * 0.5f;	/* 128 / 256 */
+			float p00[3], p10[3], p01[3], p11[3];
+
+			LM_HDR_UnpackE5BGR9 (hdr[0], p00);
+			LM_HDR_UnpackE5BGR9 (hdr[hstep], p10);
+			LM_HDR_UnpackE5BGR9 (hdr[hline], p01);
+			LM_HDR_UnpackE5BGR9 (hdr[hline + hstep], p11);
+			for (c = 0; c < 3; c++)
+			{
+				tl[c] += p00[c] * factor;
+				tr[c] += p10[c] * factor;
+				bl[c] += p01[c] * factor;
+				br[c] += p11[c] * factor;
+			}
+			hdr += hsize;
+		}
+		for (c = 0; c < 3; c++)
+		{
+			float top = tl[c] + (tr[c] - tl[c]) * fx;
+			float bot = bl[c] + (br[c] - bl[c]) * fx;
+			color[c] += top + (bot - top) * fy;
+		}
+		return;
+	}
 	scale = d_lightstylevalue[surf->styles[0]];
 	if (surf->styles[1] == 255 && scale >= 0)
 	{
