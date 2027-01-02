@@ -16,7 +16,7 @@ use crate::c_cast::cvt_c;
 use crate::msg_io::{write_coords, write_floats, MSG_WriteByte, MSG_WriteChar, MSG_WriteShort};
 use crate::particle_wire::{encode_direction, Particle};
 use crate::sizebuf::SizeBufC;
-use crate::sound_bits::{packed_channel, OptionBits};
+use crate::sound_bits::{packed_channel, OptionBits, SoundField};
 
 /// sv_sound_target.h. A dropped event is not an error.
 #[repr(C)]
@@ -29,7 +29,7 @@ pub enum SoundResult {
 
 #[forbid(unsafe_code)]
 mod fields {
-    use super::{c_int, cvt_c, OptionBits, SoundResult};
+    use super::{c_int, SoundResult};
 
     pub(crate) fn validate_sound(
         channel: c_int, volume: c_int, attenuation: f32, max_channel: c_int,
@@ -49,19 +49,6 @@ mod fields {
 
     pub(crate) fn sound_center(origin: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> [f32; 3] {
         core::array::from_fn(|i| crate::sv_center::center_axis(origin[i], mins[i], maxs[i]))
-    }
-
-    // HexenWorld embeds the flags in the packed channel; Hexen II sends a
-    // separate mask. Test the final bits, not the original argument values.
-    pub(super) fn options(
-        field: c_int, bits: &OptionBits, volume: c_int, attenuation: f32, mut byte: impl FnMut(c_int),
-    ) {
-        if field & bits.volume != 0 {
-            byte(volume);
-        }
-        if field & bits.attenuation != 0 {
-            byte(cvt_c(attenuation * bits.units));
-        }
     }
 }
 
@@ -274,7 +261,11 @@ pub(crate) unsafe fn sound_options(
     volume: c_int,
     attenuation: f32,
 ) {
-    fields::options(field, bits, volume, attenuation, |byte| {
+    bits.visit(field, |option| {
+        let byte = match option {
+            SoundField::Volume => volume,
+            SoundField::Attenuation(units) => cvt_c(attenuation * units),
+        };
         // SAFETY: the caller keeps msg writable even if the first byte overflows.
         unsafe { MSG_WriteByte(msg, byte) };
     });
