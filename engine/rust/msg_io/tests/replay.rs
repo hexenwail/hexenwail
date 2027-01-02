@@ -301,6 +301,34 @@ fn coordinate_prefixes() {
 }
 
 #[test]
+fn float_prefixes() {
+    let _lock = READERS.lock().unwrap();
+    let mut data = [0; CAP];
+    let bits = [0x8000_0000u32, 0x7fc0_1234, 0x3f80_0000, 0xff80_0000];
+    let bytes = bits.map(u32::to_le_bytes);
+    let mut sb = buffer(&mut data, 0, bytes.as_flattened());
+    // SAFETY: the lock owns the cursor and the selected packet stays live.
+    unsafe {
+        for size in 0..=16 {
+            sb.cursize = size;
+            MSG_BeginReadingFrom(&raw mut sb);
+            let mut expected = bits;
+            expected[size as usize / 4..].fill(0);
+            assert_eq!(read_floats::<4>().map(f32::to_bits), expected);
+            assert_eq!((msg_readcount, msg_badread), (size / 4 * 4, i32::from(size < 16)));
+            for i in size / 4 * 4..size {
+                assert_eq!(MSG_ReadByte(), bytes.as_flattened()[i as usize] as i32);
+            }
+        }
+        MSG_BeginReadingFrom(&raw mut sb);
+        msg_badread = 1;
+        assert_eq!(read_floats::<3>().map(f32::to_bits), bits[..3]);
+        assert_eq!((msg_readcount, msg_badread), (12, 1));
+        MSG_BeginReading();
+    }
+}
+
+#[test]
 fn signed_wire_grid() {
     let _lock = READERS.lock().unwrap();
     // Each signed short is both an exact eighth-unit coordinate and an exact

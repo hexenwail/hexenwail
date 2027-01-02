@@ -23,7 +23,7 @@ use crate::lerp_flags::{FINISH, MOVESTEP, RESETANIM, RESETMOVE};
 use core::ffi::{c_char, CStr};
 use core::ptr;
 use crate::msg_io::{read_precache_path, PrecacheEntry};
-use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, read_coords, read_h2_angle,
+use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, read_coords, read_floats, read_h2_angle,
     MSG_ReadByte as byte, MSG_ReadChar as signed, MSG_ReadShort as short,
     MSG_ReadLong as long, MSG_ReadFloat as float, MSG_ReadCoord as coord,
     MSG_ReadString as string};
@@ -863,6 +863,7 @@ mod reader {
         pub(super) fn short(&self) -> i32 { unsafe { short() } }
         pub(super) fn long(&self) -> i32 { unsafe { long() } }
         pub(super) fn float(&self) -> f32 { unsafe { float() } }
+        pub(super) fn floats<const N: usize>(&self) -> [f32; N] { unsafe { read_floats() } }
         pub(super) fn coord(&self) -> f32 { unsafe { coord() } }
         pub(super) fn coords(&self) -> Vec3 { unsafe { read_coords() } }
         pub(super) fn angle(&self, js19: bool) -> f32 { unsafe { read_h2_angle(js19) } }
@@ -1352,8 +1353,8 @@ unsafe fn particles(event: ParticleEvent, hw: Option<&ParticleMap>) -> i32 {
             render!(Host_TryParticle(org, dir.as_mut_ptr(), color, count))
         }
         ParticleEvent::Effect(Particle::Bounds) => {
-            let mut min = [wire.float(), wire.float(), wire.float()];
-            let mut max = [wire.float(), wire.float(), wire.float()];
+            let mut min = wire.floats::<3>();
+            let mut max = wire.floats::<3>();
             let (color, count, effect) = particle_tail(&wire, hw);
             render!(Host_TryParticle2(org, min.as_mut_ptr(), max.as_mut_ptr(), color, effect, count))
         }
@@ -2812,7 +2813,7 @@ impl Packet {
                         // SAFETY: A live renderer model supplies this terminated name.
                         if name == unsafe { CStr::from_ptr(model.add(H2_ParseRenderer.name).cast()) } {
                             let flags = wire.short();
-                            let rgba = [wire.float(), wire.float(), wire.float(), wire.float()];
+                            let rgba = wire.floats::<4>();
                             // SAFETY: These GL layout offsets identify writable flags and RGBA fields.
                             unsafe {
                                 *model.add(H2_ParseRenderer.flags).cast::<i32>() = flags;

@@ -539,7 +539,7 @@ mod live {
         let short = || unsafe { short() };
         let float = || unsafe { float() };
         let point = || unsafe { read_coords() };
-        let vector = || [float(), float(), float()];
+        let vector = || unsafe { crate::msg_io::read_floats::<3>() };
         // SAFETY: the negotiated protocol describes the current packet.
         let (protocol, js19) = unsafe { crate::cl_parse_h2::wire_protocol() };
         let mut skin = 0.0;
