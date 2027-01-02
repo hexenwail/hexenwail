@@ -18,7 +18,7 @@ FRAG_UBO(0) uniform PpParams {
     vec4  pp_p1;	/* scale, waterwarp, time, fxaa_on */
     vec4  pp_p2;	/* rcpFrame.xy, viewdelta.xy */
     vec4  pp_p3;	/* motionblur, hdr_exposure, u_bloom_strength, js_overbright */
-    ivec4 pp_i0;	/* softemu, autoexposure */
+    ivec4 pp_i0;	/* softemu, autoexposure, postproc_mode, postproc_strength */
 };
 #define gamma		pp_p0.x
 #define contrast	pp_p0.y
@@ -36,6 +36,8 @@ FRAG_UBO(0) uniform PpParams {
 #define js_overbright	pp_p3.w
 #define softemu		pp_i0.x
 #define autoexposure	pp_i0.y	/* PP_BlitWith3DEffects only, #1304 P1 */
+#define postproc_mode	pp_i0.z	/* r_postprocshader mode (#1304 P3) */
+#define postproc_strength pp_i0.w	/* fixed-point strength * 1000 (#1304 P3) */
 
 FRAG_TEX(0) uniform sampler2D scene;
 FRAG_TEX(1) uniform sampler3D paletteLUT;
@@ -98,6 +100,73 @@ float bayer16(ivec2 c) {
     return float(v) / 256.0 - 0.5;
 }
 
+/* Configurable post-process shaders (#1304 P3, r_postprocshader).
+ * Modes match pp_shader_id_t in engine/h2shared/gl_postprocshader.h. */
+vec3 ApplyPostProcShader(vec3 c, vec2 uv, int mode, float s) {
+    vec3 outc = c;
+    if (mode == 1) {
+        /* grayscale */
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        outc = vec3(l);
+    } else if (mode == 2) {
+        /* sepia */
+        outc = vec3(dot(c, vec3(0.393, 0.769, 0.189)),
+                    dot(c, vec3(0.349, 0.686, 0.168)),
+                    dot(c, vec3(0.272, 0.534, 0.131)));
+    } else if (mode == 3) {
+        /* invert */
+        outc = vec3(1.0) - c;
+    } else if (mode == 4) {
+        /* crt scanlines + subtle vignette */
+        float scan = 0.82 + 0.18 * sin(gl_FragCoord.y * 3.14159265);
+        vec2 d = uv * 2.0 - 1.0;
+        float vig = clamp(1.0 - dot(d, d) * 0.25, 0.45, 1.0);
+        outc = c * scan * vig;
+    } else if (mode == 5) {
+        /* vignette */
+        vec2 d = uv * 2.0 - 1.0;
+        float vig = clamp(1.0 - dot(d, d) * 0.45, 0.15, 1.0);
+        outc = c * vig;
+    } else if (mode == 6) {
+        /* sharpen (5-tap unsharp mask) */
+        vec3 blur = (texture(scene, uv + vec2(rcpFrame.x, 0.0)).rgb +
+                     texture(scene, uv - vec2(rcpFrame.x, 0.0)).rgb +
+                     texture(scene, uv + vec2(0.0, rcpFrame.y)).rgb +
+                     texture(scene, uv - vec2(0.0, rcpFrame.y)).rgb) * 0.25;
+        outc = c + (c - blur) * 0.85;
+    } else if (mode == 7) {
+        /* posterize */
+        outc = floor(c * 6.0 + 0.5) / 6.0;
+    } else if (mode == 8) {
+        /* radial chromatic aberration */
+        vec2 off = (uv - vec2(0.5)) * rcpFrame * 6.0 * s;
+        outc = vec3(texture(scene, uv + off).r, c.g, texture(scene, uv - off).b);
+    } else if (mode == 9) {
+        /* Sobel edge outline overlay */
+        vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
+        float tl = dot(texture(scene, uv + vec2(-rcpFrame.x,  rcpFrame.y)).rgb, lumaW);
+        float t  = dot(texture(scene, uv + vec2(0.0,          rcpFrame.y)).rgb, lumaW);
+        float tr = dot(texture(scene, uv + vec2( rcpFrame.x,  rcpFrame.y)).rgb, lumaW);
+        float l  = dot(texture(scene, uv + vec2(-rcpFrame.x,  0.0       )).rgb, lumaW);
+        float r  = dot(texture(scene, uv + vec2( rcpFrame.x,  0.0       )).rgb, lumaW);
+        float bl = dot(texture(scene, uv + vec2(-rcpFrame.x, -rcpFrame.y)).rgb, lumaW);
+        float b  = dot(texture(scene, uv + vec2(0.0,         -rcpFrame.y)).rgb, lumaW);
+        float br = dot(texture(scene, uv + vec2( rcpFrame.x, -rcpFrame.y)).rgb, lumaW);
+        float gx = -tl - 2.0 * l - bl + tr + 2.0 * r + br;
+        float gy = -tl - 2.0 * t - tr + bl + 2.0 * b + br;
+        float edge = clamp(sqrt(gx * gx + gy * gy) * 2.5, 0.0, 1.0);
+        outc = c * (1.0 - edge);
+    } else if (mode == 10) {
+        /* nightvision phosphor green + scanline */
+        float l = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)) * 1.85 + 0.06, 0.0, 1.0);
+        float scan = 0.90 + 0.10 * sin(gl_FragCoord.y * 3.14159265);
+        vec2 d = uv * 2.0 - 1.0;
+        float vig = clamp(1.0 - dot(d, d) * 0.40, 0.25, 1.0);
+        outc = vec3(l * 0.18, l * 1.0, l * 0.24) * scan * vig;
+    }
+    return clamp(mix(c, outc, clamp(s, 0.0, 2.0)), 0.0, 1.0);
+}
+
 void main() {
     vec2 uv = v_texcoord;
     if (waterwarp > 0.0) {
@@ -140,6 +209,10 @@ void main() {
             color.rgb = pow(max(color.rgb, vec3(0.0)), vec3(gamma));
     }
     color.rgb = clamp(color.rgb, 0.0, 1.0);
+
+    if (postproc_mode > 0 && postproc_strength > 0) {
+        color.rgb = ApplyPostProcShader(color.rgb, uv, postproc_mode, float(postproc_strength) * 0.001);
+    }
 
     if (softemu > 0) {
         vec3 c = color.rgb;

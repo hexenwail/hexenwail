@@ -276,3 +276,6 @@ jobs:
 
       - name: Water ripple map simulation and wiring (#1304 W3)
         run: python3 tools/test_water_ripples.py
+
+      - name: Configurable post-process shaders under r_postprocshader (#1304 P3)
+        run: python3 tools/test_postprocshader.py
