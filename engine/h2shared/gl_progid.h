@@ -97,7 +97,7 @@ typedef enum {
 	RPROG_PROJECTION,		/* r_projection 1..6, every tier (#1304 P4) */
 	RPROG_OIT_RESOLVE,
 	RPROG_OIT_RESOLVE_MSAA,
-	RPROG_DOF,			/* r_dof, desktop GL only (GitHub #181) */
+	RPROG_DOF,			/* r_dof, every tier (GitHub #181) */
 	RPROG_SOFTEMU_LUT_MODE0,	/* compute, one per softemu_metric_t */
 	RPROG_SOFTEMU_LUT_MODE1,
 	RPROG_SOFTEMU_LUT_MODE2,

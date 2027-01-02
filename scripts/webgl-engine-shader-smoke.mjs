@@ -62,6 +62,8 @@ const PROGRAM_SPECS = [
   ['sunshaft', 'RPROG_SUNSHAFT', 'sbloom_vert', 'ssunshaft_frag'],
   // Wide-FOV cubemap projections (r_projection 1..6, #1304 P4) run on every GL tier.
   ['projection', 'RPROG_PROJECTION', 'sbloom_vert', 'sprojection_frag'],
+  // Depth of field (r_dof, #181) runs on every GL tier.
+  ['dof', 'RPROG_DOF', 'sbloom_vert', 'sdof_frag'],
   // The single-sample resolve runs on the ES tier whenever OIT does.  Its MSAA
   // twin (soit_resolve_msaa_frag) is desktop-only -- sampler2DMS is ES 3.10 --
   // and deliberately not listed.

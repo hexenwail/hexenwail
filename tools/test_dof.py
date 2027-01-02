@@ -378,12 +378,12 @@ def source_checks(t):
         if not re.search(r"Cvar_RegisterVariable\s*\(\s*&%s\s*\)" % name, pp):
             errs.append("%s: %s is never registered" % (PP, name))
 
-    # --- desktop renderer only (OpenGL + SDL_GPU -gpu), inert on GLES ---
+    # --- every tier (Desktop GL, GLES3/WebGL2, SDL_GPU -gpu) + float_color_buffer auto-focus gating ---
     nocomment = lambda x: re.sub(r"/\*.*?\*/", "", x or "", flags=re.S)
     init = function(pp, "static void PP_InitDofShader (void)") or ""
     s = squash(nocomment(init))
-    if "dof_prog=0;#ifndefUSE_GLESdof_prog=R_Program_Create(RPROG_DOF);" not in s:
-        errs.append("%s: PP_InitDofShader must leave dof_prog 0 on GLES and build RPROG_DOF on desktop" % PP)
+    if "USE_GLES" in s or "dof_prog=R_Program_Create(RPROG_DOF);" not in s:
+        errs.append("%s: PP_InitDofShader must build RPROG_DOF on every tier (including USE_GLES)" % PP)
     if ('#ifdefUSE_SDL_GPUif(R_GPU())RG_UniformBlockRegister("DofParams",&dof_params,sizeof(dof_params));'
             'else#endif{glGenBuffers_fp(1,&dof_ubo);') not in s:
         errs.append("%s: PP_InitDofShader must register DofParams under -gpu and keep dof_ubo 0 there" % PP)
@@ -391,6 +391,9 @@ def source_checks(t):
     if '#ifdefUSE_SDL_GPUif(R_GPU()){RG_UniformBlockFlushed("DofParams");return;}#endif' not in push:
         errs.append("%s: PP_PushDofParams must flush DofParams and return under -gpu" % PP)
     creates = squash(nocomment(create))
+    if ("if(gl_renderer_caps.float_color_buffer){for(i=0;i<2;i++){"
+            "if(!PP_CreateTarget(&dof_focus_fbo[i],&dof_focus_tex[i],GL_R32F,GL_RED,GL_FLOAT,1,1,GL_NEAREST,&focus_init))gotofail;}}") not in creates:
+        errs.append("%s: PP_CreateDofFBOs must gate R32F auto-focus targets on gl_renderer_caps.float_color_buffer" % PP)
     if "if(samples>1){#ifdefUSE_SDL_GPUif(!R_GPU())#endif{" not in creates:
         errs.append("%s: PP_CreateDofFBOs must skip MSAA depth copy target creation under -gpu" % PP)
     target = squash(nocomment(function(pp, "static qboolean PP_CreateTarget (")))
@@ -407,8 +410,8 @@ def source_checks(t):
             stack[-1][1] = True
         elif re.match(r"#\s*endif", d) and stack:
             stack.pop()
-    if row < 0 or ["#ifndef USE_GLES", False] not in stack:
-        errs.append("%s: the RPROG_DOF row must be inside #ifndef USE_GLES (desktop only)" % TABLE)
+    if row < 0 or ["#ifndef USE_GLES", False] in stack or ["#ifdef USE_GLES", True] in stack:
+        errs.append("%s: the RPROG_DOF row must be outside #ifndef USE_GLES (every tier)" % TABLE)
     if not re.search(r'\[RPROG_DOF\]\s*=\s*\{\s*"dof",\s*RPROG_LINK_PLAIN,\s*\{\s*'
                      r'\{\s*PP_VERT_HEADER,\s*sbloom_vert,\s*"sbloom\.vert"\s*\},\s*'
                      r'\{\s*PP_FRAG_HEADER,\s*sdof_frag,\s*"sdof\.frag"\s*\}\s*\}\s*\}', table):
@@ -450,6 +453,9 @@ def source_checks(t):
     # --- PP_DofPass hands the shader the projection and view it drew with ---
     dp = squash(nocomment(function(pp, "static qboolean PP_DofPass (void)")))
     for frag, what in (
+        ("if(!dof_fbo||pp_width<=0||pp_height<=0)returnfalse;", "dof_fbo check without blocking manual focus on focus FBOs"),
+        ("if(focus_fixed<=0.0f&&(!dof_focus_fbo[0]||!dof_focus_fbo[1]))returnfalse;", "auto-focus gate when float focus FBOs are absent"),
+        ("R_BindTextureSlot(2,dof_focus_tex[dof_focus_cur]?dof_focus_tex[dof_focus_cur]:pp_color_tex);", "fallback 2D texture on unit 2 for manual focus without float_color_buffer"),
         ("if(pp_samples>1){#ifdefUSE_SDL_GPUif(R_GPU())returnfalse;#endif", "MSAA skip under -gpu"),
         ("#ifdefUSE_SDL_GPUif(R_GPU()&&!RG_DepthSampled())returnfalse;#endif", "RG_DepthSampled gate under -gpu"),
         ("qbooleanreversed=gl_clipcontrol_able;", "reversed-Z from gl_clipcontrol_able"),
@@ -536,8 +542,19 @@ MUTANTS = [
     ("inert tier stays silent", PP, "\tif (var->integer && pp_initialized && !dof_prog)\n\t\tCon_Printf",
      "\tif (0)\n\t\tCon_Printf"),
     ("default on", PP, 'cvar_t	r_dof = {"r_dof", "0", CVAR_ARCHIVE};', 'cvar_t	r_dof = {"r_dof", "1", CVAR_ARCHIVE};'),
-    ("built on GLES", PP, "\tdof_prog = 0;\n#ifndef USE_GLES\n\tdof_prog = R_Program_Create (RPROG_DOF);",
-     "\tdof_prog = 0;\n#if 1\n\tdof_prog = R_Program_Create (RPROG_DOF);"),
+    ("gated off on GLES", PP, "\tdof_prog = R_Program_Create (RPROG_DOF);",
+     "#ifndef USE_GLES\n\tdof_prog = R_Program_Create (RPROG_DOF);\n#endif"),
+    ("auto-focus targets ungated by float_color_buffer", PP,
+     "\tif (gl_renderer_caps.float_color_buffer)\n\t{\n\t\tfor (i = 0; i < 2; i++)",
+     "\tif (1)\n\t{\n\t\tfor (i = 0; i < 2; i++)"),
+    ("auto-focus runs without focus FBOs", PP,
+     "\tif (focus_fixed <= 0.0f && (!dof_focus_fbo[0] || !dof_focus_fbo[1]))\n\t\treturn false;\n", ""),
+    ("manual focus blocked without focus FBOs", PP,
+     "\tif (!dof_fbo || pp_width <= 0 || pp_height <= 0)\n\t\treturn false;\n",
+     "\tif (!dof_fbo || !dof_focus_fbo[0] || !dof_focus_fbo[1] || pp_width <= 0 || pp_height <= 0)\n\t\treturn false;\n"),
+    ("blur pass leaves unit 2 unbound without float_color_buffer", PP,
+     "R_BindTextureSlot (2, dof_focus_tex[dof_focus_cur] ? dof_focus_tex[dof_focus_cur] : pp_color_tex);",
+     "R_BindTextureSlot (2, dof_focus_tex[dof_focus_cur]);"),
     ("DofParams not registered under -gpu", PP,
      '\t\tRG_UniformBlockRegister ("DofParams", &dof_params, sizeof(dof_params));\n', "\t\t;\n"),
     ("DofParams not flushed under -gpu", PP,
@@ -594,7 +611,15 @@ MUTANTS = [
     ("shader taps drift", SHADER, "#define DOF_TAPS	16", "#define DOF_TAPS	12"),
     ("shader ease never snaps", SHADER, "float f = (u_alpha >= 1.0) ? target : mix(prev, target, u_alpha);",
      "float f = mix(prev, target, u_alpha);"),
-    ("row on GLES", TABLE, '#ifndef USE_GLES\n\t/* gl_shader.c, desktop only: the affine', '#if 1\n\t/* gl_shader.c, desktop only: the affine'),
+    ("row desktop-only on GLES", TABLE,
+     '\t[RPROG_DOF] = { "dof", RPROG_LINK_PLAIN, {\n'
+     '\t\t{ PP_VERT_HEADER, sbloom_vert, "sbloom.vert" },\n'
+     '\t\t{ PP_FRAG_HEADER, sdof_frag, "sdof.frag" } } },\n',
+     '#ifndef USE_GLES\n'
+     '\t[RPROG_DOF] = { "dof", RPROG_LINK_PLAIN, {\n'
+     '\t\t{ PP_VERT_HEADER, sbloom_vert, "sbloom.vert" },\n'
+     '\t\t{ PP_FRAG_HEADER, sdof_frag, "sdof.frag" } } },\n'
+     '#endif\n'),
 ]
 
 

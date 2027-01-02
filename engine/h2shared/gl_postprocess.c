@@ -156,18 +156,16 @@ typedef struct {
 COMPILE_TIME_ASSERT(bloomparams_size, sizeof(bloom_params_t) == 32);
 static GLuint	bloom_dummy_vao;		/* dummy VAO required for glDrawArrays in GL 4.3 core */
 
-/* Depth of field (r_dof, GitHub #181).  Desktop renderer only (OpenGL and
- * SDL_GPU -gpu): dof_prog is never built on the ES tier, and PP_DofOn reads
- * that, so there the cvar raises nothing.  The targets exist only while r_dof
- * is on:
+/* Depth of field (r_dof, GitHub #181).  Runs on every tier (desktop GL,
+ * GLES3/WebGL2 and SDL_GPU -gpu).  The targets exist only while r_dof is on:
  *   dof_tex      the blurred scene, the scene's size and colour format
  *   dof_focus    the auto-focus distance, 1x1 R32F, ping-ponged per frame
+ *                (allocated only when float_color_buffer is available;
+ *                manual focus r_dof_focus > 0 still works without it)
  *   dof_depth    a 1x copy of the scene depth, under MSAA only (a
  *                multisampled renderbuffer cannot be sampled) */
 static GLuint	dof_prog;
-#ifndef USE_GLES
 static GLint	dof_loc_scene, dof_loc_depth, dof_loc_focus;	/* PP_InitDofShader */
-#endif
 static GLuint	dof_vao;
 static GLuint	dof_fbo, dof_tex;
 static GLuint	dof_focus_fbo[2], dof_focus_tex[2];
@@ -546,8 +544,9 @@ static cvar_t	gl_bloom_sample_size = {"gl_bloom_sample_size", "256", CVAR_ARCHIV
 static cvar_t	gl_bloom_fast_sample = {"gl_bloom_fast_sample", "0", CVAR_ARCHIVE};
 static qboolean	pp_js_display;	/* latched with the FBO layout at BeginFrame */
 
-/* Depth of field (GitHub #181), desktop renderer only (OpenGL and SDL_GPU
- * -gpu): inert on GLES/WebGL2 (PP_DofOn).
+/* Depth of field (GitHub #181), every tier (desktop GL, GLES3/WebGL2 and
+ * SDL_GPU -gpu; auto-focus r_dof_focus 0 needs float_color_buffer, while
+ * manual focus r_dof_focus > 0 works without it).
  *   r_dof           0 off, 1 on
  *   r_dof_focus     focus distance in world units; 0 = auto, the depth under
  *                   the crosshair, eased over about 0.1 s (DOF_FOCUS_TAU)
@@ -1177,11 +1176,17 @@ static qboolean PP_CreateDofFBOs (int width, int height, int samples)
 	if (!PP_CreateTarget (&dof_fbo, &dof_tex, color_fmt, GL_RGBA, color_type,
 				 width, height, GL_NEAREST, NULL))
 		goto fail;
-	for (i = 0; i < 2; i++)
+	/* Auto-focus targets are 1x1 R32F (EXT_color_buffer_float on ES/WebGL2).
+	 * Without float colour render targets, leave them 0: manual focus
+	 * (r_dof_focus > 0) still works while auto-focus returns false cleanly. */
+	if (gl_renderer_caps.float_color_buffer)
 	{
-		if (!PP_CreateTarget (&dof_focus_fbo[i], &dof_focus_tex[i], GL_R32F, GL_RED, GL_FLOAT,
-					 1, 1, GL_NEAREST, &focus_init))
-			goto fail;
+		for (i = 0; i < 2; i++)
+		{
+			if (!PP_CreateTarget (&dof_focus_fbo[i], &dof_focus_tex[i], GL_R32F, GL_RED, GL_FLOAT,
+						 1, 1, GL_NEAREST, &focus_init))
+				goto fail;
+		}
 	}
 
 	if (samples > 1)
@@ -1777,15 +1782,12 @@ static void PP_PushParams (void)
 	GL_BindBufferBase(GL_UNIFORM_BUFFER, PP_FRAG_UBO_BINDING, pp_frag_ubo);
 }
 
-/* r_dof's program, block and VAO.  Desktop renderer only (OpenGL and SDL_GPU
- * -gpu): the ES tier has no row for RPROG_DOF, leaving dof_prog 0 so r_dof
- * is inert there.  Optional, like bloom: a failure costs the effect, not the
- * chain. */
+/* r_dof's program, block and VAO, on every tier (desktop GL, GLES3/WebGL2
+ * and SDL_GPU -gpu).  Optional, like bloom: a failure costs the effect, not
+ * the chain. */
 static void PP_InitDofShader (void)
 {
 	dof_attempted = true;
-	dof_prog = 0;
-#ifndef USE_GLES
 	dof_prog = R_Program_Create (RPROG_DOF);
 	if (!dof_prog)
 		return;
@@ -1811,19 +1813,21 @@ static void PP_InitDofShader (void)
 		glBufferData_fp (GL_UNIFORM_BUFFER, sizeof(dof_params_t), NULL, GL_DYNAMIC_DRAW);
 		GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
 	}
-#endif	/* !USE_GLES */
 }
 
-/* r_dof rebuilds like r_bloom, and says so where it cannot run (GLES/WebGL2),
- * rather than be set and silently do nothing.  Only once the chain is up:
- * before that dof_prog is not built yet anywhere. */
+/* r_dof rebuilds like r_bloom, and says so if its shader failed to build
+ * or if auto-focus lacks float colour targets, rather than silently doing
+ * nothing.  Only once the chain is up: before that dof_prog is not built
+ * yet anywhere. */
 static void PP_DofChanged (cvar_t *var)
 {
 	PP_FormatChanged (var);
 	if (var->integer && pp_initialized && !dof_attempted)
 		PP_InitDofShader ();
 	if (var->integer && pp_initialized && !dof_prog)
-		Con_Printf ("r_dof: depth of field is unavailable on this renderer (desktop renderer only)\n");
+		Con_Printf ("r_dof: depth of field is unavailable on this renderer\n");
+	else if (var->integer && pp_initialized && !gl_renderer_caps.float_color_buffer)
+		Con_Printf ("r_dof: floating-point render targets unavailable; auto-focus disabled (set r_dof_focus > 0 for manual focus)\n");
 }
 static void PP_PushDofParams (void)
 {
@@ -4543,7 +4547,11 @@ static qboolean PP_DofPass (void)
 	float		za, zb, zfar, focus_fixed;
 	qboolean	reversed = gl_clipcontrol_able;
 
-	if (!dof_fbo || !dof_focus_fbo[0] || !dof_focus_fbo[1] || pp_width <= 0 || pp_height <= 0)
+	if (!dof_fbo || pp_width <= 0 || pp_height <= 0)
+		return false;
+
+	focus_fixed = DOF_ManualFocus (r_dof_focus.value);
+	if (focus_fixed <= 0.0f && (!dof_focus_fbo[0] || !dof_focus_fbo[1]))
 		return false;
 
 	/* The projection R_SetupGL builds: NEARCLIP 4 there, the far plane
@@ -4581,7 +4589,6 @@ static qboolean PP_DofPass (void)
 	if (!depth)
 		return false;
 
-	focus_fixed = DOF_ManualFocus (r_dof_focus.value);
 	dof_params.p0[0] = za;
 	dof_params.p0[1] = zb;
 	dof_params.p0[2] = DOF_ViewmodelCutoff (reversed, gldepthmin, gldepthmax, za, zb);
@@ -4629,7 +4636,10 @@ static qboolean PP_DofPass (void)
 
 	dof_params.p2[2] = 0.0f;
 	dof_params.p2[3] = 0.0f;
-	R_BindTextureSlot (2, dof_focus_tex[dof_focus_cur]);
+	/* In manual-focus mode without float_color_buffer, dof_focus_tex is 0;
+	 * bind pp_color_tex on unit 2 so WebGL2/ANGLE never see an unbound
+	 * sampler2D (u_focus is not read when u_focus_fixed > 0). */
+	R_BindTextureSlot (2, dof_focus_tex[dof_focus_cur] ? dof_focus_tex[dof_focus_cur] : pp_color_tex);
 	R_SetViewport (0, 0, pp_width, pp_height);
 	R_BindFramebuffer (GL_FRAMEBUFFER, dof_fbo);
 	PP_PushDofParams ();
