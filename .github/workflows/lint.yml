@@ -288,3 +288,6 @@ jobs:
 
       - name: SDL_GPU graphics program deletion and R_DeleteProgram routing (#77)
         run: python3 tools/test_rg_program_delete.py
+
+      - name: Software renderer fullbright colormap and wiring (#12)
+        run: python3 tools/test_soft_fullbrights.py

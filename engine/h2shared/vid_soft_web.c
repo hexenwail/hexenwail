@@ -30,6 +30,7 @@
 #include "web_canvas.h"
 #include "sdl_inc.h"
 #include "menu_pointer.h"
+#include "soft_colormap.h"
 
 #include <emscripten/emscripten.h>
 
@@ -60,8 +61,25 @@ cvar_t		_enable_mouse = {"_enable_mouse", "1", CVAR_ARCHIVE};
 byte		globalcolormap[VID_GRADES * 256];
 byte		lastglobalcolor = 0;
 byte		*lastsourcecolormap = NULL;
+/* Fixed backing store for vid.colormap so entities holding e->colormap ==
+ * vid.colormap pick up live gl_fullbrights toggles without stale pointers. */
+static byte	soft_colormap[VID_GRADES * 256];
+static byte	soft_basepal[768];
+static qboolean	soft_basepal_valid;
 unsigned short	d_8to16table[256];
 unsigned int	d_8to24table[256];
+
+void VID_RebuildColormap (void)
+{
+	if (!host_colormap)
+		return;
+	CM_BuildSoftwareColormap (soft_colormap, host_colormap,
+				  soft_basepal_valid ? soft_basepal : NULL,
+				  vid.fullbright, gl_fullbrights.integer);
+	lastsourcecolormap = NULL;
+	if (d_pzbuffer)
+		D_FlushCaches ();
+}
 
 /* 0 = automatic, positive values select a rung of the software ladder. */
 static cvar_t	vid_soft_mode = {"vid_soft_mode", "0", CVAR_ARCHIVE};
@@ -177,10 +195,19 @@ void VID_Init (const unsigned char *palette)
 	 * set the GL build publishes, whichever renderer is linked. */
 	R_SoftWebInitCvars ();
 
+	if (palette)
+	{
+		memcpy (soft_basepal, palette, sizeof(soft_basepal));
+		soft_basepal_valid = true;
+	}
 	vid.maxwarpwidth = WARP_WIDTH;
 	vid.maxwarpheight = WARP_HEIGHT;
-	vid.colormap = host_colormap;
-	vid.fullbright = 256 - LittleLong (*((int *)vid.colormap + 2048));
+	vid.colormap = soft_colormap;
+	vid.fullbright = CM_FullbrightStart (host_colormap, host_colormapsize);
+	CM_BuildSoftwareColormap (soft_colormap, host_colormap,
+				  soft_basepal_valid ? soft_basepal : NULL,
+				  vid.fullbright, gl_fullbrights.integer);
+	lastsourcecolormap = NULL;
 
 	failure = Soft_CreateWindow ();
 	if (failure)

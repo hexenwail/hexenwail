@@ -33,6 +33,7 @@
  */
 
 #include "quakedef.h"
+#include "soft_colormap.h"
 
 /* --- read by the software build ---------------------------------------
  *
@@ -65,6 +66,9 @@ cvar_t	r_wateralpha = {"r_wateralpha", "0.33", CVAR_ARCHIVE};
 cvar_t	gl_waterwarp_speed = {"gl_waterwarp_speed", "0.5", CVAR_ARCHIVE};
 cvar_t	gl_waterwarp_amount = {"gl_waterwarp_amount", "0.5", CVAR_ARCHIVE};
 
+/* Read by vid_soft_web.c (VID_RebuildColormap): live fullbright toggle (#12). */
+cvar_t	gl_fullbrights = {"gl_fullbrights", "1", CVAR_ARCHIVE};
+
 /* The demo playback bar (uhexen2-itie).  gl_screen.c owns the cvar in the GL
  * build; the software build swaps that file for screen.c, which draws its own
  * copy of the bar (GitHub #123), so the cvar lives here.  Default matches
@@ -95,7 +99,6 @@ cvar_t	r_softemu_dither_texture = {"r_softemu_dither_texture", "1.0", CVAR_ARCHI
 cvar_t	r_softemu_lightmap_banding = {"r_softemu_lightmap_banding", "-1", CVAR_ARCHIVE};
 cvar_t	r_softemu_metric = {"r_softemu_metric", "-1", CVAR_ARCHIVE};
 cvar_t	r_lightmap_bicubic = {"r_lightmap_bicubic", "0", CVAR_ARCHIVE};
-cvar_t	gl_fullbrights = {"gl_fullbrights", "1", CVAR_ARCHIVE};
 cvar_t	gl_glows = {"gl_glows", "1", CVAR_ARCHIVE};
 cvar_t	gl_glow_intensity = {"gl_glow_intensity", "1", CVAR_ARCHIVE};
 cvar_t	gl_fxaa = {"gl_fxaa", "0", CVAR_ARCHIVE};
@@ -111,6 +114,12 @@ cvar_t	gl_coloredlight = {"gl_coloredlight", "1", CVAR_ARCHIVE};
  * backend -- it is per-build identity, not a player setting.  See the
  * EXCEPTIONS entry in tools/test_soft_cvar_defaults.py.  GitHub #103. */
 cvar_t	r_renderer = {"r_renderer", "software", CVAR_ARCHIVE};
+
+static void R_Fullbrights_f (cvar_t *var)
+{
+	(void) var;
+	VID_RebuildColormap ();
+}
 
 /*
 ================
@@ -147,6 +156,7 @@ void R_SoftWebInitCvars (void)
 	Cvar_RegisterVariable (&gl_particles);
 	Cvar_RegisterVariable (&r_drawparticles);
 	Cvar_RegisterVariable (&gl_fullbrights);
+	Cvar_SetCallback (&gl_fullbrights, R_Fullbrights_f);
 	Cvar_RegisterVariable (&gl_glows);
 	Cvar_RegisterVariable (&gl_glow_intensity);
 	Cvar_RegisterVariable (&gl_fxaa);

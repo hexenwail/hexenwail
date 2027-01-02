@@ -17,6 +17,8 @@
 #endif
 
 byte *r_warpbuffer, *d_viewbuffer, *host_colormap = globalcolormap;
+long host_colormapsize = sizeof(globalcolormap);
+cvar_t gl_fullbrights = {"gl_fullbrights", "1", CVAR_ARCHIVE};
 short *d_pzbuffer;
 int screenwidth, glwidth, glheight;
 qboolean r_dowarp;
