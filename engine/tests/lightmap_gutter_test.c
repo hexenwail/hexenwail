@@ -257,6 +257,13 @@ static int CheckFillGutterCalls (const char *gl_rsurf)
 	const char	*body, *end;
 
 	if (!strstr(gl_rsurf,
+		    "static void LM_FillGutterBpp (byte *block, int stride, int smax, int tmax, int bpp)"))
+	{
+		fprintf(stderr, "lightmap gutter: LM_FillGutterBpp not defined\n");
+		return 1;
+	}
+
+	if (!strstr(gl_rsurf,
 		    "static void LM_FillGutter (byte *block, int stride, int smax, int tmax)"))
 	{
 		fprintf(stderr, "lightmap gutter: LM_FillGutter not defined\n");
@@ -276,14 +283,15 @@ static int CheckFillGutterCalls (const char *gl_rsurf)
 			"R_BuildLightMap does not fill the gutter"))
 		return 1;
 
-	/* The GPU lightstyles layers (#439) are built by the same shape. */
+	/* The GPU lightstyles layers (#439) are always 4-Bpp RGBA8 even when
+	 * lightmap_bytes is 8 (RGBA16F), so LM_BuildRawLayer pins bpp=4. */
 	body = FindFunctionBody(gl_rsurf,
 		"static void LM_BuildRawLayer (const msurface_t *surf, int map, byte *block, int stride)",
 		"LM_BuildRawLayer", &end);
 	if (!body)
 		return 1;
-	if (TextInRange(body, end, "LM_FillGutter (block, stride, smax, tmax);",
-			"LM_BuildRawLayer does not fill the gutter"))
+	if (TextInRange(body, end, "LM_FillGutterBpp (block, stride, smax, tmax, 4);",
+			"LM_BuildRawLayer does not fill the 4-Bpp gutter"))
 		return 1;
 
 	return 0;

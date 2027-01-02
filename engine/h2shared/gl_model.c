@@ -40,6 +40,7 @@
 #include "mdl_warp_math.h"
 #include "bspx.h"
 #include "bspx_lightgrid.h"
+#include "lm_hdr.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"
 #endif
@@ -731,6 +732,58 @@ static void Mod_LoadLighting (lump_t *l)
 	}
   _load_internal:
 	Mod_LoadMapLighting (l);
+}
+
+/*
+=================
+Mod_LoadHDRLighting
+
+Preserve the raw packed E5BGR9 samples from a BSPX LIGHTING_E5BGR9 lump
+alongside the 8-bit lightdata fallback (#1304 L5).  Kept separate from
+Mod_LoadLighting so legacy 8-bit paths (deluxemaps, fallback format, software
+lighting) continue working unchanged while HDR lightmap formats read the full
+unclamped floating-point samples.
+=================
+*/
+static void Mod_LoadHDRLighting (const lump_t *l)
+{
+	const unsigned char *packed = NULL;
+	long n;
+
+	loadmodel->lightdata_hdr = NULL;
+	if (mod_lightsamples <= 0 || !loadmodel->lightdata)
+		return;
+	if (!gl_coloredlight.integer && l->filelen > 0)
+		return;
+
+	n = BSPX_PackedLighting (&mod_bspx, l->filelen, &packed);
+	if (n < 0)
+	{
+		long rgbsize = 0;
+		/* Mod_LoadMapLighting already warned when RGBLIGHTING was absent. */
+		if (BSPX_FindLump (&mod_bspx, "RGBLIGHTING", &rgbsize))
+			Con_Printf ("%s: invalid BSPX LIGHTING_E5BGR9 size; ignored\n", loadmodel->name);
+		return;
+	}
+	if (n == 0 || !packed)
+		return;
+	if (n != mod_lightsamples)
+	{
+		Con_Printf ("%s: BSPX LIGHTING_E5BGR9 has %ld samples, expected %ld; ignored\n",
+			    loadmodel->name, n, mod_lightsamples);
+		return;
+	}
+	if (!LM_HDR_SamplesFit (n))
+	{
+		Con_Printf ("%s: BSPX LIGHTING_E5BGR9 too large (%ld samples); ignored\n",
+			    loadmodel->name, n);
+		return;
+	}
+
+	loadmodel->lightdata_hdr = (unsigned int *) Hunk_AllocName ((int)(n * 4), "lighthdr");
+	LM_HDR_CopyWordsLE (packed, loadmodel->lightdata_hdr, n);
+	loadmodel->haslit = true;
+	Con_Diagf (MAP, "Lighting: HDR from BSPX LIGHTING_E5BGR9 (%ld samples)\n", n);
 }
 
 /*

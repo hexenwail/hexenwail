@@ -34,6 +34,7 @@
 #include "gl_lightcluster.h"
 #include "r_dlightmark.h"
 #include "lm_ceiling.h"
+#include "lm_hdr.h"
 #include "texteff.h"
 #include "gl_texteff.h"		/* R_TextEff_BindWorldTexture (#809) */
 #include "gl_waterreflect.h"	/* R_WaterReflect_Refracts (#1304 W2) */
@@ -53,9 +54,18 @@ extern float r_fog_color[3];
 
 int		gl_lightmap_format = GL_RGBA;
 cvar_t		gl_lightmapfmt = {"gl_lightmapfmt", "GL_RGBA", CVAR_NONE};
-static const int lightmap_bytes = 4;	/* all atlas layers are RGBA8 */
-static int	lightmap_internalformat = 0x8058;	// GL_RGBA8: sized internal format for glTexImage2D
+cvar_t		r_lightmap_format = {"r_lightmap_format", "", CVAR_ARCHIVE};
+static int	lm_active_fmt = LM_HDR_FMT_RGBA8;
+static int	lightmap_bytes = 4;	/* 4 for RGBA8/RGB9_E5, 8 for RGBA16F */
+static int	lightmap_internalformat = GL_RGBA8;	/* GL_RGBA8, GL_RGB9_E5, or GL_RGBA16F */
+static GLenum	lightmap_upload_format = GL_RGBA;	/* GL_RGBA or GL_RGB (RGB9_E5) */
+static GLenum	lightmap_upload_type = GL_UNSIGNED_BYTE;/* UBYTE, UINT_5_9_9_9_REV, or HALF_FLOAT */
 GLuint		lightmap_textures[MAX_LIGHTMAPS];
+
+static qboolean GL_LM_IsHDR (void)
+{
+	return lm_active_fmt != LM_HDR_FMT_RGBA8;
+}
 
 static void RSurf_Finish (void)
 {
@@ -218,9 +228,10 @@ static int	allocated[MAX_LIGHTMAPS][BLOCK_WIDTH];
  * WASM build's linear memory.  Sized at 4 bytes/texel regardless of the
  * current lightmap_bytes, because gl_lightmapfmt can change lightmap_bytes
  * at runtime and every index into this buffer scales by it.  uhexen2-vfvh. */
-#define LM_PAGE_BYTES	(BLOCK_WIDTH * BLOCK_HEIGHT * 4)
+static size_t		lightmap_page_bytes = BLOCK_WIDTH * BLOCK_HEIGHT * 4;
 static byte		*lightmaps;
 static unsigned int	lightmap_pages_alloced;
+static float		*blocklightshdr;	/* allocated on first HDR lightmap build (#1304 L5) */
 
 /* Lightmap atlas — all pages in one 2D texture, a fixed 8 columns wide by
  * however many rows the loaded map needs (256x256 pages, so 2048 x N*256).
@@ -255,8 +266,11 @@ static qboolean LM_EnsurePages (unsigned int pages)
 {
 	byte		*grown;
 	unsigned int	want;
+	size_t		need_page_bytes = (size_t)BLOCK_WIDTH * BLOCK_HEIGHT * (size_t)lightmap_bytes;
+	qboolean	bpp_grew = (need_page_bytes > lightmap_page_bytes);
+	size_t		new_page_bytes = bpp_grew ? need_page_bytes : lightmap_page_bytes;
 
-	if (pages <= lightmap_pages_alloced)
+	if (pages <= lightmap_pages_alloced && !bpp_grew)
 		return true;
 	if (pages > MAX_LIGHTMAPS)
 		return false;
@@ -267,17 +281,21 @@ static qboolean LM_EnsurePages (unsigned int pages)
 	if (want > MAX_LIGHTMAPS)
 		want = MAX_LIGHTMAPS;
 
-	grown = (byte *) realloc (lightmaps, (size_t)want * LM_PAGE_BYTES);
+	grown = (byte *) realloc (lightmaps, (size_t)want * new_page_bytes);
 	if (!grown)
 		return false;
 
-	/* Zero the fresh tail: the static array this replaced was BSS, and
-	 * gaps between packed surfaces are never written by R_BuildLightMap
-	 * but can still be reached by bilinear taps at page edges. */
-	memset (grown + (size_t)lightmap_pages_alloced * LM_PAGE_BYTES, 0,
-		(size_t)(want - lightmap_pages_alloced) * LM_PAGE_BYTES);
+	/* Zero the fresh tail (or the whole store when page pitch grew from
+	 * 4 to 8 bytes/texel): gaps between packed surfaces are never written
+	 * by R_BuildLightMap but can still be reached by bilinear taps. */
+	if (bpp_grew)
+		memset (grown, 0, (size_t)want * new_page_bytes);
+	else
+		memset (grown + (size_t)lightmap_pages_alloced * new_page_bytes, 0,
+			(size_t)(want - lightmap_pages_alloced) * new_page_bytes);
 
 	lightmaps = grown;
+	lightmap_page_bytes = new_page_bytes;
 	lightmap_pages_alloced = want;
 	return true;
 }
@@ -684,7 +702,80 @@ void GL_SetupLightmapFmt (void)
 		Cvar_SetQuick (&gl_lightmapfmt, "GL_RGBA");
 
 	gl_lightmap_format = GL_RGBA;
-	lightmap_internalformat = 0x8058;	/* GL_RGBA8 */
+	lightmap_internalformat = GL_RGBA8;
+	lightmap_upload_format = GL_RGBA;
+	lightmap_upload_type = GL_UNSIGNED_BYTE;
+	lightmap_bytes = 4;
+	lm_active_fmt = LM_HDR_FMT_RGBA8;
+}
+
+static qboolean LM_HasHDRLightdata (void)
+{
+	int	j;
+
+	for (j = 1; j < MAX_MODELS; j++)
+	{
+		qmodel_t *m = cl.model_precache[j];
+		if (!m)
+			break;
+		if (m->name[0] != '*' && m->type == mod_brush && m->lightdata_hdr)
+			return true;
+	}
+	return false;
+}
+
+static int LM_IsSDLGPU (void)
+{
+#ifdef USE_SDL_GPU
+	return R_GPU () ? 1 : 0;
+#else
+	return 0;
+#endif
+}
+
+static void LM_ApplyFormat (int fmt)
+{
+	lm_active_fmt = fmt;
+	lightmap_bytes = LM_HDR_FormatBytes (fmt);
+	switch (fmt)
+	{
+	case LM_HDR_FMT_RGB9_E5:
+		lightmap_internalformat = GL_RGB9_E5;
+		lightmap_upload_format = GL_RGB;
+		lightmap_upload_type = GL_UNSIGNED_INT_5_9_9_9_REV;
+		break;
+	case LM_HDR_FMT_RGBA16F:
+		lightmap_internalformat = GL_RGBA16F;
+		lightmap_upload_format = GL_RGBA;
+		lightmap_upload_type = GL_HALF_FLOAT;
+		break;
+	default:
+		lm_active_fmt = LM_HDR_FMT_RGBA8;
+		lightmap_bytes = 4;
+		lightmap_internalformat = GL_RGBA8;
+		lightmap_upload_format = GL_RGBA;
+		lightmap_upload_type = GL_UNSIGNED_BYTE;
+		break;
+	}
+}
+
+static void LM_SelectFormat (void)
+{
+	int	parsed = LM_HDR_ParseFormat (r_lightmap_format.string);
+	int	is_gpu = LM_IsSDLGPU ();
+	int	resolved;
+
+	if (parsed < 0)
+	{
+		Con_Printf ("Unknown r_lightmap_format \"%s\" (expected auto, rgba8, rgb9e5, rgba16f); using auto\n",
+			    r_lightmap_format.string);
+		parsed = LM_HDR_FMT_AUTO;
+	}
+	if (parsed == LM_HDR_FMT_RGB9_E5 && is_gpu)
+		Con_DPrintf ("r_lightmap_format rgb9e5: using RGBA16F on SDL_GPU\n");
+
+	resolved = LM_HDR_ResolveFormat (parsed, LM_HasHDRLightdata () ? 1 : 0, is_gpu);
+	LM_ApplyFormat (resolved);
 }
 
 /*
@@ -713,9 +804,8 @@ would be its own seam.  Cost is the perimeter, against the area the caller has
 already written.  uhexen2-jwzf.
 ================
 */
-static void LM_FillGutter (byte *block, int stride, int smax, int tmax)
+static void LM_FillGutterBpp (byte *block, int stride, int smax, int tmax, int bpp)
 {
-	const int	bpp = lightmap_bytes;
 	const size_t	padw = (size_t)(smax + LM_GUTTER * 2) * bpp;
 	byte		*row, *last;
 	int		i, g;
@@ -743,6 +833,11 @@ static void LM_FillGutter (byte *block, int stride, int smax, int tmax)
 	last = block + (size_t)(tmax - 1) * stride - (size_t)LM_GUTTER * bpp;
 	for (g = 1; g <= LM_GUTTER; g++)
 		memcpy (last + (size_t)g * stride, last, padw);
+}
+
+static void LM_FillGutter (byte *block, int stride, int smax, int tmax)
+{
+	LM_FillGutterBpp (block, stride, smax, tmax, lightmap_bytes);
 }
 
 /* One style's raw samples for a surface, at 1x, into a block that has the
@@ -774,6 +869,208 @@ static void LM_BuildRawLayer (const msurface_t *surf, int map, byte *block, int 
 			dest[3] = surf->styles[map];
 		}
 	}
+	LM_FillGutterBpp (block, stride, smax, tmax, 4);
+}
+
+/* CPU dynamic lights into the floating-point HDR accumulator (#1304 L5), used
+ * on GLES3/WebGL2 or when clustered lighting is off.  Matches R_AddDynamicLights'
+ * geometry and brightness scale (1.0 == 127.5 in 8-bit lightmap units, so
+ * 255 == 2.0) without 8-bit saturation or integer overflow. */
+static void LM_AddDynamicLightsHDR (msurface_t *surf, float *hdr)
+{
+	int		lnum, sd, td;
+	float		dist, rad, minlight;
+	vec3_t		impact, hlocal, lorg;
+	int		s, t, i, smax, tmax;
+	mtexinfo_t	*tex;
+	float		hstep[2];
+	qboolean	known;
+	int		word;
+	unsigned int	pending;
+	const float	scale = 1.0f / 127.5f;
+
+	smax = SURF_LMWIDTH (surf);
+	tmax = SURF_LMHEIGHT (surf);
+	tex = surf->texinfo;
+	if (surf->lm && surf->lm->decoupled)
+	{
+		hstep[0] = surf->lm->unitsper[0];
+		hstep[1] = surf->lm->unitsper[1];
+	}
+	else
+	{
+		float sstep = surf->lm ? (float)(1 << surf->lm->shift) : 16.0f;
+		hstep[0] = sstep;
+		hstep[1] = sstep;
+	}
+
+	for (word = 0; word < DLIGHTBITS_WORDS; word++)
+	for (pending = surf->dlightbits[word]; pending; pending &= pending - 1)
+	{
+		float	cr, cg, cb;
+
+		lnum = word * 32 + R_FirstDlightBit (pending);
+		rad = cl_dlights[lnum].radius;
+		known = R_DlightSurfaceOrigin (surf, lnum, cl_dlights[lnum].origin, lorg);
+		dist = DotProduct (lorg, surf->plane->normal) - surf->plane->dist;
+		if (known && r_dlight_occlusion.integer >= 1 && !(surf->flags & SURF_DRAWTURB) &&
+		    ((surf->flags & SURF_PLANEBACK) ? -dist : dist) < -DLIGHT_PLANE_EPSILON)
+			continue;
+		rad -= fabs (dist);
+		minlight = cl_dlights[lnum].minlight;
+		if (rad < minlight)
+			continue;
+		minlight = rad - minlight;
+
+		for (i = 0; i < 3; i++)
+			impact[i] = lorg[i] - surf->plane->normal[i] * dist;
+
+		if (surf->lm && surf->lm->decoupled)
+		{
+			hlocal[0] = (DotProduct (impact, surf->lm->vecs[0]) + surf->lm->vecs[0][3]) * hstep[0];
+			hlocal[1] = (DotProduct (impact, surf->lm->vecs[1]) + surf->lm->vecs[1][3]) * hstep[1];
+		}
+		else
+		{
+			hlocal[0] = DotProduct (impact, tex->vecs[0]) + tex->vecs[0][3] - surf->texturemins[0];
+			hlocal[1] = DotProduct (impact, tex->vecs[1]) + tex->vecs[1][3] - surf->texturemins[1];
+		}
+
+		cr = cl_dlights[lnum].color[0] * scale;
+		cg = cl_dlights[lnum].color[1] * scale;
+		cb = cl_dlights[lnum].color[2] * scale;
+
+		for (t = 0; t < tmax; t++)
+		{
+			float *bl;
+			td = (int)(hlocal[1] - t * hstep[1]);
+			if (td < 0) td = -td;
+			if (td >= minlight)
+				continue;
+			bl = hdr + (size_t)t * smax * 3;
+			for (s = 0; s < smax; s++, bl += 3)
+			{
+				sd = (int)(hlocal[0] - s * hstep[0]);
+				if (sd < 0) sd = -sd;
+				dist = (float)((sd > td) ? (sd + (td >> 1)) : (td + (sd >> 1)));
+				if (dist < minlight)
+				{
+					float b = rad - dist;
+					if (cl_dlights[lnum].dark)
+					{
+						bl[0] = fmaxf (0.0f, bl[0] - b * cr);
+						bl[1] = fmaxf (0.0f, bl[1] - b * cg);
+						bl[2] = fmaxf (0.0f, bl[2] - b * cb);
+					}
+					else
+					{
+						bl[0] += b * cr;
+						bl[1] += b * cg;
+						bl[2] += b * cb;
+					}
+				}
+			}
+		}
+	}
+}
+
+/* HDR lightmap builder for GL_RGB9_E5 and GL_RGBA16F (#1304 L5).
+ * Accumulates BSPX LIGHTING_E5BGR9 (or LDR fallback samples when forced via
+ * r_lightmap_format) in unclamped linear float, adds CPU dlights if needed,
+ * applies the shader overbright pre-scale (0.5 when gl_overbright is on so
+ * lm * u_overbright == linear light), packs without clamping, and fills the
+ * LM_GUTTER border. */
+static void LM_BuildHDRLightMap (msurface_t *surf, byte *dest, int stride)
+{
+	byte		*block = dest;
+	const int	smax = SURF_LMWIDTH (surf);
+	const int	tmax = SURF_LMHEIGHT (surf);
+	const int	size = smax * tmax;
+	const float	out_scale = (gl_overbright.integer && !r_fullbright.integer) ? 0.5f : 1.0f;
+	int		i, j, maps;
+	float		*bl;
+
+	if (!blocklightshdr)
+	{
+		blocklightshdr = (float *) malloc ((size_t)BLOCK_WIDTH * BLOCK_HEIGHT * 3 * sizeof(float));
+		if (!blocklightshdr)
+			Sys_Error ("LM_BuildHDRLightMap: out of memory");
+	}
+
+	surf->cached_dlight = (surf->dlightframe == r_framecount);
+
+	if (r_fullbright.integer || !cl.worldmodel->lightdata)
+	{
+		const float fb = 1.0f / out_scale;
+		for (i = 0; i < size * 3; i++)
+			blocklightshdr[i] = fb;
+	}
+	else
+	{
+		memset (blocklightshdr, 0, (size_t)size * 3 * sizeof(float));
+		if (surf->samples_hdr && surf->styles[0] != 255)
+		{
+			const unsigned int *src = surf->samples_hdr;
+			for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
+			{
+				const float fscale = (float)d_lightstylevalue[surf->styles[maps]] * (1.0f / 256.0f);
+				for (i = 0; i < size; i++)
+				{
+					float rgb[3];
+					LM_HDR_UnpackE5BGR9 (src[i], rgb);
+					blocklightshdr[i * 3 + 0] += rgb[0] * fscale;
+					blocklightshdr[i * 3 + 1] += rgb[1] * fscale;
+					blocklightshdr[i * 3 + 2] += rgb[2] * fscale;
+				}
+				src += size;
+			}
+		}
+		else if (surf->samples && surf->styles[0] != 255)
+		{
+			const byte *src = surf->samples;
+			const int channels = size * 3;
+			for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
+			{
+				const float fscale = (float)d_lightstylevalue[surf->styles[maps]] * (1.0f / (127.5f * 256.0f));
+				for (i = 0; i < channels; i++)
+					blocklightshdr[i] += (float)src[i] * fscale;
+				src += channels;
+			}
+		}
+
+		if (!lm_gpu_styles && r_dynamic.integer && surf->dlightframe == r_framecount)
+			LM_AddDynamicLightsHDR (surf, blocklightshdr);
+	}
+
+	bl = blocklightshdr;
+	for (i = 0; i < tmax; i++)
+	{
+		byte *row = block + (size_t)i * stride;
+		for (j = 0; j < smax; j++, bl += 3)
+		{
+			float r = bl[0] * out_scale;
+			float g = bl[1] * out_scale;
+			float b = bl[2] * out_scale;
+
+			if (!gl_coloredlight.integer)
+				r = g = b = (r + g + b) * (1.0f / 3.0f);
+
+			if (lm_active_fmt == LM_HDR_FMT_RGB9_E5)
+			{
+				uint32_t packed = LM_HDR_PackE5BGR9 (r, g, b);
+				memcpy (row, &packed, 4);
+				row += 4;
+			}
+			else
+			{
+				uint16_t half4[4];
+				LM_HDR_PackRGBA16F (half4, r, g, b, 1.0f);
+				memcpy (row, half4, 8);
+				row += 8;
+			}
+		}
+	}
+
 	LM_FillGutter (block, stride, smax, tmax);
 }
 
@@ -800,6 +1097,14 @@ static void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)
 	 * (uhexen2-dcz8 / SoT crash) */
 	if (surf->flags & SURF_DRAWTILED)
 		return;
+
+	if (lm_active_fmt != LM_HDR_FMT_RGBA8)
+	{
+		for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
+			surf->cached_light[maps] = d_lightstylevalue[surf->styles[maps]];
+		LM_BuildHDRLightMap (surf, dest, stride);
+		return;
+	}
 
 	surf->cached_dlight = (surf->dlightframe == r_framecount);
 
@@ -1169,7 +1474,7 @@ void R_UpdateLightmaps (qboolean Translucent)
 							col * BLOCK_WIDTH + rx,
 							row * BLOCK_HEIGHT + ry,
 							rw, rh, BLOCK_WIDTH,
-							gl_lightmap_format, GL_UNSIGNED_BYTE, src);
+							lightmap_upload_format, lightmap_upload_type, src);
 				}
 			}
 			else
@@ -1178,7 +1483,7 @@ void R_UpdateLightmaps (qboolean Translucent)
 				R_BindTextureSlot (0, lightmap_textures[i]);
 				R_TexSubImage2DRows (GL_TEXTURE_2D, lightmap_textures[i], 0,
 						rx, ry, rw, rh, BLOCK_WIDTH,
-						gl_lightmap_format, GL_UNSIGNED_BYTE, src);
+						lightmap_upload_format, lightmap_upload_type, src);
 			}
 		}
 	}
@@ -4184,7 +4489,7 @@ static unsigned int AllocBlock (int w, int h, int *x, int *y)
 		 * caller indexes lightmaps[] with the number we return. */
 		if (!LM_EnsurePages (texnum + 1))
 			Sys_Error ("%s: out of memory for lightmap page %u (%u KB/page)",
-				   __thisfunc__, texnum, (unsigned int)(LM_PAGE_BYTES >> 10));
+				   __thisfunc__, texnum, (unsigned int)(lightmap_page_bytes >> 10));
 
 		for (i = 0; i < padw; i++)
 			allocated[texnum][*x + i] = best + padh;
@@ -4521,7 +4826,21 @@ static qboolean LM_StitchAtlas (void)
 	 * they look identical on screen but need opposite fixes.  d2c46f078. */
 	for (i = 0; i + lightmap_bytes <= atlas_size; i += lightmap_bytes)
 	{
-		if (atlas[i] || atlas[i + 1] || atlas[i + 2])
+		if (lm_active_fmt == LM_HDR_FMT_RGB9_E5)
+		{
+			uint32_t w;
+			memcpy (&w, atlas + i, 4);
+			if (w & 0x07FFFFFFu)
+				lm_atlas_lit_texels++;
+		}
+		else if (lm_active_fmt == LM_HDR_FMT_RGBA16F)
+		{
+			uint16_t h[4];
+			memcpy (h, atlas + i, 8);
+			if ((h[0] & 0x7FFFu) || (h[1] & 0x7FFFu) || (h[2] & 0x7FFFu))
+				lm_atlas_lit_texels++;
+		}
+		else if (atlas[i] || atlas[i + 1] || atlas[i + 2])
 			lm_atlas_lit_texels++;
 	}
 
@@ -4534,7 +4853,7 @@ static qboolean LM_StitchAtlas (void)
 		;	/* drop anything already pending so the test below is ours */
 	R_TexImage2D(GL_TEXTURE_2D, lm_atlas_texture, 0, lightmap_internalformat,
 			LM_ATLAS_WIDTH, lm_atlas_height,
-			gl_lightmap_format, GL_UNSIGNED_BYTE, atlas);
+			lightmap_upload_format, lightmap_upload_type, atlas);
 	free(atlas);
 
 	/* GL_BuildLightmaps has already ruled out the dimensions the driver is
@@ -4680,7 +4999,7 @@ static qboolean LM_BuildStyleLayers (void)
 		R_BindTextureSlot (0, lm_style_layers[k]);
 		R_TexSetFilter (GL_TEXTURE_2D, lm_style_layers[k], GL_LINEAR, GL_LINEAR);
 		R_TexSetWrap (GL_TEXTURE_2D, lm_style_layers[k], GL_CLAMP_TO_EDGE);
-		R_TexImage2D (GL_TEXTURE_2D, lm_style_layers[k], 0, lightmap_internalformat,
+		R_TexImage2D (GL_TEXTURE_2D, lm_style_layers[k], 0, GL_RGBA8,
 				 LM_ATLAS_WIDTH, lm_atlas_height,
 				 GL_RGBA, GL_UNSIGNED_BYTE, layer);
 	}
@@ -4782,7 +5101,7 @@ static void LM_BuildDeluxemapBlock (const msurface_t *surf, const byte *dir, byt
 			dest[3] = 255;
 		}
 	}
-	LM_FillGutter (block, stride, smax, tmax);
+	LM_FillGutterBpp (block, stride, smax, tmax, 4);
 }
 
 /* After the lightmap atlas is stitched: compose the direction atlas in client
@@ -4865,7 +5184,7 @@ static void LM_BuildDeluxemap (void)
 	R_BindTextureSlot (0, lm_deluxe_texture);
 	R_TexSetFilter (GL_TEXTURE_2D, lm_deluxe_texture, GL_LINEAR, GL_LINEAR);
 	R_TexSetWrap (GL_TEXTURE_2D, lm_deluxe_texture, GL_CLAMP_TO_EDGE);
-	R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_texture, 0, lightmap_internalformat,
+	R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_texture, 0, GL_RGBA8,
 			 LM_ATLAS_WIDTH, lm_atlas_height,
 			 GL_RGBA, GL_UNSIGNED_BYTE, layer);
 	free (layer);
@@ -4929,7 +5248,7 @@ void R_LightStyles_FrameSetup (void)
 	qboolean	want, deluxe;
 	int		i;
 
-	want = LM_GpuStylesWanted () && lm_atlas_texture != 0;
+	want = LM_GpuStylesWanted () && lm_atlas_texture != 0 && !GL_LM_IsHDR ();
 	if (cl.worldmodel && lm_pages_used > 0 && want != lm_gpu_styles)
 	{
 		lm_gpu_styles = want;
@@ -4977,10 +5296,14 @@ void GL_BuildLightmaps (void)
 		R_GenTextures(MAX_LIGHTMAPS, lightmap_textures);
 	}
 
+	/* Resolve lightmap texture format BEFORE sizing pages or building surfaces (#1304 L5) */
+	LM_SelectFormat ();
 	/* Decide atlas mode BEFORE building surfaces (UVs depend on it) */
 	lm_atlas_enabled = (Cvar_VariableValue("gl_lmatlas") != 0);
-	/* And the lightstyle mode, which R_BuildLightMap reads (#439). */
-	lm_gpu_styles = LM_GpuStylesWanted ();
+	/* And the lightstyle mode, which R_BuildLightMap reads (#439).
+	 * HDR lightmaps combine styles on CPU so RGB9_E5 (no alpha) and unclamped
+	 * HDR values work identically across GL 4.3, GLES3/WebGL2, and SDL_GPU. */
+	lm_gpu_styles = LM_GpuStylesWanted () && !GL_LM_IsHDR ();
 
 	/* Keep page 0 backed even if this map turns out to have no lit surfaces
 	 * at all (everything sky or liquid).  Several draw paths compute
@@ -4989,6 +5312,7 @@ void GL_BuildLightmaps (void)
 	 * always valid to index, a null pointer is not. */
 	if (!LM_EnsurePages (1))
 		Sys_Error ("GL_BuildLightmaps: out of memory for the lightmap buffer");
+	memset (lightmaps, 0, (size_t)lightmap_pages_alloced * lightmap_page_bytes);
 
 	/* Pass 1: pack every surface into a lightmap page.  This has to finish
 	 * before a single UV is baked.  The atlas is now only as tall as the
@@ -5062,6 +5386,16 @@ void GL_BuildLightmaps (void)
 		LM_RebuildSurfaces ();
 	}
 	atlas_ok = LM_StitchAtlas ();
+	if (!atlas_ok && GL_LM_IsHDR ())
+	{
+		Con_Printf ("Lightmap atlas: driver rejected %s, falling back to RGBA8\n",
+			    LM_HDR_FormatName (lm_active_fmt));
+		LM_ApplyFormat (LM_HDR_FMT_RGBA8);
+		memset (lightmaps, 0, (size_t)lm_pages_used * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);
+		lm_gpu_styles = LM_GpuStylesWanted ();
+		LM_RebuildSurfaces ();
+		atlas_ok = LM_StitchAtlas ();
+	}
 	if (!atlas_ok && lm_gpu_styles)
 	{
 		lm_gpu_styles = false;
@@ -5164,7 +5498,7 @@ void GL_BuildLightmaps (void)
 		R_BindTextureSlot (0, lightmap_textures[i]);
 		R_TexSetFilter(GL_TEXTURE_2D, lightmap_textures[i], GL_LINEAR, GL_LINEAR);
 		R_TexImage2D (GL_TEXTURE_2D, lightmap_textures[i], 0, lightmap_internalformat, BLOCK_WIDTH,
-				BLOCK_HEIGHT, gl_lightmap_format, GL_UNSIGNED_BYTE,
+				BLOCK_HEIGHT, lightmap_upload_format, lightmap_upload_type,
 				lightmaps + i*BLOCK_WIDTH*BLOCK_HEIGHT*lightmap_bytes);
 	}
 
@@ -5172,8 +5506,9 @@ void GL_BuildLightmaps (void)
 	 * AllocBlock the next question is always "how close was it?", and
 	 * before this there was no way to answer it from a user's console
 	 * log.  uhexen2-vfvh. */
-	Con_Diagf (MAP, "Lightmaps: %d/%d pages, %dx%d per page\n",
-		   lm_pages_used, MAX_LIGHTMAPS, BLOCK_WIDTH, BLOCK_HEIGHT);
+	Con_Diagf (MAP, "Lightmaps: %d/%d pages, %dx%d per page (%s)\n",
+		   lm_pages_used, MAX_LIGHTMAPS, BLOCK_WIDTH, BLOCK_HEIGHT,
+		   LM_HDR_FormatName (lm_active_fmt));
 	Con_Diagf (MAP, "Lightmap atlas: %s, %s lightstyles\n",
 		   lm_atlas_enabled && lm_atlas_texture ? va ("%dx%d", LM_ATLAS_WIDTH, lm_atlas_height) : "off",
 		   lm_gpu_styles ? "GPU" : "CPU");
@@ -5197,7 +5532,7 @@ void GL_ReportLightmapStatus (void)
 {
 	Con_Printf ("[RENDERER] lightmaps: format=%s internal=0x%x bytes=%d "
 		    "atlas=%s texture=%u pages=%d lit-texels=%lu\n",
-		    gl_lightmap_format == GL_RGBA ? "RGBA8" : "other",
+		    LM_HDR_FormatName (lm_active_fmt),
 		    (unsigned int)lightmap_internalformat, lightmap_bytes,
 		    lm_atlas_enabled ? "enabled" : "per-page fallback",
 		    (unsigned int)lm_atlas_texture, lm_pages_used,
@@ -5209,6 +5544,7 @@ void GL_ReportLightmapStatus (void)
 #ifdef USE_GLES
 		    " (ES tier: no SSBO)"
 #else
+		    GL_LM_IsHDR () ? " (HDR lightmap)" :
 		    !r_gpulightstyles.integer ? " (r_gpulightstyles 0)" :
 		    !lm_atlas_enabled ? " (no atlas)" :
 		    !R_LightCluster_ShadesWorld () ? " (clustered lighting off or unavailable)" :
@@ -5284,5 +5620,72 @@ void R_OverbrightChanged (cvar_t *var)
 {
 	(void)var;
 	R_RebuildAllLightmaps ();
+}
+
+/*
+===============
+R_LightmapFormatChanged
+
+Cvar callback for r_lightmap_format (#1304 L5).  Re-resolves the active
+lightmap format (RGBA8 / RGB9_E5 / RGBA16F), grows the CPU backing buffer if
+switching from 4 to 8 bytes/texel, and re-uploads the atlas or per-page
+textures with the new GPU internal format.
+===============
+*/
+void R_LightmapFormatChanged (cvar_t *var)
+{
+	int	old_fmt = lm_active_fmt;
+	int	i;
+
+	(void)var;
+	if (!cl.worldmodel || lm_pages_used <= 0)
+		return;
+
+	LM_SelectFormat ();
+	if (lm_active_fmt == old_fmt)
+		return;
+
+	if (!LM_EnsurePages ((unsigned int)lm_pages_used))
+	{
+		Con_Printf ("r_lightmap_format: out of memory for %s lightmaps, keeping %s\n",
+			    LM_HDR_FormatName (lm_active_fmt), LM_HDR_FormatName (old_fmt));
+		LM_ApplyFormat (old_fmt);
+		return;
+	}
+	memset (lightmaps, 0, (size_t)lm_pages_used * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);
+
+	lm_gpu_styles = LM_GpuStylesWanted () && lm_atlas_enabled && !GL_LM_IsHDR ();
+	if (lm_atlas_enabled)
+	{
+		LM_RebuildSurfaces ();
+		if (LM_StitchAtlas ())
+		{
+			memset (lightmap_modified, 0, sizeof(lightmap_modified));
+		}
+		else
+		{
+			Con_Printf ("r_lightmap_format: driver rejected %s, keeping %s\n",
+				    LM_HDR_FormatName (lm_active_fmt), LM_HDR_FormatName (old_fmt));
+			LM_ApplyFormat (old_fmt);
+			memset (lightmaps, 0, (size_t)lm_pages_used * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);
+			lm_gpu_styles = LM_GpuStylesWanted () && lm_atlas_enabled && !GL_LM_IsHDR ();
+			LM_RebuildAtlas ();
+		}
+	}
+	else
+	{
+		LM_RebuildSurfaces ();
+		for (i = 0; i < lm_pages_used; i++)
+		{
+			lightmap_modified[i] = false;
+			R_BindTextureSlot (0, lightmap_textures[i]);
+			R_TexSetFilter (GL_TEXTURE_2D, lightmap_textures[i], GL_LINEAR, GL_LINEAR);
+			R_TexImage2D (GL_TEXTURE_2D, lightmap_textures[i], 0, lightmap_internalformat,
+				      BLOCK_WIDTH, BLOCK_HEIGHT, lightmap_upload_format, lightmap_upload_type,
+				      lightmaps + (size_t)i * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);
+		}
+		R_ResetTextureBindings ();
+	}
+	LM_SettleStyleLayers ();
 }
 

@@ -393,6 +393,9 @@ jobs:
       - name: BSPX LIGHTGRID_OCTREE 3D model lightgrid across renderers
         run: python3 tools/test_bspx_lightgrid.py
 
+      - name: HDR lightmaps (LIGHTING_E5BGR9, RGB9_E5, RGBA16F) across renderers
+        run: python3 tools/test_hdr_lightmaps.py
+
       - name: Deluxemaps (.lux, .dlit, LIGHTINGDIR) light the normal maps as FTEQW does
         run: python3 tools/test_deluxemaps.py
 

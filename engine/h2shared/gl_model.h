@@ -195,6 +195,7 @@ typedef struct msurface_s
 	 * to skip per-frame triangulation + glBufferData. */
 	int		sky_firstindex;		// first index in sky stencil IBO (-1 if none)
 	int		sky_numindices;		// triangle index count
+	unsigned int	*samples_hdr;		/* BSPX LIGHTING_E5BGR9 [numstyles*surfsize], NULL if LDR (#1304 L5) */
 } msurface_t;
 
 typedef struct mnode_s
@@ -961,6 +962,7 @@ typedef struct qmodel_s
 	 * eviction regenerates the mesh instead of retrying the missing file. */
 	qboolean	is_placeholder;
 	unsigned int	partial_skins;	/* complete rows in the live header while pending */
+	unsigned int	*lightdata_hdr;		/* BSPX LIGHTING_E5BGR9 packed words (#1304 L5), or NULL */
 	const struct model_light_s *light_profile;
 	struct bspxlightgrid_s *lightgrid;	/* BSPX LIGHTGRID_OCTREE (#1304 L4) */
 

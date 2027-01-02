@@ -595,6 +595,7 @@ extern	cvar_t	gl_flashintensity;
 extern	cvar_t	gl_coloredlight;
 extern	cvar_t	gl_extra_dynamic_lights;
 extern	cvar_t	gl_lightmapfmt;
+extern	cvar_t	r_lightmap_format;	/* HDR lightmap format: "", rgb9e5, rgba16f, rgba8 (#1304 L5) */
 
 /* other globals */
 extern	int		gl_coloredstatic;	/* value of gl_coloredlight stored at level start */

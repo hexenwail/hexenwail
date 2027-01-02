@@ -208,6 +208,11 @@ vec3 RtFold(vec3 lm, vec3 rtsum, vec3 rtspec, RtMaterial m, inout vec3 spec) {
  * in the units of the returned light, which the caller adds after the
  * diffuse as it adds MaterialShade's. */
 vec3 ClusteredDlightMat(vec3 lm, highp vec3 p, RtMaterial m, out vec3 spec) {
+    /* HDR lightmap ceiling (#1304 L5): an 8-bit lightmap enters with all
+     * channels in [0, 1] and clamps its sum to 1 below; an HDR lightmap
+     * (RGB9_E5 / RGBA16F) can already exceed 1 and must keep its headroom
+     * instead of collapsing to 1 whenever a dynamic light is active. */
+    float in_peak = max(1.0, max(lm.r, max(lm.g, lm.b)));
     /* Geometric normal first -- see the header comment on derivatives. */
     highp vec3 N = normalize(cross(dFdx(p), dFdy(p)));
     if (dot(N, p) > 0.0) N = -N;   /* toward the eye: the face's front */
@@ -309,6 +314,7 @@ vec3 ClusteredDlightMat(vec3 lm, highp vec3 p, RtMaterial m, out vec3 spec) {
      * clipping only the channel that overflows turns an orange torch on an
      * orange-lit wall yellow-green (#1310). */
     if (!folded) lm = RtFold(lm, rtsum, rtspec, m, spec);
+    if (in_peak > 1.0) return lm;
     float peak = max(1.0, max(lm.r, max(lm.g, lm.b)));
     /* MaterialShade weights its highlight by the clamped light; so does
      * this, in proportion. */

@@ -579,7 +579,7 @@ def check_atlas(cc, td, texts):
     macros = "\n".join(line for line in h.splitlines() if line.startswith("#define SURF_LM"))
     expect(macros.count("#define") == 2, "gl_model.h: SURF_LMWIDTH / SURF_LMHEIGHT not found")
     src = (ATLAS_SHIM.replace("@MSURFLM@", lm).replace("@MACROS@", macros)
-           + block(r, "static void LM_FillGutter (", RSURF) + "\n"
+           + block(r, "static void LM_FillGutterBpp (", RSURF) + "\n"
            + block(r, "static void LM_BuildDeluxemapBlock (", RSURF) + ATLAS_DRIVER)
     exe = build(cc, td, "deluxe_atlas", src)
     cases = atlas_cases()
@@ -763,7 +763,7 @@ MUTANTS = [
      "				int	b = (int) floorf ((v[k] + 1.0f) * 128.0f);"),
     (RSURF, "atlas: no direction claims one", "				dest[2] = 255;\n				dest[3] = 0;\n				continue;",
      "				dest[2] = 255;\n				dest[3] = 255;\n				continue;"),
-    (RSURF, "atlas: no gutter", "			dest[3] = 255;\n		}\n	}\n	LM_FillGutter (block, stride, smax, tmax);", "			dest[3] = 255;\n		}\n	}"),
+    (RSURF, "atlas: no gutter", "			dest[3] = 255;\n		}\n	}\n	LM_FillGutterBpp (block, stride, smax, tmax, 4);", "			dest[3] = 255;\n		}\n	}"),
     (RSURF, "atlas: not normalised", "				len = 1.0f / sqrtf (len);", "				len = 1.0f / 765.0f / 128.0f;"),
     (RSURF, "atlas: faces with no samples read", "	const byte	*lm = dir ? surf->samples : NULL;", "	const byte	*lm = surf->samples;"),
     # gl_rsurf.c wiring
