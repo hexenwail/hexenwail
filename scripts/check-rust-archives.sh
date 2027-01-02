@@ -26,7 +26,7 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_inlude,cl_parse_h2,cl_entities,cl_demo,cl_input,cl_content,chase,cdaudio,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,gl_matrix,platform_loader,platform_vulkan,snd_mix,playback_client,platform_audio,audio_runtime,mixer,mp3,flac,vorbis,opus,umx,xmp,fluidsynth,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_inlude,cl_parse_h2,cl_entities,cl_demo,cl_input,cl_content,chase,cdaudio,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,gl_matrix,rtlights_parse,platform_loader,platform_vulkan,snd_mix,playback_client,platform_audio,audio_runtime,mixer,mp3,flac,vorbis,opus,umx,xmp,fluidsynth,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
             wad=0; info=0; hw=0 ;;
@@ -113,6 +113,7 @@ for target in hexenwail h2ded hwsv; do
         done
         for sym in Draw_ApplyCharsetVariant Charset_Remap Game_ClassAvailable Game_NextClass game_classes color_offsets TextEff_FrameName EnvMap_NormalMatrix WaterReflect_Oblique \
                    GL_MatrixMode GL_LoadIdentity GL_PushMatrix GL_PopMatrix GL_Translatef GL_Rotatef GL_Scalef GL_Ortho GL_Frustum GL_LoadMatrixf GL_GetModelview GL_GetProjection GL_GetMVP Mat4_Identity Mat4_Multiply Mat4_ApplyTranslation Mat4_Transpose4x3 \
+                   RTL_ParseEntities RTL_ImportLights RTL_Contribution RTL_BrushCasts \
                    CL_ClearStrings CL_LoadGameStrings CL_LoadPuzzleStrings CL_FindPuzzleString CL_LoadInfoStrings CL_GetInfoString; do
             check_count "$file" "$sym" "$wad"
         done
@@ -641,7 +642,7 @@ for target in hexenwail h2ded hwsv; do
            -o -name 'host_string.c.o' -o -name 'cl_string.c.o' -o -name 'game_rules.c.o' \
            -o -name 'sys_fopen.c.o' -o -name 'sys_exedir.c.o' -o -name 'cfgfile.c.o' \
            -o -name 'localization.c.o' -o -name 'loc_core.c.o' -o -name 'texteff.c.o' \
-           -o -name 'envmap.c.o' -o -name 'waterreflect.c.o' -o -name 'draw_charset.c.o' -o -name 'gl_matrix.c.o' \
+           -o -name 'envmap.c.o' -o -name 'waterreflect.c.o' -o -name 'draw_charset.c.o' -o -name 'gl_matrix.c.o' -o -name 'r_rtlights_parse.c.o' \
            -o -name 'cl_demo.c.o' -o -path '*/rust/*/tests/*.c.o' \
            -o -name 'net_dispatch_original.c.o' -o -name 'sv_user_replay.c.o' \
            -o -name 'net_dgrm.c.o' -o -name 'net_dgrm_original.c.o' \) -print -quit)

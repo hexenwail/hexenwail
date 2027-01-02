@@ -1032,11 +1032,21 @@ def check_pins(texts):
         raise Fail("R_NewMap must call R_RTLights_NewMap")
     gl = re.search(r"set\(GL_RENDERER_SOURCES(.*?)\n\)", cmake, re.S)
     soft = re.search(r"set\(SOFT_RENDERER_SOURCES(.*?)\n\)", cmake, re.S)
-    for f in ("gl_rtlights.c", "r_rtlights_parse.c"):
-        if not gl or f not in gl.group(1):
-            raise Fail("%s must be in GL_RENDERER_SOURCES" % f)
-        if not soft or f in soft.group(1):
-            raise Fail("%s must stay out of SOFT_RENDERER_SOURCES (WEBSOFT)" % f)
+    if not gl or "gl_rtlights.c" not in gl.group(1):
+        raise Fail("gl_rtlights.c must be in GL_RENDERER_SOURCES")
+    if not soft or "gl_rtlights.c" in soft.group(1):
+        raise Fail("gl_rtlights.c must stay out of SOFT_RENDERER_SOURCES (WEBSOFT)")
+    if "r_rtlights_parse.c" in gl.group(1) or "r_rtlights_parse.c" in soft.group(1):
+        raise Fail("r_rtlights_parse.c must stay out of C renderer sources (ported to Rust rtlights_parse)")
+    rust_nonsoft = re.search(
+        r'if\(NOT \(EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"\)\)(.*?)else\(\)(.*?)endif\(\)',
+        cmake,
+        re.S,
+    )
+    if not rust_nonsoft or "rtlights_parse" not in rust_nonsoft.group(1):
+        raise Fail("rtlights_parse must be in non-WEBSOFT RUST_ENGINE_CLIENT_FEATURES")
+    if "rtlights_parse" in rust_nonsoft.group(2):
+        raise Fail("rtlights_parse must stay out of WEBSOFT RUST_ENGINE_CLIENT_FEATURES")
 
 
 MUTANTS = [
