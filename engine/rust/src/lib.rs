@@ -459,9 +459,14 @@ pub(crate) mod sound_bits {
     pub const DEFAULT_ATTENUATION: f32 = 1.0;
 
     pub struct OptionBits {
-        pub volume: i32,
-        pub attenuation: i32,
-        pub units: f32,
+        volume: i32,
+        attenuation: i32,
+        units: f32,
+    }
+
+    pub enum SoundField {
+        Volume,
+        Attenuation(f32),
     }
 
     impl OptionBits {
@@ -470,6 +475,14 @@ pub(crate) mod sound_bits {
             if volume != DEFAULT_VOLUME { flags |= self.volume; }
             if attenuation != DEFAULT_ATTENUATION { flags |= self.attenuation; }
             flags
+        }
+
+        // Visit the final mask or packed channel, not the original arguments:
+        // an HW entity can itself set an option bit.
+        #[inline]
+        pub fn visit(&self, field: i32, mut byte: impl FnMut(SoundField)) {
+            if field & self.volume != 0 { byte(SoundField::Volume); }
+            if field & self.attenuation != 0 { byte(SoundField::Attenuation(self.units)); }
         }
     }
 

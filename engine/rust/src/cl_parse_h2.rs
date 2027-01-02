@@ -1385,17 +1385,17 @@ unsafe fn particles(event: ParticleEvent, hw: Option<&ParticleMap>) -> i32 {
 }
 
 use crate::sound_bits::{
-    h2_index_base, unpack_channel, OptionBits, CHANNEL_MASK, DEFAULT_ATTENUATION, DEFAULT_VOLUME,
-    H2, HW, HW_START_KEY, SND_LARGEENTITY,
+    h2_index_base, unpack_channel, OptionBits, SoundField, CHANNEL_MASK, DEFAULT_ATTENUATION,
+    DEFAULT_VOLUME, H2, HW, HW_START_KEY, SND_LARGEENTITY,
 };
 
 fn sound_options(wire: &reader::Wire, field: i32, bits: &OptionBits) -> (i32, f32) {
-    let volume = if field & bits.volume != 0 { wire.byte() } else { DEFAULT_VOLUME };
-    let attenuation = if field & bits.attenuation != 0 {
-        wire.byte() as f32 / bits.units
-    } else {
-        DEFAULT_ATTENUATION
-    };
+    let mut volume = DEFAULT_VOLUME;
+    let mut attenuation = DEFAULT_ATTENUATION;
+    bits.visit(field, |option| match option {
+        SoundField::Volume => volume = wire.byte(),
+        SoundField::Attenuation(units) => attenuation = wire.byte() as f32 / units,
+    });
     (volume, attenuation)
 }
 
